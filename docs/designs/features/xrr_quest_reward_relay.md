@@ -68,6 +68,13 @@ frar, `multifetch_remove` and `remove_item` all walk `db.actor`'s inventory, so 
 - Patches for Tasks QoL, ZCP or Quests Rebalance.
 - A new message slot.
 
+## Open
+
+- **`drx_sl_money_task_payment` is the host's to pay.** The DRX money tasks (10 in base
+  Anomaly's task ltx) take a fee through this effect. It is in `SUPPRESS_ON_PEER` with no capture, so the host
+  pays the fee even when a peer did the task. It is the mirror image of a reward and needs the
+  task's owner, as `drx_sl_change_factions` has (`_G.xrr_cf_task_owner`).
+
 ## Verification (in-game, by the user)
 
 1. Host-held artefact fetch on GAMMA: the host's pay matches solo GAMMA for the same artefact and condition; the peer's pay is in the same ±10% range.

@@ -1,0 +1,678 @@
+# Quest and task sync: one journal, the host decides
+
+This guide describes how quests reach every player in a co-op session: how a peer is offered a task,
+accepts it, sees its text and marker, makes progress on it and gets paid for it. It also covers the
+neighbours that share the same machinery: dialog actions a peer hands to the host, info portions, PDA
+news, achievements, the actor pstor and the Bar arena.
+
+Where a design doc already describes one part in detail, this guide gives the rule and links to it:
+
+| Design | What it holds |
+|---|---|
+| [xrr_task_replication_guards.md](../designs/features/xrr_task_replication_guards.md) | The host's task text on the wire, the peer's text floor, local tasks |
+| [xrr_peer_task_setup_state.md](../designs/features/xrr_peer_task_setup_state.md) | The task pstor rider on `TASK_UPDATE`, multifetch lists, verdicts only from `FORCED_TASK` |
+| [xrr_quest_reward_relay.md](../designs/features/xrr_quest_reward_relay.md) | Relayed reward calls, frar pricing, the party gather before completion |
+| [xrr_news_broadcast_policy.md](../designs/features/xrr_news_broadcast_policy.md) | Which host PDA lines reach peers |
+| [xrr_actor_pstor_ownership.md](../designs/session/xrr_actor_pstor_ownership.md) | The essentials allowlist, the peer's own pstor and m_data in PeerDb |
+| [xrr_host_authoritative_restrictors.md](../designs/world/xrr_host_authoritative_restrictors.md) | Restrictor logic evaluated on the host for every player |
+
+Engine and vanilla facts this guide relies on are in [docs/engine/](../engine/); it links to them
+instead of repeating them. Lua paths are under `xrRazom/gamedata/scripts/`, C++ paths under
+`src/xrGame/xrRazom/`.
+
+## Contents
+
+- [The model](#the-model)
+- [Messages](#messages)
+- [A task's life](#a-tasks-life)
+- [What a peer never runs](#what-a-peer-never-runs)
+- [Task text](#task-text)
+- [Targets and shadows](#targets-and-shadows)
+- [Local tasks](#local-tasks)
+- [The silent restore](#the-silent-restore)
+- [Team progress on the host](#team-progress-on-the-host)
+- [Rewards](#rewards)
+- [Dialog actions the host runs](#dialog-actions-the-host-runs)
+- [Info portions](#info-portions)
+- [PDA news](#pda-news)
+- [Achievements](#achievements)
+- [The actor pstor](#the-actor-pstor)
+- [The Bar arena](#the-bar-arena)
+- [Log lines that prove it](#log-lines-that-prove-it)
+- [Known gaps](#known-gaps)
+
+## The model
+
+**One shared journal, owned by the host.** Every player has the same tasks. The host's
+`task_manager` is the authority: it gives tasks, advances their stages, picks their targets and
+decides when they complete or fail. Each peer holds a copy of every host task in its own
+`task_manager`, so the vanilla PDA, map spots and dialogs work on the peer unchanged.
+
+**Any player's actions count.** An item a peer carries counts towards a task, a peer standing at the
+barrier arms the barrier defense, and a peer can hand a task in. The host does the counting
+([team progress](#team-progress-on-the-host)).
+
+**Every player is paid.** A completed task pays the host through vanilla and each peer through
+`QUEST_REWARD` ([rewards](#rewards)).
+
+**The peer never decides.** A peer does not run a task's setup, its status functor, its condlists or
+its reward. Each of these reads state that exists only on the host: the host's A-Life, its actor
+pstor, the NPC the host thinks is talking. A peer that ran them would fork the journal. The peer
+renders what the host sends, and sends its own actions (accept, skip, hand-in, a dialog action) up
+for the host to run.
+
+**Solo play is vanilla; a host with zero peers is not.** Every wrap checks a session predicate first.
+`XrrIsHosted()` is `XrrNet():IsListening()`, and an auto-hosting player is listening
+([lua-script-env.md](../engine/lua-script-env.md#engine-lifecycle-points-seen-from-lua)). So every
+`XrrIsHosted()` wrap also runs on a host with no peers, and must be correct there.
+
+## Messages
+
+| Message | Direction | Carries | Handler |
+|---|---|---|---|
+| `JOIN_TASK_BULK` | host → joiner, Phase A | Per task: id, giver, stage, marker anchor + shadow placement, the host's title and descr | `OnJoinTask` |
+| `TASK_UPDATE` | host → all | The same fields as one bulk entry, plus the task's pstor family (`pstor[tid]`, `<tid>_fetch`, `<tid>_fetch_count`) | `OnPlayerTask` |
+| `FORCED_TASK` | peer → host, host → all | A verdict: 1 fail, 2 complete, 3 cancelled | `OnForcedTaskState` |
+| `TASK_ENEMY_SPOT` | host → all | The assault task's "Unknown enemy" squad spot, show / hide, 5 s keepalive | `OnTaskEnemySpot` |
+| `QUEST_LIST_REQUEST` → `_RESPONSE` | peer → host → that peer | An NPC's available and ongoing tasks, their vars and offer previews | `OnQuestListRequest` / `OnQuestListResponse` |
+| `QUEST_ACCEPT` | peer → host | A task id, or a pseudo-id for a [delegated action](#dialog-actions-the-host-runs), + the NPC + the peer's fetch pick | `OnQuestAccept` |
+| `QUEST_SKIP` | peer → host | "Have anything else?" on an NPC | `OnQuestSkip` |
+| `QUEST_REWARD` | host → all | Money + an items blob of sections and `@effect:args` relayed calls | `OnQuestReward` |
+| `JOIN_ACHIEVEMENTS` / `ACHIEVEMENT_EARNED` | host → joiner / any ↔ any | Achievement names | [achievements](#achievements) |
+| `JOIN_INFO_PORTIONS` / `INFO_PORTION_DISABLE` | any ↔ any | Actor info-portion gives and disables. Live gives reuse `JOIN_INFO_PORTIONS`; there is no separate give message | [info portions](#info-portions) |
+| `JOIN_ACTOR_PSTOR`, `PEER_PSTOR` | host → joiner / both ways | The essentials, the peer's own pstor | [the actor pstor](#the-actor-pstor) |
+
+The task writers are in `net/xrr_rpc_pda.cpp` (`xrr_pda_send_*`), the join bulk in
+`sync/xrr_join_sync.cpp` (`XrrJoinSync::tasks`). The Lua handlers are in `xrr_net_client.script`
+(tasks) and `xrr_patch_quests.script` (quests).
+
+The join bulk has no pstor family. A joiner gets its task vars from `JOIN_ACTOR_PSTOR`, which the
+host sends with `WORLD_CREATE`, before the peer's world boots. `TASK_UPDATE` carries the family
+afterwards, because the vars change while the task runs.
+
+## A task's life
+
+### Offer
+
+1. **Peer:** the dialog window opens on an NPC the peer has locked. `GUI_on_show` sends
+   `QUEST_LIST_REQUEST` with the NPC's host id (`xrr_pending_npc_lock_host_id`, `sync/xrr_npc_lock.cpp`).
+2. **Host:** `OnQuestListRequest` opens the [peer-dialog window](#the-host-is-not-talking) and runs
+   vanilla `generate_available_tasks` and `generate_ongoing_tasks` for that NPC.
+3. **Host:** for each available task, `capture_offer_message` renders its offer preview and
+   `collect_task_variables` gathers its vars.
+4. **Host:** `xrr_quest_serialize.serialize_quest_data` packs four sections (available, ongoing,
+   vars, previews), separated by `\3` because preview text may contain `|`.
+5. **Peer:** `OnQuestListResponse` stores the lists in `axr_task_manager.available_tasks`, keeps a copy
+   in `_G.xrr_quest_avail_full` (the working list drains as the player skips), applies the vars and
+   stores the previews in `_G.xrr_task_offer_msgs`.
+6. **Peer:** `dialogs.text_npc_has_task` and its siblings answer from those lists.
+   `generate_available_tasks` on the peer only filters the host's list against tasks it already holds.
+
+**Offer previews.** The iconed line under a job ("Location: …", a bounty's portrait, a fetch's
+"needs: …") comes from vanilla `give_talk_message2`, which a task's `on_job_descr` calls from a
+`CreateTimeEvent`. The engine draws it only while a local talk menu is open, and the peer cannot run
+`on_job_descr` (it rolls the target). So the host renders it and the peer replays it:
+
+1. `capture_offer_message` replaces `_G.CreateTimeEvent` so that the deferred closure runs at once.
+   It must be `_G.`: task modules call the bare global name
+   ([lua-script-env.md](../engine/lua-script-env.md#modules-namespaces-and-globals)).
+2. While the closure runs, `db.actor` is a proxy table. Its `give_talk_message2` records caption,
+   text, icon and template; every other field forwards to the real actor. The outer effect (the
+   target pick, `save_var`) runs against the real actor.
+3. The caption and text are packed with `PackI18nText`, so the peer renders them in its own locale.
+4. The peer's `peer_task_text` replays the preview one frame later, when the talk menu is settled.
+
+Fetch previews are the exception. The capture stops before `trigger_fetch_func`, which only does the
+host-side fetch setup. The peer renders the fetch line itself (`xrr_peer_render_fetch_preview`),
+from the host's `<tid>_fetch`, so the count reflects the peer's own inventory. Without that var the
+peer skips the line rather than roll its own item.
+
+The capture misses a task that calls `give_talk_message2` synchronously, outside a time event. A
+throw inside the deferred closure is swallowed by its own `pcall` and leaves no preview;
+`capture_offer_message ERROR` is logged only for a throw in the outer condlist or in
+`trigger_fetch_func`.
+
+### Accept
+
+1. **Peer:** the dialog calls `task_manager:give_task`. The wrapper runs vanilla locally, then sends
+   `QUEST_ACCEPT` with the NPC's host id. If the peer rolled a fetch item, the same message also
+   carries its section and count (`SendQuestAcceptFetch`).
+2. **Host:** `OnQuestAccept` seeds `<tid>_fetch` from the peer's pick, stamps the wait clock of a
+   `check_if_enough_time_passed` task (the dialog's `save_ctime` ran only on the peer), opens the
+   peer-dialog window and calls `give_task` inside a `pcall`.
+3. **Host:** vanilla runs `on_init`. Then `broadcast_task` sends `TASK_UPDATE`.
+4. **Peer:** `OnPlayerTask` stores the target and text, and gives the task if it does not hold it yet
+   (`apply_remote_task`, with `_G.xrr_applying_remote_task` set so the give does not send another
+   accept).
+
+**The peer is the authority for the fetch item.** `setup_fetch_task` picks a random item, and the
+peer picks first, in its dialog. The host adopts it: `wrap_fetch_setup` returns early when
+`<tid>_fetch` already holds a valid section. A task the host takes itself rolls on the host, and the
+peer gets the item through the task's pstor family.
+
+**A throw in `on_init` loses the task.** Vanilla gives in three steps:
+1. `CRandomTask:give_task` stores `task_info[id]`;
+2. `CGeneralTask:give_task` runs `on_init`;
+3. only then `db.actor:give_task` adds the journal entry and the PDA notice.
+
+A throw in step 2 is caught by the accept's `pcall` (the host logs `OnQuestAccept give_task ERROR`),
+but the entry from step 1 stays. Every later give of that id is skipped as a duplicate
+(`give_task SKIP duplicate`), so the task never appears.
+
+### While it runs
+
+**Host:** the `check_task` wrap broadcasts the task again on a stage, target or giver change, and when
+the target drifts ([targets](#targets-and-shadows)). The giver can change outside `check_task`:
+`axr_task_manager` hands a dead giver's task to his squad commander.
+
+**Peer:** `OnPlayerTask` applies the stage and giver. On a stage advance it pops "Mission updated"
+itself; a same-stage update is muted ([the silent restore](#the-silent-restore)).
+
+### Completion
+
+1. **Host:** the status functor or a hand-in reaches `complete`, and the engine fires `task_callback`,
+   which sends `FORCED_TASK` (2).
+2. **Host:** `task_callback` replays `on_complete` inside a `pcall`, so a throwing effect cannot cost
+   the peers their reward. While it runs, `_G.xrr_completing_task_id` is set.
+3. **Host:** the items the task consumed are taken from the party, then `QUEST_REWARD` is sent
+   ([rewards](#rewards)).
+4. **Peer:** `OnForcedTaskState` sets `forced_status` and clears `on_complete`, so the engine's own
+   completion runs without the host-only effects. The peer's `task_callback` runs with
+   `_G.xrr_host_driven_task_effect` set ([DRX](#drx-questlines)).
+
+A peer hand-in goes up:
+1. **Peer:** `set_task_completed` sends `FORCED_TASK` to the host and clears the local `on_complete`.
+2. **Host:** `OnForcedTaskState` sets `forced_status` and fans the verdict out at once.
+3. **Host:** when vanilla consumes `forced_status`, `task_callback` sends the verdict again.
+
+Every handler is idempotent, so the duplicate is harmless.
+
+Fail and cancel take the same path: `set_task_failed` sends 1, `set_task_cancelled` sends 3
+(`cancelled_by_actor`, for the `on_cancel` condlist and the stat).
+
+## What a peer never runs
+
+| What | Where it is cut | Why |
+|---|---|---|
+| `on_init` | `CGeneralTask:give_task` wrap: `self.on_init = nil` on a client | The host runs it on every give, a peer's accept included; its effects replicate. On a peer it re-ran effects against host-only state (an NTA stash task read a stash id only the host had rolled) |
+| The status functor and condlists | `CGeneralTask:check_task` wrap on a client. A [local task](#local-tasks) keeps its condlists, never its status functor | A peer's own verdict could latch `fail` on a giver it holds no record of. Verdicts come only from `FORCED_TASK` |
+| `give_reward` | `CGeneralTask:give_reward` returns on a client | Peers are paid by `QUEST_REWARD` |
+| `on_complete` | Cleared on `FORCED_TASK` complete and on the peer's own hand-in | The host consumes the items wherever they are; a local strip would race it. This also skips vanilla's `save_var(id, nil)`, so the peer keeps `pstor[tid]` |
+| Host-only functors | `HOST_ONLY` in `xrr_patch_task_guards.script`: each returns a fixed value on a peer | Setup effects, spawns and status functors that read host caches |
+| Target and text functors | `wrap_task_functors` | Answered from the host's data ([text](#task-text), [targets](#targets-and-shadows)) |
+
+Since the `check_task` cut, several `HOST_ONLY` entries may be reachable on a peer only through a
+caller outside `check_task`, if at all; nobody has checked which. `all_attackers_dead` exists because
+`MDATA[tid].attackers` is host-only: on a peer it is nil, and `pairs(nil)` is fatal. It returns
+`false`, not `true`, because an empty set reads as "all dead" and would latch `+*_finished` while the
+host still fights.
+
+## Task text
+
+The host's `current_title` and `current_descr` ride every `TASK_UPDATE` and bulk entry. A peer's own
+text functors would read its machine-local state and return the wrong text or nil.
+
+On the peer, `wrap_task_functors` answers `title` and `descr` in this order:
+
+1. the host's text (`xrr_get_synced_task_text`), stashed before the give, because `CGeneralTask.__init`
+   runs the text functors synchronously;
+2. the local functor, inside a `pcall`;
+3. the task's last known text;
+4. a placeholder string (`st_xrr_task_untitled` / `st_xrr_task_no_descr`).
+
+The floor never returns nil or false. Luabind passes both to a `const char*` as NULL, and a NULL
+title becomes a null `shared_str` that crashes later
+([lua-script-env.md](../engine/lua-script-env.md#luabind-binding-rules)). Vanilla's
+`db.actor and functor(...)` idiom yields `false`, so false counts as missing too.
+
+The wrap forwards extra arguments (`...`): `multifetch_task_descr_functor` takes a fifth one, and a
+four-argument wrap broke the multifetch preview on both machines.
+
+**Dynamic tasks need their pstor family.** A dynamic task keeps its generated parameters in
+`pstor[task_id]`, written by `on_init`, which the peer does not run. Without it the peer's title
+functor (`general_fate_name`) returned an empty name. `TASK_UPDATE` carries the family, applied by
+`apply_task_pstor_family` (`net/xrr_rpc_pda.cpp`) before `OnPlayerTask` gives the task, as a
+field-wise merge so the peer's own fields under `pstor[task_id]` survive. An already-given task heals
+itself: `CGeneralTask:check_task` re-reads the title every 500–1000 ms.
+
+## Targets and shadows
+
+The host sends its `current_target` as a marker anchor
+(`XrrJoinSync::resolve_task_marker_anchor`) and, with it, the target's section and position
+(`task_shadow_of`). The peer resolves that anchor whenever the target functor runs, so a level
+change or a mirror coming online moves the marker on its own.
+
+`xrr_resolve_synced_target` (`xrr_net_client.script`) tries in order:
+
+1. **The live target.** `resolve_live_target`: the host's object at its own id (`xrr_is_host_owned`),
+   then the world-item map, then a direct `alife_object(host_id)` slot, accepted only if its section
+   matches. An unchecked slot could hold an unrelated object.
+2. **The squad anchor.** A squad target carries the commander's id, which resolves to nothing outside
+   the bubble; `SquadAnchor` gives the squad registry's live anchor.
+3. **A shadow.** A peer-local server object of the target's section at the host's position, created on
+   demand by `xrr_create_shadow_npc`. A failed create blocks retries for 10 s.
+
+If all three fail, the target functor returns the task's last target, so the map spot does not
+flicker off.
+
+**Shadows.** A shadow stands in for a target the peer's A-Life never holds: an NPC outside every
+bubble, or one behind a spawn gate.
+- `XrrAlife():CreateShadow` → `xrr_create_task_shadow` (`mirror/xrr_mirror_registry.cpp`) marks it
+  as a shadow and pins it inside `register_object`, before any registration callback runs. It never
+  goes online (no ghost NPC) and is never saved.
+- It is unregistered from `story_objects`, because it inherits the section's story id and would block
+  the mirror's claim to it ([xrr_mirror_story_identity.md](../journeys/xrr_mirror_story_identity.md)).
+- There is one shadow per host id (`_G.xrr_shadow_dedup`). A meta change of more than 2 m or a new
+  section replaces it.
+- It is released in three ways:
+  - when its target resolves live (`release_superseded_shadow`);
+  - by the redundancy sweep, two seconds after `JOIN_PRE_COMPLETE`;
+  - per level, when the entered level's task bulk re-seeds it (`xrr_release_level_shadows`).
+
+  A same-level target outside the bubble keeps its shadow.
+
+The same resolve-then-shadow pattern anchors stash map spots (`xrr_resolve_anchor_for_pda`) and the
+assault task's enemy spot.
+
+**The host re-sends a moving target.** The peer's marker sits on the position the host last sent. A
+target that moves outside the host's online radius (about 825 m) changes neither the stage nor the
+target id, so nothing else would re-send it. The `check_task` wrap therefore re-broadcasts when the
+target has moved more than 50 m, at most every 5 s
+(`check_task target DRIFT`). A squad target is skipped: peers follow it through the squad registry.
+
+## Local tasks
+
+`_G.xrr_local_tasks[task_id] = true` keeps a task on the machine that gave it. Two modules declare
+local tasks: `xrr_patch_paw.script` (the PAW waypoint) and `xrr_patch_weather.script`
+(`hide_from_surge`, `hide_from_psi_storm`).
+
+Five places check `XrrJoinSync::xrr_task_is_local`, all on the wire side rather than at the Lua
+callers: the four senders (`xrr_pda_send_task_update`, `xrr_pda_send_forced_task_state`,
+`xrr_pda_send_quest_accept`, `xrr_pda_send_quest_reward`) and the join bulk's per-task filter. The pstor essentials skip a
+local task's keys too (`XrrPstorEssentials::is_local_task_key`). On its own machine a local task keeps
+its condlists, and its functors answer locally.
+
+Pseudo-ids (`__drx_sl`, `__barrier_*`, `__dlg:*`) are never in the table and always pass.
+
+## The silent restore
+
+A peer builds the host's tasks with `give_task`: its engine never saved them, so `load_state` cannot.
+`give_task` is vanilla's acceptance path, so each give would pop "New mission" and the storyline fade
+text. The host sends the whole task bulk on every join and after every level transition, so every
+quest would pop again.
+
+- `OnJoinTask` gives with `_G.xrr_restoring_tasks` set. The `news_manager.send_task` and
+  `actor_menu.set_fade_msg` wraps return while it is set. Both notices fire synchronously inside
+  `give_task` (the task-state callback, `CGeneralTask:__init`), so the window covers them. The journal
+  entry and map spot are not affected.
+- With the give, `arm_task_restore_silence` mutes that task's "Mission updated" for 8 s.
+  `check_task` pops it on a bare target-id change, which the fresh anchor causes.
+- A host accept during the session still pops on the peer (`OnPlayerTask` is not gated): the journal
+  is shared, so a new task is news. A same-stage `TASK_UPDATE` (a target move) is muted; a stage
+  advance pops once.
+
+## Team progress on the host
+
+The host's status functors read the host's actor. The wraps in `xrr_patch_quests.script` make them
+read the party.
+
+**Counting.** `XrrAlife():PartyItemCount(sec)` sums the connected peers' holdings of a section from
+PeerDb, the host's own excluded. A disconnected peer's items do not count, and return when it rejoins
+(PeerDb keeps its inventory). The `xr_conditions.actor_has_item*` family adds the party count.
+
+**The team pass.** For a presence functor (`actor_has_fetch_item`, the DRX retrieve and stash
+functors, multifetch's required items), `task_watch_entry` records the sections and counts it needs.
+After the original `check_task`, which resets the stage to 0 every tick the host lacks the items, the
+wrap raises the stage to 1 when the party together has them. The raise sticks, because
+`stage_complete` is read lazily by the dialog and completion queries, not inside `check_task`.
+
+**Tasks that track an item by id.** RIOC (`recover_item_on_corpse`), delivery, measure, fate,
+`recover_mutant_data`, the anomaly scanner and chimera scan follow one alife id and look for it in the
+host's actor. To vanilla an item a peer holds is therefore gone, and a peer rejoin re-mints the peer's
+inventory under new ids, so the id itself goes stale. Each wrap therefore:
+- advances the stage when a peer holds the item's section;
+- holds a `fail` instead of returning it, because PeerDb can lag a pickup by a tick. A genuinely
+  destroyed item parks the task instead of failing it while peers are connected.
+
+**A section stands in for an id only where the section is unique.** `PartyItemCount` and
+`ConsumePartyItems` match on the section string; neither can tell a quest instance from an identical
+personal item. Before adding a section-keyed check, rule out a section that is (a) rolled from a pool,
+(b) minted by another mod, or (c) ordinary gear.
+- Unique: `recover_mutant_data_device`, the `rioc_*` sections, `jup_b32_scanner_device`,
+  `chimera_scan_device`, `main_story_1_quest_case`.
+- Not unique, accepted: delivery's `quest_package_N`. GAMMA's RF Receiver turns a found package into
+  the same section, so a peer's RF reward can advance a delivery, and the turn-in may consume it
+  (`remove_delivery_item` says so). The user chose not to fix this.
+- Not unique, accepted: fate's `detector_radio` and measure's `detector_anomaly` are bought gear, so a
+  peer's own detector moves the task from stage 0 to 1.
+- Kept by id on purpose: two NTA stash tasks share `nta_quest_documents`, so `xrr_patch_nta.script`
+  keys on `target_id`.
+The fix for a non-unique section is an id plus a section fingerprint, not a return to the id alone
+([alife-objects-ids.md](../engine/alife-objects-ids.md#deferred-and-id-keyed-queues)).
+
+**Turn-in.** Vanilla's frar, `multifetch_remove` and `remove_item` walk only the host's inventory.
+1. The `task_complete` wrap (polled every frame) holds a completing task until the party's share has
+   moved into the host's actor (`GatherPartyItems`), or 2 s pass. Holding skips the original, which
+   leaves `forced_status` unconsumed.
+2. The vanilla `on_complete` then prices and removes the items as in solo.
+3. After the replay, `ConsumePartyItems` takes any remainder from the peers. Each removal by id is an
+   `ITEM_REMOVE(CONSUME)`, so PeerDb drops the record at once (`ArmQuestConsume`).
+
+**Barrier defense.** Vanilla `distance_to_barrier` measures object id 0, the machine's own actor.
+`install_barrier_party_distance` (`xrr_patch_task_guards.script`) replaces it on the host with the
+nearest of the host actor and every alive avatar, in XZ like vanilla's `dist2d_sqr`. One minimum
+serves both tests: `le` means someone is within, `ge` means everyone is beyond. So a peer alone can
+arm the assault. On a peer the condition returns `false`.
+
+**Other party-aware wraps.** The Lost to the Zone held-item tasks (`LOSTZONE_HELD`), the agr_u boss
+documents, the assault "Unknown enemy" spot (`TASK_ENEMY_SPOT`) and the peer's measurement HUD
+(`peer_measure_update`, because the status functor that opens it does not run on a peer). A peer
+placing the anomaly scanner (`itms_manager.use_place`, whose `alife():create` returns nil on a peer)
+sends it to the host as a stash deploy with the `__no_spot` sentinel (`xrr_patch_client.script`); the
+host places it with no map spot or stash bookkeeping (`xrr_net_server.script`).
+
+## Rewards
+
+A completed task sends one combined `QUEST_REWARD` (`xrr_quest_reward.broadcast`), plus a second one
+when it is a fetch task (below). It merges three sources:
+
+1. **The task's fields.** `reward_money` and `reward_item` (`xrr_quest_reward.extract`), which vanilla
+   pays through `give_reward` and not through an effect.
+2. **The `on_complete` effects.** The reward effects with a `REWARD_CAPTURE` entry in
+   `xrr_patch_quest_story_effects.script` capture when they fire from a condlist on the host. While
+   `_G.xrr_completing_task_id` is set, the capture goes into an accumulator, which the broadcast
+   drains after the replay. The other effects in `SUPPRESS_ON_PEER` (`reward_stash`, `give_treasure`,
+   `drx_sl_money_task_payment`, …) only stop running on a peer; nothing relays them. Most captures relay the
+   call: the blob carries `@<effect>:<args>`, and the peer's `OnQuestReward` runs its own installed
+   effect, so it gets the mod's formula and its own random roll. `reward_random_money_by_dist` sends
+   the host's money delta instead: its task var is cleared by the same `on_complete`.
+3. **Dialog payouts**, registered with `xrr_quest_reward.add_pending`: the barrier defense hand-in
+   pays inside Lukash's dialog, before `task_callback` runs.
+
+- Captures are found by the effect call, not by the task's ini text, so an effect wrapped inside
+  `=script(...)` (the RIOC family) is covered.
+- Only the outermost wrapped effect captures (`_G.xrr_in_reward_effect`); a reward effect calling
+  another would otherwise pay twice.
+- Goodwill is not captured: the C++ goodwill setter hook shares the host's actual write.
+
+frar pays from a 1 s timer after the replay. The frar wrap arms a relay; when the matching
+`reward_random_money` fires outside a condlist, the host is paid by vanilla and the same price range
+goes to peers as a second `QUEST_REWARD` (`fetch pay relayed`). `multifetch_remove` pays the host
+directly; its money delta joins the accumulator, so every player gets the same figure, as in vanilla.
+
+A failed task sends its captured `on_fail` penalties the same way (`broadcast_fail`), and sends
+nothing when there are none. Other senders of `QUEST_REWARD` stand outside any task: a reward effect
+fired by a restrictor (id `restrictor`), the arena payout (`__arena_reward`) and the Yantar psi helmets
+(`__yan_*`).
+
+The full design, the formula history and the open items are in
+[xrr_quest_reward_relay.md](../designs/features/xrr_quest_reward_relay.md).
+
+## Dialog actions the host runs
+
+A dialog action runs on the machine of whoever is talking, and a peer cannot run one that reads the
+host's A-Life or creates a world object. Such an action is sent to the host as a pseudo-id:
+
+1. **Peer:** the wrapped action sends `QUEST_ACCEPT` with a pseudo-id and the locked NPC's host id,
+   and does nothing locally.
+2. **Host:** `OnQuestAccept` finds a handler in `_G.xrr_story_quest_handlers[pseudo_id]`, opens the
+   peer-dialog window, records the sender in `_G.xrr_quest_accept_conn` and runs the handler in a
+   `pcall`.
+3. **Host:** the handler runs the vanilla action against the host's actor and the NPC.
+4. **Peer:** the result comes back through the normal channels: a task through `TASK_UPDATE`, a reward
+   through `QUEST_REWARD`, a spawn through the world rows.
+
+`xrr_dialog_delegate.run_on_host(module, fn)` installs both halves for one function (`__dlg:<module>.<fn>`).
+Older routes register their own: the DRX gives below, the Yantar psi helmets (`__yan_*`), the barrier
+hand-in (`__barrier_<variant>_done`) and the arena payout (`__arena_give_reward`).
+
+### DRX questlines
+
+DRX keeps its storyline state in the actor pstor (`drx_sl_current_honcho`, `drx_sl_current_task_number`)
+and reads A-Life (`section_logic`, `is_alive(honcho)`), which only the host has. Run on a peer, its
+generators fall back to "go meet Sidorovich again" and fork the chain. `xrr_patch_quest_drx.script`
+routes them:
+
+| Peer call | Pseudo-id |
+|---|---|
+| `dialogs.drx_sl_give_sl_task` | `__drx_sl` |
+| `dialogs.drx_sl_give_cf_task` | `__drx_cf` |
+| `dialogs.drx_sl_give_mechanic_task` | `__drx_mc` |
+| `xr_effects.drx_sl_meet_random_honcho` | `__drx_meet_random` |
+| `xr_effects.drx_sl_decrease_sl_tasks_count` | `__drx_decrease` |
+
+**The host must regenerate `dialogs.last_task_id` first.** Vanilla's give reads
+`dialogs.last_task_id`, which the `drx_sl_text_*` precondition set, and that precondition ran on the peer. With it
+nil, vanilla gives nothing but still runs `disable_info("drx_sl_meet_honcho_<old>")`, which silently
+completes the old meet task. `run_drx_give_on_host` calls the matching generator, then
+`trigger_job_func` and `trigger_fetch_func`, then the vanilla give.
+
+**A completion replay must not generate on the peer.** DRX storyline tasks have
+`on_complete = %=drx_sl_meet_random_honcho()%`. The engine replays `on_complete` on both machines, and
+the peer's override routes its call to the host, so one completion produced two meet tasks. The peer's
+`task_callback` therefore sets `_G.xrr_host_driven_task_effect`, and both DRX effect overrides return
+while it is set. The host owns meet generation and the task counter. Vanilla also tracks one honcho in
+one pointer (`drx_sl_current_honcho`); with two meet tasks live, the wrong one's info portion is disabled
+and the right one never completes.
+
+On the peer, `xrr_drx_task_received` writes `drx_sl_current_task` and `drx_sl_current_honcho` from each
+received DRX task, and `xrr_drx_on_task_complete` disables the gate info portions that hide stale
+dialog options. A change-factions task is attributed to its requester (`_G.xrr_cf_task_owner`), so
+its faction change goes to that peer (`SendFactionSet`) and not to the host's actor.
+
+### The host is not talking
+
+While the host serves a peer's dialog, its own actor is in no dialog. Vanilla generators guard on
+`db.actor:is_talking()` before `GetTalkingNpc()`. Without help, `on_init_fate_task` wrote no
+`save_var` (the empty fate title) and `validate_measure_task` failed (measure tasks were never offered
+to peers).
+
+`set_peer_dialog_npc(entry)` opens and closes the peer-dialog window, always both halves together:
+- `mob_trade.GetTalkingNpc` returns the peer's NPC;
+- `XrrAlife():SetPeerDialogActive(true)` → `xrr_set_peer_dialog_active` makes
+  `CScriptGameObject::IsTalking()` return true for the actor.
+
+The override only changes what the read returns; it never calls `StartTalk`, so a host that is really
+in a dialog is not disturbed. One global flag is enough for several peers:
+- inbound messages dispatch one at a time on the main thread;
+- the quest handlers never nest;
+- the NPC lock gives each NPC to one player.
+
+With `is_talking()` true, vanilla's news helpers would post into a talk menu the host
+does not have, so `send_task`, `send_treasure`, `relocate_item` and `relocate_money` close the window
+around their call (`without_dialog_sham`).
+
+## Info portions
+
+The actor's info portions are one bidirectional channel. A give or a disable on any machine goes to
+the host, which applies it and forwards it to the other peers (`route_any_to_any`,
+`net/xrr_rpc_join.cpp`). The join sends the host's whole set in `JOIN_INFO_PORTIONS`.
+
+**Some names stay on their machine.** `xrr::infofilter::is_local` (`net/xrr_info_filter.cpp`) never
+sends a `ui_*` name, the names in `kLocalInfoPortions`, or a name a patch registers with `block`:
+- window flags (`inventory_wnd_open`, `dialog_wnd_open`, …);
+- sleep and physical state;
+- names derived from each machine's own actor position;
+- per-machine one-shot latches;
+- the `barrier_defense_*_first_spawn` / `_announced` pair, which is coupled to host-only mdata.
+  `barrier_defense_*_finished` is sent: it gates the peer's hand-in with Lukash.
+
+**Why a churning name breaks dialogs.**
+- *Mechanism:* every actor give or disable while the talk window is open makes the next frame rebuild
+  every answer button (`CActor::OnDisableInfo` and its give twin in `actor_communication.cpp` call
+  `TalkMenu->NeedUpdateQuestions`). A click needs mouse-down and mouse-up on the same button instance,
+  which takes 4–10 frames. A name flipping at 2–5 Hz makes the options unclickable with no visual cue;
+  keys 1–9 still work.
+- *Why the echo guard cannot help:* when each machine's scripts derive a name differently, the gives
+  are not echoes. Give and disable then alternate at round-trip rate.
+
+**Diagnostics.** `xrr_infoportion_diag_event` logs `InfoP send|recv ±<name>` (rate-limited, marked
+`[talk-open]`) and an `INFO-PORTION OSCILLATION: <name>` line at four events in 5 s. It is silent
+without peers and stays in the build: a tester log names the next offender.
+
+**Join replay.** A peer's join is a new game on that machine, so any state machine the peer evaluates
+locally re-fires its past transitions: news lines and task gives from beats the host saw hours ago.
+The fix is not to evaluate it on the peer, never to filter its effects by name. A silent catch-up
+filter also fails on `on_game_timer` beats: the restrictor parks at the timer section, looks settled,
+and the timer fires later in live play. Restrictors now follow this rule: the host evaluates them
+for every player and replicates each section switch
+([xrr_host_authoritative_restrictors.md](../designs/world/xrr_host_authoritative_restrictors.md)).
+
+## PDA news
+
+Host news is local unless its origin is declared shared. `xrr_queue_game_news`
+(`net/xrr_rpc_world.cpp`) sends a line only when it is raised in a share scope
+(`xrr_with_news_broadcast`) or when a frame on the Lua stack belongs to an origin declared with
+`xrr_share_news_from`. A suppress scope (`xrr_without_news_broadcast`) forces it local. Task notices are
+always local: `send_task` runs under a suppress scope, because each machine pops them from its own
+synced task state. The model, the declared origins and the audit are in
+[xrr_news_broadcast_policy.md](../designs/features/xrr_news_broadcast_policy.md).
+
+The host's `check_task` runs inside a share scope, so a status functor's narration reaches the party.
+
+## Achievements
+
+Each machine earns achievements by running vanilla's functors on its own actor. xrRazom shares the
+unlock bit; each recipient then replays the reward that belongs to its own actor
+(`xrr_achievement_sync.script`, `sync/xrr_achievement_sync.cpp`).
+
+1. **Originator:** vanilla's listener applies the local reward. The xrRazom listener, registered after
+   it, sends `ACHIEVEMENT_EARNED` (`XrrPda():SendAchievementEarned`) unless a remote apply is in
+   progress.
+2. **Host, from a peer:** `handle_earned` calls `OnPeerAchievementEarned` inside
+   `AchievementApplyScope`, which mutes re-sending, then forwards the name to every other peer.
+3. **Recipient:** `OnAchievementEarned` sets the bit and runs `apply_local_rewards`. Every handler
+   returns early if the bit is already set.
+4. **Join:** Phase B sends `JOIN_ACHIEVEMENTS`. `OnAchievementBulk` sets the bits only: a joiner gets
+   no retroactive money.
+
+Rewards fall into three kinds:
+
+| Kind | Replayed on | Achievements |
+|---|---|---|
+| A passive check (`has_achievement`) | nobody; the bit is enough | most, e.g. `heavy_pockets` (trader stock) |
+| A one-shot on the actor | every recipient, `apply_local_rewards` | `iron_curtain` (40000), `wishful_thinking`, `absolver`, `collaborator` (faction unlocks) |
+| A world spawn | the host only, `apply_host_rewards` | `tourist` (three random stashes; the stash sync carries them) |
+
+Vanilla hardcodes each unlock string in its functor, so `unlock_msg` lists them for the receive path.
+A new achievement needs an `unlock_msg` entry and, if its reward is not a passive check, an entry in
+the matching apply function. The unlock line is local news, so it appears once on each machine.
+
+## The actor pstor
+
+The ownership model (the essentials allowlist down, the peer's own keys into PeerDb, m_data through
+the manifest) is in [session_lifecycle.md](session_lifecycle.md#actor-pstor-and-m_data); the design is
+[xrr_actor_pstor_ownership.md](../designs/session/xrr_actor_pstor_ownership.md). What it means for
+quests:
+
+- **Quest state is the host's.** The allowlist is mostly the quest layer: task-id keys with their
+  `_fetch` / `_fetch_count` derivatives, `*_target_id`, and the DRX storyline cursor (`drx_sl_*`). A
+  peer reading a quest key gets the host's value: at join through `JOIN_ACTOR_PSTOR`, then per task
+  through `TASK_UPDATE`.
+- **A task table is shared.** `pstor[task_id]` has two writers. Every apply merges field by field: the
+  host's fields win and the peer's own fields survive (`xrr_pstor_apply_host_value`).
+- **Anything else is the player's.** A host key outside the allowlist never reaches a peer, whatever
+  its name; a peer's own key is kept in the host's PeerDb (`PEER_PSTOR`) and restored at rejoin. The
+  `xrr_local_` prefix has no effect on the actor pstor: it filters only the NPC pstor snapshot that
+  rides `NPC_LOCK_RESULT` (`pstor_strip_key`).
+
+## The Bar arena
+
+The Rostok arena works in co-op. The design decisions:
+- all players enter together and fight the same (mirrored) enemies;
+- each player gets their own loadout and their own gear back;
+- every player gets the full reward;
+- death is vanilla: die and reload, no revive.
+Betting is not supported.
+
+How it is done (`xrr_patch_common.script` unless stated):
+- **The fight logic is the host's.** The arena announcer (`bar_arena_comment_1`) is a sequential ladder
+  `@1..@8` and also the exit driver (`=bar_arena_teleport_2` on its victory sound). A peer evaluating it
+  from its own start at `@1` was the original instability. Host-authoritative restrictors evaluate it
+  on the host and relay its effects to the owning peer.
+- **The doors wait for everyone.** The three door zones (`ALL_PLAYERS_ZONES`) count as entered only
+  when every alive player is inside (`AllPlayersInside`), and `bar_arena_actor_inside` requires it.
+- **The walk-in.** Arena monsters are hostile by community, and a monster is not an inventory owner,
+  so no Lua goodwill call can make it ignore an avatar. During the walk-in (`bar_arena_spawn_monstr`
+  given, `bar_arena_monstr_ready` not yet) the engine's two enemy gates skip avatars
+  (`xrr_arena_walkin_active`, `CMonsterEnemyManager::is_enemy`, `CEnemyManager::useful`). Otherwise the
+  monster chases the free-moving avatar out of the pit and never reaches its waypoint.
+- **Gear ownership.** Vanilla's `bar_arena_teleport_2` empties the whole gear box onto whoever exits.
+  The wrap records the ids each machine deposits and restores only those. The record is persisted for
+  a mid-match save: a peer's in `PEER_VAR` (`arena_deposit`), the host's in its own pstor
+  (`xrr_local_arena_deposit`). A peer never runs `purge_arena_items`, which would release shared-id
+  entities locally.
+- **The reward.** `arena_give_reward` pays whoever talks to Arnie. A peer sends `__arena_give_reward`;
+  the host pays itself and sends the captured amount as `QUEST_REWARD` (`__arena_reward`).
+
+## Log lines that prove it
+
+All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a peer for its per-task
+`[xrRazom][task] OnJoinTask` lines.
+
+| Line | Machine | Proves |
+|---|---|---|
+| `give_task HOST id=… -> broadcast`, `broadcast_task id=…` | host | A give and its `TASK_UPDATE` |
+| `give_task PEER id=… -> SendQuestAccept[Fetch]` | peer | A peer accept went up |
+| `OnQuestAccept … -> give_task`, `-> story handler for …` | host | The host ran the accept or a delegated action |
+| `OnPlayerTask task=… anchor=… stage=…` | peer | A task update arrived |
+| `SyncJoinTasks: task=…`, `SyncJoinTasks: N tasks` (`[xrRazom]`) | host | The join bulk |
+| `check_task CHANGED`, `check_task target DRIFT`, `check_task TEAM PASS` | host | Re-broadcasts and the team pass |
+| `[xrRazom][shadow] created / released …` | peer | Shadow lifecycle |
+| `capture_offer_message ERROR` | host | An offer preview failed to capture |
+| `task_callback COMPLETE`, `broadcast_quest_reward id=… money=… items=[…]` | host | Completion and the reward blob |
+| `party consume id=… peers_remove=…`, `gather id=…` | host | Turn-in items taken from peers |
+| `OnQuestReward task=…` | peer | The reward arrived |
+| `fetch pay relayed id=…` | host | frar's pay went to peers |
+| `INFO-PORTION OSCILLATION: <name>` (`[xrRazom]`) | either | A churning info portion |
+| `[xrRazom][achv] …` | either | The Lua achievement handlers and the local forward |
+| `AchievementEarned: applied …`, `SyncJoinAchievements: …` (`[xrRazom]`) | host | The host's apply and re-send, the join bulk |
+| `SyncJoinActorPstor: N essentials (M dropped …)` (`[xrRazom]`) | host | The join pstor |
+
+## Known gaps
+
+**Tasks**
+- The peer's task text refreshes only when the host broadcasts (a give, a stage or target change, a
+  giver change, a drift). A host text change without one of these leaves the peer on the last text.
+- A pstor change inside a stage (e.g. `tasks_fate` writing `var.item_2_id` as the host nears the body)
+  reaches the peer only with the next broadcast.
+- The host re-sends the whole task bulk after every level transition and re-gives each task through
+  `give_task`; the silent restore hides it. A completion a peer missed while away has no
+  reconciliation path ([xrr_peer_task_setup_state.md](../designs/features/xrr_peer_task_setup_state.md#not-covered)).
+- A deferred `CreateTimeEvent` closure runs after the peer-dialog window closed, so it sees
+  `is_talking() == false` and no talking NPC. Harmless today: `on_init_fate_task` only defers a news line.
+
+**Team progress**
+- chimera_scan has never run in co-op.
+- A peer cannot run the delivery turn-in line (its precondition wants the host id), and a
+  peer-accepted delivery still spawns its package in the host's inventory, as vanilla does.
+- A peer's copies of quest items are not removed when the task is cancelled or fails.
+- Two fate tasks at once share the `broken_pda` section: a cross-match can skip a search, never fail
+  it. The scanner's `use_place` drops the facing angle: its channel carries no rotation.
+
+**Barrier defense**
+- A peer sees none of the `barrier_defense_news` tips: they fire from the condlists a peer does not run.
+- The "stray more than 90 m" fail is the host's alone: only the host leaving fails the task.
+- The weapon-matched ammo in the hand-in reward is not shared: vanilla derives it from the receiver's
+  weapons, and the wire carries one item list.
+- Not guarded, because unreachable on a peer: `on_barrier_defense_squad_death` and
+  `barrier_defense_clean_flags`. `tasks_measure.script` indexes an unchecked `create_squad` result;
+  only the peer's status-functor cut keeps it from crashing.
+
+**Info portions**
+- Scene togglers that each machine derives on its own can still churn while a talk window is open:
+  `jup_b16_row_complete_1..4` and `row_bloks` (Oasis), `jup_a12_prisoner_invul`, `pas_b400_actor_far`,
+  `esc_trader_*_played`, `sar2_monolith_rock`, `bar_arena_pause`, `zat_b18_dog_close` / `_open`. The
+  class is open-ended (GAMMA adds more), so these are not blocked one by one.
+- Synced on purpose: the `esc_2_12_*` and `zat_b51_*` trader-order machines, the `bar_arena_*` progress
+  flags and the `info_portions.script` give cascade, which converges. The `remove_outfits_hack` and
+  `debug_mode_flag_on` latches at join are known noise.
+
+**Achievements**
+- A peer that earns `tourist` runs vanilla's `create_random_stash` locally (three stashes the host never
+  sees) and the host spawns three real ones, so the originator sees six.
+- With a host in ironman and a peer not, the peer's PDA can read one more achievement than its total.
+
+**Arena**
+- With more than one peer, a player far from the arena can lose gear (pre-existing).
+- The walk-in intro and "afraid" tips do not play on the peer.

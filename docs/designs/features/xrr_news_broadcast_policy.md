@@ -160,6 +160,15 @@ disassembly handlers run under the identity swap and must stay local.
    — trigger authority unclear.
 4. Generic wrappers (`_g_patches.print_tip`, `utils_catspaw_common.dotip`,
    `dph_debug_log`) — verdict belongs to their callers; the stack walk handles them.
+5. Watch: the restrictor share scope covers the whole condlist pick. A `+info` inside a
+   replicated restrictor's condlist reaches the peer by info sync, and the peer's own
+   `actor_on_info` listener may raise the same line again, so it can double. A fix would be
+   a suppress funnel around the info callback on the peer.
+6. Watch: NTA `install_defense` runs `orig` on the peer, so a peer-tripped stage-0 tip may
+   double.
+
+A doubled or missing PDA line on a peer starts with items 5 and 6, then whether its origin
+class is declared at all.
 
 ## 7. Found in passing — separate fixes
 

@@ -533,6 +533,21 @@ beneath it. Everything else routes around the gap rather than testing it.
   REVIEW verdict for this mod naming two hazards beyond the task: its npc/monster death
   callbacks (which fire on mirrors on the peer) and `ui_paw_reticle.script`. This work
   addresses neither.
+- **The peer could stop giving tasks from its own dialog.** Today the peer's `give_task`
+  wrapper (`xrr_patch_quests.script`) runs vanilla locally and sends `QUEST_ACCEPT`; the
+  host's broadcast then finds the task already present. The user's proposal: send the accept
+  only and let `TASK_UPDATE` create the task. Check first what the dialog code after
+  `npc_give_task` reads from the local give (DRX giver counters, `dialogs.last_task_id`).
+- **`HOST_ONLY` entries may now be redundant.** Since a peer runs neither `on_init` nor a
+  non-local task's status functor and condlists (`CGeneralTask:give_task` / `check_task`
+  wraps), several `HOST_ONLY` entries in `xrr_patch_task_guards.script` may be unreachable on
+  a peer. Not pruned: reachability from other callers is unverified.
+- **The join and transition rebuild could become deltas.** The host sends the whole task bulk
+  on every join and after every level transition, and the peer re-gives each task through
+  `give_task` under the silent-restore flag. The vanilla-aligned end state: the peer's task
+  state survives `ChangeLevel`, so `give_task` never re-fires, and only deltas are sent after
+  the first join. First confirm whether the peer's task state survives a cross-level
+  transition today; the same-level reload path definitely wipes it.
 - **Other GAMMA mods in the same family** that may also give marker-as-task entries and
   should be surveyed once G2 exists: `477- Tasks Guide Spot - SaloEater`,
   `AlphaLion's Reworked Stash Quest and Map Markers`. Not investigated — named only so
