@@ -188,7 +188,7 @@ the row rather than dropping it.
 ### Live state
 
 The rows bring a mirror into existence. Everything that changes while it is online rides the live
-layer:
+layer, described in [npc_mirror_sync.md](npc_mirror_sync.md):
 - `ALIFE_NPC_STATE_BULK`, an unreliable per-tick delta of pose, movement, aim and flags (`AiStateMask`);
 - the weapon, torch, lean and script-animation messages;
 - `NPC_DIED`;
