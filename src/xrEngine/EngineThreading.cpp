@@ -9,27 +9,18 @@
 #include "Render.h"
 #include "Irenderable.h"
 #include "../../Include/xrRender/Kinematics.h"
-#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_peer_anchors — co-op bones-radius parity (doc-108/109)
+#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_peer_anchors
 #include <unordered_set>
 
-// xrRazom: peer bones-bubble radius. Sized to the peer crow system's reach
-// (XRR_PEER_CROW_RADIUS, xrr_mirror_registry.cpp — keep in sync) so every NPC
-// forced to per-frame UpdateCL for a peer also gets per-frame bones — the
-// invariant whose absence was the doc-108 bug. Deliberately NOT the live
-// `ik_calc_dist` cvar (IK-LOD semantics, user-tunable 50-150) — retuning that
-// knob must not silently resize the co-op bubble. Vanilla's own any-angle
-// off-screen allowance for the host camera is 250 m (the distSq cull below);
-// that is the parity ceiling if long-range peer symptoms ever surface.
+// xrRazom: must cover the peer crow wedge (XRR_PEER_CROW_RADIUS_SQ,
+// xrr_mirror_registry.cpp): a crowed NPC without per-frame bones plays IK root
+// motion on frozen bones. Not `ik_calc_dist`, so retuning that cvar cannot
+// shrink the co-op bubble.
 static const float XRR_PEER_BONES_RADIUS    = 100.f;
 static const float XRR_PEER_BONES_RADIUS_SQ = XRR_PEER_BONES_RADIUS * XRR_PEER_BONES_RADIUS;
-// Scoped sightline tier: while a peer is glassing, extend bones down a thin
-// forward cone — the peer-side analog of the host's own frustum→fog_distance
-// branch (a scoped host gets full bones on anything on-screen out to fog).
-// Geometry mirrors the crow scope tier (XRR_PEER_SCOPE_CROW_RADIUS_SQ /
-// XRR_PEER_SCOPE_CROW_COS2, xrr_mirror_registry.cpp — keep the three in sync):
-// scope-crowed NPCs run per-frame UpdateCL, so without this their host-side
-// IK root motion integrates on frozen bones — the doc-108 mismatch, visible
-// through a scope. Capped at fog_distance like the host branch.
+// xrRazom: a scoped peer's sightline, the counterpart of the host camera's
+// frustum branch. Keep in sync with XRR_PEER_SCOPE_CROW_* (xrr_mirror_registry.cpp)
+// and XRR_SCOPE_TX_* (xrr_ai_broadcast.h).
 static const float XRR_PEER_SCOPE_BONES_RADIUS = 600.f;
 static const float XRR_PEER_SCOPE_BONES_COS2   = 0.933f;   // cos(15 deg)^2 → ~30 deg wedge
 
@@ -132,20 +123,10 @@ void XRay::Engine::CalculateBonesThread()
 		}
 	}
 
-	// xrRazom (doc-108): the query above is centered purely on the HOST camera —
-	// an NPC near a remote peer never enters it and gets zero bone updates this
-	// pass, every frame, unconditionally (frozen eye/aim bones, stale IK-driven
-	// root motion) regardless of think-rate or crow status. Mirror this pass's
-	// own AI-serving component — the any-angle sphere (the 250 m fallback above),
-	// not the frustum wedge: host-side bones feed direction-agnostic simulation
-	// inputs (eye/aim matrices, IK root motion — an NPC behind the peer engaging
-	// it needs them just as much), and the peer's *screen* never reads host bones
-	// at all (its mirrors' bones are computed peer-side by its own render pass).
-	// So: per active peer, an isotropic near sphere admitted unconditionally (the
-	// off-screen/250 m cull is host-camera-relative and meaningless here), plus —
-	// while that peer is scoped — a thin forward sightline out to the scope reach,
-	// mirroring the host's own frustum branch. No-op with no active session
-	// (xrr_peer_anchors returns 0).
+	// xrRazom: the query above centres on the host camera, so an NPC near a peer
+	// would get no bones at all. Host bones feed AI (eye, aim, IK root motion) in
+	// every direction, so each peer gets an any-angle sphere, plus a sightline
+	// while it is scoped. The peer's own screen never reads host bones.
 	static XrrPeerAnchor s_xrr_peers[8];
 	const u32 xrr_peer_count = xrr_peer_anchors(s_xrr_peers, 8);
 	if (xrr_peer_count)
