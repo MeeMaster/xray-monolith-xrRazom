@@ -485,12 +485,14 @@ void xrr_seed_join_health();
 void xrr_inject_peer_gear();
 
 // Carried in the AI_FLAGS `slot` byte, which monsters do not use. One at a time.
+// Values are wire codes: never renumber.
 enum MonsterAbility : u8
 {
     MA_NONE               = 0x00,
     MA_BURER_SHIELD       = 0x01,
     MA_BURER_GRAVI_PREP   = 0x02,
     MA_BURER_GRAVI_FIRE   = 0x03,
+    // PSY_0..3 are consecutive: controller_psy_hit.cpp writes PSY_0 + stage.
     MA_CONTROLLER_PSY_0   = 0x04,  // prepare
     MA_CONTROLLER_PSY_1   = 0x05,  // start (death_glide_start)
     MA_CONTROLLER_PSY_2   = 0x06,  // pull (hit)
@@ -499,11 +501,6 @@ enum MonsterAbility : u8
     MA_THREATEN_ANIM      = 0x08,
     MA_BLOODSUCKER_VAMPIRE = 0x09,
     MA_BURER_ANTIAIM      = 0x0A,
-    MA_RUN_ATTACK         = 0x0B,  // eControlRunAttack lunge (bloodsucker, boar, pseudogigant)
-    MA_ROTATION_JUMP_L    = 0x0C,  // eControlRotationJump dodge left
-    MA_ROTATION_JUMP_R    = 0x0D,  // eControlRotationJump dodge right
-    MA_GIGANT_STOMP       = 0x0E,  // eControlThreaten ground stomp (pseudogigant)
-    MA_POLTER_FLAME       = 0x0F,  // poltergeist flame thrower active
     MA_BURER_TELE         = 0x10,  // burer telekinesis active (hold phase)
     MA_POLTER_TELE        = 0x11,  // poltergeist telekinesis active
     MA_ATTACK_ON_RUN_L    = 0x12,  // attack-on-run swing leftward
