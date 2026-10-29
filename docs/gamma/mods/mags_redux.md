@@ -354,3 +354,28 @@ state — and `se_object` appears only in §6.4 as a host→peer "bridge key" fo
 A mod author following that table lands on the manifest and gets a third of this fix. Worth a §5.7.
 **Written**: §5.7 "Per-item state: it rides with the item", plus the §5.5 row and an explicit
 "not keyed by item id" rule in §5.2.
+
+## 9. Open review findings
+
+Deferred findings against `xrr_patch_mags_redux.script` and its C++ seams, most important first.
+Items 1–3 are confirmed in the current code; 4–8 are unconfirmed.
+
+1. **`fire_peer_new_character` fires too early** (`net/xrr_rpc_join.cpp`). It consumes the
+   `fresh_character` flag once the avatar id exists, before the avatar is online and its gear has
+   landed, so a starter-mag handler can run against an empty inventory. Gate it on
+   `xrr_avatar_gear_pending`.
+2. **`s_mdata_hold_since` is never reset after the hold ceiling** (`xrr_item_se_data.cpp`).
+3. **Dot Marks is folded into `xrr_patch_mags_redux.script`**, against the one-patch-per-mod rule.
+   It wants its own file.
+4. A ground eject with `retain_round` left peers at ammo 0 while the host had 1. Possibly closed:
+   `set_ammo_elapsed` now calls `xrr_on_item_ammo_set`, which on the host voices a world item's
+   count. Test it.
+5. `peer_check_loadout` does no section fingerprint check.
+6. `carried_mags` ships full round stacks, which risks the 32 KB per-key cap.
+7. A failed host ground eject skips `MarkSeObjectDirty`.
+8. World-item rider writes are voiced per call site only, not at one seam.
+
+Not yet tested in-game: the `xrr_use_intent.requester_avatar` helper and the WPO gate fix. The WPO
+fix: `mag_support.is_mag_loaded` read the empty `no_mag`
+entry an eject leaves behind as loaded, so a field strip after a Dot Marks eject was refused.
+Test: a peer ejects a magazine from a weapon on the ground, then field-strips it.

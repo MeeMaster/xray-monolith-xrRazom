@@ -308,7 +308,7 @@ Scanned the book's class index for classes owning state visible to every player,
 grepped our tree. Covered: `CSurgeManager`, `CPsiStormManager`, `WeatherManager`,
 `DynamicNewsManager`, `simulation_board` / `sim_squad_scripted`, `Crelease_body`,
 `Cwound_manager`, encyclopedia. Known-open: warfare state (matches
-`gamma_warfare_coop_status.md`). Deliberately out of scope: `CAbuseManager` — the code
+[gamma/mods/warfare.md](../gamma/mods/warfare.md)). Deliberately out of scope: `CAbuseManager` — the code
 comment at `xrr_patch_meet.script:~518` says so explicitly.
 
 Two that came out **unverified rather than known-good**, worth a look if a report ever

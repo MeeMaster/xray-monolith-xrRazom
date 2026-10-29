@@ -448,6 +448,12 @@ example `tasks_defense.script`) set up their tables only in a `load_state` callb
 - A peer's fresh join builds a new game, so vanilla never fires it.
 - A transition join reloads the peer's own autosave, so vanilla does fire it.
 
+`load_state` fires before the engine loads any object: `CALifeStorageManager::load` calls the
+script `CALifeStorageManager_load` before `objects().load` (`alife_storage_manager.cpp`). An item
+id stored in m_data therefore names no object yet at `load_state`, and a check that drops entries
+whose id is not found there wipes them all. Validate ids at the first update instead
+(`xrr_patch_haru_quick_action_wheel.script`).
+
 xrRazom also fires `load_state` on the peer from its m_data surrogate (the peer's own m_data keys,
 carried in PeerDb instead of a save; `xrr_peer_mdata_apply`, `sync/xrr_peer_mdata.cpp` and
 `xrRazom/gamedata/scripts/xrr_peer_mdata.script`). It does so only when the peer's record carries an

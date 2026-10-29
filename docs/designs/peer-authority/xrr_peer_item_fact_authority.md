@@ -297,6 +297,34 @@ Build and deploy host + one peer (`build_gamma.ps1`), then. Every gate also hold
   `free_standing` items the host does not also hold. Any peer-only ground item after a
   mirror death is the mirror-AI drop class named in §4, recorded for its own follow-up.
 
+### Review round of PR 70 — gates not yet run
+
+The review fixes (a dead peer avatar refused as a `CONTAINER_MUTATE` container, `link_existing_copy`
+before the verb, `children` pre-checks before the release-active asserts, the pin as a host fact)
+are check-cpp clean. Only the pin was confirmed by a tester (Hideout Furniture showcase guns).
+
+- A peer loots in place on a dead peer's corpse (unload and repair inside it).
+- A host-pinned item spawns pinned on the peer: a planted mine, any `fixed` world item.
+- An `ITEM_SPAWN` link refusal leaves the peer's copy untouched.
+- An NPC dies with both machines watching: the ejected item lands at the host's spot on the peer.
+
+**The pin is a host fact.** `xrr_on_item_shell_frozen` raises `ITEM_STATE` `INV_F_FIXED`, and
+the peer pins the item from its post-spawn drain on the first tick that has a physics shell
+(`sync/xrr_item_facts_peer.cpp`). A pin at the `net_Spawn` seam cannot work: `CPhysicItem`
+builds the shell after `inherited::net_Spawn`, and a mod's `freeze_item` runs later still, so the
+spawn's `fixed` byte is 0 for every script-frozen item. Arming the mod's own freeze from Lua on
+the peer is ruled out: the pin is host state, not mod work. A pinned item also skips the spawn's
++0.15 anti-sink lift, or it floats 15 cm high.
+
+Not settled: an earlier pin at the `net_Spawn` seam was reported to work, although the engine
+order above says the shell cannot exist there for a fresh inventory-item spawn.
+
+Skipped by choice in that round: a `PEER_LIVE` timeout when the restore bundle misses the inject
+seam (its trigger is not derivable); a latched restore for a dead actor (needs an in-game revive
+path); `RETIRE` inside the gear-in-flight window (any local fix trades the destruction for a
+different divergence); the id-keyed pending-creations swallow (pre-existing); a live/ready stage
+enum (touches join semantics).
+
 ## 8. Risks
 
 - Step 1 lets a host removal reach a mirror NPC's live inventory, including its active

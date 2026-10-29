@@ -295,6 +295,16 @@ When a doc's state changes, update its row here. The document's own header is no
 | [dark_signal_footsteps.md](gamma/mods/dark_signal_footsteps.md) | reference | Dark Signal Amplified Footsteps Extended silences the engine's actor steps; the scripted layer is ported onto avatars |
 | [gamma_economy.md](gamma/mods/gamma_economy.md) | reference | G.A.M.M.A. Economy quarters Lua-sourced rank gains; which co-op credit goes through Lua and which through the engine setters |
 | [useful_idiots.md](gamma/mods/useful_idiots.md) | reference | Useful Idiots replaces base-script functions from `illish/patches/*.lua`; finding the live body with `debug.getinfo`; why NPCs ignored a peer's gunfire (literal-0 `is_danger`) and the patch |
+| [new_storylines.md](gamma/mods/new_storylines.md) | implemented † | New Storylines' story scanner: the peer FATAL on a refused create, and the host's party-inventory view |
+| [new_tasks_itheon.md](gamma/mods/new_tasks_itheon.md) | implemented | New Tasks (iTheon): stage machines gated on the host's actor made party-aware, and the techniques the patch uses |
+| [body_health_system.md](gamma/mods/body_health_system.md) | implemented | Body Health System's head/torso lethal latch re-downing a rescued player, and the revive floor |
+| [psy_rework.md](gamma/mods/psy_rework.md) | implemented | G.A.M.M.A. Psy rework's psy-health lethal latch re-downing a rescued player, and the revive lift |
+| [zcp.md](gamma/mods/zcp.md) | implemented | ZCP `smr_loot` peer crash on opening a box; host-generated container loot and how box-open listeners are contained |
+| [3dss.md](gamma/mods/3dss.md) | implemented † | 3DSS canted-sight and magnifier state registered to travel with the weapon; the magnifier half untested |
+| [immersive_sleep.md](gamma/mods/immersive_sleep.md) | implemented | Immersive Sleep / G.A.M.M.A. Sleep Balance tiredness veto made party-wide through peer vars |
+| [quick_action_wheel.md](gamma/mods/quick_action_wheel.md) | implemented | Quick Action Wheel layout carried in the peer m_data blob; id-bearing entries validated at the first update |
+| [warfare.md](gamma/mods/warfare.md) | in-progress | Warfare A-Life overhaul on a peer: its second simulation suppressed; warfare state replication still absent |
+| [fair_autocomplete_tasks.md](gamma/mods/fair_autocomplete_tasks.md) | implemented † | Fair Autocomplete Tasks' `task_callback` lost to our file-scope capture; fixed, untested (the mod is disabled) |
 | [mags_redux.md](gamma/mods/mags_redux.md) | implemented | Investigation of Anomaly Magazines Redux peer crash and the patch design |
 | [perk_based_artefacts.md](gamma/mods/perk_based_artefacts.md) | reference | Investigation of Perk-Based Artefacts on GAMMA: Scar psy kill, host-only perks, the undeclined GBO path |
 | [mags_reloaded.md](gamma/mods/mags_reloaded.md) | implemented | Investigation of GAMMA Mags Reloaded 1.05 as a fork of Mags Redux |

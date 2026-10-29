@@ -370,6 +370,16 @@ A throwing handler therefore cancels the remaining first-update handlers for goo
 wrap the module function `bind_stalker_ext.actor_on_first_update` and do its
 work in the same tick.
 
+**xrRazom: in a session, each first-update handler runs in its own `pcall`.** On a peer, a mod's
+`actor_on_first_update` often throws on a refused `alife():create`, which would starve every
+handler registered after it. `axr_main`'s registry tables are file-locals, so the wrap goes on at
+registration. `xrr_callbacks.script` replaces `axr_main.callback_set` / `callback_unset` at file
+scope: for `actor_on_first_update` it registers a `pcall` wrapper of each function (and maps
+`before` / `after` constraints to those wrappers). Every file scope runs before any
+`on_game_start`, so the wrap is in place before the first registration. Out of a session the
+wrapper calls the raw function. A caught error logs `actor_on_first_update callback isolated:`.
+Userdata registrants are not wrapped.
+
 **Vanilla: time events store the function value when they are created.** The live
 `CreateTimeEvent(ev_id, act_id, delay_s, f, ...)` is the companion one (`_g_patches.script`):
 - `delay_s` is the first delay in seconds.

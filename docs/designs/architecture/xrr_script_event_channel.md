@@ -1,7 +1,11 @@
 # Script events — a mod-facing message channel between players
 
-**Status:** implemented 2026-09-13 on `develop`, uncommitted; static checks pass, in-game
-gates §7 not yet run. Line references taken against `develop` @ b44315ffe. Deviations from
+**Status:** implemented, shipped in v1.4. In-game, only the host-to-one-peer path (G1's shape)
+has run, on base Anomaly: the warfare capture tip reached the peer. The peer-originated legs,
+`xrr:save_refused`, and G4–G7 have not run. G6's "solo → false" holds only on a client that is
+not hosting: a host with no peers returns true. Line references taken against `develop` @
+b44315ffe.
+Deviations from
 this text: the host re-checks the §2.1 caps on the relay leg before restamping; and §5's
 "`PEER_SCREEN_MSG` stays" was narrowed on request — its two Lua-authored kinds (warfare
 capture tip, save refused) became the events `xrr:warfare_capture_tip` and

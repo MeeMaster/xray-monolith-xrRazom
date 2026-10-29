@@ -116,6 +116,12 @@ Fix shape (structural, own commit): `xrr_on_ammo_count_set(id, count)` from `Amm
 ownership-gated like `xrr_on_item_condition_set`, voicing `MUTATE(COUNT)` peer→host and
 `ITEM_STATE(COUNT)` host→peers. Ten lines plus the bridge declaration.
 
+**Since then, half of this exists.** `AmmoSetCount` now calls `xrr_on_item_ammo_set`
+(`net/xrr_item_intent_send.cpp`). It acts on the host only: it broadcasts the count of an item in a
+container, an NPC's ruck or the world, and leaves actor-held items to the player channel. A
+peer's write to its own box is still not voiced by it. Whether the player channel now carries that
+count to PeerDb was not checked; a peer rejoin after a Mags fast-load is the test.
+
 ### 3.3 Mod-specific, deferred: routed disassembly hands the attachment to the host
 
 `xrr_net_server.xrr_host_on_container_disassemble` (`:478/:480`) runs

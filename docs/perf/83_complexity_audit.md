@@ -192,7 +192,9 @@ behaviour-neutral fix carries its weight. **Fixed:**
   departing peer's slot is dropped by resize); physics `eligible`/`to_erase`/
   `players` + the emit writer (60 Hz); corpse `players`/`to_erase`/`states` +
   the emit writer (30 Hz). The per-fanout `conns` vectors
-  (`xrr_net_manager_send.cpp`) were NOT in this round's scope — still open.
+  (`xrr_net_manager_send.cpp`) were NOT in this round's scope. Closed since: that file is
+  gone, and every fan-out takes its list from `XrrNetManager::ready_conns`, a function-static
+  vector cleared per call (`xrr_net_manager.cpp`).
 - **HELLO manifest pre-auth alloc** (`xrr_read_config_manifest`):
   `out.reserve(count)` honoured a wire-controlled count up to 65535 — a
   multi-MB reserve purchasable with an 8-byte pre-auth payload. Now bounded by
@@ -253,3 +255,9 @@ fix would add code for nothing):
   HELLO accept and join paths, i.e. per fingerprint-matched peer nickname;
   the sidecar load caps at 256. Accepted under the co-op trust model — a hard
   live cap would turn a legitimate new-nickname rejoin into data loss.
+
+## Left open after both rounds
+
+- **Item 9's priority ordering is deliberately not implemented.** Serving NEAR-band NPCs first
+  inside the amortization cap would starve FAR mirrors outright. A fix needs a design decision
+  first, for example a capped NEAR share of each tick's budget.

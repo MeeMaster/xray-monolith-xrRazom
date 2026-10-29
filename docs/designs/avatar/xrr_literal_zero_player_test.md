@@ -1,7 +1,11 @@
 # The literal-`0` player test — census and mechanism choice
 
-**Status:** design, reviewed 2026-09-06 (`/design-review`; four resolutions
-applied, see §4). Not started. No code changed.
+**Status:** implemented and verified in GAMMA (PR #60): the §3e rewrite plus the
+`evaluator_danger` identity swap, for Useful Idiots' `is_danger`
+(`docs/gamma/mods/useful_idiots.md`). The rewrite has since been extended to `.script`
+files too ([lua-script-env.md](../../engine/lua-script-env.md#rewriting-a-script-at-load)),
+so the verdict below on `.script` files is superseded. Design reviewed 2026-09-06
+(`/design-review`; four resolutions applied, see §4).
 **Scope:** the class of Lua sites that identify "the player" by comparing an
 object id against the literal `0` (`obj:id() == 0`, `killer_id ~= 0`,
 `parent_id == 0`) instead of against `AC_ID` / `db.actor`. The scoped identity
@@ -124,7 +128,7 @@ host's same shot. The wrap resolves `self.object:best_danger()`, takes
 
 | Site | Layer | Peer consequence |
 | --- | --- | --- |
-| `illish/patches/xr_danger.lua:123` `id()==0 and relation<1 or id()~=0 and relation<2` | GAMMA (Useful Idiots), replaces `xr_danger.is_danger` at `require` time from `z_idiots_patches.script` | **the 2026-09-05 bug**: at neutral relation (1) the host passes and a peer never does, so NPCs discard a peer's attack-sound danger — GAMMA NPCs do not react to peer gunfire (`.claude/memory/project-gamma-npc-danger-literal-zero.md`) |
+| `illish/patches/xr_danger.lua:123` `id()==0 and relation<1 or id()~=0 and relation<2` | GAMMA (Useful Idiots), replaces `xr_danger.is_danger` at `require` time from `z_idiots_patches.script` | **the 2026-09-05 bug**: at neutral relation (1) the host passes and a peer never does, so NPCs discard a peer's attack-sound danger — GAMMA NPCs do not react to peer gunfire ([useful_idiots.md](../../gamma/mods/useful_idiots.md) §3) |
 | `xr_danger.script:629` and `:642` `killer:id() == 0` in `script_action_danger_corpse` | GAMMA (G.A.M.M.A. AI Rework's `xr_danger.script` wins the merge; 45- Stealth Overhaul ships a losing copy) | a squad that *sees* a peer kill its member is force-hostiled only for a host killer; for a peer killer nothing happens (`:642` also skips `make_object_visible_somewhen`). **Deferred** (§4.5): the function is a `local` in `action_danger:execute` — the action, not the evaluator — with no `db.actor` read and not promoted by `unlocalizer_idiots.ltx`; reaching it means an xrRazom unlocalizer row plus a replica of the ~12-line force-goodwill branch |
 
 Note the corpse site is reachable at all only because our death dispatch
@@ -522,4 +526,14 @@ evaluates to the same booleans for id 0).
   killing-friends actually needs (§2a). Both carry effect routing (goodwill,
   reputation and tips written against `db.actor`), so they get their own
   design.
-- Silent kills and the corpse action — deferred in §4.5 with consequences.
+- Silent kills and the corpse action — deferred in §4.5 with consequences. Both, and
+  killing-friends, have since been covered: `xrr_rewrites/xrr_silent_kills.ltx`,
+  `xrr_patch_killing_friends.script`, and the `[xr_danger]` section of
+  `xrr_rewrites/xrr_gamma_ai.ltx`. Still open from the death surface: the
+  `fighting_with_actor_npcs` write in `action_process_enemy:enemy_callback` under
+  `ene_id == AC_ID`, unswapped.
+- The `is_enemy` realign (`docs/audits/vanilla_substitution_audit_2026-09-05.md`, "Why this
+  audit exists": vanilla's tail is an unconditional `return true`, ours returned
+  `relation >= 2`) is not applied. It still looks right on paper but is unverified in-game. On a
+  peer the question is moot while `xrr_patch_client` sets
+  `xr_combat_ignore.is_enemy = RETURN_FALSE` (the audit's addendum).

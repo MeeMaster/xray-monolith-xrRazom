@@ -23,6 +23,38 @@ Three distinct failure modes, in decreasing severity:
    registering the same callbacks is normal and safe. Risk is only semantic (a mod firing a
    callback in a non-vanilla context we didn't anticipate).
 
+### Capture timing audit
+
+Failure mode 2 has a load-order half: a patch that captures its original at file scope binds
+before the `zz*` mods have replaced it. The rule (capture inside `apply()`) is in
+[lua-script-env.md](../engine/lua-script-env.md#monkey-patching-and-capture-timing). A sweep of
+every capture in `xrr_patch_*.script` against the GAMMA mod set found one real exposure:
+`task_manager.task_callback` in `xrr_patch_quests.script` against Fair Autocomplete Tasks
+([mods/fair_autocomplete_tasks.md](mods/fair_autocomplete_tasks.md)). It now captures inside
+`apply()`, behind an `_installed` guard.
+
+- **Grep shapes a first sweep misses.** `^local X = mod.fn$` finds only about three quarters of the
+  captures. Also search for `local X = mod and mod.fn`, captures inside a top-level `if` block
+  (not at column 0), captures split across two lines, and captures inside `apply()`.
+- **Guard the installs, not the whole `apply()`.** An `apply()` that also does per-load work
+  (`xrr_patch_quests` runs `axr_task_manager.generate_cache()` on the peer every load) keeps that
+  work above the guard; only the captures and installs sit below it. A memo helper that re-runs
+  the installs was rejected: it drops any wrapper a mod layered on in between. Before adding such
+  a guard, check the `apply()` for `RegisterScriptCallback`, `xrr_register_cleanup` and
+  `_G.x = {}` resets; they belong above it. The guard matters only under `-keep_lua`
+  ([lua-script-env.md](../engine/lua-script-env.md#the-script-vm-and-its-lifetime)).
+- **Deliberate file-scope captures.** `xrr_patch_quest_drx.script` captures `dialogs.drx_sl_*` at
+  file scope on purpose: `xrr_patch_client.apply()` runs first and NOPs
+  `dialogs.drx_sl_give_sl_task` on the peer, so a capture inside `apply()` would bind the NOP.
+- **Refuted, do not re-flag.** `z_surge_crow_killer_fix.script` patches only
+  `kill_crows_at_pos`, not `CSurgeManager.start`; real `surge_manager` overrides replace the whole
+  file and load before us. Every `z_taskboard_overrides.script` installs its `mob_trade.GetTalkingNpc`
+  wrap from `on_game_load`, which runs after our `apply()`, so it wraps ours.
+- **Empty stubs.** Only Serious Workshop optimization's `ui_workshop.script` ships
+  `--MONKEY PATCHED` empty bodies in all of GAMMA. Don't test for stubs by grepping that comment:
+  read the winning body in the flattened peer install's `gamedata\scripts\` (`$XrrGammaPeerRoot`),
+  which is the resolved MO2 merge.
+
 ## Session gating contract (read second)
 
 Every patch decides twice: whether to install, and whether to act. Which predicate is legal
@@ -129,6 +161,19 @@ same functions, so drift here breaks quest sync for modded quests specifically:
 - `xrr_quest_reward.script`, `xrr_quest_serialize.script` — serialise task state; new GAMMA task
   types with non-vanilla task-table shapes are the risk.
 
+**Class: host-only task logic that reads the host's actor.** Task functors and story scanners
+run on the host alone (on a peer, the `check_task` wrap in `xrr_patch_quests` clears the task's
+status functor), so a gate on `db.actor:position()` or `db.actor:object(sec)` sees only the host.
+Shared answers exist; use them before writing a new one:
+- Position: `nearest_player_dist_sqr(pos)`, `XrrAnyPlayerWithin(target, range)`,
+  `alive_players()` and `nearest_player_obj(pos)` in `xrr_patch_common.script`
+  ([mods/new_tasks_itheon.md](mods/new_tasks_itheon.md)).
+- Inventory by item id: `player_holding(id)` / `player_holder_id(id)` in `xrr_patch_common.script`.
+- Inventory by section, inside a mod's own function: a `db` view whose `actor:object(sec)` counts
+  party holdings (`see_party_holdings` in `xrr_patch_new_storylines.script`,
+  [mods/new_storylines.md](mods/new_storylines.md)). Move it into a shared module at the second
+  mod that needs it.
+
 ## Tier 4 — monkey-patched world/interaction surface
 
 - `xrr_patch_activatables.script` → `bind_campfire.*`, `itms_manager.use_guitar/use_harmonica`,
@@ -157,6 +202,18 @@ same functions, so drift here breaks quest sync for modded quests specifically:
 `npc_on_death_callback`, `on_game_load`, `on_level_changing`, `on_option_change`,
 `on_before_save_input`, `on_before_load_input`, `on_console_execute`, `on_localization_change`,
 `GUI_on_show`, `save_state`/`load_state`.
+
+In a session, every `actor_on_first_update` handler a mod registers runs inside its own `pcall`
+(`xrr_callbacks.script` wraps `axr_main.callback_set`; see
+[lua-script-env.md](../engine/lua-script-env.md#callbacks-and-registries)). One mod's error
+therefore no longer cancels the first update for every mod after it. A log line
+`actor_on_first_update callback isolated:` (host or peer) names the next mod to triage.
+
+**Box-open listeners on the host.** For a peer's `CONTAINER_OPEN` the host fires
+`physic_object_on_use_callback` with the peer's avatar as `who` (`xrr_net_server.script`), so
+mods that generate container loot run on the host. Listeners are not contained by checking
+`who:id() == AC_ID`: only `ui_inventory` does. The containment is `IsInvbox`, the open-sound mute,
+the `xrr_host_box_open_for_peer()` flag, and per-mod shims ([mods/zcp.md](mods/zcp.md)).
 
 xrRazom also *emits* callbacks of its own (`AddScriptCallback` in `xrr_net_server.script`),
 for events vanilla has no contract for. The one mod patches most often need:

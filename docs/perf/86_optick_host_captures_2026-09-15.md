@@ -347,3 +347,10 @@ counts suggested at this NPC density; the change is kept for its shape (no
 allocation, no crossing while nobody is connected), not for a measured
 frame-rate win. The one-peer case, where the wrappers actually do work, is
 not re-profiled.
+
+## 10. Open
+
+- **Repeat the three-state measurement on `develop-mt`** (solo, peerless host, one-peer host),
+  under the rule of §6 and §8: the game process elevated, one capture per launch, and the
+  capture's user-mode sample count checked > 0. Every number above is from the
+  single-threaded engine.

@@ -14,7 +14,7 @@ Trigger: `9456411df` (host craft/repair dead — file-scope capture) exposed tha
 peer runs a *different* crafting implementation from the host, and the user observed
 the resulting split in-game (host craft window stays open, peer's closes).
 Context: `766566ca1` (original peer overrides), `083152c92` (snapshot hack retired),
-[xrr_file_scope_capture_audit](../../../.claude/memory/xrr_file_scope_capture_audit.md).
+[the capture timing audit](../../gamma/HOOK_SURFACE.md#capture-timing-audit).
 
 ## 1. Problem
 

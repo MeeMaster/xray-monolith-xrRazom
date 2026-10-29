@@ -3,7 +3,7 @@
 Status: **F1–F3 implemented and verified in-game 2026-08-10** (rev 2; see §9).
 F4 remains design-only. Original design rev 1, 2026-08-10.
 Supersedes the "deferred, uninvestigated" verdict on the `ish_campfire_saving`
-peer CTD (memory `gamma_ish_campfire_saving_ctd`).
+peer CTD ([SUPPORT_STATUS.md](../../gamma/SUPPORT_STATUS.md) follow-up 6).
 
 Covers three reported symptoms that turn out to be **one architectural gap plus
 one unrelated collateral-damage bug**:

@@ -264,6 +264,15 @@ Migration targets for the poll machinery: the backpack quick-release poll in
 `xrr_patch_client` (its `iterate_nearest` search becomes a `resolve`), and D5's
 `peer_with_stash`.
 
+**Trap: a container take and a use-intent sent in the same Lua call arrive out of order.**
+A peer's takes from a container are frame-coalesced: `xrr_tick_intent_takes`
+(`sync/xrr_container_intent.cpp`) flushes them from `XrrNetManager::update`. `request()`
+sends inline on the same reliable lane. So a script that loots a container and then asks
+for a verb on it in one call reaches the host verb first, takes second, whatever the ping.
+Send the intent a frame later. `xrr_patch_autolooter.script` is the example: its corpse
+delete waits for the next poll after the loot pass, or the host released the corpse with the
+loot still inside.
+
 ## 7. Rollout recommendation
 
 1. **Land D5 as-is** (gate-1-tested on INTERACT typea=3; a helper with one consumer is

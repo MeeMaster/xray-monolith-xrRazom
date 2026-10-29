@@ -621,7 +621,7 @@ is host-gated and stays inert.
   Anomaly ever does that for explosives was not determined.
 - The mod's direct `particles_object` / `sound_object` effects (Prometheus vanishing in
   X-18 and X-16, the Garbage flesh kill) remain host-local; recorded in
-  `project-nta-house-of-horrors`.
+  [new_tasks_itheon.md](../../gamma/mods/new_tasks_itheon.md) (Open).
 
 ## 5. Landing order
 
