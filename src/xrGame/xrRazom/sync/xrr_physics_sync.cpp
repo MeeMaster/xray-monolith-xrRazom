@@ -162,31 +162,6 @@ static xr_vector<u16>      s_tick_to_erase;
 static xr_vector<Fvector>  s_tick_players;
 static XrrWriter           s_tick_writer;
 
-static bool character_above_bbox(CObject* prop, const Fvector& char_pos)
-{
-    ICollisionForm* cform = prop->CFORM();
-    if (!cform) return false;
-    const Fbox& bb = cform->getBBox();
-    Fvector half_extent;
-    bb.getradius(half_extent);
-    const float xz_half  = (half_extent.x > half_extent.z) ? half_extent.x : half_extent.z;
-    const float xz_thr   = xz_half * 0.7f;
-    const Fvector& prop_pos = prop->Position();
-    const float dx = char_pos.x - prop_pos.x;
-    const float dz = char_pos.z - prop_pos.z;
-    if (dx*dx + dz*dz > xz_thr * xz_thr) return false;
-    return char_pos.y > prop_pos.y;
-}
-
-static bool is_character_on_top(CObject* prop, const xr_vector<Fvector>& players)
-{
-    if (!prop) return false;
-    for (const Fvector& p : players)
-        if (character_above_bbox(prop, p))
-            return true;
-    return false;
-}
-
 static bool is_character_near(CObject* prop, float range,
                               const xr_vector<Fvector>& players)
 {

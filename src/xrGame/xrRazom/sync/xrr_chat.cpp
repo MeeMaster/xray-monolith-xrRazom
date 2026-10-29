@@ -72,7 +72,7 @@ void xrr_chat_send(const char* text)
     if (!mgr || !mgr->is_session_active()) return;
 
     char clamped[MAX_TEXT + 1];
-    xr_strcpy(clamped, sizeof(clamped), text);
+    strncpy_s(clamped, sizeof(clamped), text, _TRUNCATE);
     if (!clamped[0]) return;
 
     const char* nick = mgr->get_nickname();
