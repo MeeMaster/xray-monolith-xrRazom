@@ -48,6 +48,7 @@ void CActor::IR_OnKeyboardPress(int cmd)
 	if (Remote()) return;
 
 	if (IsTalking()) return;
+	if (xrr_wounded_rescue_locks_input(this)) return;	// xrRazom: rescue hold
 	if (m_input_external_handler && !m_input_external_handler->authorized(cmd)) return;
 
 	switch (cmd)
@@ -294,6 +295,8 @@ void CActor::IR_OnMouseWheel(int direction)
 		return;
 	}
 
+	if (xrr_wounded_rescue_locks_input(this)) return;	// xrRazom: rescue hold — zoom, slot switch
+
 #ifdef CAR_NEW
     if (m_holder)
     {
@@ -369,6 +372,7 @@ void CActor::IR_OnKeyboardHold(int cmd)
 	if (Remote() || !g_Alive()) return;
 	if (m_input_external_handler && !m_input_external_handler->authorized(cmd)) return;
 	if (IsTalking()) return;
+	if (xrr_wounded_rescue_locks_input(this)) return;	// xrRazom: rescue hold, keyboard look included
 
 	if (m_holder)
 	{
@@ -468,6 +472,7 @@ void CActor::IR_OnMouseMove(int dx, int dy)
 		iitem->cast_hud_item()->ResetSubStateTime();
 
 	if (Remote()) return;
+	if (xrr_wounded_rescue_locks_input(this)) return;	// xrRazom: rescue hold
 
 	if (m_holder)
 	{

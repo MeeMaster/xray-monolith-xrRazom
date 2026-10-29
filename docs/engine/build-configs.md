@@ -18,6 +18,29 @@ Where files live: `xrDebug_macros.h`, `net_utils.h` and `blackbox/` are in `src/
 - [Cross-module includes in xrRazom](#cross-module-includes-in-xrrazom) — why `../../<Module>/` works at
   any folder depth.
 - [The vanilla engine baseline](#the-vanilla-engine-baseline) — the commit the 1.5.3 exe came from.
+- [When the exe disagrees with the source](#when-the-exe-disagrees-with-the-source) — link-time
+  optimization folded a flag, and how to check the shipped code.
+
+## When the exe disagrees with the source
+
+**xrRazom, observed in Release-AVX:** whole-program optimization (`WholeProgramOptimization` in
+`xrRazom.vcxproj`) folded every read of one file-static `bool`, the rescue hold's
+`s_hold_was_valid` in `sync/xrr_wounded.cpp`, to `false`. It kept the one `= true` store. A plain
+`cl /O2` of the same file keeps every read, so the fold happens at link time; the reason was not
+found. The readers vanished from the exe: the engine input gates, the teardown, and helpers only
+reachable through them (`view_stop`, `hold_target_in_reach`). The flag is now `volatile`, and the
+next exe, a forced full rebuild, has every read back. Which of the two fixed it is not known: an
+incremental link that kept stale code is as likely as a real fold, so force a full rebuild before
+blaming the optimizer.
+
+When the log contradicts every path in the code, read the shipped code before reasoning further.
+The build's PDB is beside the exe in `_build\_game\bin_dbg`:
+
+    cdbX64.exe -z "<install>\bin\AnomalyDX11AVX.exe" -y "<repo>\_build\_game\bin_dbg" -lines \
+               -c "uf AnomalyDX11AVX!<function>; q"
+
+`x AnomalyDX11AVX!<name>` shows whether a function still exists at all, or only as an inline
+record in its callers.
 
 ## Which builds evaluate VERIFY
 

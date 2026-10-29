@@ -657,11 +657,8 @@ bool CActor::CanJump()
 
 bool CActor::CanMove()
 {
-	// xrRazom: a rescue hold pins the rescuer for its duration, the same way
-	// IsTalking() below pins a conversation. The gesture is a full-body pose,
-	// so a rescuer free to walk would slide through it. Mouse-look stays live —
-	// looking off the downed teammate is how you cancel.
-	if (xrr_wounded_rescue_locks_move(this))
+	// xrRazom: rescue hold — a full-body pose the rescuer would slide through.
+	if (xrr_wounded_rescue_locks_input(this))
 		return false;
 
 	if (conditions().IsCantWalk())

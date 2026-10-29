@@ -1,11 +1,9 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_peer_avatar.h"
+#include "xrr_prop.h"
 #include "script_attachment_manager.h"
 #include "../Include/xrRender/Kinematics.h"
-
-// Cosmetic hand prop for a player avatar's use animation (the guitar): a
-// script_attachment, never a real item; one slot per avatar.
 
 bool g_xrr_trace_prop_sync = false;
 
@@ -20,17 +18,26 @@ void CXrrPeerAvatar::ensure_prop(pcstr section)
     if (new_sec == m_xrr_prop_sec) return;
 
     if (!m_xrr_prop_sec.empty())
-        remove_child(PROP_ATTACH_NAME, true);
+        xrr_detach_prop(this);
     m_xrr_prop_sec.clear();
 
-    if (new_sec.empty()) return;
+    if (!new_sec.empty() && xrr_attach_prop(this, new_sec.c_str()))
+        m_xrr_prop_sec = new_sec;
+}
 
-    pcstr sec = new_sec.c_str();
+void xrr_detach_prop(CGameObject* owner)
+{
+    owner->remove_child(PROP_ATTACH_NAME, true);
+}
+
+bool xrr_attach_prop(CGameObject* owner, pcstr sec)
+{
+    owner->remove_child(PROP_ATTACH_NAME, true);
     if (!pSettings->line_exist(sec, "visual"))
     {
         if (g_xrr_trace_prop_sync)
             Msg("![xrRazom][prop] section %s has no 'visual' line — skipping", sec);
-        return;
+        return false;
     }
 
     pcstr ogf = pSettings->r_string(sec, "visual");
@@ -40,7 +47,7 @@ void CXrrPeerAvatar::ensure_prop(pcstr section)
     if (pSettings->line_exist(sec, "attach_bone_name"))
         bone = pSettings->r_string(sec, "attach_bone_name");
 
-    if (IKinematics* K = smart_cast<IKinematics*>(Visual()))
+    if (IKinematics* K = smart_cast<IKinematics*>(owner->Visual()))
     {
         u16 bid = K->LL_BoneID(bone);
         if (bid != BI_NONE)
@@ -61,10 +68,10 @@ void CXrrPeerAvatar::ensure_prop(pcstr section)
         att->SetRotation(a);
     }
 
-    add_attachment(PROP_ATTACH_NAME, att);
-    m_xrr_prop_sec = new_sec;
+    owner->add_attachment(PROP_ATTACH_NAME, att);
 
     if (g_xrr_trace_prop_sync)
-        Msg("[xrRazom][prop] ensure_prop: attached visual %s to client=%u bone=%s",
-            ogf, (unsigned)ID(), bone);
+        Msg("[xrRazom][prop] attached visual %s to object=%u bone=%s",
+            ogf, (unsigned)owner->ID(), bone);
+    return true;
 }

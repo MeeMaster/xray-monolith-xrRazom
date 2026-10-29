@@ -840,7 +840,12 @@ void xrr_on_outfit_worn_changed(CActor* actor);
 // Call only when m_xrr_wounded is set.
 float xrr_wounded_move_scale();
 
-bool xrr_wounded_rescue_locks_move(CActor* actor);
+// A rescue hold pins the local rescuer: movement, look and actor keys, the same
+// way IsTalking() pins a conversation. False for every other actor.
+bool xrr_wounded_rescue_locks_input(CActor* actor);
+
+// Call last in cam_Update's HUD-FOV block; returns fov unchanged outside a hold.
+float xrr_wounded_rescue_hud_fov(CActor* actor, float fov);
 
 // "xrr_wounded_debug <on|off|enter|exit>"
 void xrr_wounded_debug_cmd(const char* args);

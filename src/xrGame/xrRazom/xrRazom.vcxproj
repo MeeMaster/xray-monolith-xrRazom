@@ -355,6 +355,7 @@
     <ClInclude Include="player\xrr_player_manager.h" />
     <ClInclude Include="player\xrr_player_roster.h" />
     <ClInclude Include="player\xrr_peer_avatar.h" />
+    <ClInclude Include="player\xrr_prop.h" />
     <ClInclude Include="player\xrr_phased_gesture.h" />
     <!-- ai/ -->
     <ClCompile Include="ai\xrr_ai_broadcast.cpp" />
@@ -444,6 +445,7 @@
     <ClCompile Include="sync\xrr_map_mark_sync.cpp" />
     <ClCompile Include="sync\xrr_tag_sync.cpp" />
     <ClCompile Include="sync\xrr_wounded.cpp" />
+    <ClCompile Include="sync\xrr_wounded_view.cpp" />
     <ClCompile Include="sync\xrr_chat.cpp" />
     <ClCompile Include="sync\xrr_rename_sync.cpp" />
     <ClCompile Include="sync\xrr_possession.cpp" />
@@ -505,6 +507,7 @@
     <ClInclude Include="sync\xrr_map_mark_sync.h" />
     <ClInclude Include="sync\xrr_tag_sync.h" />
     <ClInclude Include="sync\xrr_wounded.h" />
+    <ClInclude Include="sync\xrr_wounded_view.h" />
     <ClInclude Include="sync\xrr_chat.h" />
     <ClInclude Include="sync\xrr_rename_sync.h" />
     <ClInclude Include="sync\xrr_possession.h" />

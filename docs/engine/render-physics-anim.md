@@ -24,6 +24,8 @@ what this repo adds.
 - [Visuals and attachments](#visuals-and-attachments) — an outfit replaces the whole body visual,
   attachments ride a bone, a visual change drops bone callbacks.
 - [Torso animation](#torso-animation) — which clips the actor's weapon hold plays.
+- [First-person camera and HUD](#first-person-camera-and-hud) — effector order and the deferred
+  list, the shared `m_FPCam`, the pick follows the camera, HUD FOV, script hand anims, input order.
 - [Physics](#physics) — dead-body collision, kinematic ragdoll playback, grabs, the weapon grafted
   into a corpse, a throw's first contact.
 - [Weather](#weather) — `SetWeather` forced and deferred.
@@ -107,6 +109,50 @@ do change visual: a bloodsucker swaps to and from its predator model (`bloodsuck
 These are third-person clips: the peer avatar and any actor model seen from outside play them. An
 animation pack that puts fidget or idle-variation motions under the `aim_1..3` names makes the
 ordinary hold shake.
+
+## First-person camera and HUD
+
+**Vanilla: camera effectors are added on the next update, and relative ones run newest first.**
+`CCameraManager::AddCamEffector` only queues; `UpdateDeffered` (`xrEngine/CameraManager.cpp`)
+removes any live effector of the same type, then `push_front`s a relative effector and `push_back`s
+an absolute one. Three traps follow:
+- `GetCamEffector(type)` searches the live list only, so it misses an effector added this frame;
+- `~CCameraManager` frees the live list only, so an effector still queued when the actor goes is
+  leaked, destructor not run;
+- a released effector is `xr_delete`d (`OnEffectorReleased`), so never keep a pointer to one.
+
+**Vanilla: `m_FPCam` is First Person Death's camera.** `CActor::initFPCam` creates one
+`CFPCamEffector`, which `CActor::Die` reuses for the death view. Lua's
+`level.set_cam_custom_position_direction` writes the same object, and `remove_cam_custom_position_direction`
+deletes it. It overwrites the camera's position and axes outright instead of adding to them, and it
+also gates HUD drawing (`CActor::OnHUDDraw`).
+
+**Vanilla: the HUD pick follows the rendered camera.** `CHUDManager::OnFrame` builds it with
+`PP.CameraPick()` after the effectors ran, so an effector that moves or turns the camera also moves
+what `HUD().GetPick()` (the crosshair target) reports.
+
+**Vanilla: the live HUD FOV is rebuilt every frame.** `CActor::cam_Update` (`ActorCameras.cpp`) sets
+`psHUD_FOV` from the active weapon's and the detector's own `GetHudFov()`. The console `hud_fov`
+(`psHUD_FOV_def`) is used only when neither is on the HUD, or as the base of a section with no
+`hud_fov` line. Writing `hud_fov` therefore changes the hands with some weapons only, and changes the
+user's saved option: `destroyConsole` runs `cfg_save` on shutdown.
+**xrRazom:** `xrr_wounded_rescue_hud_fov` overrides the live value at the end of that block during a
+rescue hold, and leaves `hud_fov` alone.
+
+**Vanilla: script hand anims and the items they displace.** `player_hud::script_anim_play` returns
+the clip's length and stops it itself at the end. While one runs, `player_hud::allow_activation`
+refuses every slot switch and device show; `allow_script_anim()` is false while a HUD item is
+pending (reload, switch) or bored, or another script anim runs. A left-hand anim (hand 1) needs the
+detector hidden first (`CCustomDevice::ForceHide`), as `actor_effects.script` does.
+`script_anim_play` loads the section's `item_visual` on the spot, and `CKinematicsAnimated::Load`
+(`Layers/xrRender/SkeletonAnimated.cpp`) is **fatal** for any motion file in the model's
+`OGF_S_MOTION_REFS2` list that is not on disk. A HUD model exported against another mod's OMF works
+for its author and crashes everyone else, so check its refs before shipping it.
+
+**Vanilla: Lua's key callbacks run before Esc.** `CLevel::IR_OnKeyboardPress` calls
+`level_input.on_key_press` (`on_before_key_press`) before it handles `kQUIT`, `kCONSOLE` and
+`kPAUSE` (`Level_input.cpp`), so blocking every bind there blocks Esc and the console too. A lock
+placed beside `IsTalking()` in `CActor::IR_OnKeyboardPress`/`Hold` stops only the actor's keys.
 
 ## Physics
 

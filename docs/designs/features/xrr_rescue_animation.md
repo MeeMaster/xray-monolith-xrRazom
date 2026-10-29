@@ -1,6 +1,9 @@
 # Rescuer animation for wounded/rescue — research & design
 
-Status: **IMPLEMENTED as designed (§2 + §4), not yet tested in-game.**
+Status: **superseded in part** by [xrr_rescue_first_person.md](xrr_rescue_first_person.md):
+Leer's kneel clip replaces the `dinamit_*` pair and its stance pick (§2, §4), and the
+§4c lock now covers look and actor keys, with the hold kept by distance instead of the
+crosshair. PEER_ANIM, the cancel path and the movement lock stand.
 Supersedes `xrr_wounded_rescue.md` §1.8
 ("Rescuer: no special animation"). Scope is the *rescuer's* gesture only — the
 wounded player's crawl set (`xrr_wounded_*`, curated `xrr_wounded.omf`) is

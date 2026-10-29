@@ -89,7 +89,8 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_player_rename.md](designs/features/xrr_player_rename.md) ⚠ | implemented † | Mid-session player rename validated by the host, re-keying the peer identity |
 | [xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [xrr_quest_reward_relay.md](designs/features/xrr_quest_reward_relay.md) | in-progress † | Quest rewards run the installed effects: relay calls for per-player rolls, frar's price range, party items gathered to the host before completion, multifetch payout |
-| [xrr_rescue_animation.md](designs/features/xrr_rescue_animation.md) | implemented | Rescuer's dinamit gesture during the wounded-rescue hold, reusing PEER_ANIM |
+| [xrr_rescue_animation.md](designs/features/xrr_rescue_animation.md) | superseded | Rescuer's dinamit gesture during the wounded-rescue hold, reusing PEER_ANIM; clip and lock replaced by xrr_rescue_first_person.md |
+| [xrr_rescue_first_person.md](designs/features/xrr_rescue_first_person.md) | implemented | Leer's rescue clips: first-person hands, per-medkit injector, zoom, shake and sound driven from the hold in C++, look and keys locked through the talking gate; a kneeling third-person clip with an injector prop replaces dinamit |
 | [xrr_rescue_options.md](designs/features/xrr_rescue_options.md) | implemented | Session rules to switch off the wounded state or the rescue medkit, plus a Lua seam applying an item section's effects |
 | [xrr_squad_registry_sync.md](designs/features/xrr_squad_registry_sync.md) ⚠ | implemented | Host-authoritative squad registry so peers see all squad PDA marks |
 | [xrr_task_replication_guards.md](designs/features/xrr_task_replication_guards.md) ⚠ | implemented † | Peer task replication guards after PAW waypoint CTD: host-resolved task text, local-task opt-out |

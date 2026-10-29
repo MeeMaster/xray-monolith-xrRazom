@@ -476,8 +476,15 @@ design is [xrr_wounded_rescue.md](../designs/features/xrr_wounded_rescue.md).
    the wounded state, so a second rescuer's request is denied. The owner revives at a flat health and
    applies the medkit's effects (`CActorCondition::ApplyItemEffects(sect)`, the effects without the
    item).
-5. **Rescuer:** consumes its medkit only on a grant, so a rescuer who lost a race keeps it. The gesture
-   rides `PEER_ANIM`.
+5. **Rescuer:** consumes its medkit only on a grant, so a rescuer who lost a race keeps it. The
+   kneeling gesture (`xrr_leer_rescue_3rd`, with an injector prop and the rescue sound) rides
+   `PEER_ANIM`.
+
+**What the rescuer sees** ([xrr_rescue_first_person.md](../designs/features/xrr_rescue_first_person.md)):
+in first person, `sync/xrr_wounded_view.cpp` plays Leer's left-hand injector clip (the skin of the
+medkit being spent), a camera shake, a zoom toward the body and the sound, and blends the HUD FOV.
+For the hold, movement, look and the actor's keys are locked beside `IsTalking()`. Once armed, the
+hold is kept by distance to the downed player, not by the crosshair. Releasing F cancels it.
 
 The downed player bleeds out on a wounded-scaled clock, capped so a full budget lasts at least 60 s of
 real time (`XRR_WND_BLEED_OUT_S`).

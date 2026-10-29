@@ -1,11 +1,13 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_wounded.h"
+#include "xrr_wounded_view.h"
 
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_rpc_player_sync.h"
+#include "../player/xrr_prop.h"
 #include "../ai/xrr_ai_flags.h"
 #include "xrr_mcm_sync.h"
 
@@ -39,8 +41,20 @@ constexpr u32   XRR_RESCUE_REPLY_TIMEOUT_MS = 5000;
 // The crosshair ray slides off a crawling silhouette for a frame or two; without
 // this grace the hold resets on every such miss.
 constexpr u32   XRR_RESCUE_PICK_GRACE_MS = 400;
+// An armed hold is kept by feet-to-feet distance, which runs longer than the
+// eye-to-body pick that armed it.
+constexpr float XRR_RESCUE_HOLD_SLACK = 0.5f;
 
-const char* const XRR_RESCUE_MEDKITS[] = { "medkit", "medkit_army", "medkit_scientic" };
+constexpr pcstr XRR_RESCUE_CLIP  = "xrr_leer_rescue_3rd";
+constexpr pcstr XRR_RESCUE_SOUND = "xrr_rescue\\xrr_rescue";
+constexpr pcstr XRR_RESCUE_PROP  = "xrr_rescue_injector";
+
+struct RescueMedkit { pcstr section; pcstr hud_section; };
+const RescueMedkit XRR_RESCUE_MEDKITS[] = {
+    { "medkit",          "xrr_rescue_hud" },
+    { "medkit_army",     "xrr_rescue_hud_army" },
+    { "medkit_scientic", "xrr_rescue_hud_scientific" },
+};
 
 bool s_wounded = false;   // the LOCAL player
 bool s_debug   = false;   // console-armed solo gate (xrr_wounded_debug)
@@ -60,16 +74,16 @@ std::unordered_set<u64> s_wounded_netids;
 
 // Rescuer-side hold state.
 bool  s_key_held            = false;
-bool  s_hold_was_valid      = false;
+// volatile: the Release-AVX link-time optimizer folded every read of this flag to
+// false, deleting the hold's input locks and every teardown with them.
+volatile bool s_hold_was_valid = false;
 u32   s_hold_start_ms       = 0;
 u64   s_hold_target         = 0;
 bool  s_request_pending     = false;
 u32   s_request_deadline_ms = 0;
 u64   s_pick_target         = 0;   // last successful crosshair pick …
 u32   s_pick_ok_ms          = 0;   // … and when (XRR_RESCUE_PICK_GRACE_MS)
-// Latched when the hold arms: re-derived per frame, a crouch mid-hold would split
-// the local and remote poses. Live only while s_hold_was_valid.
-pcstr s_gesture_clip        = nullptr;
+float s_pick_range          = 0.f; // … and how far away
 bool  s_entry_check_pending = false;
 XrrRescueHud s_hud;
 
@@ -295,7 +309,22 @@ u64 pick_rescue_target()
     if (!netid || !s_wounded_netids.count(netid)) return 0;
     CEntityAlive* ea = smart_cast<CEntityAlive*>(go);
     if (!ea || !ea->g_Alive()) return 0;
+    s_pick_range = RQ.range;
     return netid;
+}
+
+// The armed hold's target, by distance: the locked, zoomed camera cannot keep the
+// crosshair on a crawling body.
+bool hold_target_in_reach(XrrNetManager* mgr)
+{
+    if (!g_pGameLevel || !g_actor || !g_actor->g_Alive()) return false;
+    if (!s_wounded_netids.count(s_hold_target)) return false;
+    const u16 cid = mgr->dummies().client_id(s_hold_target);
+    if (cid == u16(-1)) return false;
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(cid));
+    if (!ea || !ea->g_Alive()) return false;
+    return ea->Position().distance_to(g_actor->Position())
+        <= XRR_RESCUE_DIST + XRR_RESCUE_HOLD_SLACK;
 }
 
 pcstr cheapest_medkit()
@@ -306,30 +335,63 @@ pcstr cheapest_medkit()
     for (PIItem item : g_actor->inventory().m_all)
     {
         pcstr sect = item->object().cNameSect().c_str();
-        for (pcstr mk : XRR_RESCUE_MEDKITS)
+        for (const RescueMedkit& mk : XRR_RESCUE_MEDKITS)
         {
-            if (0 != xr_strcmp(sect, mk)) continue;
+            if (0 != xr_strcmp(sect, mk.section)) continue;
             const u32 cost = READ_IF_EXISTS(pSettings, r_u32, sect, "cost", u32(-2));
-            if (cost < best_cost) { best_cost = cost; best = mk; }
+            if (cost < best_cost) { best_cost = cost; best = mk.section; }
         }
     }
     return best;
 }
 
-// Rescuer gesture
-
-// One full-body clip feeds PEER_ANIM and the local M_full seam, so the pose matches
-// everywhere. Vanilla never wires dinamit_0, so it is free to use.
-pcstr pick_gesture_clip()
+// "" (the rule waives the medkit) shows the plain injector.
+pcstr rescue_hud_section(pcstr medkit)
 {
-    return (g_actor && (g_actor->MovingState() & mcCrouch)) ? "dinamit_1" : "dinamit_0";
+    for (const RescueMedkit& mk : XRR_RESCUE_MEDKITS)
+        if (0 == xr_strcmp(medkit, mk.section)) return mk.hud_section;
+    return XRR_RESCUE_MEDKITS[0].hud_section;
+}
+
+// s_hold_was_valid is written only by these three: it gates the rescuer's input
+// and the first-person layer, which a bare clear would strand.
+void begin_hold(XrrNetManager* mgr, u64 target, pcstr medkit, bool first_person)
+{
+    s_hold_start_ms  = Device.dwTimeGlobal;
+    s_hold_target    = target;
+    s_hold_was_valid = true;
+    // The remote copy expires exactly as the hold completes, so a rescue needs no
+    // explicit stop. The clip is longer than the hold and is cut there.
+    xrr_player_send_anim_item(mgr, XRR_RESCUE_CLIP, float(XRR_RESCUE_HOLD_MS) / 1000.f,
+                              XRR_RESCUE_SOUND, XRR_RESCUE_PROP);
+    // Drawn with the body, so in first person only in its shadow.
+    if (g_actor)
+        xrr_attach_prop(g_actor, XRR_RESCUE_PROP);
+    if (first_person)
+        xrr_wounded_view_start(rescue_hud_section(medkit), s_pick_range);
+}
+
+void end_hold()
+{
+    if (!s_hold_was_valid) return;
+    s_hold_was_valid = false;
+    if (g_actor)
+        xrr_detach_prop(g_actor);
+    xrr_wounded_view_stop();
+}
+
+// The actor the hold ran on is gone, its prop with it; nothing is undone on the new one.
+void forget_hold()
+{
+    s_hold_was_valid = false;
+    xrr_wounded_view_forget();
 }
 
 void stop_rescue_gesture(XrrNetManager* mgr)
 {
     if (!s_hold_was_valid) return;
-    s_hold_was_valid = false;
     xrr_player_send_anim_cancel(mgr);   // the gesture ends with the hold, not on its deadline
+    end_hold();
 }
 
 } // namespace
@@ -359,7 +421,8 @@ void xrr_wounded_notify_death(CGameObject* victim)
 void xrr_wounded_session_reset()
 {
     s_wounded_netids.clear();
-    s_key_held = s_hold_was_valid = s_request_pending = false;
+    end_hold();
+    s_key_held = s_request_pending = false;
     s_pick_target = 0;
     s_hud = {};
     if (s_wounded)
@@ -370,7 +433,8 @@ void xrr_wounded_session_reset()
 // underflow its slot refcount to 255 and lock every slot.
 void xrr_wounded_on_local_actor_spawn()
 {
-    s_key_held = s_hold_was_valid = s_request_pending = false;
+    forget_hold();
+    s_key_held = s_request_pending = false;
     s_pick_target = 0;
     s_hud = {};
     s_weapons_blocked = false;   // fresh inventory, nothing of ours blocked in it
@@ -407,7 +471,8 @@ void xrr_wounded_frame(lua_State* /*L*/)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active())
     {
-        s_key_held = s_request_pending = s_hold_was_valid = false;
+        end_hold();
+        s_key_held = s_request_pending = false;
         s_pick_target = 0;
         return;
     }
@@ -419,8 +484,12 @@ void xrr_wounded_frame(lua_State* /*L*/)
 
     if (s_wounded) { s_key_held = false; stop_rescue_gesture(mgr); return; }
 
-    u64 target = pick_rescue_target();
-    if (target)
+    u64 target = 0;
+    if (s_hold_was_valid)
+    {
+        if (hold_target_in_reach(mgr)) target = s_hold_target;
+    }
+    else if ((target = pick_rescue_target()) != 0)
     {
         s_pick_target = target;
         s_pick_ok_ms  = Device.dwTimeGlobal;
@@ -442,16 +511,13 @@ void xrr_wounded_frame(lua_State* /*L*/)
         return;
     }
 
-    if (!s_hold_was_valid || s_hold_target != target)
+    if (!s_hold_was_valid)
     {
-        s_hold_start_ms  = Device.dwTimeGlobal;
-        s_hold_target    = target;
-        s_hold_was_valid = true;
-        // The remote copy expires exactly as the hold completes, so a rescue
-        // needs no explicit stop.
-        s_gesture_clip = pick_gesture_clip();
-        xrr_player_send_anim_item(mgr, s_gesture_clip,
-                                  float(XRR_RESCUE_HOLD_MS) / 1000.f, "", medkit);
+        // A busy hand (reload, another script anim) delays the arm; F is still held,
+        // so the hold starts the frame it frees up.
+        const bool first_person = g_actor && g_actor->active_cam() == eacFirstEye;
+        if (first_person && !xrr_wounded_view_can_start()) return;
+        begin_hold(mgr, target, medkit, first_person);
     }
 
     const u32 held_ms = Device.dwTimeGlobal - s_hold_start_ms;
@@ -461,9 +527,9 @@ void xrr_wounded_frame(lua_State* /*L*/)
     if (held_ms >= XRR_RESCUE_HOLD_MS)
     {
         send_rescue_request(mgr, target, medkit);
-        s_key_held       = false;   // one request per hold
-        s_hold_was_valid = false;   // the remote copy runs out its own deadline
-        s_hud.progress   = 0.f;
+        s_key_held     = false;   // one request per hold
+        end_hold();               // the remote copy runs out its own deadline
+        s_hud.progress = 0.f;
     }
 }
 
@@ -552,8 +618,8 @@ bool xrr_wounded_rescue_key_down()
     if (!pick_rescue_target()) return false;
     // Swallow even without a medkit — the prompt explains, and F must not
     // fall through to a corpse search under the downed teammate.
-    s_key_held       = true;
-    s_hold_was_valid = false;
+    s_key_held = true;
+    stop_rescue_gesture(mgr);
     return true;
 }
 
@@ -674,7 +740,7 @@ pcstr xrr_wounded_full_body_clip(CActor* actor, u32 mstate)
     {
         // Lets the rescuer see their own gesture in third person; everyone else gets
         // it via PEER_ANIM, which is checked ahead of this seam.
-        if (s_hold_was_valid) return s_gesture_clip;
+        if (s_hold_was_valid) return XRR_RESCUE_CLIP;
         if (!s_wounded) return nullptr;
     }
     // The wounded bit rides the movement word that picks the crawl direction, so
@@ -695,7 +761,7 @@ float xrr_wounded_move_scale() { return XRR_WND_MOVE_SCALE; }
 
 // No deadline needed: every exit from a hold clears s_hold_was_valid, the
 // world-reload seam included.
-bool xrr_wounded_rescue_locks_move(CActor* actor)
+bool xrr_wounded_rescue_locks_input(CActor* actor)
 {
     return actor == g_actor && s_hold_was_valid;
 }

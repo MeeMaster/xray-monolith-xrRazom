@@ -500,6 +500,8 @@ void CActor::cam_Update(float dt, float fFOV)
 		}
 		else
 			psHUD_FOV = psHUD_FOV_def;
+
+		psHUD_FOV = xrr_wounded_rescue_hud_fov(this, psHUD_FOV);	// xrRazom: rescue hands
 	}
 
 	if (cam_freelook != eflDisabled && cam_active != eacFreeLook)
