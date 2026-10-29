@@ -25,6 +25,7 @@
 #include "profiler.h"
 #include "../../../ActorEffector.h"
 #include "../../../../xrEngine/CameraBase.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
 
 void CBaseMonster::feel_sound_new(CObject* who, int eType, CSound_UserDataPtr user_data, const Fvector& Position,
                                   float power)
@@ -66,6 +67,9 @@ void CBaseMonster::feel_sound_new(CObject* who, int eType, CSound_UserDataPtr us
 		HitMemory.add_hit(who, eSideFront);
 
 	// execute callback
+	// xrRazom: a live mirror never reaches process_sound_callbacks, so a recorded sound
+	// would sit in m_saved_sounds until death.
+	if (!xrr_peer_world_live(this))
 	{
 		PROF_EVENT("Sound: monster hearing callback");
 		sound_callback(who, eType, Position, power);
