@@ -167,7 +167,7 @@ Caveat, checked rather than assumed: this removes the accidental side effect whe
 shadow. Nothing depends on it. Every xrRazom script read of the story table is
 either host-side (`xrr_patch_aysd.script:70`) or about objects shadows are never
 created for — `xrr_patch_common.script:690`/`:703` (bar arena boxes),
-`xrr_patch_meet.script:200`, `xrr_patch_quest_spawns.script:86` (a gate) — and
+`xrr_patch_meet.script:200` — and
 `xrr_patch_quest_story_dialogs.script:104`'s `get_story_squad` is already nil on a
 peer for the separate reason in §4. The task-anchor path uses the id
 `xrr_resolve_task_anchor` returns directly, never the story table.

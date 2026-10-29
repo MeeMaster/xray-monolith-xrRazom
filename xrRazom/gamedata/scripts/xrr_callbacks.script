@@ -318,8 +318,6 @@ function on_game_start()
 
     xrr_patch_quests.apply()
 
-    xrr_patch_quest_spawns.apply()
-
     xrr_patch_quest_story_effects.apply()
 
     -- After xrr_patch_quests: its actor_has_item replacement sits beneath this wrap.

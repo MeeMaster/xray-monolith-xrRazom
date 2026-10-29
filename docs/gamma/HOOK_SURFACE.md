@@ -156,7 +156,6 @@ same functions, so drift here breaks quest sync for modded quests specifically:
   `actor_menu.set_fade_msg`
 - `xrr_patch_quest_drx.script` → `dialogs.drx_sl_give_*`, `xr_effects.drx_sl_*` (GAMMA uses DRX
   heavily — verify GAMMA's DRX version matches what we patched)
-- `xrr_patch_quest_spawns.script` → `mlr_utils.spawn_item`, `xr_effects.spawn_*` story spawns
 - `xrr_patch_quest_story_dialogs.script`, `xrr_patch_task_guards.script` (`xr_effects.setup_bounty_task`)
 - `xrr_quest_reward.script`, `xrr_quest_serialize.script` — serialise task state; new GAMMA task
   types with non-vanilla task-table shapes are the risk.
