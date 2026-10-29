@@ -807,11 +807,6 @@ camera, and none has a field-of-view, zoom or scope term. Which thread runs each
    outruns the newest sample, vanilla extrapolates. It has no velocity guess, so extrapolating means
    freezing at the last sample.
 
-**xrRazom: a mirror is smooth only if samples arrive faster than the buffer.** Vanilla looks smooth at
-distance despite sparse simulation, because `UpdateCL` interpolates every frame between samples. On a
-peer, the samples are the host's sends, so the send interval must stay under the 50 ms window (about
-20 Hz). At a slower rate the buffer underruns, and the mirror glides, freezes, then jumps.
-Magnification makes sub-degree steps glaring. That is why the host's extra rate is scope-aware rather
 **Vanilla: a non-crowed NPC far from the camera crawls rather than walks slowly.**
 `CCustomMonster::UpdateCL` clamps the time since its last update to 100 ms, and path movement advances
 by that clamped delta. A `CCustomMonster` schedule interval is never below 100 ms, so an NPC updated
@@ -822,6 +817,11 @@ think interval is the same 100–625 ms; under `sniper_update_rate`, `CAI_Stalke
 `CAI_Stalker::shedule_Update` calls `inherited::inherited::shedule_Update`, so it skips
 `CCustomMonster::shedule_Update`: a probe placed there never sees stalkers.
 
+**xrRazom: a mirror is smooth only if samples arrive faster than the buffer.** Vanilla looks smooth at
+distance despite sparse simulation, because `UpdateCL` interpolates every frame between samples. On a
+peer, the samples are the host's sends, so the send interval must stay under the 50 ms window (about
+20 Hz). At a slower rate the buffer underruns, and the mirror glides, freezes, then jumps.
+Magnification makes sub-degree steps glaring. That is why the host's extra rate is scope-aware rather
 than blanket (see [networking.md](networking.md#the-hosts-npc-stream-rates)).
 
 **xrRazom: a brief underrun holds the mirror's pose; a stalled stream snaps.** In
@@ -843,17 +843,17 @@ overrides extend vanilla's bubbles to the peers:
   the 100 m sphere. Player avatars are always in the set.
 - `CWeapon::AlwaysTheCrow` (`Weapon.cpp`) crows an NPC's held weapon while its owner is in such a
   bubble, because a weapon fires at most one shot per `UpdateCL`.
-
-A faster send rate is useless past these bubbles: an NPC the host integrates at schedule rate carries
-nothing new. Crow extension applies only to objects whose peer-visible behaviour depends on the host
-object's update rate. A target-streamed object, such as the helicopter (pose streamed by `HELI_STATE`),
-does not need it.
 - `CalculateBonesThread` adds a bones bubble around each peer (see
   [Bones on the host](#bones-on-the-host)).
 
 The set and the peer views it is built from are refreshed on the main thread and read by workers (see
 [threads-timing.md](threads-timing.md#xrrazom-code-on-worker-threads)). `[xrr-stats]` prints the crow
 counters (`crow_forced`, `crow_core`, `crow_wedge`, `crow_scope`, `crow_dummy`) and `sched_bubble_hits`.
+
+A faster send rate is useless past these bubbles: an NPC the host integrates at schedule rate carries
+nothing new. Crow extension applies only to objects whose peer-visible behaviour depends on the host
+object's update rate. A target-streamed object, such as the helicopter (pose streamed by `HELI_STATE`),
+does not need it.
 
 **xrRazom: do not change `NET_Latency` or the engine's interpolation.** Both are global: they serve the
 host's export and every avatar as well as mirrors, so a per-mirror deeper buffer carries the same risk.
