@@ -428,11 +428,9 @@ void CHelicopter::UpdateCL()
 		if (PPhysicsShell())
 			PPhysicsShell()->SetTransform(XFORM(), mh_unspecified);
 
-		// Combat: feed the host's attack target into our own m_enemy and run the
-		// heli's real weapon code, so MGun fire-trail / tracers and rockets appear
-		// (and damage local players) — the same model as mirror NPCs firing.
-		// UpdateWeapons also drives the barrel (m_cur_rot) toward the target, or
-		// back to neutral when there's no enemy.
+		// Combat: run the heli's real weapons at the host's target for the visuals;
+		// like an NPC mirror's, they deal no damage. UpdateWeapons also turns the
+		// barrel toward the target.
 		if (state() != CHelicopter::eDead)
 		{
 			if (has_enemy) { m_enemy.type = eEnemyPoint; m_enemy.destEnemyPos = enemy_pos; }

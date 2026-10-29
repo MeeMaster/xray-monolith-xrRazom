@@ -4,6 +4,7 @@
 #include "xrMessages.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "Level.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_mirror_heli
 
 void
 CHelicopter::BoneMGunCallbackX(CBoneInstance* B)
@@ -147,7 +148,9 @@ void CHelicopter::OnShot()
 		fire_dir.sub(enemy_pos, fire_pos).normalize_safe();
 	};
 
-	FireBullet(fire_pos, fire_dir, fireDispersionBase, m_CurrentAmmo, ID(), ID(), OnServer(), ::Random.randI(0, 30));
+	// xrRazom: a mirror heli's fire is visual only; the host relays its real hits.
+	const bool send_hit = OnServer() && !xrr_is_mirror_heli(ID());
+	FireBullet(fire_pos, fire_dir, fireDispersionBase, m_CurrentAmmo, ID(), ID(), send_hit, ::Random.randI(0, 30));
 
 	StartShotParticles();
 	if (m_bLightShotEnabled)
@@ -322,6 +325,9 @@ void CHelicopter::startRocket(u16 idx)
 		CExplosiveRocket* pGrenade = smart_cast<CExplosiveRocket*>(getCurrentRocket());
 		VERIFY(pGrenade);
 		pGrenade->SetInitiator(this->ID());
+		// xrRazom: as for its bullets; CExplosive then keeps the blast off players.
+		if (xrr_is_mirror_heli(ID()))
+			pGrenade->xrr_mark_remote_initiator();
 
 		Fmatrix rocketXFORM;
 		(idx == 1) ? rocketXFORM = m_left_rocket_bone_xform : rocketXFORM = m_right_rocket_bone_xform;

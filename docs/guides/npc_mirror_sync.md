@@ -355,10 +355,15 @@ host is authoritative. On a peer every heli is a mirror (`xrr_is_mirror_heli` is
 2. **Peer:** the mirror branch of `CHelicopter::UpdateCL` interpolates the pose 100 ms in the past
    (lerp and slerp), holding at the newest snapshot rather than extrapolating.
 3. **Peer, combat:** the mirror sets the streamed enemy position as its `m_enemy` and runs its own
-   `UpdateWeapons()`. The machine gun and rockets fire from engine code. Unlike a mirror NPC's
-   replayed shots, which are visual only (`CShootingObject::SendHitAllowed` refuses a remote-authored
-   shooter), the mirror heli's bullets go through `FireBullet` with `OnServer()` and do damage the
-   peer's actor. `shedule_Update` keeps refilling the mirror's rockets.
+   `UpdateWeapons()`. The machine gun and rockets fire from engine code, for the visuals only, like a
+   mirror NPC's replayed shots:
+   - its bullets send no hits (`CHelicopter::OnShot`, `HelicopterWeapon.cpp`, passes `send_hit`
+     false for a mirror);
+   - each rocket is marked remote-initiated at launch (`startRocket` →
+     `CExplosive::xrr_mark_remote_initiator`), so it throws no fragment hits and its blast skips players.
+
+   The peer's damage is the host's: the host heli's hits on the avatar arrive as `NPC_HIT_PEER`.
+   `shedule_Update` keeps refilling the mirror's rockets.
 4. **Peer, damage smoke:** the flaming bit calls `StartFlame()` once.
 5. **Peer, death:** the dead bit becomes a pending visual death (`MirrorVisualDeath`, without enabling
    physics).
@@ -500,9 +505,8 @@ timeout.
   `NPC_SHOTS` is for shells.
 - **A short control action loses its begin edge.** One that starts and ends between two extractions of
   its NPC never sends its begin edge. Its end edge still arrives, and the peer ignores it.
-- **Suspected double damage from a heli.** The host relays every hit on an avatar as `NPC_HIT_PEER`
-  (`xrr_relay_npc_hit_to_peer` has no heli filter), and the peer's mirror heli also fires damaging
-  bullets and rockets at the peer's actor. Not confirmed in-game.
+- **A heli hit on a peer is judged on the host.** The tracers the peer sees come from its mirror and
+  follow the streamed target, so they can miss where the host's shot hit, or the reverse.
 - **The monster hit feedback is broader than vanilla's.**
   - Vanilla draws it only in `CBaseMonster::HitEntity`. The peer draws it for any Wound or Strike hit
     from a monster mirror, so the burer's gravi (the one Strike `HitEntity` call, with marks off) shows
@@ -513,12 +517,12 @@ timeout.
     with the section from the mirror's `actor_hit_effect`. The change belongs in
     `xrr_handle_npc_hit_peer`, and the peer derives it without a wire change. Sending a "draw claws"
     effect from `HitEntity` was rejected: the peer can derive it from the hit it already receives.
+- **A peer never feels the psy-dog aura.** `CPsyDogAura` runs from `CPsyDog::Think`, which a mirror
+  never reaches, and on the host it tests only the host's own actor.
 - **Locomotion is tuned for the near band only.** Mid and far bands are untuned.
 - **Foot-skate remains.** Position is wire-driven and the walk cycle runs open-loop. A possible polish
   is scaling the legs' blend rate by wire speed over config speed.
 - **The 20-per-tick extraction cap** stretches every NPC's interval under load; its analysis is item 9
-- **A peer never feels the psy-dog aura.** `CPsyDogAura` runs from `CPsyDog::Think`, which a mirror
-  never reaches, and on the host it tests only the host's own actor.
   of [83_complexity_audit.md](../perf/83_complexity_audit.md).
 - **The scope tier is coarse.** The scoped bit is binary (no zoom factor), and the sightline is
   horizontal (pitch ignored). A peer scoping a crowded distant area force-crows a 30° × 600 m wedge on

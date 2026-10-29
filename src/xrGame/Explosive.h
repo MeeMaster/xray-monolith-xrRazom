@@ -73,6 +73,7 @@ protected:
 	bool IsExploded() { return !!m_explosion_flags.test(flExploded); }
 public:
 	bool IsExploding() { return !!m_explosion_flags.test(flExploding); }
+	void xrr_mark_remote_initiator() { m_xrr_remote_initiator = true; }  // xrRazom
 private:
 	void PositionUpdate();
 	static void GetRaySourcePos(CExplosive* exp_obj, const Fvector& expl_centre, Fvector& p);
