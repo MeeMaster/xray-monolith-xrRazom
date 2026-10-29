@@ -95,8 +95,8 @@ On REQUEST (or host's own change), resolve `sender_netid → current nick`, then
 
 1. **Sanitize** — trim; non-empty after trim; cap at **63 bytes** (the HELLO
    snapshot buffer `m_nickname_hello[64]`, `xrr_net_manager.h:740`); strip `%`
-   (CGameFont varargs hazard — `xrr_nameplates.cpp:149`, memory
-   `engine_cgame_font_varargs`).
+   (CGameFont varargs hazard — `xrr_nameplates.cpp:149`,
+   `docs/engine/ui-dxml-fonts.md`, Fonts and HUD text).
 2. **No-op / case-only guard** — `to_lower(new) == to_lower(current)` for the
    same peer is a cosmetic-case change (alice→Alice): allowed, skips collision
    check, still runs the full apply so casing propagates.
