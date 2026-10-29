@@ -113,7 +113,8 @@ function UIPeerList:InitControls()
         s.distance:SetFont(GetFontSmall())
         -- The nameplate occupies the distance strip.
         s.distance:Show(false)
-        -- The XML letterica font is atlas-scaled and drifts with resolution.
+        -- Same font as vanilla's companion text (axr_companions); the XML letterica
+        -- font has no 2160 atlas, so it stays small at 4K.
         s.name:SetFont(GetFontSmall())
         s.name:SetEllipsis(true)
 
