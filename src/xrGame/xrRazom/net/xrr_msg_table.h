@@ -113,7 +113,7 @@ XRR_MSG( PEER_VAR,                0, "PEER_VAR"      )  // key→value store, ho
 // at the menu; they drain into the actor-state hold.
 XRR_MSG( PEER_PSTOR,              1, "PEER_PSTOR"    )  // the peer's own pstor plus its m_data surrogate; sub-action first
 XRR_MSG( PEER_DISGUISE,           0, "PEER_DISG"     )  // the peer decides its proxy's community
-XRR_MSG( PEER_DISGUISE_INPUT,     0, "DISG_INPUT"    )  // the actor's half of the suspicion formula, ~2 Hz
+XRR_MSG( PEER_DISGUISE_INPUT,     0, "DISG_INPUT"    )  // the actor's half of the suspicion formula, 1 Hz while disguised
 XRR_MSG( DISGUISE_EXPOSE,         0, "DISG_EXPOSE"   )  // an NPC saw through it; the peer runs the local expose half
 XRR_MSG( DISGUISE_SUSPICION,      0, "DISG_SUSP"     )  // highest suspicion, so the vanilla bar reads true
 XRR_MSG( DISGUISE_MIRROR,         0, "DISG_MIRROR"   )  // cosmetic: one player's community on every other copy

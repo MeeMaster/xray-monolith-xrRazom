@@ -12,7 +12,7 @@ class CSE_Abstract;
 // suspicion and exposes the proxy at the break point. The true faction lives here
 // too because it writes the same community field.
 
-// Records PeerPlayerData::disguise_faction, which is runtime-only (never persisted).
+// Records PeerPlayerData::disguise_faction, which PeerDb saves apart from the true faction.
 void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender);
 
 // No-op on the host and off a session.

@@ -293,8 +293,10 @@ inventory UI are singletons of the local player.
 `se:rank()` and `se:character_name()` are nil and crash. One factory row registers both the client
 class `CXrrPeerAvatar` and the server class `CSE_ALifeCreatureActor` under one clsid
 (`ADD(CXrrPeerAvatar, CSE_ALifeCreatureActor, …, "xrr_avatar")`), so `se_obj:clsid()` is also
-`clsid.xrr_avatar`. The avatar has no Lua binder, so it is absent from `db.storage`, but its CSE is in
-the a-life registry on both machines. The full site audit is
+`clsid.xrr_avatar`. The avatar has no Lua binder, so no binder puts it in `db.storage` or
+`db.OnlineStalkers`. Its CSE is still in the a-life registry on both machines. On the host only,
+`heli_sync_proxy_targets` (`xrr_callbacks.script`) puts each live avatar in `db.storage[id].object`
+every 1.5 s, for heli targeting. The full site audit is
 [xrr_isstalker_avatar_sweep.md](../audits/xrr_isstalker_avatar_sweep.md).
 
 **An avatar's community is `actor_<faction>`.** It follows a disguise, so an armour-less peer reads
@@ -545,9 +547,6 @@ Behaviour:
   it only on its next change. If drift shows, mute the peer-side writers in `xrr_patch_client.script`.
 
 Code:
-- `patch_heli_kill_attribution` (`xrr_patch_common.script`) looks the avatar up in `db.storage` to
-  check for a launcher. Avatars are not in `db.storage`, so the `helicopters_downed2` launcher bonus is
-  never credited to a peer.
 - `FLAG_FIRING`, `FLAG_RELOAD`, `FLAG_MENTAL_LO` and `FLAG_CROUCH` are set by `derive_player_flags`
   but nothing on the avatar reads them; crouch reaches it through the movement word.
 - On the host, `finish_player_state` builds a nickname string and does a string-keyed `XrrPeerDb::find`
@@ -555,9 +554,6 @@ Code:
 - The 60 ms send period was not re-derived after the interpolation window was restored.
 - `"stalker_xrr_proxy"` section compares remain in `ai/xrr_ai_broadcast.cpp`,
   `player/xrr_peer_proxy.cpp` and `sync/xrr_alife_send.cpp`. No config defines that section any more.
-- The header comment on `xrr_handle_peer_disguise` (`sync/xrr_disguise_sync.h`) says
-  `disguise_faction` is never persisted; PeerDb saves it. The `PEER_DISGUISE_INPUT` row comment in
-  `net/xrr_msg_table.h` says ~2 Hz; the peer sends it once a second.
 - Deferred: remove the 14 STogether detector motions from the OMF merge (the XRMPE set covers them).
 
 ## Where the code lives
