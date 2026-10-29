@@ -45,16 +45,6 @@ local function apply_remote_task(tm, task_id, giver_id, silent)
     end
 end
 
--- Re-stamps deadlines so the silence window counts from gameplay resume.
-function XrrTaskRestoreSilenceTick()
-    local set = _G.xrr_silent_restore_tasks
-    if not set then return end
-    local deadline = time_global() + TASK_RESTORE_SILENCE_MS
-    for id in pairs(set) do
-        set[id] = deadline
-    end
-end
-
 function OnConnected(state)
     local role = state and "host" or "client"
     printf("[xrRazom] OnConnected | role=%s level=%s GameLoaded=%s",
@@ -942,7 +932,6 @@ _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
 _G.OnTaskEnemySpot          = OnTaskEnemySpot
 _G.OnJoinPreComplete        = OnJoinPreComplete
-_G.XrrTaskRestoreSilenceTick = XrrTaskRestoreSilenceTick
 _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinDifficulty         = OnJoinDifficulty
 _G.OnMcmAuthorityDelta      = OnMcmAuthorityDelta

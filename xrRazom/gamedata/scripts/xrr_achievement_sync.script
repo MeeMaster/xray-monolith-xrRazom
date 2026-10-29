@@ -1,6 +1,6 @@
 --[[
   xrRazom — Achievement sync. Mid-game earns replay the per-actor rewards on
-  every recipient; the Phase A join bulk only flips the unlocked bits.
+  every recipient; the Phase B join bulk only flips the unlocked bits.
 ]]
 
 -- Vanilla hardcodes these per functor; achievements.ltx does not carry them.
@@ -116,7 +116,7 @@ function OnPeerAchievementEarned(name)
     log("[xrRazom][achv] OnPeerAchievementEarned applied: " .. tostring(name))
 end
 
--- Phase A join bulk, peer side (silent bit-flip only).
+-- Phase B join bulk, peer side (silent bit-flip only).
 function OnAchievementBulk(names)
     if not names then return end
     local applied = 0
