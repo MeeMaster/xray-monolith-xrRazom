@@ -2728,7 +2728,7 @@ public:
     }
 };
 
-// xrRazom (Wave 6 stage 0): thin registration only — the body lives in
+// xrRazom: thin registration only — the body lives in
 // xrRazom/sync/xrr_possession.cpp behind the xrr_spike_move bridge declaration,
 // so this engine file sees no xrRazom internals. bEmptyArgsHandled because the
 // argument-less form is the useful one (item ids are unreadable in-game).
@@ -2969,7 +2969,7 @@ void CCC_RegisterCommands()
 	// per direction: "xrr_net_sim 50 2" ≈ a 100 ms-ping peer with 2% loss).
 	CMD1(CCC_XrrNetSim, "xrr_net_sim");
 
-	// xrRazom: Wave 6 stage 0 spike — peer-side re-parent verb, to the ground.
+	// xrRazom: debug command — peer-side re-parent verb, to the ground.
 	// See xrr_spike_move in xrRazom/core/xrr_engine_bridge.h. Self-gating (one
 	// log line and no work outside a peer session), so this is inert in vanilla.
 	CMD1(CCC_XrrSpikeMove, "xrr_spike_move");

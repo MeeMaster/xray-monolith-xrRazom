@@ -4,8 +4,8 @@
 struct XrrWriter;
 struct XrrReader;
 
-// Per-item Lua-side state carried across the respawn-under-a-new-id every
-// cross-machine transfer performs: se_object[id] minus a strip-list, plus the
+// Per-item Lua-side state that travels with an item between machines:
+// se_object[id] minus a strip-list, plus the
 // DECLARED m_data[key][id] keys (xrr_item_mdata.script), where a declared key
 // missing from the set is a delete. Wire: u16 count, then [key][pstor_value]*.
 

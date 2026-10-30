@@ -72,7 +72,6 @@ When a doc's state changes, update its row here. The document's own header is no
 |---|---|---|
 | [party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [xrr_coop_companions.md](designs/features/xrr_coop_companions.md) | implemented | Shared host-owned companions: peer orders, per-player follow, companion inventory and map spots |
-| [xrr_money_transfer.md](designs/features/xrr_money_transfer.md) | implemented † | Send money to another player from the inventory screen via a MONEY_TRANSFER message |
 | [xrr_pda_taskboard_coop.md](designs/features/xrr_pda_taskboard_coop.md) | implemented | Make iTheon's PDA Taskboard list tasks on a peer via host-answered availability requests |
 | [xrr_peer_faction_goodwill.md](designs/features/xrr_peer_faction_goodwill.md) | implemented | Keep a peer's faction goodwill in step with the host, including side effects and negatives |
 | [xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
@@ -80,40 +79,27 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_rescue_first_person.md](designs/features/xrr_rescue_first_person.md) | implemented | Leer's rescue clips: first-person hands, per-medkit injector, zoom, shake and sound driven from the hold in C++, look and keys locked through the talking gate; a kneeling third-person clip with an injector prop replaces dinamit |
 | [xrr_rescue_options.md](designs/features/xrr_rescue_options.md) | implemented | Session rules to switch off the wounded state or the rescue medkit, plus a Lua seam applying an item section's effects |
 | [xrr_squad_registry_sync.md](designs/features/xrr_squad_registry_sync.md) ⚠ | implemented | Host-authoritative squad registry so peers see all squad PDA marks |
-| [xrr_thrown_bolt_pickup.md](designs/features/xrr_thrown_bolt_pickup.md) | implemented † | Thrown-bolt pickup for peers under limited bolts, dropping the LINK round trip |
 | [xrr_wounded_rescue.md](designs/features/xrr_wounded_rescue.md) | implemented | Wounded and rescue-teammate co-op state with crawl clips and hold-to-rescue |
 
 ## designs/ids/
 
 | Doc | Status | What it is |
 |---|---|---|
-| [xrr_lease_survives_host_reload.md](designs/ids/xrr_lease_survives_host_reload.md) | implemented † | Peer id leases must survive the host world reload so ids do not collide |
 | [xrr_mirror_register_before_online.md](designs/ids/xrr_mirror_register_before_online.md) | implemented † | Register a mirror's CSE at dispatch and online it later, so join inventory sets and item facts land in stream order (#89) |
 | [xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 | [xrr_shared_id_space.md](designs/ids/xrr_shared_id_space.md) | implemented | Peer adopts host alife ids: leased id pool, kill the id-matching layer and mirror_map |
 | [xrr_static_id_table.md](designs/ids/xrr_static_id_table.md) | superseded | The host decided which statics the peer builds and at which ids (spawn_id→id table). The peer now builds from the host's rows ([guides/world_sync_objects.md](guides/world_sync_objects.md)), and the table is deleted; the `spawn_supplies` guards remain |
-| [xrr_stable_peer_item_ids.md](designs/ids/xrr_stable_peer_item_ids.md) | implemented | Peer-held items keep their ids across rejoin, save load and transition |
-| [xrr_track_b_possession.md](designs/ids/xrr_track_b_possession.md) ⚠ | implemented | Wave 2 staged plan: items become one host-id entity, possession changes are parent transfers |
 | [xrr_wave5_creature_adoption.md](designs/ids/xrr_wave5_creature_adoption.md) ⚠ | implemented | Wave 5: creature and avatar mirrors adopt host ids, sync-uid removed |
 
 ## designs/peer-authority/
 
 | Doc | Status | What it is |
 |---|---|---|
-| [xrr_anim_prop_items.md](designs/peer-authority/xrr_anim_prop_items.md) | implemented | Animation props as ordinary items: replace the anim_item guard with cform + transient rules, attach state as an item field, avatar torch as its real item |
-| [xrr_container_item_mutate_forward.md](designs/peer-authority/xrr_container_item_mutate_forward.md) | implemented † | Peer writes to container-held items reach the host; workshop gate window re-anchored |
-| [xrr_corpse_open_signal.md](designs/peer-authority/xrr_corpse_open_signal.md) ⚠ | implemented | Return corpse loot generation to first-open so mod hooks (Haruka scavenging) fire |
-| [xrr_item_mdata.md](designs/peer-authority/xrr_item_mdata.md) | implemented † | Per-item mod state rides declared top-level m_data keys on the se_object carrier |
 | [xrr_live_npc_item_facts.md](designs/peer-authority/xrr_live_npc_item_facts.md) | implemented | Live-NPC inventories ride the item-fact channel instead of snapshots |
-| [xrr_modular_scope_index.md](designs/peer-authority/xrr_modular_scope_index.md) | implemented † | Carry a modular weapon's m_cur_scope on the server object and wire, plus peer addon-detach routing |
-| [xrr_parts_ownership.md](designs/peer-authority/xrr_parts_ownership.md) | implemented † | Per-item parts (item_parts) evaluation follows ownership to stop peer CTD and double-mint |
 | [xrr_peer_container_content_authority.md](designs/peer-authority/xrr_peer_container_content_authority.md) | implemented | Seed every container's contents to peers at join and keep them across the a-life offline cycle |
 | [xrr_peer_hit_callback_seam.md](designs/peer-authority/xrr_peer_hit_callback_seam.md) | implemented | Raise the victim's hit callback on a peer's shot via a host echo (PEER_NPC_HIT_ECHO) |
 | [xrr_peer_hit_scale.md](designs/peer-authority/xrr_peer_hit_scale.md) | implemented † | Land a peer's own hit perks on the host: damage factors on PEER_NPC_HIT, death loot/explosions and bleed as use-intent verbs |
 | [xrr_peer_item_fact_authority.md](designs/peer-authority/xrr_peer_item_fact_authority.md) | implemented | Make the peer follow every host item fact (remove, move, corpse online) so ids are perfect |
-| [xrr_peer_item_take_seam.md](designs/peer-authority/xrr_peer_item_take_seam.md) | implemented † | Fire the host's actor_on_item_take for a peer's ground pickup (issue 64) |
-| [xrr_peer_nearby_stash_reads.md](designs/peer-authority/xrr_peer_nearby_stash_reads.md) | implemented | Mirror the host's world stash registry (WORLD_MDATA) so a peer can read nearby stashes |
-| [xrr_wave6_reparent_verb.md](designs/peer-authority/xrr_wave6_reparent_verb.md) ⚠ | implemented | Wave 6: item re-parent verb, channel collapse to intents, and host routing |
 
 ## designs/session/
 
@@ -144,7 +130,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [deferred_state_timer_audit_2026-08-29.md](audits/deferred_state_timer_audit_2026-08-29.md) ⚠ | in-progress | Audit of wall-clock deadlines that drop wire state in deferred queues, with fixes for the worst ones |
 | [gamma_session_triage_2026-10-04.md](audits/gamma_session_triage_2026-10-04.md) | reference | Two-run GAMMA session triage: peer drop-callback export, role flip on session loss, join item-move drops, emission statics, settlement vs PeerDb reload |
 | [gamma_session_triage_2026-10-13.md](audits/gamma_session_triage_2026-10-13.md) | in-progress | GAMMA session (host + pes, 17 joins): peer -dbg info leak, Haruka scavenging rolled with the host's skill, PeerDb drift, duplicate NPC snapshots on save-load joins; per-commit in-game verdicts |
-| [item_fact_authority_triage_2026-09-14.md](audits/item_fact_authority_triage_2026-09-14.md) | reference | Triage of a tester session where a looted item showed a placeholder icon: a death-strip race |
 | [modded_exes_gamedata_audit.md](audits/modded_exes_gamedata_audit.md) ⚠ | reference | Audit of the modded-exes gamedata bundle: hidden dependencies and unused tools |
 | [peer_local_minting_audit_2026-09-13.md](audits/peer_local_minting_audit_2026-09-13.md) | reference | Inventory of every place a peer creates an entity without a host-issued identity |
 | [peer_squad_identity_analysis_2026-10-12.md](audits/peer_squad_identity_analysis_2026-10-12.md) | reference | Whether peers should carry real squad CSEs: tiers, what each enables, engine and mod risks; verdict not now |
@@ -198,7 +183,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [attachment_tuner.md](guides/attachment_tuner.md) | reference | How to use the in-game console tool that live-tunes attachment, prop and weapon offsets |
 | [coop_ui.md](guides/coop_ui.md) | reference | What players see of each other: the party panel, map arrows and palette colours, engine point spots and sticky arrows, map marks, ping tags, party focus, PAW switched off in co-op, squad and stash mark traps, connection health, message boxes, locked option panels, text rebuilt in the reader's language, known gaps |
 | [hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
-| [item_sync.md](guides/item_sync.md) | reference | Items players hold, move and loot: one host id per item and the peer's lease, `XrrItemSnapshot` and bake-then-apply, ammo and the launcher, Lua item data and parts, the peer's own inventory, intents (take seam, drop, gift, container writes), stash reads, corpse and mutant loot, trader profiles, known gaps |
+| [item_sync.md](guides/item_sync.md) | reference | Items players hold, move and loot: one host id per item, the peer's lease and the gear-id seams, possession on the host (the transfer, the avatar's real inventory, death settlement), XrrItemSnapshot and bake-then-apply, which items ride the channels, ammo, scopes and the attached flag, Lua item data and parts, the peer's own inventory, intents (routing, takes, drops, gifts, money, container writes, applying host moves), bolts, stash reads, corpse and mutant loot, traders, a dead player's body, decisions and known gaps |
 | [lua_api.md](guides/lua_api.md) | reference | Reference for every Lua-callable accessor and function xrRazom exports |
 | [modding_guide.md](guides/modding_guide.md) | reference | Guide for mod authors on making their Anomaly mod work in xrRazom co-op |
 | [money_icons.md](guides/money_icons.md) | reference | How money items show as hryvnia icons and how to regenerate the atlas |

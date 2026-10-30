@@ -3,7 +3,8 @@
 // Possession primitives. An item in the shared world is one host-id entity from
 // mint to genuine destruction; possession changes are parent transfers of that
 // entity through the vanilla event pipeline, never destroy + re-mint.
-// Host-only except xrr_move_item, the peer-side counterpart of xrr_transfer_item.
+// Host-side unless a declaration says "Peer:"; xrr_move_item is the peer-side
+// counterpart of xrr_transfer_item.
 
 class CSE_Abstract;
 class CInventoryItem;
@@ -140,7 +141,7 @@ bool xrr_section_is_untracked(pcstr section);
 bool xrr_section_is_anim_item(pcstr section);
 
 // Machine-local everywhere: vanilla persists the player's bolt via m_data, so a
-// peer's bolt id names an unrelated entity on the host.
+// peer re-mints its bolts from its own save and their ids are the peer's.
 bool xrr_section_is_bolt(pcstr section);
 
 // Host: in uses for a multiuse section, instances otherwise. Returns the units

@@ -24,10 +24,9 @@ stream," not to any single message's design:
   FIFO stream**, and every unreliable message shares a second, independent, unordered stream.
 - That single-FIFO ordering is already load-bearing, not incidental. Two documented examples:
   - The wave-6 ownership-seam fact must precede the `PEER_GIVE_ITEM` relay it gates, and does so
-    only because both ride the same reliable lane
-    (`docs/designs/peer-authority/xrr_wave6_reparent_verb.md:2545-2551`).
+    only because both ride the same reliable lane.
   - `ITEM_MOVE`/`ITEM_STATE` ordering was flagged and closed the same way — no lane split exists,
-    so lane-0 FIFO gives the guarantee for free (`docs/designs/peer-authority/xrr_wave6_reparent_verb.md:3854-3860`).
+    so lane-0 FIFO gives the guarantee for free.
   - Both message pairs have since been folded into the single `ITEM_INTENT` envelope
     (`xrr_net_rpc.h:0x37`), which trivially preserves the ordering today — but it means the
     dependency is easy to lose track of if a future split separates ops that still need it.

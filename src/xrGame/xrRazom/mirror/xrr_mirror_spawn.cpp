@@ -984,7 +984,7 @@ void MirrorRegistry::drain_pending_grenades()
                     && mgr && !mgr->is_host())
                 {
                     // Seeding Disable()s the body so host snapshots drive it, not
-                    // local ODE. Never for a fresh-id fallback: nothing would drive it.
+                    // local ODE.
                     CPhysicsShellHolder* psh =
                         smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
                     if (psh && psh->PPhysicsShell() && psh->PPhysicsShell()->isActive())

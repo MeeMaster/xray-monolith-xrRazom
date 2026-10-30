@@ -132,9 +132,7 @@ BOOL CMissile::net_Spawn(CSE_Abstract* DC)
 
 void CMissile::net_Destroy()
 {
-	// xrRazom: scrub any mirror-map entry for this flying missile so a stale
-	// host_id → local_id mapping doesn't outlive the entity (a future grenade
-	// could inherit the same local id and get misrouted).
+	// xrRazom: drop this missile's physics-broadcast entry.
 	xrr_on_missile_destroy(ID());
 
 	inherited::net_Destroy();

@@ -8,7 +8,7 @@ none. Post-fix, gates G1, G2 and G4 pass (§9); G3, G5 and G6 remain unrun.
 Trigger: `11- Preblowout Murder - Ethylia` warns of an incoming emission with
 crow calls. It works on the host and not on peers. Context:
 [xrr_patch_weather.script](../../../xrRazom/gamedata/scripts/xrr_patch_weather.script),
-[xrr_peer_nearby_stash_reads](../peer-authority/xrr_peer_nearby_stash_reads.md) §6 (the
+[item_sync.md, stash reads](../../guides/item_sync.md#stash-reads-the-world-m_data-mirror) (the
 self-healing host-owned-mirror pattern reused here).
 
 ## 1. How the mod works

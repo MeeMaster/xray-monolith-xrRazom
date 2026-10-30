@@ -95,7 +95,7 @@ XRR_MSG( PLAYER_QUICKSLOTS,       0, "PL_QSLOTS"     )  // consumable quickslot 
 
 // Reports state the peer's own inventory (ADD, REMOVE, MUTATE); verbs ask the
 // host to act (DROP, TAKE, BUY, GIVE, ...).
-XRR_MSG( ITEM_INTENT,             0, "ITEM_INTENT"   )  // peer → host, per item: u8 op, then that op's own body
+XRR_MSG( ITEM_INTENT,             0, "ITEM_INTENT"   )  // peer → host (GIVE also host → recipient), per item: u8 op, then that op's own body
 XRR_MSG( MONEY_TRANSFER,          0, "MONEY_XFER"    )  // the sender deducts before sending; host relays or refunds
 XRR_MSG( PEER_ANIM,               0, "PEER_ANIM"     )  // item-use / instruments
 XRR_MSG( PEER_PUSH,               0, "PEER_PUSH"     )  // push an AFK avatar; walls block
@@ -184,7 +184,7 @@ XRR_MSG( ALIFE_TELEPORT,          1, "AL_TELEPORT"   )  // a world fixture's tel
 XRR_MSG( PEER_STASH_DEPLOY,       0, "PEER_STASH"    )  // backpack/tent/sleepbag; the host mints + marks
 XRR_MSG( DESPAWN_REQUEST,         0, "DESPAWN_REQ"   )
 XRR_MSG( WORLD_USE_INTENT,        0, "WORLD_USE"     )  // never relayed: the world half of a named use-verb
-XRR_MSG( MUTANT_LOOT,             0, "MUT_LOOT"      )  // REQUEST/STATE/CLOSE/LOOTED: the host rolls mutant parts exactly once
+XRR_MSG( MUTANT_LOOT,             0, "MUT_LOOT"      )  // REQUEST/STATE/CLOSE/LOOTED: the host locks and stores; the first looter rolls
 XRR_MSG( ITEM_SPAWN,              0, "ITEM_SPAWN"    )  // what creation rows don't carry: player items, a drop to the ground, unsaved items
 XRR_MSG( ITEM_MOVE,               0, "ITEM_MOVE"     )  // parent change
 XRR_MSG( ITEM_REMOVE,             0, "ITEM_REM"      )  // carries the cause

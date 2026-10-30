@@ -234,7 +234,7 @@ at the same time; then the second package gets it.
 | W1 | `guides/world_sync_overview.md` + `world_sync_objects.md` | connect-spawn ×2, world seeds ×4, se mutation, dyn-anomaly seed, restrictors, emission, shared id space, static id table, live-NPC item facts, peer container authority, item-fact authority, minting audit |
 | W2 | `guides/world_sync_creatures.md` | remote-authored predicates, register-before-online, wave 5, squad rows, squad registry, squad identity analysis |
 | N | `guides/npc_mirror_sync.md` | companions, hit callback seam, hit scale |
-| I | `guides/item_sync.md` | track B, wave 6, stable item ids, lease, item mdata, parts, modular scope, anim props, container mutate, take seam, stash reads, corpse open, bolt pickup, money transfer, item-fact triage |
+| I | `guides/item_sync.md` — **done** | track B, wave 6, stable item ids, lease, item mdata, parts, modular scope, anim props, container mutate, take seam, stash reads, corpse open, bolt pickup, money transfer, item-fact triage |
 | A | `guides/peer_world_actions.md` — **done** | use intent, monster use, workshop forwarding |
 | P | `guides/player_sync.md` | avatar pivot, literal zero, vitals, goodwill, rep/rank, wounded rescue, rescue ×3, loot gesture, PR 26 review |
 | Q | `guides/quest_task_sync.md` — **done** | task guards, task setup state, reward relay, news policy |
@@ -344,7 +344,19 @@ found in docs other packages own; each package reads its rows before phase 1:
 | G | `gamma/SUPPORT_STATUS.md` | YACS row: save gate "uncommitted/untested" → shipped and tested; world-mode flags are issue 100 | S |
 | G | `gamma/INVESTIGATION_RESULTS.md` | PAW REVIEW row → moot: `switch_off_in_session` unregisters all PAW callbacks | Q |
 | G | `gamma/SUPPORT_STATUS.md` class-level open item #3 and the `143- Keep Crafting Window Opened` row | `xrr_patch_workshop` captures originals at file scope, load order could drop a patch → it captures none: `gate_button` wraps `InitCallBacks` and resolves `self[method]` at click time; the user confirmed the window stays open on a peer | A |
-| G | `gamma/INVESTIGATION_RESULTS.md` row 143 (REVIEW, who-wraps-whom) | moot for the same reason | A |
+| G | `gamma/INVESTIGATION_RESULTS.md` row 143 (REVIEW, who-wraps-whom) | moot for the same reason; same for the Craft From Stashes / Serious Workshop / Oleh's sounds chain-order rows | A, I |
+| G | `gamma/SUPPORT_STATUS.md` item 2 | Asks whether corpse-loot generation is host-only → it is host-only and lazy; peers get the results as facts | I |
+| G | `gamma/mods/mags_redux.md` §7 | "`carried_mags` is lost on a peer reload", cites `xrr_send_container_snapshot` → `carried_mags` is declared (the five open cases in memory replace the row); the function is gone | I |
+| M | `guides/modding_guide.md` §5.6 | Manifest read "when the first peer joins" → at the first rotation tick with peers, a touch, or the first join push, whichever comes first (`ensure_armed`) | I |
+| E | `engine/alife-objects-ids.md` §Ids, §Items, release | Missing: the id-exhaustion discriminator and reuse order; the modular-scope `m_cur_scope` STATE byte; `! ERROR on rejecting: entity not found` is vanilla noise. Exact text in `docs_cleanup/closeout_I.md` (f) | I |
+| E | `engine/lua-script-env.md` | Missing: ltx `useN_action_functor` resolves `module.fn` at call time; `add_functor` / `RegisterScriptCallback` hold the value, so a wrap must re-register | I |
+| T | `mt/decisions.md` ungated SP edits | Missing: the `m_cur_scope` STATE byte and `net_Spawn` read (solo keeps a modular optic across offline); user signed it off | I |
+| C | `guides/code_architecture.md` | Candidate decision "no dual-model session flag during a migration"; the user asked for an explanation, answer pending (closeout_I D4) | I |
+| W1 | `guides/world_sync_objects.md` "Item facts" | Condition voiced "when `discrete`" → only for companion / NPC-ruck items, box or corpse items on every write (`xrr_on_item_condition_set`); `host_voices_item` also admits live free-standing items (`xrr_host_free_standing_item`); the props-timer "has not fired" claim vs X10's 116 expiries: ask the user | I |
+| W1 | `designs/peer-authority/xrr_live_npc_item_facts.md`, `xrr_peer_item_fact_authority.md` | `device_torch` `anim_item` exemption → gone; "dead avatar refused as a `CONTAINER_MUTATE` container" → accepted (`dead_avatar` branch) | I |
+| W1, W2, C | `designs/ids/xrr_shared_id_space.md`, `xrr_wave5_creature_adoption.md`, `audits/peer_local_minting_audit_2026-09-13.md`, `audits/xrr_live_session_385427c39.md` | Still link deleted I designs (track B, wave 6, stable ids); all HISTORY or ABSORBED, so they go with their package | I |
+| W1, P | `guides/item_sync.md` | Links `xrr_peer_container_content_authority.md` (W1: repoint to `world_sync_objects.md`) and `xrr_peer_vitals_via_cse.md` (P: repoint to `player_sync.md`) | I |
+| — | `guides/xrr_sync_reference.md` "ITEM_INTENT wire layout"; `guides/quest_task_sync.md` "Turn-in" | One report layout for every op, peer → host only → ops 0–2 only, verbs have own bodies, `GIVE` also host → recipient; Turn-in lacks the over-consume why and four gaps. Text in `closeout_I.md` (f); no package owns them, do at the structure step | I |
 | G | `gamma/PEER_PERSISTENCE.md` body | Pstor replicates wholesale; `xrr_local_` stripped from both paths; arena bridge location; PER_PLAYER counts → allowlist down, a peer's `xrr_local_` keys go to PeerDb (`session_lifecycle.md`) | S |
 | M | `guides/lua_api.md`, PeerVar paragraph | "`xrr_local_` never crosses the wire", "saved every few seconds" → keys reach the host every 5 s and disk only at a host save | S |
 | M | `guides/modding_guide.md` §5.2 | "this blob applies last" → the m_data blob applies first, at world create | S |

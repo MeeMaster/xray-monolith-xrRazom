@@ -200,7 +200,7 @@ Two deliberate behaviour changes:
 > Mags Reloaded's `pouches` and `speed_loaders` are declared from `xrr_item_mdata`'s own
 > presence-gated built-ins, not from here: one patch per mod.
 > The generic module does the change detection, the ownership gate and the id-lifetime
-> bookkeeping this section hand-built per mod. Design: `docs/designs/peer-authority/xrr_item_mdata.md`.
+> bookkeeping this section hand-built per mod. How it works: `docs/guides/item_sync.md#lua-item-data-se-data-and-m_data-riders`.
 > The reasoning below is kept because it is what motivated the generalisation.
 
 `xrr_item_se_data` is a *generic* rider: it serialises the whole of
@@ -342,7 +342,7 @@ Neither half needed a new mechanism, which is the answer to "is this a class or 
   bridge for a *declared key*, with change detection by content poll instead of setter aliases —
   so a mod that writes its table directly, with no setter at all (Mags Reloaded's `pouches` /
   `speed_loaders`), is covered by the same one-line declaration. Issue #42,
-  `docs/designs/peer-authority/xrr_item_mdata.md`.
+  `docs/guides/item_sync.md#lua-item-data-se-data-and-m_data-riders`.
 - One thing the next mod of this shape will hit the same way: "the host re-runs the mod's own
   dispatcher" imports that dispatcher's *local-click* semantics wholesale — its action lock, its
   key-cancellable loops, its sounds. That is a mechanism question, not a coverage one, and it is

@@ -12,7 +12,7 @@
 #include "string_table.h"
 #include "game_cl_base_weapon_usage_statistic.h"
 #include "game_sv_mp_vote_flags.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: routed ground pickup (wave 6 §4)
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: routed ground pickup
 
 EGameIDs ParseStringToGameType(LPCSTR str);
 LPCSTR GameTypeToString(EGameIDs gt, bool bShort);
@@ -438,7 +438,7 @@ void game_cl_GameState::SendPickUpEvent(u16 ID_who, u16 ID_what)
 	CObject* O = Level().Objects.net_Find(ID_what);
 	Level().m_feel_deny.feel_touch_deny(O, 1000);
 
-	// xrRazom (wave 6 §4): on a peer, picking up a host-owned ground item is
+	// xrRazom: on a peer, picking up a host-owned ground item is
 	// an INTENT — the host performs the take and the answer arrives as
 	// ITEM_MOVE(dest-self). The feel-deny above is the RTT cover, exactly the
 	// vanilla-MP model this seam always carried. Verb-applied echoes,

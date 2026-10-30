@@ -345,7 +345,7 @@ As built (`MIRROR_ONLINES_PER_DRAIN`):
 `xrr_defer_item_props` because "no client object is coming". For a mirror
 registered at dispatch one is coming, and `attached` is client-only — a CSE
 cannot hold it. Without this, join sets lose the attach state they carry today
-(step B of [`xrr_anim_prop_items.md`](../peer-authority/xrr_anim_prop_items.md)):
+([item_sync.md, the attached flag](../../guides/item_sync.md#the-attached-flag)):
 an NPC eating at join would hold nothing until its next edge.
 
 Both sites defer the props, with the reconcile deadline, when the holder still

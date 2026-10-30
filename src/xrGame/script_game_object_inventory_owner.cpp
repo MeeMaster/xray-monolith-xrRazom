@@ -411,7 +411,7 @@ void CScriptGameObject::UnloadMagazine(bool bKeepAmmo)
 		return;
 
 	weapon_magazined->UnloadMagazine(bKeepAmmo);
-	xrr_on_weapon_magazine_unloaded(weapon_magazined);  // xrRazom: host box/corpse unload → push to peers
+	xrr_on_weapon_magazine_unloaded(weapon_magazined);  // xrRazom: host box/corpse unload → ITEM_STATE to peers
 }
 
 void CScriptGameObject::ForceUnloadMagazine(bool bKeepAmmo)
@@ -437,7 +437,7 @@ void CScriptGameObject::ForceUnloadMagazine(bool bKeepAmmo)
 		return;
 
 	weapon_magazined->UnloadMagazine(bKeepAmmo);
-	xrr_on_weapon_magazine_unloaded(weapon_magazined);  // xrRazom: host box/corpse unload → push to peers
+	xrr_on_weapon_magazine_unloaded(weapon_magazined);  // xrRazom: host box/corpse unload → ITEM_STATE to peers
 }
 
 //
@@ -646,7 +646,7 @@ void CScriptGameObject::TransferItem(CScriptGameObject* pItem, CScriptGameObject
 	u16 to_id   = pForWho->object().ID();
 	u16 item_id = pIItem->object().ID();
 
-	// xrRazom (wave 6 §4): on a peer, taking a host-owned item (container /
+	// xrRazom: on a peer, taking a host-owned item (container /
 	// corpse / NPC stock → own actor) is an INTENT — no local events; the
 	// host's ITEM_MOVE dest-self echo performs the take. This one seam covers
 	// the Tronex On_Item_Exchange funnel and every base-script call site.
@@ -694,7 +694,7 @@ void CScriptGameObject::TakeItem(CScriptGameObject* pItem)
 		const CGameObject* parentGO = smart_cast<CGameObject*>(pIItem->object().H_Parent());
 		if ((inventory_owner || inventory_box) && parentGO)
 		{
-			// xrRazom (wave 6 §4): same reroute as TransferItem — this is the
+			// xrRazom: same reroute as TransferItem — this is the
 			// live FDDA pickup path (take_item_anim → actor:take_item).
 			if (xrr_route_transfer_item(parentGO->ID(), object().ID(), pIItem->object().ID()))
 				return;

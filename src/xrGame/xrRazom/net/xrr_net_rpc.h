@@ -173,7 +173,7 @@ enum InvFieldMask : u16
     INV_F_CONDITION      = 0x0001,  // f32 — peer-side current condition
     INV_F_COUNT          = 0x0002,  // u16 — CWeaponAmmo box stack
     INV_F_AMMO_ELAPSED   = 0x0004,  // u16 — CWeaponMagazined loaded magazine
-    INV_F_ADDON_STATE    = 0x0008,  // u8 addon_state (scope/silencer/GL bitfield)
+    INV_F_ADDON_STATE    = 0x0008,  // u8 addon_state (scope/silencer/GL bits)
                                     // + u8 scope_index (which optic the scope bit means)
     INV_F_SLOT           = 0x0010,  // u8  — inventory slot (0xFF unslotted)
     INV_F_PLACE          = 0x0020,  // u8  — eItemPlace

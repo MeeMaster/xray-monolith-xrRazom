@@ -13,7 +13,6 @@ where the peer last had it — proto 104. Rewritten 2026-09-14 after the refusal
 that the goal is an id-perfect peer, not a peer that detects divergence; design-reviewed
 the same day (in-flight spawns, the `entity_Destroy` step, the peer death-eject queue —
 §4).
-**Evidence:** [`docs/item_fact_authority_triage_2026-09-14.md`](../../audits/item_fact_authority_triage_2026-09-14.md).
 **Classification:** general gap — a class of host fact the peer drops. Fixed in xrRazom
 proper. **No wire change**; `XRR_PROTOCOL_VERSION` stays 103.
 
