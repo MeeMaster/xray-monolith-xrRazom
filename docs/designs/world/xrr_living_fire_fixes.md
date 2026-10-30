@@ -714,7 +714,7 @@ Found in the run:
     spawn of that mirror's object, so a mirror that was offline for the edge gets it too.
   - *PDA messages* — news from a host-only task status functor, mostly deferred to time
     events. `check_task` runs in the news share scope and a timer armed inside one fires
-    inside one (`features/xrr_news_broadcast_policy.md`).
+    inside one (`guides/quest_task_sync.md`, PDA news).
   - *Weather effect* — a raw `level.set_weather_fx` from that functor. The two FX
     bindings relay a started effect on `WEATHER_SYNC`; the quest's earthquake is
     relayed by `xrr_patch_nta`.

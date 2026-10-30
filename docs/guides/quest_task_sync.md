@@ -9,10 +9,6 @@ Where a design doc already describes one part in detail, this guide gives the ru
 
 | Design | What it holds |
 |---|---|
-| [xrr_task_replication_guards.md](../designs/features/xrr_task_replication_guards.md) | The host's task text on the wire, the peer's text floor, local tasks |
-| [xrr_peer_task_setup_state.md](../designs/features/xrr_peer_task_setup_state.md) | The task pstor rider on `TASK_UPDATE`, multifetch lists, verdicts only from `FORCED_TASK` |
-| [xrr_quest_reward_relay.md](../designs/features/xrr_quest_reward_relay.md) | Relayed reward calls, frar pricing, the party gather before completion |
-| [xrr_news_broadcast_policy.md](../designs/features/xrr_news_broadcast_policy.md) | Which host PDA lines reach peers |
 | [xrr_actor_pstor_ownership.md](../designs/session/xrr_actor_pstor_ownership.md) | The essentials allowlist, the peer's own pstor and m_data in PeerDb |
 | [xrr_host_authoritative_restrictors.md](../designs/world/xrr_host_authoritative_restrictors.md) | Restrictor logic evaluated on the host for every player |
 
@@ -39,6 +35,7 @@ instead of repeating them. Lua paths are under `xrRazom/gamedata/scripts/`, C++ 
 - [The actor pstor](#the-actor-pstor)
 - [The Bar arena](#the-bar-arena)
 - [Log lines that prove it](#log-lines-that-prove-it)
+- [Decisions that stand](#decisions-that-stand)
 - [Known gaps](#known-gaps)
 
 ## The model
@@ -81,6 +78,10 @@ for the host to run.
 | `JOIN_ACHIEVEMENTS` / `ACHIEVEMENT_EARNED` | host → joiner / any ↔ any | Achievement names | [achievements](#achievements) |
 | `JOIN_INFO_PORTIONS` / `INFO_PORTION_DISABLE` | any ↔ any | Actor info-portion gives and disables. Live gives reuse `JOIN_INFO_PORTIONS`; there is no separate give message | [info portions](#info-portions) |
 | `JOIN_ACTOR_PSTOR`, `PEER_PSTOR` | host → joiner / both ways | The essentials, the peer's own pstor | [the actor pstor](#the-actor-pstor) |
+| `GAME_NEWS` | host → all | A shared PDA news line, rebuilt in the peer's locale | [PDA news](#pda-news) |
+
+Multifetch lists have no task message: they ride the world m_data mirror (`WORLD_MDATA`,
+[multifetch lists](#multifetch-lists)).
 
 The task writers are in `net/xrr_rpc_pda.cpp` (`xrr_pda_send_*`), the join bulk in
 `sync/xrr_join_sync.cpp` (`XrrJoinSync::tasks`). The Lua handlers are in `xrr_net_client.script`
@@ -201,6 +202,18 @@ Fail and cancel take the same path: `set_task_failed` sends 1, `set_task_cancell
 | Host-only functors | `HOST_ONLY` in `xrr_patch_task_guards.script`: each returns a fixed value on a peer | Setup effects, spawns and status functors that read host caches |
 | Target and text functors | `wrap_task_functors` | Answered from the host's data ([text](#task-text), [targets](#targets-and-shadows)) |
 
+**Why verdicts come only from `FORCED_TASK`.** Dynamic tasks carry a
+`{!task_giver_alive(<tid>)} fail` condlist. A peer world holds only the host's online creatures, so a
+giver off-level or out of range has no peer server object, and the condlist latched
+`last_check_task = "fail"`. The peer's `task_fail` override (`xrr_patch_client.script`) refuses to
+fail without `forced_status == "fail"`, so the task stayed in the PDA, but every reader of
+`last_check_task` (QoL Bundle's `fetch_item_icon`, a task monitor) saw it failed. The `check_task`
+wrap now nils `status_functor` and swaps `condlist` for a shared empty table (`NO_CONDLISTS`) on a
+peer, restoring both afterwards; a local task keeps its condlists. A peer's `last_check_task` is set
+only when vanilla `task_complete` or the peer's `task_fail` override consumes a `forced_status`. The host's `task_callback` sends
+`FORCED_TASK` for every completion and failure, so a condlist verdict on the host reaches the peer one
+message later.
+
 Since the `check_task` cut, several `HOST_ONLY` entries may be reachable on a peer only through a
 caller outside `check_task`, if at all; nobody has checked which. `all_attackers_dead` exists because
 `MDATA[tid].attackers` is host-only: on a peer it is nil, and `pairs(nil)` is fatal. It returns
@@ -209,13 +222,17 @@ host still fights.
 
 ## Task text
 
-The host's `current_title` and `current_descr` ride every `TASK_UPDATE` and bulk entry. A peer's own
-text functors would read its machine-local state and return the wrong text or nil.
+The host's `current_title` and `current_descr` ride every `TASK_UPDATE` and bulk entry
+(`broadcast_task` → `XrrAlife():SendGetTask`; the join bulk in `XrrJoinSync::tasks`). A peer's own
+text functors would read its machine-local state and return the wrong text or nil. Both writers send
+`""` for a missing value, and the peer's `stash_synced_task_text` turns `""` back into nil, so an
+empty host title falls through to the peer's own functor and then the floor below, instead of
+becoming an empty title.
 
 On the peer, `wrap_task_functors` answers `title` and `descr` in this order:
 
-1. the host's text (`xrr_get_synced_task_text`), stashed before the give, because `CGeneralTask.__init`
-   runs the text functors synchronously;
+1. the host's text (`xrr_get_synced_task_text`, from `_G.xrr_synced_task_text`), stashed before the
+   give, because `CGeneralTask.__init` runs the text functors synchronously;
 2. the local functor, inside a `pcall`;
 3. the task's last known text;
 4. a placeholder string (`st_xrr_task_untitled` / `st_xrr_task_no_descr`).
@@ -228,12 +245,53 @@ title becomes a null `shared_str` that crashes later
 The wrap forwards extra arguments (`...`): `multifetch_task_descr_functor` takes a fifth one, and a
 four-argument wrap broke the multifetch preview on both machines.
 
+The wrap's peer branch is skipped on the host and for a [local task](#local-tasks). `XrrIsHost()` is
+true in solo, so solo play never enters it. `wrap_task_functors` wraps the `task_functor` table once
+per VM, from `xrr_patch_task_guards.apply()`; an entry assigned after that is not wrapped.
+`xrr_patch_quest_story_dialogs.script` does this on purpose for `yan_ecolog_semenov_task_target_1`,
+which carries its own `XrrIsHost()` branch.
+
+An entry is dropped only by `xrr_session_cleanup` or by an update that carries no text, never when
+a task ends. Each give is preceded by a
+fresh stash for its id, so a stale entry is never read.
+
 **Dynamic tasks need their pstor family.** A dynamic task keeps its generated parameters in
 `pstor[task_id]`, written by `on_init`, which the peer does not run. Without it the peer's title
 functor (`general_fate_name`) returned an empty name. `TASK_UPDATE` carries the family, applied by
 `apply_task_pstor_family` (`net/xrr_rpc_pda.cpp`) before `OnPlayerTask` gives the task, as a
 field-wise merge so the peer's own fields under `pstor[task_id]` survive. An already-given task heals
 itself: `CGeneralTask:check_task` re-reads the title every 500–1000 ms.
+
+- The family is one table, `XrrPstorEssentials::TASK_KEY_SUFFIXES` (`""`, `_fetch`, `_fetch_count`, in
+  `sync/xrr_pstor_essentials.h`). The essentials classifier and the rider writer
+  (`write_task_pstor_family`) both read it, so they cannot drift; a new key family is one row.
+- The writer sends every suffix every time, an absent key as `PSTOR_NIL`, and a count of 0 when the
+  actor pstor cannot be collected.
+- The reader runs each entry through `xrr_pstor_apply_host_value`: only a table value under a task id
+  merges on a peer; every other value overwrites. A nil value is a no-op (`pstor_apply_actor_var`
+  refuses nil), so the rider never deletes a key.
+
+### Multifetch lists
+
+`tasks_multifetch` keeps each multifetch task's required and optional lists in a file-local `_M`. Only
+the offer setup builds it (`xr_effects.multifetch_on_job_descr`, on the host), and it persists only
+through `save_state` (`m_data.multifetch_data`) and comes back only through `load_state`.
+
+- `multifetch_data` is a row of the world m_data manifest (`xrr_world_mdata.script`), so it rides
+  `WORLD_MDATA`: the rotation diff, the join (`xrr_world_mdata_send_join`) and on demand.
+- **Host:** the `xr_effects.multifetch_on_job_descr` wrap in `xrr_patch_quests.script` runs the
+  original, then, when hosting, `tasks_multifetch.save_state` and
+  `XrrWorld():TouchWorldMData("multifetch_data")`. The `save_state` puts `_M` into m_data before the
+  publish: after a host load with no `multifetch_data`, m_data would not hold `_M`, and the rotation
+  would ship a delete.
+- **Peer:** the `xrr_world_mdata.on_apply("multifetch_data", …)` handler runs vanilla
+  `tasks_multifetch.load_state`, which rebinds `_M` to the delivered table. Nothing else runs, so no
+  offer news is posted.
+
+The wrap covers every host-side run of the offer setup: the host's own dialog, the taskboard and
+`capture_offer_message` serving a peer all call the same `xr_effects` entry. It is installed in
+`apply()`, after `axr_main` has loaded every script; a mod that removes or renames the effect turns it
+off silently.
 
 ## Targets and shadows
 
@@ -283,16 +341,24 @@ target has moved more than 50 m, at most every 5 s
 ## Local tasks
 
 `_G.xrr_local_tasks[task_id] = true` keeps a task on the machine that gave it. Two modules declare
-local tasks: `xrr_patch_paw.script` (the PAW waypoint) and `xrr_patch_weather.script`
-(`hide_from_surge`, `hide_from_psi_storm`).
+local tasks: `xrr_patch_weather.script` (`hide_from_surge`, `hide_from_psi_storm`) and
+`xrr_patch_paw.script` (`task_placeable_waypoint`). PAW itself is switched off in a session
+(`switch_off_in_session`: its callbacks unregistered, `paw_enabled = false`, the `st_xrr_paw_disabled`
+notice), and shared map marks replace it ([coop_ui.md](coop_ui.md)). The PAW declaration stays for a
+waypoint task carried in the host's save.
 
 Five places check `XrrJoinSync::xrr_task_is_local`, all on the wire side rather than at the Lua
 callers: the four senders (`xrr_pda_send_task_update`, `xrr_pda_send_forced_task_state`,
 `xrr_pda_send_quest_accept`, `xrr_pda_send_quest_reward`) and the join bulk's per-task filter. The pstor essentials skip a
-local task's keys too (`XrrPstorEssentials::is_local_task_key`). On its own machine a local task keeps
-its condlists, and its functors answer locally.
+local task's keys too (`XrrPstorEssentials::is_local_task_key`). The check has to sit in the
+senders: a peer's accept is sent not only from a locked dialog but from any giver with a live npc id.
 
-Pseudo-ids (`__drx_sl`, `__barrier_*`, `__dlg:*`) are never in the table and always pass.
+On its own machine a local task keeps its condlists, and its functors answer locally. A local task
+given on a peer still loses `on_init` and `give_reward` there: those cuts key on `XrrIsClient()`
+alone. The weather tasks have neither, so this does not matter today.
+
+Pseudo-ids (`__drx_*`, `__barrier_*`, `__dlg:*`, `__companion_*`, `__yan_*`, `__arena_*` and
+others) are never in the table and always pass.
 
 ## The silent restore
 
@@ -358,6 +424,19 @@ The fix for a non-unique section is an id plus a section fingerprint, not a retu
 3. After the replay, `ConsumePartyItems` takes any remainder from the peers. Each removal by id is an
    `ITEM_REMOVE(CONSUME)`, so PeerDb drops the record at once (`ArmQuestConsume`).
 
+- `start_gather` asks only for the shortfall over the host's own count (`get_personal_item_count`)
+  and returns false when nothing moved, so a task with nothing to gather never waits. A wait record
+  left 1 s past its deadline (a completion that failed while held) is dropped. The needed sections
+  come from `completion_need_by_sec`, which `task_callback` also uses for the consume backstop.
+- `XrrAlife():GatherPartyItems` → `xrr_gather_party_section` (`sync/xrr_possession.cpp`) moves
+  candidates into the host's actor, in the order below, until the shortfall is covered, with
+  `xrr_transfer_item`: vanilla trade events, PeerDb updated.
+- Gather and consume share `collect_party_candidates`: connected peers only, items with a host entity
+  under the avatar, belt copies last (GAMMA's frar never takes a worn artefact), then smallest first.
+  A multi-use section counts uses; an item that cannot be split moves whole, and its leftover uses
+  stay in the host's inventory.
+- Multifetch's optional items are not gathered; they stay with whoever holds them.
+
 **Barrier defense.** Vanilla `distance_to_barrier` measures object id 0, the machine's own actor.
 `install_barrier_party_distance` (`xrr_patch_task_guards.script`) replaces it on the host with the
 nearest of the host actor and every alive avatar, in XZ like vanilla's `dist2d_sqr`. One minimum
@@ -386,6 +465,18 @@ when it is a fetch task (below). It merges three sources:
    call: the blob carries `@<effect>:<args>`, and the peer's `OnQuestReward` runs its own installed
    effect, so it gets the mod's formula and its own random roll. `reward_random_money_by_dist` sends
    the host's money delta instead: its task var is cleared by the same `on_complete`.
+
+   - `relay_call(name)` builds `@name:arg1:arg2…` with every argument `tostring`'d and money 0. The
+     relayed set: `reward_money`, `reward_random_money`, `reward_exact_money`, `reward_item`,
+     `reward_random_item`, `drx_sl_reward_random_rifle`, `drx_sl_reward_random_artefact`,
+     `increase_rank`, `decrease_rep`, `devushka_quest_one_reward`.
+   - `give_actor`, `give_item`, `give_items` and `give_letter` send plain sections, which the peer
+     creates with `alife_create_item`.
+   - The host measures a money delta (`db.actor:money()` before and after) only for an outermost,
+     hosted, condlist-fired captured call.
+   - **Peer:** `OnQuestReward` splits the blob on `,`. For an `@` entry it calls the peer's wrapped
+     `xr_effects[eff]` with the `:`-separated string arguments; a client outside a condlist is not
+     suppressed, so the wrapper runs the original.
 3. **Dialog payouts**, registered with `xrr_quest_reward.add_pending`: the barrier defense hand-in
    pays inside Lukash's dialog, before `task_callback` runs.
 
@@ -395,18 +486,27 @@ when it is a fetch task (below). It merges three sources:
   another would otherwise pay twice.
 - Goodwill is not captured: the C++ goodwill setter hook shares the host's actual write.
 
-frar pays from a 1 s timer after the replay. The frar wrap arms a relay; when the matching
-`reward_random_money` fires outside a condlist, the host is paid by vanilla and the same price range
-goes to peers as a second `QUEST_REWARD` (`fetch pay relayed`). `multifetch_remove` pays the host
-directly; its money delta joins the accumulator, so every player gets the same figure, as in vanilla.
+**Fetch pay.** frar (vanilla `tasks_fetch.script`) prices the item and pays through
+`xr_effects.reward_random_money(actor, npc, {min, max})` from a 1 s `CreateTimeEvent` after the
+replay. The frar wrap, only when hosting and inside a completion, arms a relay: an entry in a task-id
+FIFO with a 3 s expiry (`arm_fetch_pay_relay` / `take_fetch_pay_relay`), because frar can return
+without paying. Only a `reward_random_money` fired outside a condlist on the host takes an entry; one
+fired from a condlist is a real reward and captured as such. The host is paid by vanilla, and the same
+price range goes to peers as a second `QUEST_REWARD` (`fetch pay relayed`). Each peer rolls its own
+±10 % over the installed frar's price, so condition, the artefact factor and GAMMA's pricing rules all
+apply.
+
+`multifetch_remove` pays the host directly. Its money delta joins the accumulator
+(`install_host_after_hooks`, `xrr_patch_task_guards.script`), so every player gets the same figure, as
+in vanilla.
 
 A failed task sends its captured `on_fail` penalties the same way (`broadcast_fail`), and sends
 nothing when there are none. Other senders of `QUEST_REWARD` stand outside any task: a reward effect
-fired by a restrictor (id `restrictor`), the arena payout (`__arena_reward`) and the Yantar psi helmets
-(`__yan_*`).
+fired from any condlist on the host outside a completion (id `restrictor`: restrictors, NPC logic,
+smart terrains), the arena payout (`__arena_reward`) and the Yantar psi helmets (`__yan_*`).
 
-The full design, the formula history and the open items are in
-[xrr_quest_reward_relay.md](../designs/features/xrr_quest_reward_relay.md).
+No reward amount is re-derived from a copied formula: the old `calc_fetch_money` and `eco_rewards`
+copies are gone ([decisions](#decisions-that-stand)).
 
 ## Dialog actions the host runs
 
@@ -520,15 +620,64 @@ for every player and replicates each section switch
 
 ## PDA news
 
-Host news is local unless its origin is declared shared. `xrr_queue_game_news`
-(`net/xrr_rpc_world.cpp`) sends a line only when it is raised in a share scope
-(`xrr_with_news_broadcast`) or when a frame on the Lua stack belongs to an origin declared with
-`xrr_share_news_from`. A suppress scope (`xrr_without_news_broadcast`) forces it local. Task notices are
-always local: `send_task` runs under a suppress scope, because each machine pops them from its own
-synced task state. The model, the declared origins and the audit are in
-[xrr_news_broadcast_policy.md](../designs/features/xrr_news_broadcast_policy.md).
+Host news is local unless its origin is declared shared. A peer never broadcasts news.
 
-The host's `check_task` runs inside a share scope, so a status functor's narration reaches the party.
+**The seam.** Every `give_game_news` reaches `_give_news`
+(`script_game_object_inventory_owner.cpp`), which calls `xrr_queue_game_news`
+(`net/xrr_rpc_world.cpp`) after vanilla's `AddGameNews`. It returns unless `hosting_peers()` (host
+and `has_active_peers()`) and `news_is_shared()`:
+1. inside a suppress scope (`xrr_without_news_broadcast`): local;
+2. inside a share scope (`xrr_with_news_broadcast`): shared;
+3. otherwise shared only if a frame on the Lua stack belongs to a declared origin (`origin_on_stack`).
+
+Both scopes are depth counters, because a scope wraps arbitrary Lua that can re-enter. A queued line
+is decompiled for i18n at once (`XrrNewsI18n::decompile`) and flushed once per tick by
+`xrr_tick_pending_news` as `GAME_NEWS`; the peer's `xrr_receive_game_news` rebuilds it in its own
+locale.
+
+**Sound.** `xr_sound.set_sound_play(AC_ID, …)` calls `xrr_set_news_sound`
+(`xrr_patch_common.script`), which keeps the sound only when the caller's context is shared. The flush
+attaches it to the tick's first line, so a local line's sound never pairs with a shared line,
+whichever order vanilla calls them in.
+
+**Declaring an origin.** `xrr_share_news_from(name | fn)` (`net/xrr_net_script.cpp`): a string
+declares a whole script, a Lua function is captured by its source and first line (a C function is
+refused, logged `shared origin refused`). `frame_is_origin` matches a function by
+`(source, linedefined)`, a script by its chunk name's basename, case-insensitive. Origins are cleared
+whenever scripts are registered, i.e. with each VM rebuild.
+- A coroutine's frames are not on the main stack, so its lines stay local.
+- A function declaration misses a line from a `CreateTimeEvent` closure created inside it and from a
+  `return funnel(...)` tail call (LuaJIT drops the frame). A whole-script declaration survives both.
+- Declare the origin, never a funnel: `dynamic_news_helper.send_tip` and `news_manager.send_treasure`
+  carry personal and world lines alike.
+
+**Scopes.** `xrr_with_news_broadcast` / `xrr_without_news_broadcast` are raw `lua_CFunction`s: they
+forward the arguments and all results, run `fn` under `lua_pcall` with a traceback, and re-raise only
+after the scope object is destroyed. A Lua error is a foreign SEH exception under `/EH-` and would
+skip the destructor, pinning the scope open.
+
+**Timers inherit a share scope.** `patch_time_events_inherit_news_share` (`xrr_patch_common.script`)
+replaces `_G.CreateTimeEvent`. When `xrr_news_share_scope_open()` holds (share depth, no suppress
+depth, hosting peers), it stores `xrr_with_news_broadcast` as the callback and the real one as its
+first argument, with no closure. A declared origin does not carry over to its timers.
+
+**What is shared.**
+
+| Kind | Origins |
+|---|---|
+| Scripts (`declare_shared_news_origins`, `xrr_patch_common.script`) | `dynamic_news_manager`, `xr_remark`, `mob_remark`, `sim_offline_combat`, `tasks_defense`, `z_barrier_defense_emission_fix`, `tasks_guide` |
+| Functions (same place) | `sound_theme.npc_sound.play` (actor and object sound themes stay local), `dialogs_mlr.show_goodwill_change_message` (follows the shared goodwill write), `dialogs_agr_u.send_news_agr_u_bandit_boss_on_going` (if the module exists) |
+| RF packages (`xrr_patch_rf_packages.script`, host only) | `tb_radio_thing`, `failsafepackagespawn`, `checkrelationchange`, `remindaboutpackage`; the peer NOPs all four |
+| Share scopes | the host's `check_task`, so a status functor's narration reaches the party; replicated restrictor condlist picks (`patch_pick_news`, `xrr_patch_restrictor_logic.script`, keyed on `storage_of(npc).xrr_local == false`); xrRazom's join and leave tips (`deferred_tip`) and the stash-cleaned `send_treasure` in `xrr_net_server.script`; the NTA party trigger tips (`xrr_patch_nta.script`) |
+
+The host-only origins are not run on the peer: DNM is silenced there, `GossipTaskDRX` and
+`RadioInHeli` included, and `tasks_defense` / `tasks_guide` have their first update NOP'd
+(`xrr_patch_client.script`). `xrr_net_server` uses scopes rather than a whole-script declaration.
+
+**Always local.** Task notices: `send_task` runs under a suppress scope, because each machine pops
+them from its own synced task state. `relocate_money` and `relocate_item` too
+(`patch_relocate_news_local_only`, `xrr_patch_common.script`): a declared origin such as
+`tasks_defense` gives tasks and rewards, and every machine pops those notices itself.
 
 ## Achievements
 
@@ -629,16 +778,89 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
 | `AchievementEarned: applied …`, `SyncJoinAchievements: …` (`[xrRazom]`) | host | The host's apply and re-send, the join bulk |
 | `SyncJoinActorPstor: N essentials (M dropped …)` (`[xrRazom]`) | host | The join pstor |
 
+## Decisions that stand
+
+**Task text and local tasks**
+- **Replicate the functors' output, not their inputs.** Text is sent because a functor may read any
+  machine-local state; the pstor rider replicates inputs only where a peer-side reader needs them.
+- **Text is sent unconditionally**, not only for sections with a text functor. The senders fire on
+  give, stage, target, giver change, drift and once per join, never per tick, and the C++ join writer
+  cannot read the task ini cheaply.
+- **The host text enters through the functor wrap, not a `CGeneralTask` hook**: one mechanism covers
+  `__init` and `check_task` with no ordering dependency, and no second `give_task` sanitiser.
+- **The floor substitutes for nil and false, never for `""`** (a `""` the local functor returns is
+  kept). Only a NULL pointer becomes a null `shared_str`; `""` is a valid title. The placeholder is a string-table id, translated where it is
+  used.
+- **No null guard in the engine's `xr_ToUTF8`.** The text replication and the floor keep a NULL title
+  from forming; the same line also uses the title as a format string, and fixing one of two adjacent
+  defects in an engine file is worse than neither. If it is ever fixed, fix both together.
+- **Local tasks are checked at the wire senders**, not at their Lua callers, so a new caller needs
+  nothing. The registry is a Lua table read from C++; an `.ltx` key was rejected because it would mean
+  scanning every task section at startup; revisit if the list grows past a handful. A local task never
+  reaches a peer, so no retraction message exists.
+- **A blanket peer-side wrap can disable a mod's own recovery** (PAW's `end_waypoint_task` on a nil
+  waypoint sits inside the target functor). Keep this in mind for any new blanket wrap.
+
+**Task state**
+- **No periodic host → peer diff of the essential pstor keys**: it would be per-period Lua work on the
+  host. The rider rides `TASK_UPDATE`, which is sent anyway.
+- **Multifetch reuses the world m_data mirror** rather than a task-message field: `_M` is m_data a mod
+  reads only in `load_state`, the case the manifest exists for.
+- **Verdicts come only from `FORCED_TASK`** for every task except a local one, whose only authority is
+  its own machine.
+- **A general gap, not a mod patch.** QoL Bundle's `fetch_item_icon` exposed it, but the class is any
+  peer-side reader of running-task state, so the fix is the rider, the manifest row and the verdict
+  rule.
+
+**Rewards**
+- **Run the installed code, never re-derive an amount.** A reward reaches a peer as a relayed call (the
+  mod's formula, the peer's own roll) or as the host's measured outcome, only when the effect reads
+  host-only state. The old copied fetch formula dropped condition, `max_use`, the 50 floor and the
+  artefact factor, and overpaid an artefact fetch about 2.5× on GAMMA. Rejected: a bigger copy,
+  per-mod patches, a new message slot. What players see: one money news line per relayed effect, and
+  with two or more peers each rolls its own random item.
+- **Turn-in follows vanilla**: the party's share moves into the host's actor before completion and the
+  installed `on_complete` prices and consumes it, rather than peer items being destroyed unpriced.
+
+**News**
+- **Local by default, shared by origin.** On a 577-mod pack, opt-out per site let every mod's personal
+  tip reach every peer and doubled every system both machines run. The news `type` byte cannot
+  classify: the common tip helpers and DNM all pass 0.
+- **A misclassified line fails safe**: the peer loses that line, never gets pollution. This holds only
+  because each host-only class is declared up front; an undeclared class loses all its lines.
+- **Scopes where xrRazom computes authority; the stack walk only for third-party origins** whose entry
+  points cannot be wrapped (registered callbacks hold the function value).
+- **The restrictor scope is not a `bind_restrictor` declaration**: scheme-internal calls run on every
+  machine and would double.
+- **A mod effect registered via `register_effect` that raises news must run under the suppress scope on
+  the host**, or the host's broadcast and the peer's replay double it.
+- Cost: on a host with peers only, once per line, through the C API, with no Lua allocation.
+
 ## Known gaps
 
 **Tasks**
 - The peer's task text refreshes only when the host broadcasts (a give, a stage or target change, a
   giver change, a drift). A host text change without one of these leaves the peer on the last text.
+- A functor that returns pre-translated text (PAW's does) ships the host's language; one that returns a
+  string-table id translates on each machine. `xrr_note_translation` (`string_table.cpp`) is the rail
+  if this ever matters.
+- A `task_functor` entry assigned after `xrr_patch_task_guards.apply()` escapes the text and target
+  guards.
 - A pstor change inside a stage (e.g. `tasks_fate` writing `var.item_2_id` as the host nears the body)
   reaches the peer only with the next broadcast.
+- The peer still gives a task locally on its own accept, before the host's `TASK_UPDATE`. Letting the
+  update create it would be cleaner; `dialogs.last_task_id` and the DRX giver counters would need
+  checking first.
 - The host re-sends the whole task bulk after every level transition and re-gives each task through
-  `give_task`; the silent restore hides it. A completion a peer missed while away has no
-  reconciliation path ([xrr_peer_task_setup_state.md](../designs/features/xrr_peer_task_setup_state.md#not-covered)).
+  `give_task`; the silent restore hides it. A completion a peer missed (a `FORCED_TASK` lost while it
+  was away) has no reconciliation path, and since verdicts come only from `FORCED_TASK` the peer's own
+  condlists cannot complete it either.
+- A completed quest can still look live after a load or level change, solo too: vanilla
+  `CGeneralTask:load_state` does not restore `last_check_task`, and nothing clears `<tid>_fetch` or
+  `_M[tid]`, so a stage-255 repeat record reads as running (QoL Bundle's `fetch_item_icon` marks its
+  item).
+- `wrap_fetch_setup` adopts any valid `<tid>_fetch` in a session, on the host too, so a re-offered
+  repeatable fetch keeps the previous instance's item.
 - A deferred `CreateTimeEvent` closure runs after the peer-dialog window closed, so it sees
   `is_talking() == false` and no talking NPC. Harmless today: `on_init_fate_task` only defers a news line.
 
@@ -649,6 +871,20 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
 - A peer's copies of quest items are not removed when the task is cancelled or fails.
 - Two fate tasks at once share the `broken_pda` section: a cross-match can skip a search, never fail
   it. The scanner's `use_place` drops the facing angle: its channel carries no rotation.
+
+**Rewards**
+- The DRX change-factions tasks (`drx_sl_*_cf_task_1`) charge a fee through
+  `drx_sl_money_task_payment`, which is in `SUPPRESS_ON_PEER` with no capture, so the host pays it even
+  when a peer did the task. `_G.xrr_cf_task_owner[tid]` already names the requester for the faction
+  change and is still set when the payment runs; routing the fee by it is the fix.
+- If frar finds no fetch item, nobody is paid.
+
+**PDA news**
+- Undecided origins default to local: `game_relations.send_news` (ceasefire), `xr_eat_medkit.broadcast`,
+  actor and object `sound_theme` sounds, `tasks_mystery_of_the_swamps`.
+- Not seen in play, but possible doubles: a `+info` inside a replicated restrictor's condlist reaches the
+  peer by info sync, and the peer's own `actor_on_info` listener may raise the same line.
+- `tasks_guide`: only the escort offer reaches peers; a peer cannot take the job.
 
 **Barrier defense**
 - A peer sees none of the `barrier_defense_news` tips: they fire from the condlists a peer does not run.

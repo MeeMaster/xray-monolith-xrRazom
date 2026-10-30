@@ -4,7 +4,7 @@ Status: **implemented** 2026-08-12, rev 2 (design review: B1 precedence inverted
 host is_sim seam added, part C fallback + tracker seam named).
 Symptom: a peer's taskboard is empty; it lists tasks only from NPCs that peer has
 personally opened a dialog with.
-Context: `docs/gamma/HOOK_SURFACE.md`, `docs/designs/features/xrr_task_replication_guards.md`
+Context: `docs/gamma/HOOK_SURFACE.md`, `docs/guides/quest_task_sync.md` (local tasks)
 (the sibling task-replication work), CLAUDE.md § *GAMMA mod-issue triage*.
 
 **As built**, two deviations from §6:

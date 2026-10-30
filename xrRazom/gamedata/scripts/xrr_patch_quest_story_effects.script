@@ -2,8 +2,9 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Condlist-fired reward/economy effects run on the host only and are broadcast
-  to every peer; quest-mechanic items go to the player who triggered the stage.
+  Condlist-fired reward/economy effects run on the host only; captured rewards
+  reach peers as relayed calls each peer runs itself, or as the host's money
+  delta. Quest-mechanic items go to the player who triggered the stage.
 ]]
 
 -- remove_item / remove_quest_item are deliberately absent so the crate-take's

@@ -10,8 +10,8 @@ namespace XrrPstorEssentials
 
     bool is_essential(const char* key, size_t len);
 
-    // Includes the _fetch / _fetch_count derivatives; these keys merge-apply
-    // rather than overwrite.
+    // Includes the _fetch / _fetch_count derivatives. On a peer a table value
+    // under one of these keys merges; any other value overwrites.
     bool is_task_id_key(const char* key, size_t len);
 
     // len minus any _fetch / _fetch_count suffix.
