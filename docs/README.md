@@ -32,8 +32,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/architecture/xrr_step1_lifecycle_contract.md](designs/architecture/xrr_step1_lifecycle_contract.md) | proposed | Subsystem lifecycle contract: session-scope reset units replacing hand-listed teardown calls |
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [designs/features/xrr_coop_companions.md](designs/features/xrr_coop_companions.md) | implemented | Shared host-owned companions: peer orders, per-player follow, companion inventory and map spots |
-| [designs/features/xrr_coop_map_marks.md](designs/features/xrr_coop_map_marks.md) | implemented | Engine point spots + map marks (solo and co-op), pings on the map, other players' selected-task arrows |
-| [designs/features/xrr_paw_shared_pins.md](designs/features/xrr_paw_shared_pins.md) | superseded | Host-owned PAW map-pin board for every player, plus off-level seed deltas and a world-manifest apply callback |
 | [designs/features/xrr_peer_task_setup_state.md](designs/features/xrr_peer_task_setup_state.md) | implemented † | Fetch items and multifetch lists reach peers: TASK_UPDATE carries the task's pstor key family, multifetch_data joins the world m_data manifest, peer task verdicts only from FORCED_TASK |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/features/xrr_quest_reward_relay.md](designs/features/xrr_quest_reward_relay.md) | in-progress † | Quest rewards run the installed effects instead of copied formulas; party items gathered to the host before completion |
@@ -77,11 +75,9 @@ When a doc's state changes, update its row here. The document's own header is no
 |---|---|---|
 | [party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [xrr_coop_companions.md](designs/features/xrr_coop_companions.md) | implemented | Shared host-owned companions: peer orders, per-player follow, companion inventory and map spots |
-| [xrr_coop_map_marks.md](designs/features/xrr_coop_map_marks.md) | implemented | Engine point spots + map marks (solo and co-op), pings on the map, other players' selected-task arrows |
 | [xrr_money_transfer.md](designs/features/xrr_money_transfer.md) | implemented † | Send money to another player from the inventory screen via a MONEY_TRANSFER message |
 | [xrr_news_broadcast_policy.md](designs/features/xrr_news_broadcast_policy.md) | implemented | Host PDA news stays local by default; share by declared origin with a stack-walk classifier |
 | [xrr_pda_taskboard_coop.md](designs/features/xrr_pda_taskboard_coop.md) | implemented | Make iTheon's PDA Taskboard list tasks on a peer via host-answered availability requests |
-| [xrr_paw_shared_pins.md](designs/features/xrr_paw_shared_pins.md) | superseded | Host-owned PAW map-pin board for every player, plus off-level seed deltas and a world-manifest apply callback |
 | [xrr_peer_faction_goodwill.md](designs/features/xrr_peer_faction_goodwill.md) | implemented | Keep a peer's faction goodwill in step with the host, including side effects and negatives |
 | [xrr_peer_task_setup_state.md](designs/features/xrr_peer_task_setup_state.md) | implemented † | Fetch items and multifetch lists reach peers: TASK_UPDATE carries the task's pstor key family (protocol 144), multifetch_data joins the world m_data manifest, peer task verdicts only from FORCED_TASK |
 | [xrr_player_rename.md](designs/features/xrr_player_rename.md) ⚠ | implemented † | Mid-session player rename validated by the host, re-keying the peer identity |
@@ -135,7 +131,6 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [locale_sync_deferred.md](designs/session/locale_sync_deferred.md) | reference | What a mixed-locale peer still sees differently and designs to close each gap if it ever matters |
 | [peer_rep_rank_persistence.md](designs/session/peer_rep_rank_persistence.md) | implemented | Authority model and fixes for a peer's reputation, rank and goodwill persistence |
 | [xrr_actor_pstor_ownership.md](designs/session/xrr_actor_pstor_ownership.md) | implemented | Host essentials pstor goes down, the peer's own pstor and m_data persist through PeerDb |
 | [xrr_actor_state_before_first_update.md](designs/session/xrr_actor_state_before_first_update.md) | implemented | Join-time actor state (pstor, info portions) lands before the peer's first update via SNAPSHOT_END |
@@ -225,7 +220,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [attachment_tuner.md](guides/attachment_tuner.md) | reference | How to use the in-game console tool that live-tunes attachment, prop and weapon offsets |
-| [coop_ui.md](guides/coop_ui.md) | reference | What players see of each other: the party panel, map arrows and palette colours, ping tags, squad and stash mark traps, connection health, message boxes, locked option panels, text rebuilt in the reader's language, known gaps |
+| [coop_ui.md](guides/coop_ui.md) | reference | What players see of each other: the party panel, map arrows and palette colours, engine point spots and sticky arrows, map marks, ping tags, party focus, PAW switched off in co-op, squad and stash mark traps, connection health, message boxes, locked option panels, text rebuilt in the reader's language, known gaps |
 | [hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
 | [item_sync.md](guides/item_sync.md) | reference | Items players hold, move and loot: one host id per item and the peer's lease, `XrrItemSnapshot` and bake-then-apply, ammo and the launcher, Lua item data and parts, the peer's own inventory, intents (take seam, drop, gift, container writes), stash reads, corpse and mutant loot, trader profiles, known gaps |
 | [lua_api.md](guides/lua_api.md) | reference | Reference for every Lua-callable accessor and function xrRazom exports |

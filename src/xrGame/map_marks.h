@@ -30,7 +30,7 @@ public:
 
 	// In a co-op session the host owns the board: on a peer these edits go to the host and
 	// land when its answer comes back. add returns the new id, 0 when refused (board full,
-	// icon out of range, no level) or `requested` on a peer.
+	// icon out of range, no level, invalid position) or `requested` on a peer.
 	static const u32 requested = u32(-1);
 	u32 add(const shared_str& level, const Fvector& pos, u8 icon, LPCSTR text, u32 argb, u64 owner = 0);
 	bool change(u32 id, u8 icon, LPCSTR text, u32 argb);

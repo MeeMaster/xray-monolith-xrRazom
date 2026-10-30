@@ -1,20 +1,24 @@
 # Co-op UI: what players see of each other
 
 This guide describes the co-op layer of the HUD, the PDA map and the menus: the party panel, the
-other players' map arrows and colours, ping tags, the connection-health warning, xrRazom's message
-boxes, and how text the host composes reaches a peer in the peer's own language. How another player's
-body is fed is in [player_sync.md](player_sync.md).
+other players' map arrows and colours, map marks, ping tags, the other players' selected targets,
+the connection-health warning, xrRazom's message boxes, and how text the host composes reaches a peer
+in the peer's own language. How another player's body is fed is in [player_sync.md](player_sync.md).
 
 Where files live:
 - `core/`, `net/`, `sync/`, `player/` and `ui/` are under `src/xrGame/xrRazom/`.
-- A bare engine file (`map_location.cpp`, `string_table.cpp`) is in `src/xrGame/`.
+- A bare engine file (`map_location.cpp`, `map_marks.cpp`, `string_table.cpp`) is in `src/xrGame/`.
 - A `*.script` is in `xrRazom/gamedata/scripts/`; UI XML is in `xrRazom/gamedata/configs/ui/`.
 
 ## Contents
 
 - [The party panel](#the-party-panel)
 - [Players on the map](#players-on-the-map)
+- [Point spots and extra arrows](#point-spots-and-extra-arrows)
+- [Map marks](#map-marks)
 - [Ping tags](#ping-tags)
+- [Party focus](#party-focus)
+- [PAW is off in co-op](#paw-is-off-in-co-op)
 - [Squad and stash marks](#squad-and-stash-marks)
 - [Connection health](#connection-health)
 - [Message boxes](#message-boxes)
@@ -55,20 +59,159 @@ spot is recoloured to that player's palette colour.
 
 **Each player has a palette colour.** The host assigns every player a palette index and sends the
 whole table to everyone on each join (`PLAYER_ROSTER`, `player/xrr_player_roster.cpp`). Index 0 is the
-host's. An index stays with its player across a rejoin unless nothing else is free.
-`xrr_player_color(netid)` returns the colour, which the map spot, the ping arrow and Lua
-(`XrrPlayers():MyColor`) all use.
+host's. An index stays with its player across a rejoin unless nothing else is free: it is kept in
+the peer's PeerDb record (`PeerPlayerData::palette_index`), and `assign` keeps an offline player's
+index reserved while other indices are free. On receipt the roster re-tints every
+`xrr_player_location` spot (`xrr_player_roster_tint_arrows`). `xrr_player_color(netid)` returns the
+colour, which the map spot, ping arrows, focus markers, mark defaults and Lua (`XrrPlayers():MyColor`)
+all use. Owner 0 means the host on tags, marks and focus (`xrr_player_palette_index(0)` is 0). The
+colours themselves are config: `[map_marks] palette` (see [map marks](#map-marks)). The chat nick and
+the 3D tag are not coloured.
 
 **A minimap texture given by file path must name its full region.** `CMiniMapSpot::Load` defaults the
 region to the spot size, so `<texture>` carries `x`, `y`, `width` and `height` explicitly.
 
+## Point spots and extra arrows
+
+Two engine additions carry everything below. Both work solo too.
+
+**A point spot is a map spot at a bare position, with no object behind it.** `CPointMapLocation`
+(`map_location.h`) is a `CMapLocation` with object id `0xFFFF`. It renders a `(kind, id)` pair, where
+the kind is `eMark`, `ePing` or `eFocus`. `SetPoint` caches the level and position, and `Update()` only
+sets actuality, so a missing owner never drops the spot.
+- `CMapManager::AddPointLocation` adds one, `GetPointLocation(kind, id)` finds one by scanning
+  `Locations()`, and `RemovePointLocation` removes one (`map_manager.cpp`).
+- `AddPointLocation` raises no `eMapLocationAdded`. Mods persist the spots that callback reports, and
+  would restore a transient spot as a permanent one.
+- `RemoveMapLocation(spot_type, id)`, `RemoveAllMapLocationsById` and `RemoveMapLocationByObjectID`
+  return early for `0xFFFF`. So object destruction, or a mod calling
+  `level.map_remove_all_object_spots(65535)`, never removes a point spot.
+- A point spot on another level gets the vanilla level-changer arrow: `CPointMapLocation::RouteTarget`
+  finds the nearest game vertex, and `CMapLocation::UpdateSpot` calls the virtual `RouteTarget`
+  instead of reading the owner object.
+- `Restyle()` re-applies the selection border and the hint on every draw, because `ReloadSpots`
+  rebuilds spots from XML on an options or language change.
+- The marks, ping and focus spot XML carries no `store=` attribute: `SLocationKey::load` would
+  re-create a stored spot as a plain object spot with id `0xFFFF`.
+
+**PDA map clicks treat point spots apart** (`ui/UIMapWnd.cpp`):
+- `CUIMapWnd::GatherSpotsUnderCursor` dedups point spots by location, not by object id, so
+  overlapping marks each get a menu entry.
+- `CUIMapWnd::ActivatePropertiesBox` gives a mark its own menu (`AddMarkProperties`, see
+  [map marks](#map-marks)). Pings and focus frames get none. When the top spot is a point spot, the
+  empty-map `COnRightClickMap` dispatch is skipped, because mods read object id 65535 as "empty map".
+- `CUIMapWnd::SpotSelected` looks through a point spot on a left-click: a mark under the cursor is
+  selected, and a ping or focus frame passes the click to the object spot beneath it.
+  `CUIMapWnd::ObjectUnderCursor` skips point spots and edge arrows.
+
+**Sticky pointers are arrows that survive the task manager.** Vanilla's `UpdateTasks` disables every
+pointer each frame and re-enables only the active task's. `map_sticky_pointers.{h,cpp}` adds a set of
+extra arrows, optionally tinted.
+- An entry is an id, never a `CMapLocation*`: a point (kind + id) or an object spot (spot type +
+  object id). `sticky_pointers::resolve` finds each one every pass, because the engine frees locations
+  behind any holder.
+- There are three sources (marks, pings, party). `sticky_pointers::publish(source, entries,
+  hide_active_task)` replaces a source whole. When two sources name the same target, the earlier
+  source wins. `hide_active_task` makes the pass disable the active task's own arrow.
+- `publish` runs on the main thread and swaps a `shared_ptr` snapshot under a lock;
+  `sticky_pointers::update` reads only the snapshot. `update` runs right after `UpdateTasks()` in both
+  of its callers: `CHUDManager::OnFrameMT` (GameThread) with `mt_TaskManager`, else `CLevel::OnFrame`.
+- The pass counts changes of `g_active_task_id` (`active_task_generation`). `rebase_active_task`
+  rebases the count when the mark board is cleared at a-life unload (`CMapMarkManager::clear`).
+- `CMapLocation::SetPointerColor` tints a pointer and keeps its alpha (the distance fade).
+  `DisablePointer` calls `RestorePointerColor`, so vanilla's per-frame disable untints the arrow and
+  the pass tints it again.
+- Lua can read the set with `sticky_pointers.list()` ([lua_api.md](lua_api.md#sticky_pointers--the-engines-extra-arrows)).
+
+## Map marks
+
+**A map mark is a placeable, shared pin with a selectable arrow.** It is an engine feature: it works
+solo, and co-op replicates it in C++. Lua gets the PDA menu and a mod API
+([lua_api.md](lua_api.md#map_marks--map-marks)), not the state.
+
+**The board.** `CMapMarkManager` (`MapMarks()`, `map_marks.{h,cpp}`) runs on the main thread only. It
+holds each mark's id, level, position, icon, text, owner (u64) and ARGB colour, plus the next id and
+the selected mark. A board holds at most 256 marks; past that an add is refused, not truncated. Text is
+cut at 64 characters.
+
+**Lifetime and save.**
+- `MapMarks().clear()` runs in `CALifeSimulatorBase::unload`.
+- The board lives in vanilla's open-ended Lua save, `m_data.map_marks`, read through
+  `alife_storage_manager.get_state()`. `save()` runs right before `CALifeStorageManager_before_save`,
+  and `load()` right after `CALifeStorageManager_load` (`alife_storage_manager.cpp`). The table is
+  never cached, since a load replaces it. An empty board writes nil. The owner is saved as a decimal
+  string, so the u64 survives.
+- Spots are derived, not state. `load()` only sets `m_spots_dirty`, because the map manager's storage
+  is not bound yet during the a-life load. `CMapMarkManager::on_frame` (from `CLevel::OnFrame`) then
+  runs `rebuild_spots()`: it removes every `eMark` point spot and adds one per mark, on every level.
+
+**Selection.** `select(id)` is local; others see it only as [party focus](#party-focus). The mark
+takes this player's arrow through the marks source of the sticky pointers. It also hides the active
+task's arrow when the mark is on this level or routable from here (`hides_active_task`), so there is
+one arrow, as with a selected task. The task stays active in the engine. `on_frame` clears the
+selection when the active task changes. A task click on the map (`SpotSelected`) or in the task list
+(`ui/UISecondTaskWnd.cpp`) clears it too. The selection is saved.
+
+**Config.** Icons and palette are in `system.ltx [map_marks]`
+(`configs/mod_system_xrr_map_marks.ltx`): `spots` (spot types in `configs/ui/map_spots_marks.xml`),
+`textures` (the dialog's icons) and `palette` (RRGGBB, the first entry is the host's). Order is
+identity: append, never reorder. Mark spots use `pointer="quest_pointer"`.
+`modxml_xrr_map_spots.script` injects `map_spots_xrr.xml` and `map_spots_marks.xml` into every
+map_spots variant.
+
+**PDA UI** (`xrr_map_marks.script`):
+- Right-clicking the empty level map offers "Place mark" (`on_map_right_click`, only for
+  `object_id == 65535`), which opens the place/edit dialog (`ui_xrr_map_mark.xml`). Its default
+  colour is `XrrPlayers():MyColor()`, else the first palette entry.
+- Right-clicking a mark raises `on_map_mark_right_click(property_ui, mark_id)` through
+  `_G.COnMapMarkRightClick`. A click on one of its items raises
+  `on_map_mark_menu_clicked(property_ui, mark_id, text, tag)` (repo-root
+  `gamedata/scripts/callbacks_gameobject.script`). The menu offers select or deselect, edit and remove.
+- The UI turns itself off, with a log line, when `[map_marks]` has no icons or no palette.
+
+**In co-op the host owns the board.** One message, `MAP_MARK` (join-flow 0), carries a leading
+sub-action byte `XrrMapMarkOp`: `UPSERT`, `REMOVE`, `SNAPSHOT`, `FOCUS` (`sync/xrr_map_mark_sync.*`).
+The reader is `xrr_dispatch_pda_msg` (`net/xrr_rpc_pda.cpp`) → `xrr_map_mark_receive`. There is no Lua
+handler.
+1. **Peer:** `CMapMarkManager::add`, `change` and `remove` call `xrr_map_mark_forward`. Once the
+   peer's join is complete, that sends a request (`xrr_map_mark_send_request`, owner 0, new mark id 0)
+   and changes nothing locally. Before the join completes, the edit applies to the peer's own board,
+   which the snapshot then overwrites.
+2. **Host:** `host_handle_request` stamps a new mark's owner from the connection (`netid_by_conn`; an
+   unknown connection is dropped). `change` keeps the original owner. The host's own owner is 0.
+3. **Host:** every applied edit, its own or a peer's, goes to every ready peer
+   (`xrr_on_map_mark_applied` → `xrr_map_mark_send_upsert` / `xrr_map_mark_send_remove`).
+4. **Peer:** `apply_upsert`, `apply_remove` and `apply_snapshot` validate as `load` does.
+
+Rules:
+- Every mark is shared. Any player may edit or remove any mark, and the last write at the host wins.
+- A record is `id, level, position, icon, text, owner, argb`. A snapshot is the next id, a count and
+  the records; a count over 256 drops it.
+- **Join:** `XrrPlayerManager::sync_join_all` sends, in Phase B, the snapshot, then the colour roster
+  (`xrr_player_roster_on_join`), then every player's focus (`xrr_map_focus_send_join`). A level
+  transition re-runs it.
+- **A peer never reads its own saved board in a session.** Its `load()` ignores `m_data.map_marks`
+  except `selected`, which it keeps as a pending selection; `clear()` on a peer keeps the current
+  selection the same way. `apply_snapshot` re-selects the mark if it still exists, so a peer keeps
+  the mark it follows across a transition or rejoin. The peer's own autosaves still carry a copy of
+  the board, which is never read in a session.
+
 ## Ping tags
 
 **A player marks an entity or a spot for everyone.** The key is the `xrr_tag` bind (`kXRR_TAG`,
-unbound by default, in the "xrRazom Co-op" group of Options → Controls). It also works on the PDA map:
-`CUIPdaWnd::TryMapPing` pings at the cursor. All logic is in `sync/xrr_tag_sync.cpp`; the 3D icons are
-drawn by `ui/xrr_tag_render.cpp` from `CHUDManager::RenderUI`, because its quads need the UI render
-phase.
+unbound by default, in the "xrRazom Co-op" group of Options → Controls). All logic is in
+`sync/xrr_tag_sync.cpp`; the 3D icons are drawn by `ui/xrr_tag_render.cpp` from
+`CHUDManager::RenderUI`, because its quads need the UI render phase.
+
+**The key also pings from the PDA map**, at the cursor. `CUIPdaWnd::TryMapPing` is called first in
+`CUIPdaWnd::OnKeyboardAction`, ahead of the 3D PDA, which would otherwise take every key. It is also
+called from `CUIPdaWnd::OnMouseAction` for the middle button, which reaches a dialog as
+`WINDOW_CBUTTON_DOWN`, not as a key code. So the bind works as a keyboard key, a side button or the
+middle button; only the left and right buttons are taken by the map. It fires for `kXRR_TAG` while the
+map tab is shown and a session is active, and goes `CUIMapWnd::PingAtCursor`, which does nothing unless
+the cursor is over a level map → `CursorWorldPoint` +
+`ObjectUnderCursor` → `xrr_tag_place_from_map`. An object spot under the cursor that is a live,
+host-addressable creature becomes an entity tag; anything else becomes a spot tag.
 
 1. **Tagger:** `xrr_tag_keypress` takes the crosshair pick (`HUD().GetPick()`), 0.5 to 400 m. A live
    creature that the host can address becomes an entity tag: on the host any creature, on a peer only a
@@ -76,7 +219,8 @@ phase.
 2. **Tagger:** applies the tag locally, then sends `PLAYER_TAG` (`PLACE` or `REMOVE`). The host relays
    a peer's tag to the others.
 3. **Every machine:** `apply_place` drops the owner's previous tag and any tag on the same target, then
-   adds a map spot, and an arrow in the owner's colour for 8 s so an off-screen ping can be found.
+   adds a [map spot](#each-tags-map-spot), and an arrow in the owner's colour for 8 s so an off-screen
+   ping can be found.
 
 Rules:
 - One tag per player, and one per target: the last tagger wins. Tagging your own tag's target again
@@ -92,12 +236,78 @@ Rules:
 - Entity resolution is strict: `net_Find(host_id)` on every machine (ids are shared), with no
   fallback. A fallback by identity would re-anchor a tag on the wrong object.
 
+### Each tag's map spot
+
+`keep_map_spot` keeps it:
+- An entity tag gets an object spot, `xrr_ping_location` or `xrr_ping_hostile_location`, through
+  `AddObjectLocation`, which raises no add callback. The engine drops the spot while this machine has no
+  se-object for the target; `keep_entity_spot` re-adds it on each `xrr_tag_update` once the se-object
+  exists again.
+- A spot tag gets an `ePing` [point spot](#point-spots-and-extra-arrows) keyed by its owner.
+- The hint is the owner's nick. The map icons are the 3D tag icons, untinted. The arrow is
+  `xrr_white_pointer` (`ui_xrr_map_pointer.dds`), tinted to the owner's colour through the pings source
+  of the sticky pointers (`publish_arrows`).
+
+**Lifetime runs on the main thread, not in the render pass.** Expiry, the death-drop and the arrow
+timeout run in `xrr_tag_update`, from the net manager's per-frame tick. `xrr_render_tags` only reads
+`xrr_tags()`. A tag goes through `erase_tag` (remove, replace, expiry, death),
+`xrr_tags_on_level_change` (entity tags) or `xrr_tags_clear` (session end).
+
 The icons `ui_xrr_tag_neutral.dds` and `ui_xrr_tag_hostile.dds` are placeholders; real art is a straight
 file swap.
 
+## Party focus
+
+**Each player sees what the others are heading for.** A player's focus is their selected mark, or else
+their active task. Everyone else sees it on the map in that player's colour (`sync/xrr_map_mark_sync.cpp`).
+
+1. **Every machine:** `xrr_map_focus_update` runs each frame, from the net manager's tick, once the
+   join is complete. It reads `g_active_task_id` and `MapMarks().selected()` directly, and sends
+   `MAP_MARK` `FOCUS` when the result (`my_focus()`) changes. A FOCUS is `u64 owner, u8 kind` (0 none,
+   1 task, 2 mark) and the target id as text. A sender writes owner 0 for its own focus; the host's
+   relays and join set carry the owner's netid.
+2. **Host:** `receive_focus` stamps the owner from the connection, stores it and relays it to everyone
+   else. A peer stores every owner but itself.
+3. **Every machine:** `update_markers` draws one `eFocus` point spot of type `xrr_focus_location` per
+   other player, in palette order, at the target's current position (`focus_target`: the mark's
+   position, or the task's `LinkedMapLocation()`). It follows a moving or off-level target. The spot is
+   a blinking frame tinted `xrr_player_color(owner)`, with a sticky arrow (`xrr_white_pointer`) in the
+   same colour from the party source.
+
+Rules:
+- No marker when the target is the viewer's own (their selected mark, or their active task while no
+  mark has the arrow), when it does not resolve here, or when a player with a lower palette index
+  already marks it.
+- A world entry re-announces: `xrr_map_focus_on_world_entry` clears the "last sent" value, and a peer
+  also clears its focus table, which the host's join set refills. A joiner's active task is the last
+  one in the task bulk, not the host's, so both sides see each other's markers from the start.
+- A leaving peer's focus is cleared and broadcast as none (`xrr_map_focus_on_peer_left`).
+  `xrr_map_focus_reset` runs at session end.
+- Giving a task makes it the active task on every machine (vanilla `GiveGameTaskToActor` →
+  `SetActiveTask`), so after a give the markers converge until someone picks another target.
+
+## PAW is off in co-op
+
+**Personal Adjustable Waypoint (PAW, GAMMA) is switched off in every co-op session, on the host and
+on peers.** Map marks replace what it offers: placeable pins and a selectable waypoint. Solo play is
+untouched. `xrr_patch_paw.script` `switch_off_in_session` runs from the patch's `on_game_start` on
+every world load (outside its once-per-boot `_applied` guard), when `XrrWillHost()` or
+`XrrIsConnected()`:
+- It calls PAW's `unregister_all_callbacks()`.
+- It also unregisters `on_option_change` and `on_localization_change`, which PAW registers outside that
+  function. Left registered, an MCM toggle of `paw_enabled` would bring PAW back mid-session.
+- It sets `paw_enabled = false`, PAW's own kill switch.
+- It re-registers nothing. So `m_data.pawsys` round-trips untouched, and PAW comes back with the
+  player's pins when the save is continued solo.
+- It shows `st_xrr_paw_disabled` after the loading screen.
+
+The patch also keeps PAW's waypoint task (`task_placeable_waypoint`) in `xrr_local_tasks`, for a
+waypoint task already in the save.
+
 ## Squad and stash marks
 
-Both are map marks the host owns. Their sync is described in the world guides; two traps matter here.
+Both are ordinary map spots the host owns, not [map marks](#map-marks). Their sync is described in the
+world guides; two traps matter here.
 
 **Squad marks** come from `SQUAD_REGISTRY`, drawn by the peer itself
 ([squads](world_sync_creatures.md#squads)). The host remembers, per peer, the scan tick that peer has
@@ -196,8 +406,12 @@ Lua before it reaches the engine, so it cannot be un-translated afterwards. Inst
    its own `TranslateName`. Any failure falls back to the host's rendered span, which is exactly the
    old behaviour.
 
-Where it is used: `GAME_NEWS` caption and text; stash and smart-terrain hints in their deltas and join
-bulks. Two warfare texts are rebuilt by the peer from raw data instead: the capture tip, which carries
+Where it is used: `GAME_NEWS` caption and text; stash, smart-terrain and fast-travel hints in their
+deltas and join bulks. A hint edited later travels the same way: `level.map_change_spot_hint`
+(`level_script.cpp`) calls `xrr_on_lua_spot_hint_changed` → `XrrPdaSync::on_lua_spot_hint_changed`
+(`sync/xrr_pda_sync.cpp`), which sends `MAP_SPOT_DELTA` sub-action `MAP_SPOT_HINT` with the parts. It
+runs on the host with peers only, skips the host's own applies of remote changes, and sends nothing when
+the raw text is unchanged. Two warfare texts are rebuilt by the peer from raw data instead: the capture tip, which carries
 the smart's raw name on the `xrr:warfare_capture_tip` script event (`xrr_patch_warfare.script`), and the
 circle hints (`OnWarfareSpotApplied`, fired from `sync/xrr_pda_sterrain.cpp`).
 
@@ -206,9 +420,10 @@ circle hints (`OnWarfareSpotApplied`, fired from `sync/xrr_pda_sterrain.cpp`).
 behind an `XRRI18N1:` prefix; unpack rebuilds in the local language, and passes anything without the
 prefix through unchanged. The task-offer preview in `xrr_patch_quests.script` uses it.
 
-**Text that stays in the sender's language,** correctly: chat, nicknames and renames, save names, and
-labels a peer typed on a stash it deployed. What a mixed-language peer still sees differently, and how
-each gap could close, is in [locale_sync_deferred.md](../designs/session/locale_sync_deferred.md).
+**Text that stays in the sender's language,** correctly: chat, nicknames and renames, save names
+(`HOST_GAME_SAVED`), and the label on a stash a peer deployed (`PEER_STASH_DEPLOY` carries it literal,
+whether typed or the automatic "Stash of <nick>"). What a mixed-language peer still sees differently is
+under [known gaps](#known-gaps).
 
 ## Decisions that stand
 
@@ -219,6 +434,43 @@ These are the project owner's decisions. Do not reverse them unprompted.
 - **Map arrow:** a GAMMA-specific size (GAMMA's minimap draws the local player as a 64 px chevron, so
   12 px may look small) and a per-faction tint (one spot entry per faction, as Milspec PDA's
   `map_spots_squadmates.xml` does) are both deferred until testers comment on the arrow.
+- **Marks are anchored on ownerless point spots, not minted entities.** No id-pool cost, no host-only
+  `script_zone`, no peer-local beacon.
+- **Marks are saved in `m_data`,** not in a save chunk or the `.xrr_peers` sidecar. Unknown keys are
+  ignored, so a save stays loadable without the feature, and Anomaly's handling of the `.scoc` (deletion,
+  ironman) covers it. The sidecar holds peer state and is deleted when no peer record exists.
+- **The host owns the board, every mark is shared, and the last write wins.** There are no private
+  marks. A peer's owner field is never trusted; the host stamps it from the connection.
+- **Focus has its own spot type and a white arrow,** not a tinted `quest_pointer`: Anomaly's
+  `quest_pointer` texture is red, so a tint only darkens it and other players' arrows were near
+  invisible.
+- **Ping map icons stay untinted,** so map and world pings read the same. Only the arrow carries the
+  owner's colour.
+- **Icons and palette are config, append-only,** so a mod can add icons and colours without
+  renumbering existing marks or players.
+- **Task auto-select stays vanilla:** any given task becomes everyone's active task.
+- **PAW is switched off, not shared.** Sharing PAW's own pins was designed (a host-owned board, peer
+  edits as intents, each machine rendering through its own PAW) and dropped:
+  - PAW anchors every free-position pin on a `script_zone` it mints itself. Only the host can mint, so
+    a peer's pin silently fails, and every peer placement would need a host round trip.
+  - The anchors cost ids and seed traffic: a PAW map ping mints about 300 `script_zone`s, and PAW leaks
+    anchors after a reload.
+  - It needed two structural changes for one mod (an off-level seed announce, a manifest-apply
+    callback) plus a reconcile layer over PAW's internals: a hand-rolled substitute fighting the mod.
+  - Point-spot marks give the same value on every machine, solo too, with nothing minted. Left on
+    unshared, PAW's pins live on one machine and are lost on rejoin, and its menu and waypoint arrow
+    compete with marks.
+
+  Switching it off breaks no other GAMMA mod, per the design (not re-checked against the mod set): its
+  readers (Fair Fast Travel, Milspec PDA's kill tracker, Interaction Dot Marks) check for `paw` first and
+  ship their own Catspaw utility scripts.
+
+  Nothing is re-registered after the switch-off: re-registering PAW's `save_state` would run its
+  `script_zone_cleanup` on every save, which releases a-life objects on a peer.
+- **Locale: lean over stale.** A peer's warfare circle hint drops the live sim numbers rather than show
+  the host's add-time copy, which was stale minutes later anyway. Forwarding tip arguments as ids
+  (`GAME_TIP_ID`) was built and dropped before commit: pre-composed surge and dynamic news never reach a
+  tip function as a bare id, so the translation journal replaced it.
 
 ## Known gaps
 
@@ -233,5 +485,27 @@ These are the project owner's decisions. Do not reverse them unprompted.
   the peer's autosave can still carry its spot. The join bulk reconciles additions, not removals, so the
   mark stays until a rejoin. Untested.
 - **Connection health:** no host broadcast of "player X is lagging" to the others.
-- **Locale:** news templates translated once into locals at script load, and text transformed after
-  translation (upper-casing, substrings), fall back to the host's language.
+- **Map marks:** a mark's alpha byte is ignored (the spot keeps its own alpha). A peer's add that the
+  host refuses (board full, unknown icon, no level, invalid position) is dropped silently, and the
+  peer's dialog shows no "full" message because `add` only reports the request as sent.
+- **Pings:** an entity ping on an object this machine has no se-object for shows no map spot here.
+  Accepted: the ping is about something near the pinger, and the 3D tag behaves the same.
+- **PAW:** a PAW waypoint task already in the host's save stays, dormant, in its task list during a
+  session. Pins placed solo are hidden in a session and come back in solo.
+- **Locale.** A mixed-language peer still sees these in the host's language:
+  - **News fallbacks.** A part that both the journal and the reverse index miss falls back to the
+    host's rendered span: a template with arguments that a script translated once into a local at load
+    (the journal records only while hosting, and the ring holds recent entries), text transformed after
+    translation (upper-casing, truncation, substrings), and adjacent placeholders (`%s%s`), which
+    `XrrNewsI18n` rejects as ambiguous. If an offender shows up: re-translate its ids to pre-warm the
+    journal, or grow the ring.
+  - **Warfare circle hints** carry no population, resource or timer lines on a peer: the STERRAIN
+    entries carry only spot type, id and parts (`send_sterrain_add`, `append_sterrain_to_join_bulk`).
+    They also refresh only when a base changes owner, because `sterrain_host_hint` skips `circle_*`
+    spots, which the peer rebuilds itself. To close both: add the owning faction, the counts and a
+    composer tag to the STERRAIN entries (stashed host-side by wrapping the four `get_*_info` composers
+    in `smart_terrain_warfare.script`), let the peer call the installed composer, and re-fire the peer
+    rebuild from the hint seam, throttled per smart. That is a payload change and needs a protocol bump.
+  - **PDA ranking:** each entry's `name` travels literal (`pack_ranking_response`,
+    `xrr_patch_pda.script`); `rank_name` and `rep_name` already travel as ids.
+  - **`PDA_INFO`:** the contact name and topic titles are written as host strings (`pack_pda_info`).
