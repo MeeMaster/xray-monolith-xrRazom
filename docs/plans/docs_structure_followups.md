@@ -212,23 +212,6 @@ in [code_issues_to_revalidate.md](code_issues_to_revalidate.md); a bullet here o
   it tests `Level().PostponedSpawn(id)`, which cannot see the swapped-out prefetch batch or queued M_SPAWNs
   (see `engine/alife-objects-ids.md` above).
 
-### CLAUDE.md (needs the user)
-
-- **"Message protocol -> Adding a message", step 3:** it names `dispatch_one` as the reader; the reader is a
-  case in the `dispatch_typed` chain (pre-gates, six `xrr_dispatch_*_msg`, the residual switch) in
-  `net/xrr_net_rpc.cpp` or the domain's `net/xrr_rpc_*.cpp`. Proposed: "`net/xrr_net_rpc.cpp` or the domain's
-  `net/xrr_rpc_*.cpp` - reader (a case in the `dispatch_typed` chain: pre-gates, six `xrr_dispatch_*_msg`,
-  the residual switch; [code_architecture.md](docs/guides/code_architecture.md#inbound-dispatch))".
-- **"xrRazom C++ layout", core/ anchor:** "`xrr_engine_bridge.h` (the only header engine files include)" has
-  one exception: `xrEngine/x_ray.cpp` includes `net/xrr_net_init.h` (declaration-only
-  `xrr_net_global_init` / `_shutdown`). Proposed: "(the only xrRazom header engine files include, bar
-  `net/xrr_net_init.h` in `x_ray.cpp`)", or leave as is.
-- **"xrRazom C++ layout":** one line linking the new guide: "Why the code is cut this way, and what
-  `XrrNetManager` still owns: `docs/guides/code_architecture.md`."
-- **"Logs":** the text implies separate installs per peer are the only route. `-overlaypath <dir>` re-roots
-  `$logs$` and `$app_data_root$` after FS init (`CLocatorAPI`, `src/xrCore/LocatorAPI.cpp`); `-fsltx <file>`
-  picks the fsgame ltx (`x_ray.cpp`). Never tried in co-op: at most a one-line note, no recommendation.
-
 ### Open questions
 
 - **`docs/archive/`: delete or keep?** Default is delete (git keeps the text); the user has not decided. It

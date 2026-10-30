@@ -213,7 +213,7 @@ Holding area for docs still being written; file each into its folder once it set
 | Doc | Status | What it is |
 |---|---|---|
 | [code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects found by the docs cleanup, held for a later revalidate-and-fix pass |
-| [docs_structure_followups.md](plans/docs_structure_followups.md) | in-progress | Doc fixes and additions the docs cleanup handed on to the structure step, grouped by target doc; CLAUDE.md wording and open questions for the user |
+| [docs_structure_followups.md](plans/docs_structure_followups.md) | in-progress | Doc fixes and additions the docs cleanup handed on to the structure step, grouped by target doc; open questions for the user |
 
 ## archive/perf-legacy/
 

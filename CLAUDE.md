@@ -58,7 +58,8 @@ receive what a run names them in**, so before trusting a multi-peer log compare
 ## Logs
 
 Every install writes its log in place, at `<install root>\appdata\logs\xray_<windows user>.log`
-(no sandbox redirect exists).
+(no sandbox redirect exists; the engine's `-overlaypath <dir>` re-roots `$logs$` and `$app_data_root$`,
+but it has never been tried in co-op).
 Resolve the roots from `build.local.ps1` — never from memory: vanilla installs =
 the `Root` of the matching `$XrrDeployTargets` row; GAMMA host = the
 environment's `Game` in `$XrrGammaEnvs`; GAMMA peer = `$XrrGammaPeerRoot`. A log
@@ -115,10 +116,12 @@ GAMMA co-op runs against ~577 active mods; we have no full map of what can break
 
 ## xrRazom C++ layout
 
+Why the code is cut this way, and what `XrrNetManager` still owns: `docs/guides/code_architecture.md`.
+
 `src/xrGame/xrRazom/` holds all own code. One line per subsystem folder below — `ls` the folder for its current file list (the set changes often, so it is **not** enumerated here). Listed files are the non-obvious *anchors* worth knowing by name.
 
-- **core/** — engine bridge, serialisation, Lua glue. Anchors: `xrr_engine_bridge.h` (the *only* header engine files include), `xrr_buf.h` (`XrrWriter`/`XrrReader`), `xrr_lua_call.h` (u64-safe Lua helpers).
-- **net/** — transport + RPC. Anchors: `xrr_net_rpc.h` (`XrrMsgType` enum + `AiStateMask` + `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (all inbound handlers — `dispatch_one` switch), `xrr_net_manager.h/cpp` (the `XrrNetManager` singleton = `XrrNet()`), `xrr_transport.*` (Steam SDK **or** standalone GNS), `xrr_net_handshake.*` (HELLO + config fingerprint). `xrr_rpc_*.cpp` = per-domain inbound handler groups.
+- **core/** — engine bridge, serialisation, Lua glue. Anchors: `xrr_engine_bridge.h` (the only xrRazom header engine files include, bar the declaration-only boot headers `net/xrr_net_init.h` and `net/xrr_steam.h` in `x_ray.cpp`), `xrr_buf.h` (`XrrWriter`/`XrrReader`), `xrr_lua_call.h` (u64-safe Lua helpers).
+- **net/** — transport + RPC. Anchors: `xrr_net_rpc.h` (`XrrMsgType` enum + `AiStateMask` + `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (inbound dispatch — the `dispatch_typed` chain and the residual handlers), `xrr_net_manager.h/cpp` (the `XrrNetManager` singleton = `XrrNet()`), `xrr_transport.*` (Steam SDK **or** standalone GNS), `xrr_net_handshake.*` (HELLO + config fingerprint). `xrr_rpc_*.cpp` = per-domain inbound handler groups.
 - **player/** — the peer avatar. Anchors: `xrr_peer_avatar.*` (`CXrrPeerAvatar`, the `CActorMP`-derived entity), `xrr_peer_proxy.cpp` (spawn), `xrr_player_manager.*` (netid↔proxy registry), `xrr_peer_db.*` (persistent peer data + save sidecar).
 - **mirror/** — peer-side clones of the host's online NPCs. Anchors: `xrr_mirror_registry.*` (per-mirror state, the spawn/setup queues, the peer-world flag and task shadows), `xrr_mirror_apply.*` (apply incoming NPC state to a mirror).
 - **sync/** — one `xrr_<domain>_sync.*` per replicated subsystem (container, trade, pda, physics, artifact, telekinesis, heli, relation, route, encyclopedia, achievement, world objects, …). `xrr_mirror_map.*` is host-ID adoption + id diagnostics (ids are shared host ids — the translation map it's named for is gone); `xrr_pstor_*` is the pstor (persistent-storage) serializer.
@@ -128,7 +131,7 @@ GAMMA co-op runs against ~577 active mods; we have no full map of what can break
 
 ## Engine injection pattern
 
-Engine files `#include "xrRazom/core/xrr_engine_bridge.h"` — that is the **only** xrRazom header they see. All injection points are free functions declared there:
+Engine files `#include "xrRazom/core/xrr_engine_bridge.h"` — that is the **only** xrRazom header they see (bar the two declaration-only boot headers in `x_ray.cpp`). All injection points are free functions declared there:
 
 ```cpp
 bool xrr_is_host();
@@ -180,7 +183,7 @@ A new engine or vanilla fact goes into the matching doc, committed with the work
 
 1. `net/xrr_msg_table.h` — one table row: name, join-flow flag, short log name, comment. The enum, the RPC-stats log name and the join-flow set are all generated from it, so this is the only place a slot is declared.
 2. Writer — a **free function in the message's owning domain module**: `void xrr_<domain>_<verb>(XrrNetManager* mgr, …)`, declared in that module's header, defined in its `.cpp`, sending through `mgr->send_rpc_*()` / `mgr->send_to_host_*()`. Name it domain-first (`xrr_<domain>_*`; `xrr_send_<domain>_*` is equally established). The one hard naming rule: it must not collide with an `xrr_engine_bridge.h` entry point — a bridge function and its implementation sharing a name in one TU is a same-TU overload set, which is how `xrr_send_*` / `xrr_relay_*` / `xrr_on_*` names go wrong. It goes on `XrrNetManager` (`xrr_net_manager.cpp`) only if it must touch manager-private state — adding a public accessor to satisfy this rule does not count. Say which private, in the declaration comment.
-3. `xrr_net_rpc.cpp` — reader (`dispatch_one` switch case)
+3. `net/xrr_net_rpc.cpp` or the domain's `net/xrr_rpc_*.cpp` — reader (a case in the `dispatch_typed` chain: pre-gates, the six `xrr_dispatch_*_msg`, the residual switch; `docs/guides/code_architecture.md#inbound-dispatch`)
 4. `xrr_net_client.script` / `xrr_net_server.script` — Lua handler (if needed)
 
 **Wire format:** `XrrWriter` / `XrrReader` from `xrr_buf.h`. The `XrrMsgType` byte is prepended by `XrrRpcDispatcher::send_reliable` / `send_unreliable` — don't put it in the payload vector.
