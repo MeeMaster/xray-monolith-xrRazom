@@ -39,7 +39,8 @@ passive. Where files live:
   anomalies.
 - [Hits](#hits) — `weaponID`, before-hit listeners on both machines, GAMMA damage and vetoes inside
   before-hit, invulnerability on a relayed hit, hit and death order.
-- [Mirror NPCs](#mirror-npcs) — what a mirror still runs, callbacks past the binder gate, the best-item
+- [Mirror NPCs](#mirror-npcs) — what a mirror still runs, which predicate a site asks, the grenade
+  initiator latch, callbacks past the binder gate, the best-item
   cache, script animations, torches, sounds, anomaly gates, facing, wounded dialogs.
 - [Monster abilities on mirrors](#monster-abilities-on-mirrors) — control coms replayed from edges,
   jumps, the ability byte and one-shot effects, the fake-death join gap.
@@ -566,7 +567,7 @@ under the identity swap, and the peer through `raise_before_hit`.
 Example: base-game silent kills would credit a kill on a mirror the host never killed, so
 `xrr_patch_silent_kills.script` turns `gameplay_silent_kills` off on a peer. The accepted misses of the
 peer-side seam are listed in
-[xrr_peer_hit_callback_seam.md](../designs/peer-authority/xrr_peer_hit_callback_seam.md).
+[npc_mirror_sync.md](../guides/npc_mirror_sync.md#known-gaps).
 
 **Vanilla (GAMMA): Ballistics Overhaul (GBO) applies a player's damage to an NPC inside before-hit.**
 `grok_bo.script`'s `npc_on_before_hit` writes `npc:set_health_ex(...)` and then sets
@@ -650,6 +651,45 @@ is peer-wide, because on a peer every creature is the host's. Some of the no-ops
 
 Do not add per-evaluator Lua gates for a single symptom: if a live mirror runs local AI, fix the C++
 cut.
+
+The binder gate (3) and the `CCustomMonster` gate (1) are both live-only and move together: cutting either
+on a corpse breaks peer mutant looting, because `bind_monster`'s dead branch installs the `use_object`
+loot callback.
+
+### Which predicate a site asks
+
+**xrRazom.** The predicates themselves are defined in
+[world_sync_creatures.md](../guides/world_sync_creatures.md#mirrorregistry). The rule: inside a creature
+class, the peer-world flag; in generic code, the remote-authored family; liveness only where a corpse must
+still run.
+
+| Predicate | Sites |
+|---|---|
+| `xrr_peer_world()` (creature class, corpses included) | the `CAI_Stalker::Hit` / `CBaseMonster::Hit` relay; `CAI_Stalker::shedule_Update`; the planner skip in `OnItemTake` / `OnItemDrop` (`ai_stalker_fire.cpp`); the refused `invulnerable` setter (`CustomMonster_inline.h`); `CObjectHandler::weapon_bones` trusting the synced `strapped_mode` (`object_handler.cpp`); the poltergeist's `update_schedule`; the zombie's fake death; the psy-dog phantom's `net_Spawn` and `Hit`; `CAI_Stalker::Die` (below) |
+| `xrr_peer_world_live(this)` (live only) | `CCustomMonster::shedule_Update` and its `NET` queue handling (`CCustomMonster::UpdateCL`); `CBaseMonster::shedule_Update` (auras only) and `UpdateCL`; `GetCurrentEnemy` (`base_monster_script.cpp`); the poltergeist's `m_pp_factor`; the monster sound callback (`base_monster_feel.cpp`); the stalker animation manager |
+| `xrr_is_remote_authored(o)` (live mirror or avatar) | `CGameObject::shedule_Update` (binder); `CEntityAlive::shedule_Update` (condition); the five `CInventoryOwner` Lua item callbacks; `CBolt::Throw`; `CWeapon::CheckForMisfire`; `firer_is_mirror` in `WeaponRG6.cpp` and `WeaponMagazinedWGrenade.cpp` |
+| `xrr_is_remote_authored_or_corpse(o)` / `_se` / `_at` | `CEntityAlive::Die` (skips the relation `KILL`); `CMissile::spawn_fake_missile` and `CMissile::Throw`; `CShootingObject::SendHitAllowed`; `CExplosive` (below); `alife_trader_abstract.cpp` keeps a `!can_save` child for `_or_corpse_se`; `xrr_script_health_write_refused` |
+| `xrr_is_npc_mirror(H_Parent())` | `CWeaponSSRS::UpdateCL` skips `SyncRockets` |
+
+`CEntityAlive::shedule_Update` skips the condition update for a live mirror, which relies on a mirror's
+health never reaching zero locally: the hit echo parks at `EPS`, the bulk never streams a dead creature, and
+scripted health writes are refused.
+
+**xrRazom: a grenade remembers who threw it.** `CExplosive::SetInitiator` sets `m_xrr_remote_initiator` when
+`xrr_is_remote_authored_or_corpse_at(id)` holds while the initiator still resolves; `xrr_remote_initiator()`
+is the latch or a live lookup. The frag `SendHits` gate in `CExplosive::Explode` and the blast-to-actor
+gate read it. The latch is needed because `CExplosive::net_Relcase` resets the initiator to the explosive
+once the thrower's object is destroyed (offline or released). Callers: `Grenade.cpp`, `WeaponRG6.cpp`,
+`WeaponRPG7.cpp`, `WeaponMagazinedWGrenade.cpp`, and the grenade replay drain (`mirror/xrr_mirror_spawn.cpp`);
+`HelicopterWeapon.cpp` sets its own id and marks the rocket through `xrr_mark_remote_initiator` when the heli
+is a mirror (`xrr_is_mirror_heli`), which the creature predicates do not cover. A thrower's own relayed throw names
+the local actor and is never marked. `xrr_send_grenade_throw` (`sync/xrr_grenade_send.cpp`) runs only on the
+host.
+
+**xrRazom: a mirror's death destroys none of its ammo.** `CAI_Stalker::Die` (`ai/stalker/ai_stalker.cpp`)
+returns after `SetSlotsUseful(false)` in a peer world. Its own pass would follow the mirror's active slot and
+send `GE_DESTROY` straight to the local server, past every Lua release guard; the host destroys the
+corpse's ammo, and peers get `ITEM_REMOVE`. Until that arrives the peer's corpse still shows the ammo.
 
 ### Callbacks past the binder gate
 

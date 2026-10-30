@@ -3,7 +3,7 @@
 How NPCs, monsters and corpses reach a peer, and what a peer does with them. It also covers squads,
 and the creatures that do not ride rows: avatars, crows and psy-dog phantoms. Read
 [world_sync_overview.md](world_sync_overview.md) first. Paths are relative to `src/xrGame/xrRazom/`
-unless stated otherwise.
+unless stated otherwise; a bare engine file is in `src/xrGame/`.
 
 **In short:** the peer follows the host's a-life edges, as a vanilla MP client follows the server.
 When the host brings a creature online, it sends the creature's rows: the creature, then its
@@ -17,14 +17,22 @@ called a **mirror**: it is drawn and animated from the host's stream, and its ow
 | Host event | What the peer does |
 |---|---|
 | **Online** (a-life `add_online`) | No record yet: create one from the rows, root first, then the inventory, parent first. A record kept from before: refresh it in place from the rows. Then queue the online |
-| **Offline** (`remove_online`) | `ENTITY_OFFLINE`: the engine's own `switch_offline`. The record and every id stay, pinned and frozen |
-| **Death** | `NPC_DIED`: the mirror's per-id state goes (`on_mirror_died`), then it dies locally inside `XrrHostDeathScope` |
-| **Release** | `ENTITY_RELEASED`: the only delete |
+| **Offline** (`remove_online`) | `ENTITY_OFFLINE` (`xrr_offline_mirror`, `net/xrr_rpc_alife.cpp`): the holder's bolts are released; a held corpse stops there (a dead creature never offlines by distance, and forcing it would let `redundant()` release a body the host keeps). Otherwise the pending setup and the queued online for the id are dropped (an avatar's is kept: the host keeps the avatar entity), then the engine's own `switch_offline`. The record and every id stay, pinned and frozen |
+| **Death** | `NPC_DIED`: the mirror's per-id state goes (`on_mirror_died`), then it dies locally inside `XrrHostDeathScope`. See [Before the online](#before-the-online) for a death that beats the online |
+| **Release** | `ENTITY_RELEASED` (`xrr_teardown_mirror`): the only delete, and the invalidation edge for everything keyed on the id |
 | **`CLIENT_READY`** | `ALIFE_ONLINE_BULK`: the same entry for every creature the host has online |
 
 Ids are freed only by a release: `remove_online` keeps the root's id and every child's reserved. So an
 offline/online flicker never re-creates anything at an id that is still in use. The non-creature cut
 carries no creatures at all.
+
+**The release is the invalidation edge.** `xrr_teardown_mirror` forgets the id's npc info, squad links and
+bolts, drops its queued online (`queued_spawn_released(id, true)`, avatars included), then
+`MirrorRegistry::teardown_registered` (`mirror/xrr_mirror_registry.cpp`): an avatar's registration
+(`release_player_dummy`) or the mirror's per-id state, the pending setup, and `xrr_release_entity`. It rides the ordered reliable stream ahead of any
+re-mint of the id, so nothing queued or deferred under the old creature can reach the next one at that id.
+`ENTITY_RELEASED`, `ENTITY_OFFLINE` and `NPC_DIED` carry the id as a `u32`, and the handlers refuse
+anything above `0xFFFF`.
 
 **Why not ship every creature in the cut, as the objects are shipped?** The host's offline a-life keeps
 changing creatures. Offline combat changes rank and kills; squads move their members; smart terrains
@@ -48,6 +56,8 @@ that point the whole subtree is online, because children come online in the same
 creatures, except the actor, crows, `CSE_ALifeCreaturePhantom`, and a monster with a spec object (a
 psy-dog phantom, whose row would bind it to the dog's mirror). Crows, psy-dog phantoms and the avatars
 use the record kind below. A-life `CSE_ALifeCreaturePhantom`s get no mirror at all.
+`xrr_creature_rides_rows` is `xrr_creature_is_mirrored` (the class the peer treats as the host's, see
+[MirrorRegistry](#mirrorregistry)) minus crows and spec-object monsters: one classifier serves both machines.
 
 **The entry** (`xrr_write_creature_online_entry`):
 
@@ -111,17 +121,58 @@ dispatched, not later. Item facts behind the entry on the stream then find the r
      `on_mirror_died`, which drops the mirror's per-id state.
    - Same creature, record online: nothing to refresh.
    - Another creature: tear the old record down, then create.
-4. **Create** (`register_row`): claim the root's id, **adopt** it, register it, then register each
-   child under a parent already kept. Adopting (`adopt_row`) sets the pins **before**
+4. **Create** (`register_row`): claim the root's id (`xrr_host_row_claim_id`), **adopt** it, register it,
+   then register each child under a parent already kept. Adopting (`adopt_row`) sets the pins **before**
    `register_object`, so `on_register`'s mod hooks already see a host-owned id:
    - `flCanSave = FALSE`: the peer's saves never hold a host creature, or its inventory;
    - `can_switch_online(false)`: the peer's a-life never onlines it by itself;
    - `m_smart_terrain_id = 0xffff`.
-5. Queue the online with the tail (`enqueue_spawn`; the newest entry for an id wins).
+5. Queue the online with the tail (`enqueue_spawn`). `enqueue_spawn` first erases every queued entry with
+   the same id, avatar or not: two entries for one id would tear each other down every drain frame, and the
+   join load screen would never release.
+
+Registration is never held back by the online budget below: it creates no client object, and it is what
+keeps stream order.
 
 A root that cannot be claimed falls back to the **hand-built record** (`create_mirror_cse`): a bare
 section spawn with the visual, name, community and pose from the row. That mirror arrives with no
 inventory, which its next online fills from the rows. No test session has hit this path.
+
+**Records register at dispatch too.** For a kind-0 record (crow, psy-dog phantom) and for that fallback,
+`enqueue_spawn` calls `register_mirror`: `claim_host_id` → `create_mirror_cse` (`spawn_item` at the host's
+id, registration only, no online) → script animation → `can_switch_online(false)` →
+`squadrows::peer_member_registered`. Avatars register in the drain.
+
+**`MirrorRegistry::claim_host_id`** runs before the shared claim (`xrr_claim_host_id`, see
+[the claim](world_sync_objects.md#the-claim)). An id this peer already holds for a host creature or an avatar
+is either this entity (`holds_entity`: same section, and for an avatar also the same owner netid, because
+every avatar is `xrr_avatar`) or a release this peer missed: the host releases an id before re-minting it.
+The missed one is torn down (`teardown_registered`, `mirror stale teardown`). Then:
+- **Retry** (the id is reserved and nothing frees it): tried again each drain frame for 5 s
+  (`MIRROR_CLAIM_RETRY_MS`, timed past the precache gate, because precache alone can hold the drain
+  longer), then `mirror claim gave up … entry dropped`.
+- **Refused** (the peer's own actor or item, a host creature, an avatar at the id): the entry is dropped,
+  `mirror claim refused`. Nothing falls back to a fresh id: a creature exists on the peer at the host's id
+  or not at all.
+
+`teardown_registered` never touches the queue of pending onlines, so it is safe inside the drain; only the
+RPC handlers drop queued entries.
+
+### Before the online
+
+A death, release or offline that arrives while an online is still queued acts on the queue directly
+(`queued_spawn_*`, `mirror/xrr_mirror_spawn.cpp`). Spawn and death or release ride one ordered reliable
+stream, so anything that could be affected is already queued, and acting on the queue leaves no note to
+mis-flag a later entity at the same id.
+- **Release:** `queued_spawn_released` erases every entry for the id, avatars included
+  (`[xrRazom][rel] DROP queued mirror spawn … (release beat the drain)`).
+- **Offline:** the same, but keeps an avatar's entry, and a held corpse's.
+- **Death, no record yet** (the claim returned Retry): `queued_spawn_died` turns the queued entry into a
+  corpse (`[rel] … forced to corpse (NPC_DIED beat the drain)`).
+- **Death of a held record with no client object:** `NPC_DIED` marks the pending setup dead and sets the
+  record's health to 0; for an offline record on this level it also teleports the record to where the
+  creature fell, and `queued_spawn_moved` rewrites the queued pose so the online does not put it back.
+  The online then goes through `reonline_mirror` as a corpse, with no setup.
 
 ### The online drain
 
@@ -129,13 +180,15 @@ inventory, which its next online fills from the rows. No test session has hit th
 during precache is never drawn.
 
 - **The destroy window.** After an offline, the old client object stays in the object list until a
-  later destroy pass, a frame or two. A spawn at the same id inside that window is refused by `CGameObject::net_Spawn`, which
-  leaves the creature online on the server with no client object. So before every online, the drain
-  requires `xrr_client_slots_clear(id)`: no client object, live or queued for destruction, holds the
-  root or any child id, and antifreeze holds no postponed spawn for it. After 5 s it logs and onlines
-  anyway, because a `GE_DESTROY` sent to a parented object is ignored and its id stays taken for good.
-- **Budget:** 4 onlines per tick. `add_online` brings a whole inventory, and a join next to many bodies
-  would otherwise online all of them in one pass.
+  later destroy pass, a frame or two. A spawn at the same id inside that window is refused by
+  `CGameObject::net_Spawn`, which leaves the creature online on the server with no client object. So
+  before every online, the drain requires `xrr_client_slots_clear(id)`: no client object, live or queued
+  for destruction, holds the root or any child id, and antifreeze holds no postponed spawn for it. After
+  5 s it logs and onlines anyway, because a `GE_DESTROY` sent to a parented object is ignored and its id
+  stays taken for good.
+- **Budget:** 4 onlines per tick (`MIRROR_ONLINES_PER_DRAIN`). `add_online` brings a whole inventory, and
+  a join next to many bodies would otherwise online all of them in one pass. A `reonline_mirror` on a
+  record already online does not spend it.
 - **`reonline_mirror`:** refuse a vertex on another level. Teleport the record to the row's pose
   (`teleport_object`, because the graph registry buckets by vertex). Write the tail yaw.
   `switch_online`. Then pin `can_switch_offline(false)`: only the host's edge takes a mirror offline.
@@ -158,16 +211,20 @@ While the drain or the setup queue is non-empty, the join and transition load sc
 - `try_switch_online` blocks the peer's own non-mirror creatures and squads (`xrr_peer_blocks_online`),
   and waits out the destroy window for everything else (`xrr_peer_online_waits`).
 
+The live mirror's AI cut (`shedule_Update`, the binder gate) and the other engine sites are in
+[actor-avatar-npc.md](../engine/actor-avatar-npc.md#mirror-npcs).
+
 **Lua, peer-only** (`xrr_patch_client.script`):
 - `se_smart_terrain:register_npc` is a no-op: a host NPC must not take a job on the peer's copy of the
   smart terrain.
 - `xr_motivator` and `bind_monster` `net_spawn` clear the mirror's vertex bookmarks
   (`db.offline_objects[id]`, `db.spawned_vertex_by_id[id]`). Otherwise `net_spawn` would snap the
   mirror to where it last went offline on the peer, over the position the host onlined it at.
-- `xr_logic.try_switch_to_another_section` refuses stalkers and monsters. A mirror's section is the
-  one it spawned into, because its binder never ticks while alive. Without the refusal, a corpse's
-  dead tick, a `mob_death` switch or `=update_obj_logic` would replay the host's switches and their
-  effects against the peer's actor.
+- `xr_logic.try_switch_to_another_section` returns false while `XrrIsConnected()` for stalkers and
+  monsters (`db.storage[id].stype`); traders (`stype_trader`) keep theirs. A mirror's section is the one it
+  spawned into, because its binder never ticks while alive. Without the refusal, a corpse's dead tick, a
+  `mob_death` switch or `=update_obj_logic` would replay the host's switches and their effects against
+  the peer's actor.
 
 **A mirror sets up its real `[logic]`.** Its smart terrain is cleared, so `net_spawn` reaches
 `xr_logic.initialize_obj`. That reads the section's `custom_data` (the Bar arena, Warlab and Yantar
@@ -198,6 +255,13 @@ layer, described in [npc_mirror_sync.md](npc_mirror_sync.md):
   and its copy is released at the host's `ENTITY_OFFLINE` or `ENTITY_RELEASED` of the holder, a
   corpse's included, because the host's bolt frees its id there.
 
+**Two unreliable channels carry creature ids:** `ALIFE_NPC_STATE_BULK` (`ai/xrr_ai_broadcast.cpp`) and
+`CORPSE_POSE` (`sync/xrr_corpse_sync.cpp`). Every discrete creature edge (death, weapon, shots, abilities,
+release, offline) is reliable. `xrr_apply_npc_state_bulk` (`mirror/xrr_mirror_apply.cpp`) drops a whole
+reordered or duplicate bulk by its `server_tick` (a backward jump of 10000 or more is a host level change and
+is accepted), and skips an entry whose object is being destroyed or is not `xrr_is_npc_mirror`. There is no
+generation key: see [Decisions](#decisions-that-stand).
+
 **The mirror's weapon** is the host's real item, which arrived in the rows. `reconcile_active_weapon`
 switches to it the way vanilla's `CObjectActionShow` does: the slot's occupant goes to the ruck, the
 item goes into the slot, and the slot activates. The tail's weapon section names *which* item, because
@@ -208,103 +272,248 @@ default): the item keeps the scope, silencer and launcher flags it came with.
 ## MirrorRegistry
 
 `MirrorRegistry` (`mirror/xrr_mirror_registry.*`) holds the spawn and setup queues and the per-mirror
-state (weapon binding, torch, script anim, goodwill, input edges). **It keeps no list of mirrors.** On a
-peer every creature is the host's except the peer's own actor, task shadows and psy-field phantoms, so
-"is this a mirror?" is answered by a flag and the class:
-- **`xrr_peer_world()`** is set in `xrr_on_alife_load` on a peer and cleared in
-  `on_level_objects_removed`. It outlives the session, so no mirror is un-gated while its objects wait to
-  be destroyed.
-- **`xrr_is_npc_mirror(obj)`** = the flag and `CCustomMonster || CAI_Crow`. Inside a creature-class
-  method the flag alone says it.
-- **`xrr_is_host_creature_se(se)`** = the flag and `xrr_creature_is_mirrored(se)` (the host's own send
-  rule, beside `xrr_creature_rides_rows`), minus task shadows. Shadows are the one set kept: created
-  through `XrrAlife():CreateShadow`, marked before their registration callbacks, forgotten at any
-  release.
+state (weapon binding, torch, script anim, goodwill, input edges). `remove_client` erases all of it, and
+releases the children, when the mirror goes: keyed on the id, a leftover entry would apply to the next
+creature at that id. **It keeps no list of mirrors**, and avatars are not in it. On a peer every creature is
+the host's except the peer's own actor, task shadows and psy-field phantoms (`CPhantom`, not a
+`CCustomMonster`), so "is this a mirror?" is answered by a flag and the class.
+
+| Predicate (`mirror/xrr_mirror_registry.cpp`, declared in `core/xrr_engine_bridge.h`) | True for |
+|---|---|
+| `xrr_peer_world()` | a peer's world: set by `xrr_peer_world_begin` from `xrr_on_alife_load` on a peer, cleared by `xrr_peer_world_end` from `XrrNetManager::on_level_objects_removed` |
+| `xrr_peer_world_live(e)` | the flag, `g_Alive()`, and `e` is not the id inside `XrrHostDeathScope` |
+| `xrr_is_npc_mirror(o)` | the flag and `CCustomMonster` or `CAI_Crow`, alive or dead |
+| `xrr_is_host_creature_se(se)` | the flag and `xrr_creature_is_mirrored(se)`: a parentless creature, not `CSE_ALifeCreatureActor`, not `CSE_ALifeCreaturePhantom`; minus task shadows. The avatar's CSE is `CSE_ALifeCreatureActor`, so it is excluded |
+| `xrr_host_creature_at(id)` | a host creature record at the id, alive or dead |
+| `xrr_live_host_creature_at(id)` | the object's `xrr_peer_world_live` when online, else the record's `g_Alive()` (the record's health can trail the object's) |
+| `xrr_is_remote_authored(o)` | an avatar (class `CLSID_XRR_PEER_AVATAR`) or a live npc mirror. Object only |
+| `xrr_is_remote_authored_or_corpse(o)`, `_se(se)`, `_at(id)` | an avatar or an npc mirror, dead included; `_at` asks the object when `net_Find` finds one, else the server entity |
+
+Inside a creature-class method the flag alone says "the host's". Which engine site asks which predicate is
+in [actor-avatar-npc.md](../engine/actor-avatar-npc.md#which-predicate-a-site-asks). `MirrorRegistry::resolve_obj`
+is `net_Find` accepted only for `xrr_is_remote_authored_or_corpse`: every handler that *drives* a mirror
+(state bulk, corpse pose, weapon, monster ability, the attacker of a relayed NPC hit, trade, grenade throw)
+uses it, so a wire id this peer does not mirror never reaches an unrelated local object wearing it.
+Read-only resolvers stay bare `net_Find`, and so does physics sync (`xrr_resolve_host_id`), whose targets are
+not only creatures.
+
+- **The flag outlives the session.** The session goes false at disconnect, before the level's objects are
+  destroyed; an un-gated mirror in that window would run AI with no driver. An object waiting for its
+  `GE_DESTROY` after a release stays gated until it is destroyed. `xrr_peer_world_begin` also clears the
+  squad-row state; `xrr_peer_world_end` clears the shadow set.
+- **Task shadows are the one set kept.** `xrr_create_task_shadow` (`XrrAlife():CreateShadow`, called by
+  `xrr_net_client.xrr_create_shadow_npc`) arms a scoped flag around `CALifeSimulator::spawn_item`;
+  `xrr_task_shadow_on_added`, called from `register_object` through `xrr_on_alife_object_added`, takes the
+  first record registered in that scope, pins it (`can_switch_online(false)`, `flCanSave` off) and adds it
+  to the set, before its supplies and registration callbacks. Any class can be a shadow (an item, a box, a
+  zone). The flag is scoped because, left armed, it would take the next host creature for a shadow. A shadow
+  is forgotten by `xrr_task_shadow_forget` from `xrr_on_alife_entity_release`, so every release path reaches
+  it. The set exists because a shadow carries the same pins as an adopted host row: without it, `host_owns`
+  (`sync/xrr_entity_release.cpp`) and `xrr_is_host_squad_se` would call it the host's and refuse the peer's
+  own release. Shadows are the only creatures the peer mints; the ids that name creatures on the wire are
+  all the host's.
 - **Liveness is read, not stored:** `g_Alive()` on the object, else the record's health. A host-driven
-  `Die()` runs inside `XrrHostDeathScope`, which every live check reads as dead and which suppresses the
-  `PEER_NPC_KILLED` echo; `on_mirror_died` drops the per-id state first.
+  `Die()` runs inside `XrrHostDeathScope` (`mirror/xrr_mirror_registry.h`): `NPC_DIED` (the `CEntityAlive`
+  and crow branches) and the setup drain's two dead-on-join sites. Every live check reads dead inside it,
+  so `CAI_Stalker::Die` and the `CInventoryOwner` callbacks fired from `SetSlotsUseful(false)` see a corpse
+  before `CEntity::Die` sets the health. `on_mirror_died` (torch light, weapons, script anims, last flags,
+  monster-ability state) runs before that `Die()`.
+- **`PEER_NPC_KILLED` is for real local deaths only.** `xrr_on_entity_die` and `xrr_on_crow_die`
+  (`sync/xrr_alife_send.cpp`) send it for an npc mirror outside the death scope: a peer Lua `kill()`, or a
+  crow the peer shot (`CAI_Crow::Hit` is not relayed; `xrr_on_crow_die` also runs `on_mirror_died`). The
+  host (`PEER_NPC_KILLED` in `net/xrr_rpc_alife.cpp`) refuses an offline, dead or invulnerable victim, and a
+  wire id 0, which is the host's own actor; otherwise it kills the creature with the sender's avatar as the
+  killer (the host's actor when the avatar does not resolve). `xrr_handle_peer_npc_hit` (`net/xrr_rpc_npc_hit.cpp`) refuses id 0 too, and the peer's
+  `NPC_DIED` refuses a killer id 0.
 - **A corpse is still the host's.** Gates about ownership or authorship cover it: a corpse never
   throws, deals shot or frag damage, takes a local npcx_ info or invulnerable write, or runs a creature's
   local AI path. Only what needs a live body asks liveness: the binder tick, the Lua item callbacks,
   condition and animation updates, and the companion roster.
-- **Avatars** are recognised by class (`CLSID_XRR_PEER_AVATAR`). The engine sites an avatar reaches ask
-  a remote-authored form, so an avatar's throw, shot or condition loss never acts twice:
-  - `xrr_is_remote_authored(obj)` = a live mirror or an avatar: `Bolt.cpp`, `Weapon.cpp`,
-    `entity_alive.cpp`, `GameObject.cpp`, `InventoryOwner.cpp`;
-  - `xrr_is_remote_authored_or_corpse(obj)`, or `_at(id)` for an explosive's initiator: `Missile.cpp`,
-    `ShootingObject.cpp`, `Explosive.cpp`.
+- **Avatars** are recognised by class (`CLSID_XRR_PEER_AVATAR`), not by `PlayerDummyRegistry`:
+  `end_session` clears the registry while avatar objects live on, and the class needs no `g_actor` and
+  holds between `release_player_dummy` and the `GE_DESTROY`. The engine sites an avatar reaches ask a
+  remote-authored form, so an avatar's throw, shot or condition loss never acts twice.
 
-  The class, not `PlayerDummyRegistry`, because `end_session` clears the registry while avatar objects
-  live on.
-
-The class rule is a contract: a mod that spawns a creature of a mirrored class on the peer would get a
-gated, frozen creature.
+The class rule is a contract: a mod that spawns a creature of a mirrored class on the peer (a
+`level.spawn_item` of a monster section) gets a gated, frozen creature.
 
 ## Records, not rows
 
 `XRR_ONLINE_RECORD` (kind 0) carries the hand-built `PendingMirrorSpawn`: section, pose, vertices,
-alive, weapon, visual, name, community, stance, flags, and `owner_netid` for an avatar.
+alive, weapon, visual, name, community, stance, flags, and `owner_netid` for an avatar. A record's claim
+follows [`claim_host_id`](#at-dispatch-in-stream-order): a refused claim drops the entry, with no fresh
+id to fall back to.
 - **Avatars** (`CXrrPeerAvatar`, section `xrr_avatar`) are always records. Their owner is not in a row,
   and their gear is per-machine. They skip the 4-per-tick budget: there is one per peer, queued behind
   every NPC of the bulk.
-- **Crows** and **psy-dog phantoms** are records.
-- **The host actor** is sent as a record in the join bulk, so the peer can draw the host.
+- **Crows** and **psy-dog phantoms** are records. A psy-dog phantom's destroy (`CPsyDogPhantom::destroy_me`
+  while alive, and `destroy_from_parent`, `ai/monsters/pseudodog/psy_dog.cpp`) sends a real
+  `ENTITY_RELEASED`.
+- **The host actor** is sent as a record in the join bulk, so the peer can draw the host. Its id on the
+  wire is meant never to be 0, which is every receiver's own actor (see Known gaps): `host_actor_wire_id` (`player/xrr_peer_proxy.cpp`)
+  mints a stand-in from the host's reservation (`host_mint_possession_id`, so in no peer's lease) at the
+  first join bulk, caches it so every peer sees one number, and drops it, never frees it, at the host's
+  alife load and at session end. A reservation with no entity is invisible to a rebuilt generator, so a free
+  across that boundary would be the unchecked `vfFreeID`; the cost is one reserved id per session per world
+  entry. Logs: `host-actor wire id minted: N`, `… dropped (reason): N`. On the peer,
+  `xrr_proxy_host_avatar_host_id` maps the bulk's sender to that id
+  ([alife-objects-ids.md](../engine/alife-objects-ids.md)).
 
 ## Squads
 
 **A peer holds a squad whenever it holds at least one of its members.** The squad is a host row like a
 creature: a record at the host's id, pinned, refreshed in place, deleted only by the host's release. So
-`get_object_squad(mirror)` answers on the peer, and `group_id` is set. The design, with the engine facts
-it rests on, is [xrr_squad_rows.md](../designs/world/xrr_squad_rows.md).
+`get_object_squad(mirror)` answers on the peer, and `group_id` is set. Mods that read a mirror's squad take
+their real branch: Skills Expansion's `get_real_community` at trade start, the trader's faction, the
+`rescue_hostage` giver, `is_squad_commander`, squad counts, the PDA companions' leader icon, Catspaw marks.
+The companion features built on this are in [npc_mirror_sync.md](npc_mirror_sync.md). Scope B, every squad
+in the cut, is the proposed [xrr_squad_rows.md](../designs/world/xrr_squad_rows.md).
 
 **Host.** The seam `xrr_on_alife_squad_changed` (`alife_online_offline_group.cpp`, five calls: the
 squad's online and offline switches, both exits of `register_member`, `unregister_member`) only marks the
-squad dirty under a mutex, and only on a host in a session with peers. `xrr::squadrows::host_flush`
+squad dirty under a mutex, and only on a host in a session with peers. It runs on the a-life thread
+(switching) and on the main thread (Lua `register_member` / `remove_npc`); sending from it would send a
+squad once per member, for example during a host load's unregister pass. `xrr::squadrows::host_flush`
 (`sync/xrr_squad_rows.*`) runs in `XrrNetManager::run_frame_polls` and sends the dirty squads:
 - A squad that is online, or was sent online and is offline now, goes to every ready peer as a
   `XRR_ONLINE_SQUAD` (2) entry on `ALIFE_ENTITY_ONLINE`: one row entry (no se blob), then the host
-  squad's `m_bOnline`. A squad never sent online and offline now sends nothing.
+  squad's `m_bOnline`. A squad never sent online and offline now sends nothing. A squad is recorded as sent
+  whether or not a peer is ready: a superset is harmless.
 - The join bulk adds every online squad after the creature rows, so a squad links members that are
   already registered. `EmitJoinSync` ends `; N squads)`.
-- `STATIC_RELEASED` is voiced for a released squad only if an entry was ever sent for it (online or
-  offline, until its release): the host releases many sim squads no peer ever held.
+- A released squad with no spawn id voices `STATIC_RELEASED` only if an entry was ever sent for it
+  (online or offline, until its release): the host releases many sim squads no peer ever held.
 - The host's squad sets are cleared with the creation-row queue (a host save load, the session's
   end) and at a peer's world begin.
 
 **Peer.** In a peer world every squad but a task shadow is the host's (`xrr_is_host_squad_se`, counted by
 `host_owns`), so the peer's own Lua release of one is refused.
-- **Create:** claim the id, link the members the row lists that are host creatures here, pin the record
-  (`flCanSave`, `can_switch_online` and `can_switch_offline` off, no story id), register it, copy the
-  commander's position, and write `m_bOnline` from the row. The claim runs before the link. A row
-  whose claim must wait is parked and retried each tick for 5 s, then dropped. A row with no member held
-  creates nothing.
+- **Arrival:** `apply` drops a row when there is no a-life, level or level registry
+  (`arrived with no level — dropped`): with no level registry, `graph().add` would park the squad and later
+  move it into the level registry.
+- **Create:** pin the record (`flCanSave`, `can_switch_online` and `can_switch_offline` off, no story id),
+  claim the id, link the members the row lists that are host creatures here, register it, copy the
+  commander's position, and write `m_bOnline` from the row. The claim runs before the link, because
+  releasing a squatter runs Lua. A row with no member held creates nothing. A row whose claim must wait is
+  parked (newest per id) and retried each tick for 5 s, then dropped.
+- **Position:** `follow_commander` copies the commander's position, level vertex and game vertex without
+  `graph().update`, so the squad stays out of the graph and level registries. That is what keeps
+  `redundant()` from releasing it and the switch pass off it.
 - **Link, not register:** `register_member` is a no-op on a peer, because it onlines members. The row's
-  list is set by `xrr_peer_link_members`, which also takes a member out of any squad it was in.
-  `m_group_id` always names the squad that lists the member.
-- **Refresh:** unlink, read the row in place, link. A squad that lost its last held member stays, empty,
-  until the host releases it.
+  list is set by `xrr_peer_link_members` (`alife_online_offline_group.cpp`), which keeps the listed ids that
+  are host creatures (alive or dead), takes a kept member out of any other squad listing it, and sets
+  `m_group_id`, resetting it on a member the new list drops; `xrr_peer_unlink_members` resets every linked
+  member and empties the list. Outside create and
+  refresh no member pointer is null, and a member's `m_group_id` names exactly the squad that lists it.
+- **Refresh:** unlink first (`STATE_Read` re-inserts null pointers, and the insert would overwrite linked
+  ones), read the row in place, link, re-pin, follow the commander, write `m_bOnline`. A squad that lost its
+  last held member stays, empty, until the host releases it. A row of another section or id fails the
+  in-place read: the held squad is released (`the squad here is … — released`) and the row is created
+  fresh. An unreadable row leaves the held squad unlinked and drops its wanted list (`unreadable — dropped`).
 - **Late members:** a creature that registers after its squad's row links from both creature create paths
-  (`peer_member_registered`). Each member id has one owning squad.
+  (`peer_member_registered`, from `apply_creature_rows` and `register_mirror`). Each member id has one
+  owning squad.
 - **Release:** `xrr_release_entity` releases a squad synchronously, since it has no client object to
-  answer `GE_DESTROY`. Any release drops the id from the wanted lists and the parked rows.
+  answer `GE_DESTROY`. Any release (the a-life release, `STATIC_RELEASED`, and `xrr_teardown_mirror` for a
+  listed member this peer never held) drops the id from the wanted lists and the parked rows.
 - **Engine gates** keep the peer's a-life off it: `switch_online`, `switch_offline`, `register_member` and
   `force_change_position` return; `unregister_member` skips the registry re-adds; a peer teleport of a
-  host-owned id is refused.
-- **Lua** (`xrr_patch_client.script`): `update` follows the commander while online and never reaches the
-  brain. `remove_npc`, `on_npc_death`, `set_squad_position`, `set_squad_relation` and `assign_smart` do
-  nothing on a host squad. `on_register` skips the simulation board and the story id registration.
+  host-owned id is refused (`xrr_alife_teleport_routed`, `sync/xrr_alife_teleport.cpp`). `try_switch_online`
+  blocks every squad too (`xrr_peer_blocks_online`), though a squad outside the level registry never reaches
+  it.
+- **Lua** (`xrr_patch_client.script`, gated on `xrr_is_host_owned(id)` = `host_owns`): `update` calls only
+  the C++ base, and only while online. `update` is a luabind virtual, so the override replaces the C++ body;
+  online that body only follows the commander, and the brain runs only offline. `remove_npc`,
+  `on_npc_death`, `set_squad_position`, `set_squad_relation` and `assign_smart` do nothing on a host squad.
+  `on_register` skips the simulation board and the story id registration; `on_unregister` repeats the
+  register's choice through a field on the squad, because a shadow is forgotten before its unregister.
+- **`_G.alife_release`** (`xrr_core.script`) refuses a host-owned squad and never forwards it, even inside
+  `PeerChainWindow`: the host's `OnEntityDespawnRequest` would `alife_release` it and run `remove_squad`.
+- **At the end of the peer's world** vanilla teardown runs: `xrr_peer_world()` ends in
+  `CLevel::remove_objects` (`Level_network.cpp`) before the a-life is deleted, so the engine and Lua gates
+  are off; `unregister_member`'s re-adds of members already registered are dropped by
+  `CSSafeMapIterator::add` in Release (a Debug build throws there, as for the offline release below), and `sim_squad_scripted:on_unregister` runs as on the host.
 
-**`SQUAD_REGISTRY`** (`sync/xrr_squad_sync.cpp`) stays for what rows do not give: the peer's squad map
-spots, the beacons, and offline squads. The host scans its squads every 2 s and sends upserts, moves and
-removes. An upsert carries the member ids (up to 255), and the host re-sends it when the crc of the
-member list changes. The peer anchors the spot on the commander's mirror. A member's squad is its own
-`group_id`, as on the host. `XrrAlife():IsTrackedSquad(id)` remains for
-`xr_conditions.task_giver_alive`: a giver squad none of whose members the peer held has no record, so
-the registry stands in for it.
+`XrrAlife():SquadOfMember` is gone: a member's squad is its own `group_id`, as on the host.
 
 **Known differences from the host.** A squad's `npc_count()` and `commander_id()` count the linked
 members only. Online they match the host's; offline, or with a dropped member row, the commander can
 differ. An offline peer squad keeps the position it had when it went offline.
+
+### The engine facts squads rest on
+
+Vanilla, verified in the tree:
+- `register_member` (`alife_online_offline_group.cpp`) switches: an offline member of an online squad is
+  switched online, and an online member of an offline squad switches the whole squad online. It
+  dereferences the member with no null check.
+- `CSE_ALifeOnlineOfflineGroup::STATE_Read` (`xrServerEntities/xrServer_Objects_ALife_Monsters.cpp`) inserts
+  every listed member with a null pointer; the destructor loops `unregister_member`, which dereferences the
+  pointer unchecked.
+- `m_group_id` is set only in the `CSE_ALifeMonsterAbstract` constructor and by `register_member` /
+  `unregister_member`, and never serialized; Lua's `group_id` is read-only. A member's `on_unregister` and
+  `se:kill()` call `groups().object(m_group_id).unregister_member(ID)` (`alife_monster_abstract.cpp`, and
+  `CSE_ALifeMonsterAbstract::kill` in `xrServerEntities/xrServer_Objects_ALife_Monsters.cpp`), so a
+  dangling `m_group_id` dereferences `end()`.
+- `on_before_register` sets `m_tGraphID = -1` and clears `flUsedAI_Locations`; `graph().add` with an invalid
+  vertex and a live level registry adds nothing (`alife_graph_registry.cpp`), and with no level it parks the
+  object until `setup_current_level`. Only `register_member`'s first member puts a squad into the graph.
+- `register_object` schedules every object (`alife_simulator_base2.cpp`). A squad's `update()` copies the
+  commander's position while `m_bOnline`; the brain and the member-position copy run only when
+  `bfActive()` (`!m_bOnline` and not empty).
+- A member's death unregisters it only through `GE_DIE` → `CALifeSimulatorBase::on_death` →
+  `notify_on_member_death` (`alife_simulator_base2.cpp`). xrRazom's `NPC_DIED` calls `Die()` directly; the
+  host's `unregister_member` reaches the peer as a squad refresh.
+- A squad never goes through `add_online`: `switch_online` onlines each member with
+  `alife().add_online(member)`.
+- Releasing an offline object that is not in the level registry hits a Debug-only `THROW2` in
+  `CSSafeMapIterator::remove` (`safe_map_iterator_inline.h`); Release builds are silent.
+
+### SQUAD_REGISTRY: map spots, beacons, offline squads
+
+`XrrSquadSync` (`sync/xrr_squad_sync.cpp`) stays for what rows do not give: the peer's squad map spots, the
+beacons, offline squads, and task markers on squads. A squad record alone gives map spots nothing: vanilla
+anchors the spot on the commander, and an off-bubble commander has no record on the peer.
+
+**Host.** `XrrSquadSync::update` runs every frame on the host with peers, a level and an a-life. A pass
+starts every 2 s (`SCAN_INTERVAL_MS`) and walks `alife().objects()` a chunk per frame (`collect_chunk`:
+`n/64+1`, at least 256, with a cursor that survives churn), because the registry runs to tens of thousands
+of objects.
+- `classify_squad`: a squad with members. Its community is the first member that is a
+  `CSE_ALifeTraderAbstract`, so monster squads have none and are skipped; `monster`, `zombied` and
+  communities outside `FACTION_NAMES` are skipped; position and game vertex come from the commander's CSE,
+  or the squad's when it has none; an invalid vertex is skipped. The warfare flag comes from Lua
+  `xrr_collect_warfare_squads` (`xrr_patch_warfare.script`), one read per pass.
+- `diff_and_broadcast`: a new squad, or a changed commander, faction, warfare flag or member crc → UPSERT;
+  a vertex change or a move over 10 m → MOVE; a squad absent from the pass is re-checked with
+  `classify_squad` before a REMOVE, because the chunked walk can miss an entry and a false REMOVE flickers
+  the spot on every peer. One message per sub-action per pass, to ready peers.
+- Wire: `SQUAD_REGISTRY` = `u8 sub` (1 UPSERT, 2 MOVE, 3 REMOVE), `u16 count`, then UPSERT `{u32 squad,
+  u32 commander, u8 faction, u16 gvid, vec3 pos, u8 flags (0x01 warfare), u8 n, n × u16 member}`, MOVE
+  `{u32 squad, u16 gvid, vec3 pos}`, REMOVE `{u32 squad}`. A joiner's first join gets the chunked
+  `JOIN_SQUAD_REGISTRY`; a rejoin gets the deltas since its last pass
+  ([coop_ui.md](coop_ui.md#squad-and-stash-marks)).
+- `XrrAlife():HostIdIsSquad`: `check_task`'s 50 m drift re-broadcast skips squad targets, which peers follow
+  through the registry (`xrr_patch_quests.script`).
+
+**Peer.** `apply_upsert` keeps commander, faction, vertex, position and the warfare flag, and a commander →
+squad index; it reads the member list and ignores it. `apply_move` ignores a squad it does not know (the
+bulk carries it). `apply_remove` hides the spot and releases the beacon. Which squads are drawn is the
+render policy in [coop_ui.md](coop_ui.md#squad-and-stash-marks).
+- **Anchor:** the commander's mirror while it is online and alive here (`commander_mirror_here`), else a
+  **beacon**: an `xrr_squad_beacon` space restrictor (`configs/mod_system_xrr_proxy.ltx`) spawned by the
+  peer, pinned (`can_switch_online`, `can_switch_offline` off, `flCanSave` off). A space restrictor has no AI
+  locations, so it sits only in the level registry; `update_beacon_position` writes its vertex and position
+  directly, which is where the map location draws from. A beacon whose squad moves to another level is
+  released, unless it is warfare or task-referenced (those follow cross-level). While a mirror anchors the spot, the beacon is kept and still moved. It is
+  released when the spot hides, unless a task referenced it in the last 12 s (`TASK_REF_GRACE_MS`).
+- **Task markers:** `XrrAlife():SquadAnchor` (`anchor_for_host_id`) takes a squad or commander id, returns
+  the mirror or a beacon, and stamps the task reference; `xrr_net_client.script` tries it before spawning a
+  task shadow.
+- **Transitions:** `invalidate_local_anchors` (the `LOAD_LEVEL` path, `net/xrr_rpc_join.cpp`) forgets spots
+  and beacon ids and keeps the registry for the catch-up; `clear()` at session end hides the spots and
+  releases the beacons. Spots are not serialized.
+- `XrrAlife():IsTrackedSquad(id)` remains for `xr_conditions.task_giver_alive`: a giver squad none of
+  whose members the peer held has no record, so the registry stands in for it.
 
 ## Log lines that prove it
 
@@ -313,6 +522,8 @@ Host:
 - `[xrRazom][rows] squad sent: id=… sec=… online|offline, N members, B B`, one per squad edge sent.
 - `[xrRazom][Server] Client ready: id=…`, then `EmitJoinSync: N entities → peer … (M creatures as
   rows, B B; K squads)`, then `Spawned peer proxy`, then `JOIN_BULK_COMPLETE`.
+- `host-actor wire id minted: N`, once per session per world.
+- `[xrRazom][SQD] scan t=…: N upsert / N move / N remove (N tracked)`.
 
 Peer:
 - `[xrRazom][rows] creature created: id=… alive|dead, N children (K dropped)`, the first time a
@@ -322,18 +533,76 @@ Peer:
 - `[xrRazom][rows] squad created: id=… sec=… online|offline, N of M linked`, then `squad refreshed: …`
   on every later edge; `squad <id>: late member <id> linked, N of M` when a member registered after its
   squad;
-- `[xrRazom][Client] MirrorOnline`, one per online;
+- `[xrRazom][Client] MirrorOnline`, one per online (`MirrorSpawn: host=…` is logged for avatars only);
 - `[xrRazom][Client] mirror online waiting: …`: the destroy window, caught. A later
-  `stopped waiting … onlining anyway` means the 5 s escape fired.
+  `stopped waiting … onlining anyway` means the 5 s escape fired;
+- `[xrRazom][rel] DROP queued mirror spawn …` and `… forced to corpse …`: a release or death beat the
+  drain. Expected, rare;
+- `[xrRazom][SQD] task anchor host=… -> squad … anchor …`.
 
 Warning signs: `is on another level — dropped`, `not registered — …; it mirrors through the create
-path`, `unreadable`, `over the message cap`, `MirrorSpawn failed`, `squad row id=… not registered — …`, and
-`squad row id=…: the id was still taken after … ms — dropped`.
+path`, `unreadable`, `over the message cap`, `MirrorSpawn failed`, `mirror stale teardown`,
+`mirror claim refused`, `mirror claim gave up`, `squad row id=… not registered — …`,
+`squad row id=…: the id was still taken after … ms — dropped`, `squad row id=… arrived with no level —
+dropped`, `squad row id=… sec=…: the squad here is … — released`.
 
 **Forcing edges.** A creature goes offline only when **every** player is far from it. Teleport both
 players away with `xrr_goto <id>` to a far object, wait a few seconds, and teleport back. The proof is
 the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be provoked on purpose: any
 `mirror online waiting` line in a long session is that window being handled.
+
+## Decisions that stand
+
+**Mirrors and ids**
+- **A flag and the class rule, not a list of mirrors.** On a peer every `CCustomMonster` and `CAI_Crow` is
+  the host's; the peer's own creatures are only its actor, task shadows (never objects), psy-field phantoms
+  and traders (not creatures).
+- **The flag's lifetime is the level's objects, not the session.** A new a-life boot path must go through
+  `xrr_on_alife_load`, or mirrors run un-gated.
+- **The host-death guard is one `u16`, not a bool.** A kill that a `Die()` triggers (a Lua `eDeath` calling
+  `kill()`) goes through an asynchronous `GE_DIE` and lands outside the scope, where it is correctly a local
+  kill.
+- **`on_mirror_died` runs before the host-driven `Die()`,** not in `xrr_on_entity_die`, which runs after
+  `inherited::Die` and the Lua `eDeath`.
+- **A shadow is forgotten at the a-life release,** not in Lua's `release_shadow`, so every release path
+  reaches it; clearing the set with the flag bounds a leak to one level.
+- **Create at dispatch, online in the drain.** Vanilla separates "the server entity exists" from "the client
+  object is online", and a fact sent for an entity that does not exist yet is lost. Shipping the children
+  inside the online message while still creating in the drain was rejected: a remove between dispatch and
+  drain would still find nothing.
+- **A creature is never put at a peer-minted id.** The host's use of the id wins: claim it or create
+  nothing.
+- **Recycled ids on the unreliable channels: accepted.** A stale `ALIFE_NPC_STATE_BULK` or `CORPSE_POSE`
+  entry for an id the host has released and re-minted for another creature drives the successor for one
+  tick, until the next packet. It stands because the payload is continuous state only, the release reaches
+  the peer first on the reliable stream, `resolve_obj` refuses anything that is not a mirror, avatar or
+  corpse, and stale whole bulks are dropped by tick. Rejected: a reliable, chunked bulk (there is one
+  reliable stream per connection, `ConfigureConnectionLanes` is never called, so per-tick state would queue
+  behind the join drain, retransmit superseded state, and one loss would stall every mirror) and a per-id
+  generation byte (a correlation key back on the wire). Held in reserve: a host-tick spawn stamp per mirror,
+  dropping bulk entries older than the mirror's spawn; the per-bulk tick half exists.
+
+**Squads**
+- **Squads are host rows, not an xrRazom squad model.** The registry's member index, `SquadOfMember` and
+  per-mod nil-squad patches grew one patch per mod; the engine already has the object mods ask for. A
+  peer-side `get_object_squad` answered from the registry was rejected: raw `sim:object(se.group_id)` paths
+  would still take their nil branch.
+- **`m_bOnline` mirrors the host's flag,** because Lua reads `squad.online` and the `update` override follows
+  the commander only while it is set. Its cost is the synchronous release, the teleport refusal and the
+  switch gates. Always-false was rejected: `squad.online` would lie and the position would never move.
+- **The peer runs none of the host's world simulation,** so `sim_squad_scripted` logic never runs on a peer
+  squad and `SIMBOARD.squads` stays empty. **Squad story ids stay unregistered:** registering them wakes story
+  effects.
+- **Link, never `register_member`,** on the peer: it switches members and enters registries.
+- **A host squad's release is refused on the peer, never forwarded:** the host would run `remove_squad`.
+- **The registry stays beside the rows** for spots and offline squads (see above).
+- **The registry is a host scan and diff,** not the host's own `show()`: the old faction-spot path filtered by
+  the host's PDA tier and relations, so a peer allied with the host's enemies saw nothing. Peers apply the
+  policy themselves. No event hooks: one source of truth, and any change shows within a pass.
+- **A beacon, not an ownerless map location or a shadow NPC:** an ownerless `CMapLocation` needs edits in a
+  hot UI class and a synthetic id that must never collide; a shadow NPC is a real, interactable stalker. A
+  space restrictor is what vanilla already renders from.
+- **Monster and zombied squads are never sent:** vanilla shows them only on the debug HUD.
 
 ## Known gaps
 
@@ -345,10 +614,28 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
 - **Creature rows carry no attach tail,** so a torch lit before a join may stay off for the joiner.
 - **One reliable lane carries everything.** On a slow link a large join bulk delays the messages behind
   it. Not measured.
+- **A dense join is one heavy dispatch frame:** `apply_creature_rows` registers every row of the bulk at
+  dispatch, unthrottled. Not measured.
+- **The local-kill window.** A mirror killed on the peer (Lua `kill()`, a crow the peer shot) reads dead from
+  its own health a round trip before `NPC_DIED`. In that window the peer's corpse drag
+  (`sync/xrr_corpse_sync.cpp`) sends `CORPSE_DRAG` for an NPC still alive on the host, and `ENTITY_OFFLINE`
+  is refused for it. If the host refuses the kill, the peer keeps a corpse of a live NPC.
+- **A reconnecting peer given its old avatar id** passes `holds_entity` (same section, same netid).
+- **A failed host-actor mint** (the host's generator within `HOST_ID_RESERVE` of exhaustion) sends id 0;
+  every peer refuses it and draws no host avatar for that join.
+- **† A peer that disconnects during its grenade's fuse** leaves the host's copy inert, where it used to deal
+  the frags (the initiator latch, [actor-avatar-npc.md](../engine/actor-avatar-npc.md#which-predicate-a-site-asks)).
+  The peer-side half, a thrower killed during the fuse, has not been run in-game.
 - **Squads:** the peer holds a squad only while it holds one of its members, and an offline membership
   change reaches it at the squad's next online. A member whose creature record is not held is not
-  linked. Squads that `SQUAD_REGISTRY` skips are never indexed (monster and zombied squads, and
-  communities outside its faction list), and its members past 255 are dropped. Squad story ids stay
-  unregistered and `SIMBOARD.squads` stays empty on the peer.
+  linked. Squad story ids stay unregistered and `SIMBOARD.squads` stays empty on the peer. Releasing an
+  offline peer squad hits the Debug-only `THROW2` above. A mod spot anchored on a squad id (Milspec, warfare
+  `show()`) now finds a real record at a frozen offline position: a stale spot is possible, unverified.
+- **Registry:** squads `classify_squad` skips (monster and zombied squads, communities outside its faction
+  list) get no spot and no `IsTrackedSquad`. The UPSERT still carries the member list and a member-crc
+  change still forces an UPSERT, though no peer reads it. The PDA-3 rule on a peer is the static community
+  relation, actor → squad faction (`factions_enemy_of`), where vanilla's `get_squad_relation()` adds the
+  members' personal goodwill and the actor's faction goodwill, so after goodwill changes a peer sees a
+  different set than solo.
 - **`PLAYER_STATE: no avatar`** lines while the join bulk applies are noise: the host's avatar spawns a
   few seconds after the peer's world is ready.

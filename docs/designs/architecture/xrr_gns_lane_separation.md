@@ -10,8 +10,8 @@ stream," not to any single message's design:
   silently swallowed until fixed to log loud (`xrr_net_rpc.cpp:409-412`).
 - The lease refill queued behind the join drain on the same FIFO, which is why the initial grant
   has to cover a whole drain instead of topping up incrementally
-  (`docs/designs/ids/xrr_wave5_creature_adoption.md:1459-1467`, which explicitly named
-  `ConfigureConnectionLanes` as the instrument and rejected building it speculatively).
+  (the comment on `xrr::idspace::LEASE_INITIAL`, `src/xrGame/xrRazom/core/xrr_id_space.h`;
+  `ConfigureConnectionLanes` has no call in `src/`).
 
 ## 1. Current state
 

@@ -268,8 +268,8 @@ public:
     // last online, and fills `out` for enqueue_spawn. Never onlines anything.
     XrrRowsApply apply_creature_rows(XrrReader& rd, PendingMirrorSpawn& out);
 
-    // Act on the queued entry only. Player dummies are exempt: their lifecycle is
-    // PLAYER_DIED / proxy teardown.
+    // Act on the queued entry only. Player dummies are exempt (their lifecycle is
+    // PLAYER_DIED / proxy teardown), except a release with drop_avatars.
     void queued_spawn_died    (u32 host_id);
     void queued_spawn_moved   (u32 host_id, const Fvector& pos, u32 lvid, u16 gvid);
     void queued_spawn_released(u32 host_id, bool drop_avatars);

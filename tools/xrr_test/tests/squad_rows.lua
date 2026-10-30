@@ -1,4 +1,4 @@
--- Host + peer: squads as host rows (docs/designs/world/xrr_squad_rows.md, scope A).
+-- Host + peer: squads as host rows (docs/guides/world_sync_creatures.md#squads).
 -- Run with -Peer. The host spawns a stalker squad beside both players and walks it
 -- through its edges; the peer checks its record after each one:
 --   bulk     every squad the host has online with members is a record on the peer

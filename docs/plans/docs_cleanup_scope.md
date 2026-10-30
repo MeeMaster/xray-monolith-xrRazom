@@ -232,7 +232,7 @@ at the same time; then the second package gets it.
 | Pkg | Target doc | Sources |
 |---|---|---|
 | W1 | `guides/world_sync_overview.md` + `world_sync_objects.md` | connect-spawn ×2, world seeds ×4, se mutation, dyn-anomaly seed, restrictors, emission, shared id space, static id table, live-NPC item facts, peer container authority, item-fact authority, minting audit |
-| W2 | `guides/world_sync_creatures.md` | remote-authored predicates, register-before-online, wave 5, squad rows, squad registry, squad identity analysis |
+| W2 | `guides/world_sync_creatures.md` — **done** | remote-authored predicates, register-before-online, wave 5, squad rows, squad registry, squad identity analysis |
 | N | `guides/npc_mirror_sync.md` — **done** | companions, hit callback seam, hit scale |
 | I | `guides/item_sync.md` — **done** | track B, wave 6, stable item ids, lease, item mdata, parts, modular scope, anim props, container mutate, take seam, stash reads, corpse open, bolt pickup, money transfer, item-fact triage |
 | A | `guides/peer_world_actions.md` — **done** | use intent, monster use, workshop forwarding |
@@ -356,6 +356,10 @@ found in docs other packages own; each package reads its rows before phase 1:
 | W1 | `designs/peer-authority/xrr_live_npc_item_facts.md`, `xrr_peer_item_fact_authority.md` | `device_torch` `anim_item` exemption → gone; "dead avatar refused as a `CONTAINER_MUTATE` container" → accepted (`dead_avatar` branch) | I |
 | W1, W2, C | `designs/ids/xrr_shared_id_space.md`, `xrr_wave5_creature_adoption.md`, `audits/peer_local_minting_audit_2026-09-13.md`, `audits/xrr_live_session_385427c39.md` | Still link deleted I designs (track B, wave 6, stable ids); all HISTORY or ABSORBED, so they go with their package | I |
 | W1 | `guides/item_sync.md` | Links `xrr_peer_container_content_authority.md`: repoint to `world_sync_objects.md` | I |
+| G | `gamma/HOOK_SURFACE.md`, `gamma/nito_pack_triage_2026-09-21.md` | Name `xrr_is_mirror_npc` → gone: `xrr_is_npc_mirror` / `xrr_peer_world` | W2 |
+| E | `engine/alife-objects-ids.md` §Ids | "The peer mints ids only for its own actor's items" → task shadows (`xrr_create_task_shadow`) and squad beacons (`xrr_squad_beacon`) also mint from the lease; the squad engine facts and the host-actor stand-in lifecycle sit in `world_sync_creatures.md`, E may move them and link | W2 |
+| M | `guides/lua_api.md` `xrr_squad_pda_shows` | "Every monster squad passed as `"monster"`" → monster squads never reach the registry (`classify_squad`) | W2 |
+| — | `guides/item_sync.md` (deferred props), `guides/coop_ui.md` (squad and stash marks), `guides/quest_task_sync.md` (optional link), `journeys/xrr_mirror_story_identity.md` | `xrr_defer_child_props` holder rules and `xrr_defer_item_props` newest-wins; the squad-mark render policy; `check_task` skips squad targets; a stale surge warning. Text in `docs_cleanup/closeout_W2.md` (f); closed packages, do at the structure step | W2 |
 | G | `gamma/` (wherever Fair Autocomplete Tasks Enhanced is listed as active) | `492- Fair Autocomplete Tasks Enhanced` is a post-hit kill-tracker consumer → disabled in the current `G.A.M.M.A` profile | N |
 | G / S | a gamma note or `session_lifecycle.md` | Missing: Experience Framework (tester mod, not in the profile) diverges NPC levels (the peer rolls `GetBaseNPCLevel` per mirror); persistence via `xrr_peer_mdata.register("experience_framework_savedata", …)` in `xrr_patch_experience_framework.script` | N |
 | E | `engine/vanilla-game-logic.md` "Goodwill limits and dead fields" | "Every row is 0.0 … changes no faction goodwill" → true of the community table, but `sim_squad_scripted:set_squad_sympathy` writes per-character sympathy from squad descriptions | P |

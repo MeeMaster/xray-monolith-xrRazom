@@ -258,10 +258,9 @@ void CSE_ALifeOnlineOfflineGroup::try_switch_online()
 	if (m_members.empty())
 		return;
 
-	// xrRazom: peer squad lifecycles are host-authoritative — never let the peer's
-	// own native squads bring members online (the host streams the member mirrors
-	// it wants visible). A group id is never a mirror/proxy, so the predicate
-	// reduces to "this is a peer". No-op on host / solo.
+	// xrRazom: a peer squad never onlines its members: the host's edges do. A group
+	// id is never a mirror/proxy, so the predicate reduces to "this is a peer".
+	// No-op on host / solo.
 	if (xrr_peer_blocks_online(ID))
 	{
 		on_failed_switch_online();

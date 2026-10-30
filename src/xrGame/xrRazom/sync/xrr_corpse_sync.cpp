@@ -305,7 +305,7 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 static CEntityAlive* mirror_corpse_at(XrrNetManager* mgr, u16 id, u16 ne, CPhysicsShell** out_shell,
                                       CPhysicsShellHolder** out_psh, bool* out_gone = nullptr)
 {
-    // resolve_obj also covers the corpse set a dead mirror moves into.
+    // resolve_obj accepts corpses (xrr_is_remote_authored_or_corpse).
     CObject* obj = mgr->mirrors().resolve_obj(id);
     if (out_gone) *out_gone = obj == nullptr;
     CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);

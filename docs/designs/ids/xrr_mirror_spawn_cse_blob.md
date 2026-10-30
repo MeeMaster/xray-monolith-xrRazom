@@ -1,10 +1,10 @@
 # Mirror spawn from the CSE blob — retiring the hand-rolled baseline
 
 Status: **design, rev 1, unreviewed**, nothing implemented. 2026-08-27.
-Builds on [`xrr_mirror_register_before_online.md`](xrr_mirror_register_before_online.md):
-once that split lands, this refactor replaces only the body of `register_mirror`
-(§4.3's drain steps run at dispatch instead). Shipping inventory children in the
-online message (#89) was considered and dropped there, §3.
+Builds on the create-at-dispatch model
+([world_sync_creatures.md](../../guides/world_sync_creatures.md#at-dispatch-in-stream-order)): rows
+now register the record and its inventory at dispatch, and `register_mirror` remains only for
+records and the rows' fallback.
 Origin: the CSE-alignment assessment (how vanilla splits state between the server
 entity and its online part) plus a byte-level measurement of real stalker
 `Spawn_Write` blobs parsed out of current saves (§6). Everything below is code

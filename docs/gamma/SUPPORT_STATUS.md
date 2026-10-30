@@ -91,19 +91,13 @@ These came out of source checks during the pass and matter beyond any single row
    on it inherit that caveat.
 10. **Companion orders have no named sync module** — companion-AI rows (450- Useful Idiots, SaloEater's Voiced
     Actor patch) assume orders given by a peer reach the host's real NPC; verify or record as a gap.
-11. **Mirror NPCs carry no squad identity (structural gap, recorded 2026-09-22).** `xrr_mirror_spawn.cpp` spawns
-    a mirror with no `group_id` — the field is assigned nowhere under `mirror/`, `PendingMirrorSpawn` has no
-    squad member, and `xrr_squad_sync` gives the peer a POD `PeerSquad` record plus an inert beacon CSE, never a
-    `CSE_ALifeOnlineOfflineGroup` under the host's squad id. So `get_object_squad(mirror)` is **nil on a peer**,
-    and any mod that asks a mirror about its squad silently takes its nil branch. This cuts both ways: it is why
-    G_FLAT's recruit dialog is never offered on a peer (its precondition runs `utils_obj.get_squad_count`), and
-    also why `tasks_guide.script`'s `ins_mass_onl` already skips mirrors without help. Read any verdict that
-    turns on squad membership through this. Landing squad identity unmasks every such nil branch at once — G_FLAT's
-    recruit dialog would start running its local clone chain on the peer — so the squad pass carries an audit rule
-    over all squad-membership callers: `docs/journeys/xrr_mirror_story_identity.md` §4.
-    **Analysed 2026-10-12, deferred:** `docs/audits/peer_squad_identity_analysis_2026-10-12.md` — a peer squad
-    CSE would not replace the squad registry, and the gain is a few task-giver/HUD-mark fixes against a wide
-    unmasking risk; fix those symptoms individually.
+11. **Mirror squad identity: built for squads with a held member.** A peer holds the host's squad as a record
+    whenever it holds one of its members ([squads](../guides/world_sync_creatures.md#squads)):
+    `get_object_squad(mirror)` answers and `group_id` is set, so mods that read a mirror's squad take their real
+    branch. The recruit-family dialogs this made reachable run on the host (fanat, `rescue_hostage`, Tronex paid
+    companions, G_FLAT Individually Recruitable Companions). A squad none of whose members the peer holds still
+    has no record (scope B, [xrr_squad_rows.md](../designs/world/xrr_squad_rows.md)); squad story ids stay
+    unregistered.
 
 ## UNSUPPORTED (3)
 

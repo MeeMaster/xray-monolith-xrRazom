@@ -329,7 +329,7 @@ void CEntityAlive::Die(CObject* who)
 {
 	// xrRazom: a mirror's death replays the host's, killer included, and the host
 	// already ran this cascade and forwards the peer's rank/rep drift. Corpse-
-	// inclusive: NPC_DIED moves the mirror to the corpse set before Die().
+	// inclusive: inside XrrHostDeathScope the mirror already reads dead.
 	if (IsGameTypeSingle() && !xrr_is_remote_authored_or_corpse(this))
 		RELATION_REGISTRY().Action(smart_cast<CEntityAlive*>(who), this, RELATION_REGISTRY::KILL);
 	inherited::Die(who);

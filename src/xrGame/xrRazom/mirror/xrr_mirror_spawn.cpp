@@ -111,8 +111,8 @@ void MirrorRegistry::enqueue_spawn(PendingMirrorSpawn e)
             [&e](const PendingMirrorSpawn& q) { return q.host_id == e.host_id; }),
         m_pending_spawns.end());
 
-    // The entity's inventory set and item facts follow on the same stream, and only
-    // an existing CSE takes them in order.
+    // Item facts follow on the same stream, and only an existing CSE takes them in
+    // order.
     if (e.planner_state != 254 && register_mirror(e) == MirrorClaim::Drop)
         return;
     m_pending_spawns.push_back(std::move(e));
@@ -745,7 +745,7 @@ bool MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
 
     set_script_anim(cid, entry.script_anim.c_str(), entry.script_anim_flags);
 
-    dyn->can_switch_online(true);   // cleared on the host's offline edge and by register_mirror
+    dyn->can_switch_online(true);   // cleared on the host's offline edge and when the record is pinned
 
     if (dyn->m_bOnline)
         return false;
