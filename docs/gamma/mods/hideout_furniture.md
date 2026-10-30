@@ -3,7 +3,10 @@
 Investigated 2026-08-08 against GAMMA host `D:\Anomaly` + GAMMA peer `D:\Games\Anomaly GAMMA Peer`,
 engine build @ `b517ff171`. Method and verdict vocabulary: `../INVESTIGATION_GUIDE.md`.
 
-Inventory + root causes only. How it works now: `docs/guides/peer_world_actions.md#hideout-furniture`.
+Inventory + root causes only, as of 2026-08-08: the world seed it names (`JOIN_WORLD_SEED`) and the
+join objects-auth (`JOIN_OBJECTS_AUTH`) have since been replaced by world rows
+([world_sync_objects.md](../../guides/world_sync_objects.md)). How it works now:
+`docs/guides/peer_world_actions.md#hideout-furniture`.
 
 > **Log provenance.** Line citations below are into the CTD run's logs. The host's survives as
 > `D:\Anomaly\appdata\logs\xray_riabk_2026-08-08_HOST_hideout-furniture-ctd.log` (recovered from
@@ -89,22 +92,24 @@ CSE_PHSkeleton)`; `:655` declares `CSE_ALifeInventoryBox` with
 mixin.
 
 This single fact explains the observed split, because
-[`xrr_is_world_object_se`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp:44) requires the
+`xrr_is_world_object_se` ([`xrr_world_objects.cpp`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp)) requires the
 `CSE_PHSkeleton` mixin.
 
-## 4. Coverage today — per instrument, per channel
+## 4. Coverage on 2026-08-08 — per instrument, per channel
 
-Two xrRazom channels can carry a parentless world entity:
+The two-channel model below is retired (see the header); kept for the root causes in §5.
 
-| | **World seed** `JOIN_WORLD_SEED` 0xB1 | **World objects** `WORLD_OBJECT_SPAWN` 0x61 |
+Two xrRazom channels could carry a parentless world entity:
+
+| | **World seed** `JOIN_WORLD_SEED` | **World objects** `WORLD_OBJECT_SPAWN` |
 | --- | --- | --- |
 | When | join only | runtime + join (`JOIN_OBJECTS_AUTH`) |
 | Admits | runtime-mint (`m_tSpawnID == -1`) + `flCanSave`, not item/creature/heli/group/sleepbag | `CSE_PHSkeleton` mixin, not item/creature/heli/sleepbag |
 | Carries | `Spawn_Write(TRUE)` + `UPDATE_Write` — **full CSE state** | section + visual + pos + quat + lvid + gvid |
 | Peer applies | `F_entity_Create` + `Spawn_Read` + `UPDATE_Read`, registered **offline**, a-life onlines by proximity | `alife->spawn_item` + `add_online`, `flCanSave` cleared (mirror) |
 
-Filters: [`xrr_is_static_world_seed_se`](../../../src/xrGame/xrRazom/sync/xrr_world_seed.cpp:23),
-[`xrr_is_world_object_se`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp:44).
+Filters: `xrr_is_static_world_seed_se` ([`xrr_world_seed.cpp`](../../../src/xrGame/xrRazom/sync/xrr_world_seed.cpp)),
+`xrr_is_world_object_se` ([`xrr_world_objects.cpp`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp)).
 
 Resulting per-instrument coverage:
 
@@ -115,7 +120,7 @@ Resulting per-instrument coverage:
 | I3 `se_object` mdata | ❌ **not replicated at all** | ❌ **not replicated at all** |
 | I4 callbacks | n/a — host-local | n/a |
 
-`JOIN_ACTOR_PSTOR` (0x0B) is the *actor's* pstor, not `se_object[id]`. A generic `se_object[id]`
+`JOIN_ACTOR_PSTOR` is the *actor's* pstor, not `se_object[id]`. A generic `se_object[id]`
 carrier does exist — [`xrr_item_se_data.h`](../../../src/xrGame/xrRazom/sync/xrr_item_se_data.h)
 — but it is wired only to **items** (`XrrItemSnapshot`, `PLAYER_INVENTORY`, PeerDb sidecar), never
 to world entities.
@@ -152,7 +157,7 @@ Replication breaks the invariant, not the mod.
 ### S2 — Mirrored lamp would be wrong even without the crash — **CONFIRMED (static)**
 
 Even with S1 guarded, `spawn_world_object`
-([`xrr_world_objects.cpp:225`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp:225)) mints
+([`xrr_world_objects.cpp`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp)) mints
 the lamp from section + visual + transform. Because **I2 is not carried** and the section declares
 no engine light params (§2), the peer's lamp has zeroed light data — no bone, no range, no colour.
 
@@ -192,8 +197,8 @@ bad=0) in 15 ms`.
 Previously read as corroboration, now known to be explainable by the save copy: the three
 pre-existing placeables (`placeable_countertop` 31746, `placeable_storage01` 32004,
 `placeable_prop_med_case_1` 32256) come online on **both** machines at the same ids (host
-`:6961-6963`, peer `:43535-43537`), and the peer's join auth reports
-`WorldObjectAuth: host=139 local_released=0 identity_links=94 spawned=0 skipped_unsafe=0`
+`:6961-6963`, peer `:43535-43537`), and the peer's join auth (a log line of that build, gone since)
+reported `WorldObjectAuth: host=139 local_released=0 identity_links=94 spawned=0 skipped_unsafe=0`
 (peer `:46964`). Identical alife content — hence identical ids and a 94-way identity link — is
 exactly what a copied save produces.
 

@@ -716,7 +716,8 @@ function apply()
     local _orig_give_reward            = task_objects.CGeneralTask.give_reward
     local _orig_general_give_task      = task_objects.CGeneralTask.give_task
 
-    -- The peer filters the host's snapshot, refreshed only on dialog (re)open.
+    -- The peer filters the host's snapshot, refreshed by each
+    -- QUEST_LIST_RESPONSE (dialog open or a board refresh).
     axr_task_manager.generate_available_tasks = function(npc, is_sim)
         if XrrIsHost() then return _orig_gen_tasks(npc, is_sim) end
         if not npc then return end

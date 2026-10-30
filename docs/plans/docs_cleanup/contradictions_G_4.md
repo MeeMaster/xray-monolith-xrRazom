@@ -1,0 +1,23 @@
+# Contradictions — package G, mod notes (memory → `docs/gamma/mods/`)
+
+Ledger detail in [memory_G_mods.md](memory_G_mods.md).
+
+| # | Source | Claim | Tree / mod source | Settled? |
+|---|---|---|---|---|
+| G4-1 | memory `project-ua-localization-shadows-gamma-profiles` | Patch for the 22 missing profiles "WRITTEN 2026-08-23 into the two UA source files", not deployed | `3rd party mods/UA localization/…/character_desc_general_renegade.xml` has no `renegade_3/4` profile, `…_general_ecolog.xml` stops at `ecolog_4_default_7`; no commit on any branch (`git log --all -S sim_default_renegade_4_default_0`), no working-tree change, no stash | **no** — ask the user (A2) |
+| G4-2 | memory `project-ua-localization-shadows-gamma-profiles` | `build_gamma.ps1`'s `-UA` docs claim "additive text tables only"; UA mod at modlist line 3, enabled | No `-UA` switch (`-Mod ua`); the claim text is gone; the release readme says "(Ukrainian text)". Profile: `-xrRazom UA Localization`, line 6, disabled | settled by tree |
+| G4-3 | `gamma/mods/perk_based_artefacts.md` §1 | `momopate_pba_tweaks` "replaces ~10 perk bodies" | 15 file-scope assignments (two whole tables, Claw's two bodies, Lighthouse's death, dispatch entries for Lucifer, Black Angel, Sandstone ×6, Elektron) | settled by mod source |
+| G4-4 | `gamma/mods/perk_based_artefacts.md` §1 | modlist lines 379 / 761 | now 381 / 763 | settled (drift; drop the numbers) |
+| G4-5 | memory PBA note, "things that cost time" | GBO's per-hit damage `printf` writes nothing in this install | GBO's calls are unconditional; every `printf`-replacing mod found (`No logs`, `Log spam remover`, `380- Anomaly Subtitles`) is disabled | **no** — unexplained; stays in memory as an observation |
+| G4-6 | `gamma/mods/perk_based_artefacts.md` §4b heading, §4b "Check in-game" | "fixed, untested in-game" | `closeout_N.md` and the memory note: "all in-game checks have been run (user, 2026-10-30)"; the list names only peer-perk checks | **no** — ask the user (A1) |
+| G4-7 | `gamma/mods/perk_based_artefacts.md` §4c | Predicted peer CTD: Dragon's Eye `alife_create_item` nil on a monster kill | On a peer, `xrr_patch_pba` `dragon_eye_on_death` replaces the body inside `peer_death`; the IED is spawned by the host (`host_corpse` → `explode_corpse`) | settled by code |
+| G4-8 | `gamma/mods/mags_redux.md` §7 | "`carried_mags` (vest loadout) is lost on a peer reload … the remedy is now one more declaration" | declared in `xrr_patch_mags_redux.script` `install`; five suspected cases replace the row | settled by code |
+| G4-9 | `gamma/mods/mags_redux.md` §7 | `xrr_send_container_snapshot` serves an offline box | function gone; `xrr_send_container_ready` still serves an offline box from its server entity, so the row's point holds | settled by code |
+| G4-10 | `gamma/mods/mags_redux.md` §5.1 | the host calls `XrrWorld():BroadcastContainerContents`; `timer_eject_magazine` lands one flush later | gone; `host_settle` (`MarkSeObjectDirty`, `SetAmmoCount`); `with_eject_timer_inline` runs the timer inline | settled by code |
+| G4-11 | `gamma/mods/mags_redux.md` §4 | `xrr_rpc_join.cpp:420-455` / `xrr_override_actor_level` | gone; `fresh_rejoin` in the join handler | settled by code |
+| G4-12 | `gamma/mods/mags_redux.md` §9 item 1 | `fire_peer_new_character` consumes the flag "once the avatar id exists, before the avatar is online" | it now runs from the host's `PEER_LIVE` arm; the peer sends `PEER_LIVE` only after its gear restore settles (`send_peer_live_if_settled`) | settled — finding closed |
+| G4-13 | `gamma/mods/mags_redux.md` §9 item 5 | `peer_check_loadout` does no section fingerprint check | `peer_check_loadout` is not in the tree | settled — drop |
+| G4-14 | memory `project-mags-redux-support` | folder named `Mags Redux` | real folder `Anomaly Magazines Redux (need to disable GAMMA unjam reload same key)` | settled |
+| G4-15 | `gamma/mods/hideout_furniture.md` §4 | channels `JOIN_WORLD_SEED` 0xB1 and `JOIN_OBJECTS_AUTH`; log tag `WorldObjectAuth` | slots and log tag gone; one world cut on `WORLD_ROWS`; table rows carry no wire value | settled that it is stale; the section needs a re-read (W1) |
+| G4-16 | memory `project-anomalous-stash-and-map-spot-seams` | verified in-game in GAMMA 2026-10-14 | `-The_Anomalous_Stash_v` disabled in today's profile | not a contradiction of the test; profile changed since — ask (A4) |
+| G4-17 | scope §6 row `useful_idiots.md` §3 | "may still name the earlier Lua-side searcher as the fix" | §3 already names `xrr_rewrites/xrr_useful_idiots.ltx` and `core/xrr_script_rewrite.cpp` | settled — row moot |

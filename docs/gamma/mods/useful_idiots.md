@@ -61,7 +61,7 @@ more danger objects arrive for the peer than for the host.
 
 ### Our patch
 
-Two parts, each in the general mechanism rather than a per-mod script:
+Two parts, each riding a general mechanism (a per-mod rewrite row, not a per-mod script):
 
 1. **Load-time source rewrite.** `xrRazom/gamedata/configs/xrr_rewrites/xrr_useful_idiots.ltx`
    (section `[illish.patches.xr_danger]`) rewrites the literal test as the module loads. The

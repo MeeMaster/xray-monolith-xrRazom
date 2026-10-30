@@ -38,6 +38,10 @@ The scripted test `tools/xrr_test/tests/new_storylines_scanner.lua` (`-Peer -Gam
 The test gives `cs_story_task0_done` if the save lacks it and clears the later infos itself.
 Not yet confirmed in a hand-played session.
 
+## Open
+
+- Hidden Threat's `red_location` / `green_location` map spots need triage on a peer.
+
 ## Reuse
 
 If a second mod gates a host-side scanner on `db.actor:object()`, move `see_party_holdings` into

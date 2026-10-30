@@ -16,11 +16,13 @@ Five files across four mods make up the feature. `modlist.txt` is highest-priori
 
 | File | Winning mod | Role |
 | --- | --- | --- |
-| `perk_based_artefacts.script` | **G.A.M.M.A. Artefacts Reinvention** (line 379; beats `52- Perk-Based Artefacts` at 761) | the perk engine, 4842 lines |
-| `momopate_pba_tweaks.script` | G.A.M.M.A. Actor Damage Balancer | replaces ~10 perk bodies by field assignment |
+| `perk_based_artefacts.script` | **G.A.M.M.A. Artefacts Reinvention** (outranks `52- Perk-Based Artefacts` in `modlist.txt`) | the perk engine, 4842 lines |
+| `momopate_pba_tweaks.script` | G.A.M.M.A. Actor Damage Balancer | replaces perks at file scope: the whole `af_sandstone` and `af_repei` tables, Claw's `on_before_hit` / `on_death`, Lighthouse's `on_death`, and dispatch entries for Lucifer, Black Angel, Sandstone and Elektron. Its timed effects go through its own `s_event` global (`= perk_based_artefacts.add_simple_timed_effect`) |
 | `grok_bo.script` | G.A.M.M.A. Close Quarter Combat | stubs PBA's three **stalker** callbacks, calls the perks itself |
 | `grok_actor_damage_balancer.script` | G.A.M.M.A. Actor Damage Balancer | stubs PBA's three **actor** callbacks, calls the perks itself |
 | `arszi_psy.script` | G.A.M.M.A. Psy rework | the psy-health pool PBA reads and writes |
+
+A perk's live body is whichever of the two files assigns it last; read both before trusting either.
 
 The Reinvention copy differs from mod 52's: the `af_ball` monster-use wrappers
 (`generic_object_binder.use_kick` / `.update`) are commented out and replaced by an
@@ -54,7 +56,7 @@ notion of a second player.
 | monster before-hit / hit / death | PBA's own registered callbacks | Dragon's Eye, Claw, Thistle, Beacon |
 | weapon fired, item use, trade, drag-drop, equip, key press | PBA's own callbacks | Spike, Moh, Fountain, Bat, Ball |
 
-**The GBO takeover** is the part that matters for co-op. `grok_bo.script:215-217` overwrites
+**The GBO takeover** is the part that matters for co-op. `grok_bo.script` (G.A.M.M.A. Close Quarter Combat's copy) overwrites
 `perk_based_artefacts.npc_on_before_hit`, `npc_on_hit_callback` and `npc_on_death_callback` with
 empty functions at file scope; PBA later registers those empty functions. GBO then drives the
 stalker perks from inside its own before-hit handler:
@@ -160,15 +162,13 @@ same hole because GBO fuses it into the damage write. General gap, per-peer-stat
 PBA patch. Both halves are built: [player-owned hit perks](../../guides/npc_mirror_sync.md#player-owned-hit-perks).
 
 Against a **monster** the death callback does fire on the peer (`NPC_DIED` → `Die(local actor)`,
-`who:id() == AC_ID` passes), which exposes a predicted crash — see 4c.
+`who:id() == AC_ID` passes), so the mod's death bodies run there — see 4c.
 
-### 4b. The host's perks fire for the peer's hits (mod-patch class — fixed, untested in-game)
+### 4b. The host's perks fire for the peer's hits (mod-patch class — fixed)
 
-Up to v1.3, `xrr_patch_pba` declined peer hits by wrapping
-`perk_based_artefacts.npc_on_before_hit` / `monster_on_before_hit` at `on_game_start`. Load order
-from the tester's host log: `perk_based_artefacts` → `grok_bo` → … → `xrr_patch_pba`. So the
-stalker wrap landed on GBO's empty stub, and the live path, `PBA_obh` / `PBA_ohc` / `PBA_odc`,
-was not declined.
+Wrapping `perk_based_artefacts.npc_on_before_hit` / `monster_on_before_hit` at `on_game_start` does
+not decline peer hits on stalkers: `grok_bo` loads before any `xrr_patch_*`, so the stalker wrap
+lands on GBO's empty stub while the live path, `PBA_obh` / `PBA_ohc` / `PBA_odc`, runs unwrapped.
 
 Under `xrr_patch_common`'s identity swap (`db.actor = avatar`), a peer's hit on a stalker passes
 GBO's `draftsman:id() ~= db.actor:id()` gate and runs `process_artefacts` over the **host's**
@@ -190,24 +190,14 @@ damage balancer all resolve that field at call time, so one wrap covers stalkers
 dispatcher a later GAMMA adds. It does not stop `PBA_obh` writing `last_npc_hit` for a peer's hit;
 the host's own next hit overwrites it before any host death perk reads it.
 
-Check in-game: host wears Dragon's Eye or Miser's Skull, peer wears neither — the peer's stalker
-kills must no longer explode or drop money, and the host's own still must.
+### 4c. Dragon's Eye on a peer's monster kill
 
-### 4c. Predicted peer CTD: Dragon's Eye on a monster kill
-
-Not reported, not reproduced — derived from source. On the peer, Dragon's Eye `on_death` for a
-monster does:
-
-```lua
-local explode_obj = alife_create_item("ied_new_blow", {npc_position, lvid, gvid, nil})
-CreateTimeEvent(explode_obj.id, ...)
-```
-
-A world-parented `alife_create_item` returns nil on a peer (`xrr_patch_client` forwards only
-actor-owned items; `alife():create` is gated). `explode_obj.id` then indexes nil, and
-`CScriptEngine::lua_error` is `Debug.fatal` in a release build (`XRAY_EXCEPTIONS 0`). It needs the roll from the last before-hit to be under
-`5 % × count`, so it is rare. Same shape as the Hideout Furniture nil-deref
-(`xrr_patch_hf_gadgets`). Claw's meat spawn discards the return value and is merely silent.
+The mod's `af_dragon_eye.on_death` spawns `ied_new_blow` with `alife_create_item` and indexes the
+result; a world spawn returns nil on a peer, and a Lua error is fatal in a release build. On a peer,
+`xrr_patch_pba` `dragon_eye_on_death` replaces that body inside a peer's own death dispatch
+(`peer_death`): it plays the gib effect, records `corpse.explode`, and `pba:corpse` asks the host,
+whose `host_corpse` → `explode_corpse` spawns and detonates the IED. Claw's meat and Miser's money go
+the same way (`claw_on_death`, `skull_miser_on_death`).
 
 ## 5. Cell — no such path in this GAMMA
 
@@ -248,3 +238,13 @@ crashing machines' `.log` + `.bkp` + `.mdmp`.
 | Host's stalker perks firing for peer hits | mod patch — `xrr_patch_pba` missed the GBO path | fixed at `process_artefacts` |
 | Dragon's Eye monster-kill nil deref on a peer | mod patch | that body is replaced on a peer by the death half of the player-owned hit perks |
 | Cell crash | unreproducible from source | tester details + dumps |
+
+## 8. Traps when reading this mod
+
+- A stalker's death raises a synthetic hit first: `xr_motivator.script` `death_callback` calls
+  `hit_callback(…, "from_death_callback")`, so `npc_on_hit_callback` fires with a string for a bone just
+  before `npc_on_death_callback` (repo-root `bind_monster.script` does the same for monsters). Any
+  hit-callback listener that reads the bone must skip it (`xrr_patch_pba` `note_kill_bone`).
+- Thistle's `on_hit` (`momopate_pba_tweaks`, `af_repei`) holds the victim's game object in a 3.5 s timed
+  effect and errors if the object is gone before it ends; single player has the same bug. In a session a
+  mirror can be released under it, so `xrr_patch_pba` `guard_thistle_hud` looks the id up each cycle.

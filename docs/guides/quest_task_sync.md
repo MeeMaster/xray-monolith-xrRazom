@@ -108,6 +108,23 @@ afterwards, because the vars change while the task runs.
 6. **Peer:** `dialogs.text_npc_has_task` and its siblings answer from those lists.
    `generate_available_tasks` on the peer only filters the host's list against tasks it already holds.
 
+**Off the dialog.** A peer can ask without opening a dialog: `xrr_request_task_availability(ids,
+on_complete)` (`xrr_patch_quests.script`) sends one `QUEST_LIST_REQUEST` per NPC id and calls
+`on_complete` once every id is answered or after `AVAIL_REQ_TIMEOUT` (5 s); the host sends no reply for
+an id `level.object_by_id` cannot resolve or when the generation throws (`OnQuestListRequest`). A second
+call while a batch is in flight returns false; it is not queued. Progress is counted by wrapping the
+`_G.OnQuestListResponse` binding after assignment (the dispatcher resolves it by name on each call) →
+`avail_req_note_answer`; session cleanup drops the batch (`xrr_register_cleanup` in `apply()`). The PDA
+taskboard uses it ([pda_taskboard.md](../gamma/mods/pda_taskboard.md)).
+
+**Host `is_sim`.** `OnQuestListRequest` takes `is_sim` from `_G.xrr_task_sim_overrides[section]`
+(empty by default, filled by mod patches) or the `sim_` / `simulation_` name rule.
+
+**Shared peer text helpers.** `xrr_peer_task_offer_preview` (host capture, `UnpackI18nText` applied),
+`xrr_peer_task_long_description` (`task_manager.task_ini` `fetch_descr` + the synced `<tid>_fetch`, else
+`job_descr`) and `xrr_peer_render_fetch_preview` are exported; the dialog's `peer_task_text` and the
+taskboard both call them.
+
 **Offer previews.** The iconed line under a job ("Location: …", a bounty's portrait, a fetch's
 "needs: …") comes from vanilla `give_talk_message2`, which a task's `on_job_descr` calls from a
 `CreateTimeEvent`. The engine draws it only while a local talk menu is open, and the peer cannot run
@@ -135,8 +152,12 @@ throw inside the deferred closure is swallowed by its own `pcall` and leaves no 
 ### Accept
 
 1. **Peer:** the dialog calls `task_manager:give_task`. The wrapper runs vanilla locally, then sends
-   `QUEST_ACCEPT` with the NPC's host id. If the peer rolled a fetch item, the same message also
-   carries its section and count (`SendQuestAcceptFetch`).
+   `QUEST_ACCEPT` with the giver taken from the dialog lock (`xrr_pending_npc_lock_host_id`) first — on
+   the dialog path `task_giver_id` is usually a squad id. With no lock held it falls back to
+   `task_giver_id` when that is a number in (0, 65535) that `level.object_by_id` resolves (the `type()`
+   test matters: a non-number giver from another mod would throw after the local give already ran);
+   otherwise it logs `give_task PEER id=… no lock host_id, not sent`. If the peer rolled a fetch item,
+   the same message also carries its section and count (`SendQuestAcceptFetch`).
 2. **Host:** `OnQuestAccept` seeds `<tid>_fetch` from the peer's pick, stamps the wait clock of a
    `check_if_enough_time_passed` task (the dialog's `save_ctime` ran only on the peer), opens the
    peer-dialog window and calls `give_task` inside a `pcall`.
@@ -163,7 +184,9 @@ but the entry from step 1 stays. Every later give of that id is skipped as a dup
 
 **Host:** the `check_task` wrap broadcasts the task again on a stage, target or giver change, and when
 the target drifts ([targets](#targets-and-shadows)). The giver can change outside `check_task`:
-`axr_task_manager` hands a dead giver's task to his squad commander.
+`axr_task_manager` hands a dead giver's task to his squad commander. After the original runs, the wrap
+returns when `self.t` is nil: a finished repeat-timeout record (stage 255) keeps its stale
+`current_target`, and the drift path would otherwise re-give the dead task to peers.
 
 **Peer:** `OnPlayerTask` applies the stage and giver. On a stage advance it pops "Mission updated"
 itself; a same-stage update is muted ([the silent restore](#the-silent-restore)).
@@ -797,6 +820,18 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
 - **A blanket peer-side wrap can disable a mod's own recovery** (PAW's `end_waypoint_task` on a nil
   waypoint sits inside the target functor). Keep this in mind for any new blanket wrap.
 
+**Offer and accept off the dialog**
+- **Off-dialog availability and accept are xrRazom proper**, not a mod patch: any mod that generates or
+  gives tasks off the dialog reuses them.
+- **No wire change for the board**: N × `QUEST_LIST_REQUEST`, not one batched request with a sentinel
+  completion. The peer needs a timeout anyway (the host may not reply), so a sentinel buys nothing and
+  a shape change would break old installs. Revisit only if a caller needs request counts where
+  head-of-line blocking matters.
+- **Lock-first giver precedence**: preferring the argument would send a squad id on the dialog path and
+  put the host's peer-dialog window on an id that resolves to nil.
+- **Completion via a post-assignment `_G` wrap** of `OnQuestListResponse`, not a registered callback or
+  a cached reference.
+
 **Task state**
 - **No periodic host → peer diff of the essential pstor keys**: it would be per-period Lua work on the
   host. The rider rides `TASK_UPDATE`, which is sent anyway.
@@ -859,6 +894,9 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   repeatable fetch keeps the previous instance's item.
 - A deferred `CreateTimeEvent` closure runs after the peer-dialog window closed, so it sees
   `is_talking() == false` and no talking NPC. Harmless today: `on_init_fate_task` only defers a news line.
+- `_G.xrr_quest_avail_full` is cleared only on session cleanup; entries for NPCs long out of range
+  linger, so a stale dialog can offer a task the host has since given away. Each board refresh or
+  dialog open re-fetches.
 
 **Team progress**
 - chimera_scan has never run in co-op.
@@ -897,8 +935,11 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   `esc_trader_*_played`, `sar2_monolith_rock`, `bar_arena_pause`, `zat_b18_dog_close` / `_open`. The
   class is open-ended (GAMMA adds more), so these are not blocked one by one.
 - Synced on purpose: the `esc_2_12_*` and `zat_b51_*` trader-order machines, the `bar_arena_*` progress
-  flags and the `info_portions.script` give cascade, which converges. The `remove_outfits_hack` and
-  `debug_mode_flag_on` latches at join are known noise.
+  flags and the `info_portions.script` give cascade, which converges.
+- `remove_outfits_hack` and `debug_mode_flag_on` from a `-dbg` peer replicate to the host
+  (`net/xrr_info_filter.cpp` `kLocalInfoPortions` lists neither). Noise when both run `-dbg`; otherwise
+  `debug_mode_flag_on` is written into the host's save and disqualifies a non-debug host's hardcore
+  achievement.
 
 **Achievements**
 - A peer that earns `tourist` runs vanilla's `create_random_stash` locally (three stashes the host never

@@ -102,9 +102,10 @@ design handles and a setter-wrap design cannot. Declaring them is two manifest l
 
 ### 3.2 A general gap this mod makes visible: script-side ammo-box count writes
 
-`CScriptGameObject::AmmoSetCount` (`script_game_object3.cpp:1589`) assigns `m_boxCurr` and
-nothing else; `CWeaponAmmo.cpp` has no xrRazom bridge. The only channels that carry a box
-count are the reload bridge (`xrr_on_weapon_reload`, for the *current* box only), the drop
+`CScriptGameObject::AmmoSetCount` (`script_game_object3.cpp`) refuses a peer's write to a
+host-owned box (`xrr_script_ammo_write_refused`), sets `m_boxCurr`, and calls
+`xrr_on_item_ammo_set`, which acts on the host only (below). The channels that carry a peer's
+own box count are the reload bridge (`xrr_on_weapon_reload`, for the *current* box only), the drop
 bridge (empty husk), and item snapshots. `xrr_player_inventory_tick` is recovery-only, so on a
 peer a Lua `ammo_set_count` on its own box is never voiced: the host's PeerDb keeps the old
 count, and the **rejoin restore hands the peer the old count back** — duplicated rounds.
@@ -112,11 +113,7 @@ count, and the **rejoin restore hands the peer the old count back** — duplicat
 Sites in this mod on the peer's own inventory: `fast_load_magazine:858`, `load_magazine:772`,
 `chamber_single_round:390`; Dynamic Reload Speeds' `reduce_ammo`; any vanilla-side script
 split. This is not Mags-specific — it is the `INV_F_CONDITION` bridge's missing sibling.
-Fix shape (structural, own commit): `xrr_on_ammo_count_set(id, count)` from `AmmoSetCount`,
-ownership-gated like `xrr_on_item_condition_set`, voicing `MUTATE(COUNT)` peer→host and
-`ITEM_STATE(COUNT)` host→peers. Ten lines plus the bridge declaration.
-
-**Since then, half of this exists.** `AmmoSetCount` now calls `xrr_on_item_ammo_set`
+**Half of this exists.** `AmmoSetCount` calls `xrr_on_item_ammo_set`
 (`net/xrr_item_intent_send.cpp`). It acts on the host only: it broadcasts the count of an item in a
 container, an NPC's ruck or the world, and leaves actor-held items to the player channel. A
 peer's write to its own box is still not voiced by it. Whether the player channel now carries that

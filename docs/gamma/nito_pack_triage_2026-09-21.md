@@ -81,27 +81,20 @@ against their own files.
 
 The most valuable output of the pack. Each verified against source here.
 
+Since fixed: §3.1, §3.5 (held squads), §3.2 unload routing.
+
 ### 3.1 Dead-mirror hole in the peer release gate
 
-`host_owns()` at `src/xrGame/xrRazom/sync/xrr_entity_release.cpp:105` tests
-`xrr_is_mirror_npc(u16(se->ID))`, which goes false the moment the mirror dies
-(`mirror/xrr_mirror_registry.h:175-182`). `xrr_is_mirror_or_corpse` exists and is
-documented for precisely this question — *"stays true after the mirror dies — ask
-this when the question is does xrRazom own this entity's contents, not is it
-alive"* (`core/xrr_engine_bridge.h:27-29`).
-
-So a peer-side raw `alife():release` on a host NPC's **corpse** is not blocked.
-Autolooter does exactly that (`z_auto_looter.script:411`). The comment block above
-`host_owns` enumerates what is deliberately uncovered (host-dropped ground items,
-helicopters) and does not mention corpses, so this reads as an oversight.
-
-**Fix:** one word. Own commit; independent of any import.
+**Fixed.** `host_owns()` (`sync/xrr_entity_release.cpp`) asks `xrr_is_host_creature_se(se)`, a class
+rule (any mirrored creature record in a peer world, task shadows excepted) with no liveness term, so a
+peer's raw `alife():release` on a host corpse is refused like one on a live NPC. The predicates this
+section named (`xrr_is_mirror_npc`, `xrr_is_mirror_or_corpse`) no longer exist.
 
 ### 3.2 The ownership class is two-thirds closed, and the open third is undocumented
 
 | Half | Status |
 | --- | --- |
-| Peer **releases** a host-owned entity | Closed (B4) — `xrr_core.script:202`, `alife_simulator_script.cpp:661`, `script_game_object3.cpp:2079`. One hole: §3.1. |
+| Peer **releases** a host-owned entity | Closed (B4) — `xrr_core.script` `alife_release`, `alife_simulator_script.cpp` `xrr_gated_release`, `script_game_object3.cpp` `destroy_object`; the corpse hole (§3.1) is fixed. |
 | Peer **creates** into a host-owned parent | Closed — see §3.3. |
 | Peer **mutates** a host-owned item in place | **Open and undocumented.** |
 

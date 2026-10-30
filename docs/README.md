@@ -33,7 +33,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 | [designs/world/xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
-| [designs/world/xrr_living_fire_fixes.md](designs/world/xrr_living_fire_fixes.md) | proposed | New Tasks' Living Fire: peer-shot crash patch, plus four gaps — info under the identity swap, peer hits on invulnerable stalkers, non-saved runtime zones, runtime explosives |
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [guides/hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
 
@@ -55,7 +54,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
-| [xrr_pda_taskboard_coop.md](designs/features/xrr_pda_taskboard_coop.md) | implemented | Make iTheon's PDA Taskboard list tasks on a peer via host-answered availability requests |
 | [xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 
 ## designs/ids/
@@ -69,17 +67,13 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [xrr_dao_coop_support.md](designs/world/xrr_dao_coop_support.md) | implemented | Co-op support for Dynamic Anomalies Overhaul: release guard, take callback, host-only lifecycle |
 | [xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
 | [xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; fix the Noah oscillator first. The built restrictor model: [guides/world_sync_objects.md](guides/world_sync_objects.md#restrictors-and-doors) |
-| [xrr_living_fire_fixes.md](designs/world/xrr_living_fire_fixes.md) | proposed | New Tasks' Living Fire: peer-shot crash patch, plus four gaps — info under the identity swap, peer hits on invulnerable stalkers, non-saved runtime zones, runtime explosives |
 
 ## audits/
 
 | Doc | Status | What it is |
 |---|---|---|
-| [gamma_session_triage_2026-10-04.md](audits/gamma_session_triage_2026-10-04.md) | reference | Two-run GAMMA session triage: peer drop-callback export, role flip on session loss, join item-move drops, emission statics, settlement vs PeerDb reload |
-| [gamma_session_triage_2026-10-13.md](audits/gamma_session_triage_2026-10-13.md) | in-progress | GAMMA session (host + pes, 17 joins): peer -dbg info leak, Haruka scavenging rolled with the host's skill, PeerDb drift, duplicate NPC snapshots on save-load joins; per-commit in-game verdicts |
 | [upstream_contribution_candidates_2026-10-12.md](audits/upstream_contribution_candidates_2026-10-12.md) | reference | Our engine edits that fix vanilla and upstream still lacks, ranked; plus ungated edits that change single-player |
 | [upstream_delta_2026-08-27.md](audits/upstream_delta_2026-08-27.md) | superseded | Verdict on which upstream modded-exes fixes to cherry-pick; policy replaced by full merges ([mt/upstream/00_plan.md](mt/upstream/00_plan.md)), analysis still used as its watch list |
 | [xrr_live_session_385427c39.md](audits/xrr_live_session_385427c39.md) | reference | Findings from the first live session after the shared-id refactor, with fixes and retests |
@@ -175,11 +169,11 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [BLOCKER_PLAN.md](gamma/BLOCKER_PLAN.md) | implemented | Remediation plan for the MVP GAMMA blockers B0 to B4 (MO2 deploy, file shadows, peer release sweep) |
-| [HOOK_SURFACE.md](gamma/HOOK_SURFACE.md) ⚠ | reference | Inventory of every vanilla hook xrRazom touches, ordered by GAMMA collision risk |
+| [HOOK_SURFACE.md](gamma/HOOK_SURFACE.md) | reference | Inventory of every vanilla hook xrRazom touches, ordered by GAMMA collision risk |
 | [INVESTIGATION_GUIDE.md](gamma/INVESTIGATION_GUIDE.md) | reference | Method, verdict vocabulary and brief template for the broad GAMMA compat investigation |
 | [INVESTIGATION_PROMPT.md](gamma/INVESTIGATION_PROMPT.md) | implemented | One-shot kickoff prompt for the broad GAMMA investigation session |
 | [INVESTIGATION_RESULTS.md](gamma/INVESTIGATION_RESULTS.md) | superseded | Per-mod verdicts for 577 GAMMA mods from the first investigation pass |
-| [PEER_PERSISTENCE.md](gamma/PEER_PERSISTENCE.md) ⚠ | reference | Survey of GAMMA mods whose saved state is per-player versus world |
+| [PEER_PERSISTENCE.md](gamma/PEER_PERSISTENCE.md) | reference | Survey of GAMMA mods whose saved state is per-player versus world |
 | [SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [nito_pack_triage_2026-09-21.md](gamma/nito_pack_triage_2026-09-21.md) | implemented | Audit of a third-party 18-package GAMMA fixes collection: what to import or adapt |
 
@@ -188,22 +182,25 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [dynamic_reload_speeds.md](gamma/mods/dynamic_reload_speeds.md) | reference | Investigation of Dynamic Reload Speeds mod: verdict no patch needed |
-| [hideout_furniture.md](gamma/mods/hideout_furniture.md) | implemented | Root-cause inventory of Hideout Furniture and satellite mods crashing co-op; the artifact harvester's ephemeral box |
+| [hideout_furniture.md](gamma/mods/hideout_furniture.md) ⚠ | implemented | Root-cause inventory of Hideout Furniture and satellite mods crashing co-op; the artifact harvester's ephemeral box |
 | [dark_signal_footsteps.md](gamma/mods/dark_signal_footsteps.md) | reference | Dark Signal Amplified Footsteps Extended silences the engine's actor steps; the scripted layer is ported onto avatars |
 | [gamma_economy.md](gamma/mods/gamma_economy.md) | reference | G.A.M.M.A. Economy quarters Lua-sourced rank gains; which co-op credit goes through Lua and which through the engine setters |
 | [useful_idiots.md](gamma/mods/useful_idiots.md) | reference | Useful Idiots replaces base-script functions from `illish/patches/*.lua`; finding the live body with `debug.getinfo`; why NPCs ignored a peer's gunfire (literal-0 `is_danger`) and the patch |
 | [new_storylines.md](gamma/mods/new_storylines.md) | implemented † | New Storylines' story scanner: the peer FATAL on a refused create, and the host's party-inventory view |
-| [new_tasks_itheon.md](gamma/mods/new_tasks_itheon.md) | implemented | New Tasks (iTheon): stage machines gated on the host's actor made party-aware, and the techniques the patch uses |
+| [new_tasks_itheon.md](gamma/mods/new_tasks_itheon.md) | implemented | New Tasks (iTheon): stage machines gated on the host's actor made party-aware, The Living Fire's revenge and finale split per machine, and the techniques the patch uses |
 | [body_health_system.md](gamma/mods/body_health_system.md) | implemented | Body Health System's head/torso lethal latch re-downing a rescued player, and the revive floor |
 | [psy_rework.md](gamma/mods/psy_rework.md) | implemented | G.A.M.M.A. Psy rework's psy-health lethal latch re-downing a rescued player, and the revive lift |
 | [zcp.md](gamma/mods/zcp.md) | implemented | ZCP `smr_loot` peer crash on opening a box; host-generated container loot and how box-open listeners are contained |
-| [3dss.md](gamma/mods/3dss.md) | implemented † | 3DSS canted-sight and magnifier state registered to travel with the weapon; the magnifier half untested |
+| [3dss.md](gamma/mods/3dss.md) | implemented † | 3DSS canted-sight and magnifier state registered to travel with the weapon; the magnifier half untested; shader swaps from NPC slot changes and an unpinned peer reticle-pass CTD |
 | [immersive_sleep.md](gamma/mods/immersive_sleep.md) | implemented | Immersive Sleep / G.A.M.M.A. Sleep Balance tiredness veto made party-wide through peer vars |
 | [quick_action_wheel.md](gamma/mods/quick_action_wheel.md) | implemented | Quick Action Wheel layout carried in the peer m_data blob; id-bearing entries validated at the first update |
 | [warfare.md](gamma/mods/warfare.md) | in-progress | Warfare A-Life overhaul on a peer: its second simulation suppressed; warfare state replication still absent |
 | [fair_autocomplete_tasks.md](gamma/mods/fair_autocomplete_tasks.md) | implemented † | Fair Autocomplete Tasks' `task_callback` lost to our file-scope capture; fixed, untested (the mod is disabled) |
-| [mags_redux.md](gamma/mods/mags_redux.md) | implemented | Investigation of Anomaly Magazines Redux peer crash and the patch design |
-| [perk_based_artefacts.md](gamma/mods/perk_based_artefacts.md) | reference | Investigation of Perk-Based Artefacts on GAMMA: Scar psy kill, host-only perks, the undeclined GBO path |
+| [mags_redux.md](gamma/mods/mags_redux.md) | implemented † | Anomaly Magazines Redux: peer crash, container verbs as use intents, per-item m_data riders; never run in-game (disabled in the profile); five carried-rider cases open |
+| [perk_based_artefacts.md](gamma/mods/perk_based_artefacts.md) | implemented | Perk-Based Artefacts on GAMMA: Scar psy kill, host-only perks, the GBO path declined at process_artefacts, reading traps; Cell crash open |
+| [dynamic_anomalies_overhaul.md](gamma/mods/dynamic_anomalies_overhaul.md) | implemented | DAO: the zone lifecycle runs on the host only (nine peer no-ops), the flash mine's time jump applies once on the host, peer artefact pickups reach DAO's tables |
+| [pda_taskboard.md](gamma/mods/pda_taskboard.md) | implemented | PDA Taskboard (478 over 293): a peer's board asks the host for each nearby NPC's tasks and renders the host's text; patch is thin glue over xrRazom's off-dialog availability and accept |
+| [experience_framework.md](gamma/mods/experience_framework.md) | reference † | Experience Framework (tester mod, off in the profile): player XP and skills persist through sub-keyed m_data; NPC levels are rolled per machine |
 | [mags_reloaded.md](gamma/mods/mags_reloaded.md) | implemented | Investigation of GAMMA Mags Reloaded 1.05 as a fork of Mags Redux |
 
 ## release/

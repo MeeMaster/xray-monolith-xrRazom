@@ -5,6 +5,9 @@ Investigated 2026-09-02. Mod source read from the GAMMA MO2 root
 (byte-identical to `207- Mags Redux …` and `207- Anomaly Magazines …`; all three are
 **disabled** in our `G.A.M.M.A` profile — the reporting tester enables one of them, plus the
 third-party `MAGS BONE HIDER QAW` / `QAW MAGS AMMO DISPLAY` addons, which are not present here).
+As of the current profile every magazine-overhaul folder (the three above, `GAMMA.Mags.Reloaded-1.05`,
+`ATHI's Mags Redux Mod Madness`) is disabled: the patch has never run in-game †. Enable one on both
+machines before testing.
 
 Evidence: peer log `xray_wildj (2).log` (`C:\Anomaly`, `xrr_host_session off`), crash at line 8981.
 The tester's own earlier host session is `xray_wildj (1).log`; there is **no matching host log**
@@ -37,7 +40,7 @@ Wiring, which decides where a patch can attach:
 | Retool | `use7_action_functor = magazines.retool_mag_functor` | yes |
 | Drag-drop load | `magazines.on_item_drag_dropped` → `fast_load_magazine` / `load_magazine`, both resolved through the script namespace at call time | yes |
 
-Every `.script` runs under `setfenv(1, this)` (`script_storage.cpp:43`), so a bare `function foo()`
+Every `.script` runs under `setfenv(1, this)` (`script_storage.cpp`), so a bare `function foo()`
 in `magazines.script` is `magazines.foo`, and `eject = …` in `mags_patches.script` is
 `mags_patches.eject`. There is no `_G` leakage to exploit.
 
@@ -50,7 +53,7 @@ in `magazines.script` is `magazines.foo`, and `eject = …` in `mags_patches.scr
 FATAL ERROR … CScriptEngine::lua_pcall_failed … 1 : [Lua] magazines.script(510) : ActionCustom
 ```
 
-`magazines.eject_magazine` (`magazines.script:474`):
+`magazines.eject_magazine` (`magazines.script`):
 
 ```lua
 se_mag = alife_create_item(mag_data.section, weapon:parent())
@@ -65,8 +68,8 @@ return se_mag.id          -- <- outside the guard
 ```
 
 The nil arrives from **our** client-side alife-spawn gate: `weapon:parent()` is the corpse, so
-`id_parent != 0` and `xrr_gated_spawn_item2` refuses (`alife_simulator_script.cpp:633`,
-`xrr_mirror_registry.cpp:364`). The mod guards the branch it uses and then dereferences the same
+`id_parent != 0` and `xrr_gated_spawn_item2` refuses (`alife_simulator_script.cpp`,
+`xrr_mirror_registry.cpp`). The mod guards the branch it uses and then dereferences the same
 value unguarded one line later. The stack frame is `ActionCustom`, i.e. the RMB custom functor —
 the tester's report ("unloading a mag while it is still in a corpse") matches exactly.
 
@@ -77,7 +80,7 @@ blocked too: a handloading mod sits on the same seam.
 
 Found by walking every `alife_create*` / `alife_release*` / `create_ammo` / `ammo_set_count` call
 in the mod's 22 scripts against the peer create gate and the peer release gate
-(`xrr_entity_release.cpp:88` `host_owns`). The table below lists the sites that misbehave; the rest
+(`xrr_entity_release.cpp` `host_owns`). The table below lists the sites that misbehave; the rest
 are either parent-0 (gate-exempt: `refund_ammo:425`, the default-magazine and arena mints in
 `mags_patches`) or already guarded and inert on a peer (`magazines_loot:147`, `mags_patches:356`,
 `trader_autoinject:196`, `actor_stash_patch:33`). The drag-drop sites `magazines:304`, `:385/387`,
@@ -113,8 +116,7 @@ function load_state(mdata)       mags_storage = mdata.mags_storage or {} end
 That is a top-level `m_data` key. Consequences in co-op:
 
 1. **Peer save reload.** A host save load makes the peer do a *fresh new game*
-   (`xrr_rpc_join.cpp:420-455`: "After engine restart … StartGame → fresh new game →
-   `xrr_override_actor_level`"). A fresh new game has an empty `m_data`, so `load_state` sets
+   (the join handler's `fresh_rejoin`, `xrr_rpc_join.cpp`). A fresh new game has an empty `m_data`, so `load_state` sets
    `mags_storage = {}`. The peer's inventory is then restored from the host's PeerDb bundle —
    which carries the items but not the mod's table. Every magazine comes back empty.
    `mags_storage` is also **not** in `xrr_peer_mdata.manifest`, so the peer-m_data surrogate does
@@ -146,18 +148,20 @@ No new `XrrMsgType`, no protocol bump, no C++ change. The patch is one loose scr
 
 ### 5.1 Container verbs → the use-intent seam
 
-`xrr_use_intent` (`WORLD_USE_INTENT`) is the general peer→host verb channel. Three verbs:
+`xrr_use_intent` (`WORLD_USE_INTENT`) is the general peer→host verb channel. Four verbs:
 
 | Verb | `obj_id` | `state` | `args` | Covers |
 | --- | --- | --- | --- | --- |
 | `mags:eject` | weapon id | 1 | — | RMB *Eject magazine*, shift-click, `mags_patches.eject` |
 | `mags:unload` | magazine id | 1 | — | `use1_action_functor` *Unload ammo*, shift-click |
 | `mags:drop` | dragged item id | 1 | drop-target id, decimal | the whole drag-drop family inside the loot panel: ammo→magazine, magazine→weapon, round→chamber |
+| `mags:eject_ground` | weapon id | 1 | — | Interaction Dot Marks' eject from a weapon on the ground (`ui_hud_dotmarks.eject_mag_from_ground`); the host runs it under the requester's identity (`XrrPlayerIdentityCall`) so the magazine mints into that avatar |
 
 The peer forwards only when the target sits in something that is not its own actor; everything
 inside the actor's own inventory keeps running locally, exactly as today. The host handler
 validates that the parent really is an inventory box or a corpse, runs the mod's **own** function,
-then calls `XrrWorld():BroadcastContainerContents(cont_id, kind)`.
+then marks every item it touched dirty (`host_settle`: `MarkSeObjectDirty`, plus `SetAmmoCount` for a
+loose ammo box).
 
 `mags:drop` is deliberately one verb for three operations rather than one per branch: the mod's own
 `on_item_drag_dropped` is the dispatcher, so the host re-runs it with the loot-panel slot pair and
@@ -167,9 +171,10 @@ It is a *registered callback*, not a module field, so the patch swaps the regist
 
 The results reach the peer through channels that already exist: a magazine spawned into a
 box/corpse is announced by the container creation seam (`xrr_on_box_item_added` /
-`xrr_on_npc_item_added`), the deferred `timer_eject_magazine` write reaches it one flush later over
-`ITEM_STATE(SE_DATA)`, and the explicit broadcast covers the weapon's `ammo_elapsed` and any merged
-ammo box, neither of which fires an engine event of its own.
+`xrr_on_npc_item_added`); the mod's 0-delay `timer_eject_magazine` runs inline in the host's eject
+(`with_eject_timer_inline`), because the magazine's creation would otherwise reach the peers before
+its rounds; and `host_settle` voices the weapon's and any merged ammo box's state, neither of which
+fires an engine event of its own.
 
 Two deliberate behaviour changes:
 
@@ -177,7 +182,7 @@ Two deliberate behaviour changes:
   host-owned ammo box per emptied box, which the release gate refuses, so it cannot be made
   peer-safe round by round. Note the branch selection: `is_box_mode` is true only for an inventory
   **box**, so a **corpse** takes `load_behavior`, whose default is `0` = per-round
-  (`magazines_mcm.script:108`) — the crash-report case. Run through the dispatcher host-side that
+  (`magazines_mcm.script`) — the crash-report case. Run through the dispatcher host-side that
   is a multi-second loop throttled by the *host's* movement, cancellable by the *host's* keys, and
   holding the mod's action lock throughout. `host_drag` therefore calls `fast_load_magazine`
   directly for that one branch (with the dispatcher's own compatibility test) and leaves the two
@@ -190,64 +195,23 @@ Two deliberate behaviour changes:
   constraint: spawning into the requesting peer's avatar is available and was not taken, because
   the container placement is one line and needs no netid plumbing.
 
-### 5.2 Magazine contents → the per-item `se_object` carrier
+### 5.2 Magazine contents → the per-item `m_data` carrier
 
-> **Superseded.** This section describes the hand-rolled mirror that shipped first: five
-> setter-alias wraps, a 700 ms debounce, an `se_save_var` hydrate wrap and a session-start
-> seed, all of it mirroring `mags_storage[id]` onto `se_object[id].mags_redux`. That whole
-> half is deleted. `mags_storage` is now a **declared key on the per-item `m_data` carrier**
-> — one `xrr_item_mdata.declare("mags_storage", { apply = … })` in the patch's `install()`.
-> Mags Reloaded's `pouches` and `speed_loaders` are declared from `xrr_item_mdata`'s own
-> presence-gated built-ins, not from here: one patch per mod.
-> The generic module does the change detection, the ownership gate and the id-lifetime
-> bookkeeping this section hand-built per mod. How it works: `docs/guides/item_sync.md#lua-item-data-se-data-and-m_data-riders`.
-> The reasoning below is kept because it is what motivated the generalisation.
+Magazine contents (`mags_storage`) and the vest loadout (`carried_mags`) are declared keys on the
+per-item `m_data` carrier, in `install`: `mags_storage` applies through the mod's own
+`magazine_binder.set_data` (which re-aliases `carried_mags[id]`), `carried_mags` through a reconcile
+loop (§7). Mags Reloaded's `pouches` and `speed_loaders` are declared from `xrr_item_mdata`'s own
+presence-gated built-ins, not from here: one patch per mod. How the carrier works:
+[item_sync.md](../../guides/item_sync.md#lua-item-data-se-data-and-m_data-riders).
+`mags_storage` must not go in `xrr_peer_mdata`'s manifest: it is keyed by item id, and per-item state
+rides the item ([modding_guide.md §5.7](../../guides/modding_guide.md#57-per-item-state-it-rides-with-the-item)).
 
-`xrr_item_se_data` is a *generic* rider: it serialises the whole of
-`alife_storage_manager.get_state().se_object[id]` (minus `name`), and every item channel already
-carries it — `XrrItemSnapshot` (container snapshots, trade, gift, join world items), the PeerDb
-sidecar (`se_data_blob`, sidecar v5) and the runtime mutation voice (`xrr_mark_se_object_dirty` →
-`xrr_enqueue_parts_resync` → `ITEM_STATE(SE_DATA)` host-side, `rpc_inv_item_mutate_se` peer-side).
+### 5.3 Starter magazines
 
-So the fix is to re-home the mod's table onto the item:
-
-- **Out.** Wrap `set_data` at every alias the mod took by value (`magazine_binder.set_data`,
-  `magazines.set_mag_data`, `mags_patches.set_data`, `magazines_loot.set_data`,
-  `ammo_check_mcm.set_data` — that is the complete set) to mark the id dirty. A debounced flush
-  (700 ms, from `actor_on_update`, plus a forced flush at `ActorMenu_on_item_before_move` because
-  the transfer channels capture `se_object` at the instant of the move) writes the current
-  `get_data(id)` into `se_object[id].mags_redux` when its signature changed. The debounce is
-  load-bearing: `prep_weapon` rewrites the weapon's table on **every shot**, and the C++ resync
-  queue has no change gate of its own.
-- **Ownership gate.** The mod mints defaults on whichever machine *looks* at an item first —
-  `magazine_binder.is_supported_weapon:361-379` fills a **full** default magazine for any weapon
-  with no data (reachable from a tooltip hover), and the magazine binder's first update
-  (`:588-591`) mints an empty one. Mirroring that unconditionally would let a peer who merely
-  hovered a corpse weapon overwrite the host's real contents — free ammo one way, destroyed ammo
-  the other. `flush` therefore voices only what this machine may author: on a peer, its own
-  inventory; on the host, everything (the C++ drain filters the rest). Same rule
-  `xrr_tick_pending_parts_resync` applies, and the same shape as the `item_parts.evaluate_parts`
-  gate in `xrr_patch_client.script:425-430`.
-- **In.** Wrap `_G.se_save_var`. Every inbound apply path for an **item** funnels through it
-  (`xrr_item_se_data.cpp:145` does `lua_getglobal(L, "se_save_var")`), so a foreign write of our
-  key is the exact moment the other machine's contents arrived: push it straight into
-  `mags_storage` through the *original* `set_data`, which raises no dirty mark and cannot echo.
-  This depends on items staying on the additive apply path — `xrr_apply_se_blob_replace` clears
-  through `lua_settable`, not `se_save_var`, and today only the non-item fixture channel uses it.
-- **Id recycling.** `synced` and `dirty` are cleared on `server_entity_on_unregister`. The mod
-  clears its own storage directly there (`magazine_binder.script:695-699`), bypassing the wrapped
-  setter, so without this a re-minted magazine of the same section and rounds matches the dead
-  one's signature and is never mirrored again. Same reason `xrr_world_seed_forget` exists in C++.
-- **Seeding.** The flush runs only in a session. The dirty set is filled unconditionally, and at
-  the session-start edge everything already in `m_data.mags_storage` is marked dirty — after a save
-  load that table **is** the live one (`load_state` takes the reference), so stashed and corpse
-  magazines from before the session are covered.
-
-This closes §4 items 1–3 at once: the peer's rejoin bundle restores each item *with* its blob, and
-a magazine crossing machines carries its rounds.
-
-`mags_storage` must **not** be added to `xrr_peer_mdata.manifest` instead — that blob applies last
-and would beat this live channel, which is exactly what the manifest comment warns about.
+A peer never runs `new_game_equippment`, where the mod grants its default mags. The host runs
+`mags_patches.default_mags` under the new peer's identity from `xrr_on_peer_new_character`
+(`host_starter_mags`), so they mint into that avatar. The same file also gives `mags_patches` the
+`print_err` that Mags Reloaded's tooltip calls and the mod never imports.
 
 ## 6. Verification plan (in-game, host + 1 peer)
 
@@ -273,14 +237,34 @@ and would beat this live channel, which is exactly what the manifest comment war
 - **Id pressure from `refund_ammo`.** Every peer reload mints an ammo box from the peer's lease
   pool. Three adopt refusals in one join in the evidence log. This is an id-space sizing question
   (`xrr_id_space.h`, lease refill), not a Mags-Redux bug — the mod only makes it visible.
-- **`carried_mags` (vest loadout) is lost on a peer reload.** Same m_data locality as §4, but it
-  is a UI assignment, not ammo. It is a second per-item key, aliased entry-for-entry to
-  `mags_storage`, so the remedy is now one more declaration with a re-aliasing `apply` hook.
+- **`carried_mags` rider: five suspected cases, from code reading only †.** The rider is declared and a
+  peer reconciles its vest from it (`reconcile_carried_targets`, every 500 ms, holding a target 10 s
+  after it matches).
+  1. *Host contamination (likely blocking).* `xrr_item_mdata` stores an inbound rider into primed
+     `m_data`, which is the mod's own `carried_mags`, so a peer's vested mags enter the host's vest
+     table: the host's `find_magazine` can reload from a magazine in a peer avatar, its HUD and
+     `validate_loadout` count them, and any host vest toggle runs `room_in_pouch`'s purge, deleting the
+     peer entries — the peer's next rejoin restores an empty vest. The reconcile loop's gate also
+     passes on the host, so the host re-asserts peer ids into its own vest.
+  2. *A peer vests a foreign magazine.* The mod does not clear the entry when a vested magazine leaves
+     the inventory; a container capture carries the rider and the receiving peer vests a magazine it
+     does not hold. The reconcile loop never checks that the item is in `db.actor`'s inventory.
+  3. *An unroomed target retries every 500 ms forever*: a target expires only after it has matched.
+  4. *A manual un-vest within 10 s of an inbound rider is reverted* as a regression.
+  5. *The peer's vest entry is a decoded copy*, not aliased to `mags_storage[id]`, until the mod's next
+     `set_data`; `find_magazine` reads `.loaded` from it.
+
+  Proposed fix (not built): an xrRazom-owned rider key the mod never aliases; the peer mirrors
+  `is_carried_mag(id)` for its own inventory into it; reconcile runs on the peer only and only for
+  items in its inventory; the host stores it and never acts on it. Test: host + peer with the mod
+  enabled on both, host reloads while the peer holds vested mags, toggle a host vest mag, rejoin the
+  peer, check its vest; grep `[xrRazom][mags] carried target`. Cases 1–4 are rows in
+  `docs/plans/code_issues_to_revalidate.md`.
 - **`actor_stash_patch.script`** (shipped inside this mod) replaces
-  `item_backpack.UICreateStash:OnAccept` — which `xrr_patch_client.script:844` also replaces, at
+  `item_backpack.UICreateStash:OnAccept` — which `xrr_patch_client.script` also replaces, at
   `on_game_start`, so ours wins and peer backpack stashes keep working, but the mod's own
   `actor_on_before_stash_create` callback is then never fired. It *also* replaces
-  `item_backpack.actor_on_item_use`, where `xrr_patch_client:870` does something different — it
+  `item_backpack.actor_on_item_use`, where `xrr_patch_client` does something different — it
   registers an additional `actor_on_item_use` callback rather than replacing the mod's function, so
   both run. Untested interaction; separate row, not touched here.
 - **A forwarded verb the host drops.** `host_drag` refuses when `magazines.action_in_progress()`,
@@ -293,8 +277,8 @@ and would beat this live channel, which is exactly what the manifest comment war
   (`valid_mag_data` returns nil once the weapon reads `no_mag`; unload needs `#loaded > 0`), so
   repeat clicks are harmless there. A repeated ammo→magazine drop is not idempotent.
 - **Containers the host has offline.** `host_resolve` needs `level.object_by_id`, but
-  `xrr_send_container_snapshot` deliberately serves a peer a box the host has offline and calls
-  that routine (`xrr_container_sync.cpp:1846-1852`). Every routed verb refuses in that case.
+  `xrr_send_container_ready` (`CONTAINER_READY`) serves a peer a box the host holds offline, from its
+  server entity. Every routed verb refuses in that case.
 - **Live NPC and companion bags lose these verbs.** `npc_bag` covers a live companion's inventory
   in loot mode and `check_eject_magazine` admits it, but `container_kind` returns nil for a live
   stalker so the verb is refused — a feature that works in solo. Still better than the unrouted
@@ -309,8 +293,8 @@ and would beat this live channel, which is exactly what the manifest comment war
   the transfer, so a weapon dropped one frame after firing carries its real rounds.
 - **Lazy mint-on-look still diverges.** The ownership gate stops a fabrication being *voiced*, but
   each machine still mints its own defaults for an item neither has looked at. Closing that needs
-  the host to mint at snapshot-serve time, which is exactly what `xrr_mint_parts_on_look`
-  (`xrr_container_sync.cpp:1957`) does for parts — a C++ seam this patch cannot add.
+  the host to mint when it serves a container, which is what `xrr_mint_parts_on_look` does for
+  parts from `xrr_send_container_ready` — a C++ seam this patch cannot add.
 - **Callback ordering.** The drag-drop registration swap moves the mod's handler to the end of the
   `ActorMenu_on_item_drag_drop` chain, in solo too. No concrete breakage found, but solo is not
   byte-identical in ordering terms.
@@ -334,11 +318,8 @@ Neither half needed a new mechanism, which is the answer to "is this a class or 
 - The magazine-contents half **is** a class: *any* mod keeping per-item state in a machine-local
   id-keyed `m_data` table loses it across machines and across a peer reload. The generic carrier
   for it already exists (`se_object[id]` + `xrr_item_se_data`); what a per-mod patch supplies is
-  only the bridge (write mirror + ownership gate + inbound hydrate + unregister clearing). When a
-  second mod needs the same bridge, lift §5.2 into `xrr_item_mdata_bridge.script` parameterised by
-  (key, get, set aliases) and let both patches register against it — the four parts above are the
-  ones that were individually easy to get wrong here, so they are the ones worth centralising.
-  **Done**, and better than parameterising the wraps: `xrr_item_mdata.script` carries the whole
+  only the bridge (write mirror + ownership gate + inbound hydrate + unregister clearing).
+  `xrr_item_mdata.script` carries the whole
   bridge for a *declared key*, with change detection by content poll instead of setter aliases —
   so a mod that writes its table directly, with no setter at all (Mags Reloaded's `pouches` /
   `speed_loaders`), is covered by the same one-line declaration. Issue #42,
@@ -358,22 +339,20 @@ A mod author following that table lands on the manifest and gets a third of this
 ## 9. Open review findings
 
 Deferred findings against `xrr_patch_mags_redux.script` and its C++ seams, most important first.
-Items 1–3 are confirmed in the current code; 4–8 are unconfirmed.
+Items 1, 2 and 5 are confirmed in the current code; 3, 4 and 6 are unconfirmed or untested.
 
-1. **`fire_peer_new_character` fires too early** (`net/xrr_rpc_join.cpp`). It consumes the
-   `fresh_character` flag once the avatar id exists, before the avatar is online and its gear has
-   landed, so a starter-mag handler can run against an empty inventory. Gate it on
-   `xrr_avatar_gear_pending`.
-2. **`s_mdata_hold_since` is never reset after the hold ceiling** (`xrr_item_se_data.cpp`).
-3. **Dot Marks is folded into `xrr_patch_mags_redux.script`**, against the one-patch-per-mod rule.
+1. **`s_mdata_hold_since` is never reset after the hold ceiling** (`xrr_item_se_data.cpp`
+   `xrr_item_mdata_ready` resets it only on `ready`).
+2. **Dot Marks is folded into `xrr_patch_mags_redux.script`**, against the one-patch-per-mod rule.
    It wants its own file.
-4. A ground eject with `retain_round` left peers at ammo 0 while the host had 1. Possibly closed:
+3. A ground eject with `retain_round` left peers at ammo 0 while the host had 1. Possibly closed:
    `set_ammo_elapsed` now calls `xrr_on_item_ammo_set`, which on the host voices a world item's
    count. Test it.
-5. `peer_check_loadout` does no section fingerprint check.
-6. `carried_mags` ships full round stacks, which risks the 32 KB per-key cap.
-7. A failed host ground eject skips `MarkSeObjectDirty`.
-8. World-item rider writes are voiced per call site only, not at one seam.
+4. `carried_mags` ships full round stacks (`carried_mags[id]` is the mod's magazine table, `loaded`
+   stack included). No item-rider size bound was found; the 32 KB cap is `XRR_PEER_MDATA_VALUE_MAX`,
+   which bounds peer m_data, not item riders.
+5. A failed host ground eject skips `MarkSeObjectDirty` (`host_ground_eject` returns before it).
+6. World-item rider writes are voiced per call site only, not at one seam.
 
 Not yet tested in-game: the `xrr_use_intent.requester_avatar` helper and the WPO gate fix. The WPO
 fix: `mag_support.is_mag_loaded` read the empty `no_mag`

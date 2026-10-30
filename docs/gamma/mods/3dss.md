@@ -19,8 +19,23 @@ carrier aliases the entries to the weapon and prunes them on unregister. The the
 
 The tester confirmed the canted-sight half. The magnifier half was not tested separately.
 
+## Shader swaps from NPC slot changes
+
+Four of GAMMA's 3DSS `actor_on_changed_slot` subscribers swap shaders on the objects the callback
+passes, NPC weapons included (`z_3dss_shader_switcher`, the canted-T12 and DRS reticle shaders,
+`z_3dss_thermal_reflex_passthrough`); the others use the actor's own weapon or filter
+(`magnifier_switch`, `z_3dss_fire_mode_bones`). `z_3dss_shader_switcher` `normalize_marker_shaders`
+reads and sets shaders with the HUD flag, so the engine's `GetShaders` / `SetShaderTexture` call
+`HudItemData()`, which builds a HUD model for an NPC weapon. With `mt_Scheduler` on, an NPC's slot change can reach these
+subscribers from a worker thread during `Render()` (NPC `CInventory::Update` → `_G.CActor_OnChangedSlot`
+→ `actor_on_changed_slot`).
+
 ## Open
 
+- Peer CTD in the 3DSS reticle pass (`CRenderTarget::phase_3DSSReticle`, a freed `ShaderElement`);
+  the trigger is not pinned. Candidate mechanisms (a shader swap freeing a `Shader` while
+  `g_bRendering`, a shader-registry resurrection race) are in
+  `docs/plans/code_issues_to_revalidate.md`. Needs a repro.
 - Test the magnifier half: flip a magnifier, hand the weapon to the other player, and rejoin.
 - Left out on purpose:
   - `z_3dss_hide_bones`: a wrapper over six id tables, not one id-keyed value.

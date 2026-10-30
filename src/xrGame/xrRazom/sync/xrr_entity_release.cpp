@@ -150,7 +150,7 @@ namespace
 
         // Parentless: the host's only if a channel voiced it here. Host-dropped
         // ground items are deliberately not covered.
-        return xrr_is_static_world_seed_se(se)      // host world fixtures (seed cargo)
+        return xrr_is_static_world_seed_se(se)      // runtime-minted parentless world objects (not all.spawn)
             || xrr_world_rows_peer_owns(u16(se->ID))
             || xrr_is_host_creature_se(se)
             || xrr_is_host_squad_se(se)

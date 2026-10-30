@@ -252,16 +252,14 @@ mod that adds a *new* stateful mechanic outside these domains simply won't repli
 desync, not crash). A mod that changes *how* a covered domain works (e.g. new item interaction
 path that bypasses the callbacks we ride) breaks the sync silently.
 
-**Mirror-brain containment (AI mods):** peer-side mirrors are local `CAI_Stalker` clones driven
-by host state; host is authoritative. AI mods on the host are captured by the outcome sync. The
-danger is peer-side: any GAMMA AI/scheme mod whose Lua logic activates on mirror NPCs runs a
-second brain. Investigate how mirrors suppress vanilla scheme activation (mirror/ + `xrr_is_mirror_npc`
-guards) and whether GAMMA AI mods hook NPC binders/schemes at points those guards don't cover.
+**Mirror-brain containment (AI mods):** peer-side mirrors are local clones of the host's creatures
+(stalkers and monsters), driven by host state; host is authoritative. AI mods on the host are captured
+by the outcome sync. The danger is peer-side: any GAMMA AI/scheme mod whose Lua logic activates on mirror
+NPCs runs a second brain. Investigate how mirrors suppress vanilla scheme activation (`xrr_peer_world()`
+inside creature classes, `xrr_is_npc_mirror(obj)` in generic code; `core/xrr_engine_bridge.h`) and
+whether GAMMA AI mods hook NPC binders/schemes at points those guards don't cover.
 Same for `xrr_is_player_dummy` and host-side proxy stalkers (e.g. mods that loot corpses, give
 items to companions, or iterate all stalkers).
 
-**Engine files with xrRazom injection points** (a GAMMA engine-feature diff must preserve these):
-`Level_start.cpp`, `Level_Bullet_Manager.cpp`, `Actor.cpp`, `Actor_Network.cpp`,
-`CustomMonster.cpp`, `entity_alive.cpp`, `alife_update_manager.cpp`, `alife_storage_manager.cpp`,
-`CGameObject::net_Spawn`, `CEntityAlive::Die`, `CSoundPlayer::play()` — all via
-`xrr_engine_bridge.h` free functions.
+**Engine files with xrRazom injection points:** every engine file that includes
+`xrRazom/core/xrr_engine_bridge.h` (grep for it); a GAMMA engine-feature diff must preserve those calls.
