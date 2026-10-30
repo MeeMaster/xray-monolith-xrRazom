@@ -106,7 +106,7 @@ XRR_MSG( PLAYER_CHAT,             0, "PLAYER_CHAT"   )  // global: survives leve
 XRR_MSG( PEER_PROGRESS,           0, "PEER_PROG"     )  // rank, reputation, money: the peer owns the live value, the host persists it
 XRR_MSG( PEER_PROGRESS_DELTA,     0, "PROG_DELTA"    )  // rank/rep the engine cascade granted the peer's proxy
 XRR_MSG( PEER_STATS,              0, "PEER_STAT"     )  // game_statistics: peer-authored, host-persisted, SET on restore
-XRR_MSG( PEER_CONDITION,          0, "PEER_COND"     )  // hunger/thirst/sleep: peer-authored, host-persisted
+XRR_MSG( PEER_CONDITION,          0, "PEER_COND"     )  // condition blob (satiety, thirst, sleep, boosters, radiation, wounds): peer-authored, host-persisted
 XRR_MSG( PEER_VAR,                0, "PEER_VAR"      )  // key→value store, host-persisted and echoed back at respawn
 
 // jf=1: RESTORE and SNAPSHOT_END ride behind LOAD_LEVEL, which reaches the peer
@@ -150,7 +150,7 @@ XRR_MSG( NPC_LOCK_RESULT,         0, "NPC_LOCK_R"    )  // grant carries the NPC
 XRR_MSG( NPC_UNLOCK,              0, "NPC_UNLCK"     )
 XRR_MSG( NPC_FLAGS,               0, "NPC_FLAGS"     )  // talkable + trader bits a mirror cannot derive
 XRR_MSG( NPC_INFO_PORTION,        0, "NPC_INFOP"     )  // host → peers: an NPC's npcx_ give/disable (companion flag + orders); join snapshot too
-XRR_MSG( RELATION_SYNC,           0, "REL_SYNC"      )  // community goodwill + rep/rank after the cascade
+XRR_MSG( RELATION_SYNC,           0, "REL_SYNC"      )  // the avatar's community goodwill vector + NPCs' personal goodwill toward it
 XRR_MSG( PEER_GOODWILL,           0, "PEER_GW"       )  // a goodwill write toward the peer's actor (delta/set, shared/own)
 XRR_MSG( COMMUNITY_RELATIONS,     0, "COMM_RELS"     )  // the c2c matrix, full snapshot or one delta
 XRR_MSG( NPC_COMMUNITY_CHANGE,    0, "NPC_COMM"      )

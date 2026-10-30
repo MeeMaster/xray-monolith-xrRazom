@@ -800,8 +800,8 @@ void xrr_render_chat();
 void xrr_chat_toggle_input();
 
 // Wounded / rescue-teammate
-// Every seam below is inert unless the feature is armed (≥ 2 connected players,
-// or xrr_wounded_debug).
+// The xrr_wounded_* seams are inert unless armed: a session with ≥ 2 players and the
+// xrr_rescue rule on, or xrr_wounded_debug.
 
 class CActor;
 

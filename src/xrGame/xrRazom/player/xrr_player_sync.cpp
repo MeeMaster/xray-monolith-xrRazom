@@ -234,8 +234,7 @@ u8 derive_player_flags(CActor* actor)
     return flags;
 }
 
-// Both PLAYER_STATE writers must use this, or a joiner loses the high-bit
-// extensions until a delta happens to carry AI_FLAGS.
+// Both PLAYER_STATE writers use this, so the join seed carries the high-bit extensions too.
 static u32 derive_player_mstate(CActor* actor)
 {
     u32 mstate = actor->MovingState();

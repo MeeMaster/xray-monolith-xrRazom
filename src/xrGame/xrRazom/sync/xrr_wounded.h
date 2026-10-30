@@ -21,7 +21,7 @@ enum XrrWoundedSub : u8
     XRR_WND_RESCUE_RESULT  = 3,  // u64 target_snetid, u64 rescuer_snetid, u8 granted, str medkit_section
 };
 
-// ENTER cause / EXIT reason bytes (news + log flavour only).
+// ENTER cause (log only) / EXIT reason (news + log) bytes.
 enum XrrWoundedCause  : u8 { XRR_WCAUSE_THRESHOLD = 0, XRR_WCAUSE_LETHAL_CLAMP = 1 };
 enum XrrWoundedReason : u8 { XRR_WREASON_RESCUED = 0, XRR_WREASON_SELF = 1,
                              XRR_WREASON_DIED = 2, XRR_WREASON_GATE = 3 };

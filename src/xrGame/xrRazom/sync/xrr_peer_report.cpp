@@ -19,7 +19,6 @@
 #include "../../xrEngine/xr_object_list.h"
 #include <map>
 
-// SE-based displays refresh from the client actor on save, which a peer never does.
 void xrr_sync_actor_se_progress(s32 rank, s32 rep)
 {
     const CALifeSimulator* alife = ai().get_alife();
@@ -140,7 +139,6 @@ void xrr_peer_progress_poll(XrrNetManager* mgr)
     const s32 rep   = iown->Reputation();
     const u32 money = iown->get_money();
 
-    // Ahead of the change gate: the local kill cascade climbs the client between reports.
     xrr_sync_actor_se_progress(rank, rep);
 
     if (rank == s_pr.last_sent_rank && rep == s_pr.last_sent_rep
@@ -356,7 +354,6 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
                     pd->fwd_base_valid = true;
                 }
             }
-            // The PDA leaderboard reads the SE, which spawn seeds only once.
             if (const CALifeSimulator* alife = ai().get_alife())
             {
                 CSE_Abstract* se = alife->objects().object(static_cast<u16>(proxy_id), false);

@@ -496,7 +496,7 @@ every 5 s, and C++ sends it as `PEER_CONDITION` only when it changed (`sync/xrr_
 The host stores it in the peer's record and sends it back when the avatar spawns.
 `OnPeerConditionRestore` sets the saved levels exactly and re-baselines the thirst and sleep
 checkpoints, so the restore causes no catch-up jump. See also
-[xrr_peer_vitals_via_cse.md](../designs/avatar/xrr_peer_vitals_via_cse.md).
+[player_sync.md](player_sync.md#health-and-vitals).
 
 ## Peer actions on items
 

@@ -92,7 +92,7 @@ void CActor::Spin1Callback(CBoneInstance* B)
 
 	Fmatrix spin;
 	float bone_yaw = angle_normalize_signed(A->r_torso.yaw - A->r_model_yaw - A->r_model_yaw_delta) * y_spin1_factor;
-	// xrRazom: proxy parity — see xrr_torso_pitch_active().
+	// xrRazom: see xrr_torso_pitch_active().
 	float bone_pitch = A->xrr_torso_pitch_active() ? angle_normalize_signed(A->r_torso.pitch) * p_spin1_factor : 0.f;
 	float bone_roll = angle_normalize_signed(A->r_torso.roll) * r_spin1_factor;
 	Fvector c = B->mTransform.c;
@@ -107,7 +107,7 @@ void CActor::ShoulderCallback(CBoneInstance* B)
 	VERIFY(A);
 	Fmatrix spin;
 	float bone_yaw = angle_normalize_signed(A->r_torso.yaw - A->r_model_yaw - A->r_model_yaw_delta) * y_shoulder_factor;
-	// xrRazom: proxy parity — see xrr_torso_pitch_active().
+	// xrRazom: see xrr_torso_pitch_active().
 	float bone_pitch = A->xrr_torso_pitch_active() ? angle_normalize_signed(A->r_torso.pitch) * p_shoulder_factor : 0.f;
 	float bone_roll = angle_normalize_signed(A->r_torso.roll) * r_shoulder_factor;
 	Fvector c = B->mTransform.c;
@@ -420,12 +420,8 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	else
 		ST = &m_anims->m_normal;
 
-	// xrRazom: a peer avatar with its weapon slung on the back keeps the weapon
-	// as the active inventory item (so CWeapon::UpdateXForm renders it at the
-	// strap bones — see CXrrPeerAvatar::g_WeaponBones), but the BODY must pose as
-	// empty-handed, not weapon-ready. The weapon's own strapped_mode() flag is the
-	// signal: only stalkers / mirrors / peer avatars ever set it — never a real
-	// local-player CActor — so this is inert for the actual player (vanilla path).
+	// xrRazom: a slung weapon stays the active item (drawn at the strap bones) but the
+	// body poses empty-handed. Only stalkers, mirrors and avatars set strapped_mode().
 	CWeapon* xrr_active_wpn = smart_cast<CWeapon*>(inventory().ActiveItem());
 	const bool xrr_strapped = xrr_active_wpn && xrr_active_wpn->strapped_mode();
 
@@ -436,13 +432,9 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	// feet-apart ready stance. Zoomed (glassing) keeps the ready stance.
 	const bool xrr_binoc_lowered = xrr_binoc && !xrr_active_wpn->IsZoomed();
 
-	// xrRazom: relaxed posture (lowered arms / feet-together idle) for any
-	// actor with empty hands OR a lowered weapon (safemode) OR a slung weapon
-	// (strapped) OR lowered binoculars — peer avatars and the local player's
-	// body (third person / shadow) alike, in and out of session (user decision
-	// 2026-07-09: not session-guarded). Normal standing stance only:
-	// crouch/climb keep their vanilla sets. Missing clips fall back to the
-	// vanilla ready pose via ID_Cycle_Safe.
+	// xrRazom: relaxed posture for empty hands, safemode, a slung weapon or lowered
+	// binoculars, on every actor and deliberately not session-gated; normal stance
+	// only. Missing clips fall back to the ready pose (ID_Cycle_Safe).
 	const bool xrr_relaxed = (ST == &m_anims->m_normal) &&
 		(!inventory().ActiveItem() || m_bSafemode || xrr_strapped || xrr_binoc_lowered);
 
@@ -477,9 +469,7 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	// The overlay's own end callback clears m_bAnimTorsoPlayed ahead of the padded deadline.
 	m_xrr_gesture_playing = xrr_gesture || (m_xrr_torso_overlay_end_ms && m_bAnimTorsoPlayed);
 
-	// xrRazom: wounded co-op crawl / rescuer gesture — the same full-body preset
-	// mechanism, for the local player's third-person body and peer avatars alike
-	// (the clip name is null unless this actor is in one of those states). A
+	// xrRazom: the wounded crawl (any actor) and the local rescuer's own kneel; a
 	// visual whose OMF set lacks the clip keeps the vanilla selection.
 	if (!M_full.valid())
 	{

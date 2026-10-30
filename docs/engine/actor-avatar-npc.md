@@ -157,7 +157,9 @@ The wounded seam above exists for these writes.
 The last two are **latches**: they keep re-applying the kill, so without help a rescued player is
 downed again on the next tick. xrRazom's `xrr_patch_bhs.script` and `xrr_patch_arszi_psy.script` lift
 them on `xrr_on_actor_revived`. A one-shot `set_health_ex(0)` and the radiation drain are not latches.
-Known gap: co-op lets a save carry the downed state, so a save made while downed loads downed.
+A save made while downed loads downed, on purpose: the first armed condition tick after the actor
+spawns re-enters the wounded state at low health (`xrr_wounded_on_local_actor_spawn`), so a quicksave
+is no way out of being downed.
 
 **xrRazom: a script cannot write the health of a remote-authored entity or a corpse.**
 `CScriptGameObject::SetHealth` (`script_game_object.cpp`) and `SetHealthEx` (`script_game_object4.cpp`)
@@ -184,6 +186,19 @@ one for the host's own actor and one for each other peer, never one for itself
 - `net_Export` / `net_Import`, `net_Relevant` and `OnEvent` skip `CActorMP`'s vanilla-MP versions.
 - `UpdateArtefactsOnBeltAndOutfit` is empty: `CActor`'s version keys its interval on a function-local
   static shared by every `CActor`, so an avatar running it would starve the local player's update.
+- `cam_Set` pins `cam_active = eacLookAt`. `renderable_Render` draws the full third-person body only
+  when the camera is not `eacFirstEye`, which `CActorMP::cam_Set` would pin.
+- `net_Spawn` removes the two local-player PDA spots `CActor::net_Spawn` adds to every actor
+  (`actor_location`, `actor_location_p`), and kicks `g_SetAnimation(mstate_real)`, so the body is not
+  in bind pose until its first `PLAYER_STATE`.
+
+**xrRazom: the avatar has a deliberate no-op binder and is never saved.** `[xrr_avatar] script_binding
+= xrr_core.bind_avatar` (`mod_system_xrr_proxy.ltx`) names an empty function: an empty
+`script_binding` makes `CScriptBinder` fail a functor lookup on every spawn, and `bind_stalker` would
+clobber `db.actor`. `CSE_ALifeCreatureActor::can_save()` (`xrServer_Objects_ALife_Monsters.h`) defers to
+`flCanSave` instead of vanilla's hard `true` (identical for the real actor, whose flag is never
+cleared), and the host clears `flCanSave` on the avatar's CSE after `switch_online` (`pin_proxy_online`,
+`player/xrr_peer_proxy.cpp`), as `sync/xrr_possession.cpp` does on its items.
 
 ### What the avatar carries
 
@@ -236,8 +251,10 @@ would never have it; a test would read the avatar's empty registry.
 relative to the observer, grep the `CActor` method for those globals first. Known instances:
 - `CActor::g_fireParams` (`Actor_Weapon.cpp`) builds the fire ray from the local HUD pick, so a replayed
   avatar shot would fire along the observer's own view. `CXrrPeerAvatar::g_fireParams` uses the
-  sender's ray carried by `ACTOR_SHOTS` (`set_shot_ray`). A knife swing, which has no `ACTOR_SHOTS`,
-  uses the avatar's first-eye camera, rebuilt from the synced camera angles.
+  sender's ray carried by `ACTOR_SHOTS` (`set_shot_ray`). Launchers take it too:
+  `CWeaponMagazinedWGrenade::LaunchGrenade`, `CWeaponRG6` and `CWeaponRPG7` call `E->g_fireParams`. A
+  knife swing, which has no `ACTOR_SHOTS`, uses the avatar's first-eye camera, rebuilt from the synced
+  camera angles.
 - The wire `vel` of `PLAYER_STATE` is not a speed. The sender fills it from `GetMovementSpeed()`, which
   is `NET_SavedAccel`, the commanded acceleration (about 10× the speed). Never cap or seed from it; use
   the `PLAYER_PHYS` slice's `phys_lin_vel`, kept as `m_xrr_wire_speed`.
@@ -263,6 +280,9 @@ silently skipped.
   `refill_weapon`).
 
 Known gap: the first shot after a fresh equip can be a dud.
+
+**xrRazom: a replayed weapon never misfires.** `CWeapon::CheckForMisfire` (`Weapon.cpp`) returns false
+when `xrr_is_remote_authored(H_Parent())`; misfire is decided on the owning machine.
 
 **Vanilla: a knife swing never reaches `OnShot`.** `CWeaponKnife::FireStart` only calls
 `SwitchState(eFire)` and never reaches `CShootingObject::FireStart`, so no `OnShot` and no
@@ -308,6 +328,27 @@ The player and NPC encoders are mutually exclusive.
 
 **xrRazom: consumable use clips start in C++.** `CInventory::Eat` (`Inventory.cpp`) calls
 `xrr_on_actor_item_use` with the eaten section, which sends the use gesture to the other machines.
+
+**xrRazom: a full-body gesture presets the whole body.** `CActor::xrr_full_body_motion()` (virtual,
+`Actor.h`; invalid outside a session) is consulted before the per-part selection in `CActor::g_SetAnimation`
+(`ActorAnimation.cpp`). A valid motion presets legs, torso and head to one clip, as vanilla does for the
+`all_attack_*` throw states, and the per-part selection is skipped. The avatar returns its `PEER_ANIM`
+full-body clip until `m_xrr_full_body_end_ms` (wire duration + 200 ms, `play_use_anim`), or its phased
+gesture; the local actor returns its own phased gesture (`xrr_local_full_body_motion`). The wounded
+crawl (`xrr_wounded_full_body_clip`) applies only when this gave nothing.
+
+**xrRazom: the spine and shoulder aim bend can be switched off.** `CActor::xrr_torso_pitch_active()`
+(virtual, `Actor.h`) gates the pitch bend in `Spin1Callback` / `ShoulderCallback` (`ActorAnimation.cpp`).
+It is off while a gesture plays (`m_xrr_gesture_playing`); the avatar also turns it off for a strapped
+weapon and lowered binoculars (`CXrrPeerAvatar::xrr_torso_pitch_active`).
+
+**xrRazom: the relaxed stance applies to every actor, solo included.** `xrr_relaxed` in
+`CActor::g_SetAnimation` holds in the normal stance (not crouch or climb) with no active item,
+`m_bSafemode`, an active weapon in `strapped_mode()`, or binoculars not zoomed. It picks relaxed walk and
+run legs (`xrr_relaxed_legs_motion`; not on a landing, turn, fall, jump or sprint) and a lowered-arm torso (`xrr_relaxed_torso_motion`, resolved with
+`ID_Cycle_Safe`, falling back to vanilla's ready pose when a clip is missing). Crouch and climb keep the
+vanilla sets. It is not session-gated, so the local player's third-person body and shadow show it too.
+`strapped_mode()` makes `g_SetAnimation` pose empty-handed; only stalkers, mirrors and avatars set it.
 
 ## How vanilla code and Lua see the avatar
 
@@ -415,7 +456,11 @@ Users:
   `CBaseMonster__BeforeHitCallback`. A hit whose draftsman (the hit's attacker, see [Hits](#hits)) is
   an avatar runs under that peer's identity, because mods identify the player as
   `shit.draftsman:id() == AC_ID`.
-- `xr_danger.evaluator_danger:evaluate` runs under the identity of the peer behind a danger.
+- `xr_danger.evaluator_danger:evaluate` runs under the identity of the peer behind a danger
+  (`patch_combat_ignore_proxy_bypass`). The source is `dependent_object() or object()`, except that a
+  grenade danger takes `object()`, the thrower, first. Any other source keeps only the `IsStalker`
+  class swap, because `is_danger`'s corpse branch tests `IsStalker(killer)`. With no peers it calls the
+  original under `pcall` only.
 - Per-mod patches run one mod function for one peer, e.g. `xrr_patch_companions.script`.
 
 **xrRazom: `XrrIsPlayerId(id)` is the co-op reading of a script's `id == 0` test.** It needs no swap:
@@ -770,7 +815,17 @@ next frame's `SelectAnimation` overwrites the clip. Replay the com instead, as a
   field, which monsters do not otherwise use. It holds one ability at a time (burer shield and
   telekinesis, poltergeist flame, attack on the run, …).
 - One-shot effects on the peer's actor ride `MONSTER_ABILITY_EFFECT` with an `effect_type` sub-action
-  (`MonsterEffectType`: gravi hit, psy start and end, vampire start and end).
+  (`MonsterEffectType`, `core/xrr_engine_bridge.h`): gravi prepare start and end, hit, and wave (`ME_GRAVI_WAVE` goes to every peer); psy start and
+  end; vampire start and end; stomp hit; poltergeist flame, death and detect; the controller's psy
+  shock replayed on the victim peer (`ME_CONTROL_HIT`, from `CController::control_hit`, with
+  `xrr_control_hit_effector` / `xrr_control_hit_sound`); and its power hit (`ME_CONTROL_POWER_HIT`,
+  param1 = the stamina hit).
+
+**xrRazom: some monster branches also treat an avatar as a player target.** Beside the identity
+re-gates (`== Actor()` for the local effect, `xrr_is_player_dummy(id)` for the forward), the burer's
+shield tests `xrr_dummy_is_reloading_weapon` (`burer.cpp`, used in `burer_state_attack_shield_inline.h`),
+the dog's `can_use_agressive_jump` (`dog.cpp`) and the poltergeist's `Hit` and telekinesis
+(`poltergeist.cpp`, `poltergeist_telekinesis.cpp`) accept an avatar.
 
 **xrRazom: confirm a control com fires on the host before porting it to a mirror.** For example, in
 vanilla

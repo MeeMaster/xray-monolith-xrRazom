@@ -1869,8 +1869,8 @@ BOOL CWeapon::CheckForMisfire()
 {
 	if (OnClient()) return FALSE;
 
-	// xrRazom: peer proxies (host side) and mirror NPCs (peer side) replay
-	// their owner's shots verbatim — misfire is decided on the owning machine.
+	// xrRazom: peer avatars and mirror NPCs replay their owner's shots verbatim;
+	// misfire is decided on the owning machine.
 	// Rolling it here (or running the rank-keyed jam script for a profile-less
 	// clone) both desyncs and crashes. Never misfire for a replayed weapon.
 	if (xrr_is_remote_authored(H_Parent()))

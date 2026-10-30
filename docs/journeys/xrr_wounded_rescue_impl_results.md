@@ -1,7 +1,7 @@
 # Wounded / Rescue Teammate — implementation results (2026-08-01)
 
-Companion to [xrr_wounded_rescue.md](../designs/features/xrr_wounded_rescue.md) (the approved
-design). This is the state of the world at the end of the implementation day,
+Companion to the wounded-rescue design, now folded into
+[player_sync.md](../guides/player_sync.md#wounded-and-rescue). This is the state of the world at the end of the implementation day,
 plus the polish backlog — start here tomorrow.
 
 Branch: `feature/wounded-rescue`. Wire: `WOUNDED_STATE = 0xAA`, proto **68**.

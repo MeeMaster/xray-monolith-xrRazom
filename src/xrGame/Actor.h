@@ -335,10 +335,9 @@ protected:
 
 
 public:
-	// xrRazom: wounded co-op state — set by sync/xrr_wounded.cpp on the LOCAL
-	// actor (enter/exit) and on peer avatars (WOUNDED_STATE apply). Drives the
-	// g_SetAnimation crawl override, the movement clamp and the sprint/jump
-	// gates. Always false solo, so every branch on it is vanilla-inert.
+	// xrRazom: the local actor is downed (sync/xrr_wounded.cpp); avatars carry XRR_MSTATE_WOUNDED
+	// instead. Gates the crawl speed, sprint/jump and vehicle attach/exit. False outside a
+	// session unless xrr_wounded_debug forces it.
 	bool m_xrr_wounded{ false };
 
 	// xrRazom: a full-body gesture or a torso overlay has the hands. Keeps the aim off

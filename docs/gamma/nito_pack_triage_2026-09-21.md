@@ -873,7 +873,7 @@ then target an avatar), or the negative-goodwill clamp, without which no variant
 survives a level change anyway. Left unimported.
 
 **Deferred 2026-09-24 to the peer faction goodwill work**
-(`docs/designs/features/xrr_peer_faction_goodwill.md`, implemented outside this branch). The
+(`docs/guides/player_sync.md#goodwill-and-relations`). The
 claims above hold against source (the fighting table is written at `:363` of
 GAMMA's Stealth Overhaul copy, not `:357`). What they missed: the mod already runs
 **on the peer** for the peer's own kills — `NPC_DIED` names the peer's actor as
@@ -1147,7 +1147,7 @@ has to be rewritten too, not just the evaluator's two literals.
 They also swap `game_statistics.increment_statistic` globally for the duration of
 each hit, building a fresh closure per hit on the host.
 
-Our own docs already hold the analysis: `docs/designs/avatar/xrr_literal_zero_player_test.md:376-379`
+Our own docs already hold the analysis: `docs/guides/player_sync.md#literal-player-ids`
 names this exact trio as "first candidate for the §4.6 escalation", and
 `docs/designs/peer-authority/xrr_peer_hit_callback_seam.md:462` records `gameplay_silent_kills` as
 "defeated: tests literal `id() == 0`".

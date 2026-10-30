@@ -236,7 +236,7 @@ at the same time; then the second package gets it.
 | N | `guides/npc_mirror_sync.md` | companions, hit callback seam, hit scale |
 | I | `guides/item_sync.md` — **done** | track B, wave 6, stable item ids, lease, item mdata, parts, modular scope, anim props, container mutate, take seam, stash reads, corpse open, bolt pickup, money transfer, item-fact triage |
 | A | `guides/peer_world_actions.md` — **done** | use intent, monster use, workshop forwarding |
-| P | `guides/player_sync.md` | avatar pivot, literal zero, vitals, goodwill, rep/rank, wounded rescue, rescue ×3, loot gesture, PR 26 review |
+| P | `guides/player_sync.md` — **done** | avatar pivot, literal zero, vitals, goodwill, rep/rank, wounded rescue, rescue ×3, loot gesture, PR 26 review |
 | Q | `guides/quest_task_sync.md` — **done** | task guards, task setup state, reward relay, news policy |
 | U | `guides/coop_ui.md` — **done** | map marks, PAW pins, locale gaps |
 | S | `guides/session_lifecycle.md` — **done** | pstor ownership + stage 0 + diff, state before first update, save gate, host-authored settings, MCM authority, settings migration, main menu, join barrier, load hold, rename, config manifest, peer mdata sweep, host-save considerations |
@@ -355,7 +355,14 @@ found in docs other packages own; each package reads its rows before phase 1:
 | W1 | `guides/world_sync_objects.md` "Item facts" | Condition voiced "when `discrete`" → only for companion / NPC-ruck items, box or corpse items on every write (`xrr_on_item_condition_set`); `host_voices_item` also admits live free-standing items (`xrr_host_free_standing_item`); the props-timer "has not fired" claim vs X10's 116 expiries: ask the user | I |
 | W1 | `designs/peer-authority/xrr_live_npc_item_facts.md`, `xrr_peer_item_fact_authority.md` | `device_torch` `anim_item` exemption → gone; "dead avatar refused as a `CONTAINER_MUTATE` container" → accepted (`dead_avatar` branch) | I |
 | W1, W2, C | `designs/ids/xrr_shared_id_space.md`, `xrr_wave5_creature_adoption.md`, `audits/peer_local_minting_audit_2026-09-13.md`, `audits/xrr_live_session_385427c39.md` | Still link deleted I designs (track B, wave 6, stable ids); all HISTORY or ABSORBED, so they go with their package | I |
-| W1, P | `guides/item_sync.md` | Links `xrr_peer_container_content_authority.md` (W1: repoint to `world_sync_objects.md`) and `xrr_peer_vitals_via_cse.md` (P: repoint to `player_sync.md`) | I |
+| W1 | `guides/item_sync.md` | Links `xrr_peer_container_content_authority.md`: repoint to `world_sync_objects.md` | I |
+| E | `engine/vanilla-game-logic.md` "Goodwill limits and dead fields" | "Every row is 0.0 … changes no faction goodwill" → true of the community table, but `sim_squad_scripted:set_squad_sympathy` writes per-character sympathy from squad descriptions | P |
+| E | `audits/vanilla_substitution_audit_2026-09-05.md` `REWARD_CAPTURE.inc_faction_goodwill_to_actor` | "Unclear, needs a design call"; peer `is_enemy = RETURN_FALSE` → the capture is gone (the setter hook shares the host's write); the `is_enemy` claim is stale | P |
+| E | `designs/avatar/xrr_draftsman_identity_swap.md` §4c | `arti_jamming` `reduce_damage` row → its registration is commented out (dead) | P |
+| E | `guides/player_sync.md` (two links) | Link `audits/xrr_isstalker_avatar_sweep.md`; repoint to `../engine/actor-avatar-npc.md#class-tests` when E deletes it | P |
+| G | `gamma/mods/useful_idiots.md` §3 | May still name the earlier Lua-side searcher as the fix → the fix is the `xrr_rewrites/xrr_useful_idiots.ltx` rewrite | P |
+| C | `net/xrr_net_manager.h` above `send_peer_goodwill` | "On the manager: reads m_live_sent" → `peer_live_sent()` is public, so the stated placement reason no longer holds | P |
+| — | `journeys/xrr_wounded_rescue_impl_results.md`; `archive/perf-legacy/40_broadcast_micro.md` | Hysteresis 0.30/0.20 (code 0.10/0.20), "a save load arrives fresh" (stays down), "no rescuer anim" (shipped); the `stalker_xrr_proxy` strncmp (removed) → structure step / open question 1 | P |
 | — | `guides/xrr_sync_reference.md` "ITEM_INTENT wire layout"; `guides/quest_task_sync.md` "Turn-in" | One report layout for every op, peer → host only → ops 0–2 only, verbs have own bodies, `GIVE` also host → recipient; Turn-in lacks the over-consume why and four gaps. Text in `closeout_I.md` (f); no package owns them, do at the structure step | I |
 | G | `gamma/PEER_PERSISTENCE.md` body | Pstor replicates wholesale; `xrr_local_` stripped from both paths; arena bridge location; PER_PLAYER counts → allowlist down, a peer's `xrr_local_` keys go to PeerDb (`session_lifecycle.md`) | S |
 | M | `guides/lua_api.md`, PeerVar paragraph | "`xrr_local_` never crosses the wire", "saved every few seconds" → keys reach the host every 5 s and disk only at a host save | S |

@@ -11,7 +11,8 @@ What the other players see on their HUD and map is in [coop_ui.md](coop_ui.md).
 
 Engine facts about the body itself are in [actor-avatar-npc.md](../engine/actor-avatar-npc.md): what
 `CXrrPeerAvatar` overrides, the real inventory it holds on the host, local-view landmines in `CActor`
-code, weapon replay, torso animation, class tests and the identity swap. This guide links there
+code, weapon replay, torso animation, class tests and the identity swap. Clip, camera and attachment
+traps are in [render-physics-anim.md](../engine/render-physics-anim.md). This guide links there
 instead of repeating them. How the host's world reaches a peer is in
 [world_sync_overview.md](world_sync_overview.md); players are not rows there.
 
@@ -19,6 +20,7 @@ Where files live:
 - `core/`, `net/`, `sync/`, `mirror/`, `player/` and `ui/` are under `src/xrGame/xrRazom/`.
 - A bare engine file (`Weapon.cpp`, `Missile.cpp`, `Actor_Network.cpp`) is in `src/xrGame/`.
 - A `*.script` is in `xrRazom/gamedata/scripts/` unless it is named as vanilla.
+- An OMF named without a path is in `xrRazom/gamedata/meshes/actors/modded_stalker_animations/`.
 
 ## Contents
 
@@ -26,12 +28,15 @@ Where files live:
 - [The registry](#the-registry)
 - [The channels](#the-channels)
 - [Join seeding](#join-seeding)
-- [How the avatar applies state](#how-the-avatar-applies-state) — movement and interpolation, flags,
-  equipment, weapons and throws, gestures
-- [A CActor is not the player](#a-cactor-is-not-the-player) — the guard idioms, a GAMMA triage rule
-- [The player's record](#the-players-record) — PeerDb, rank and reputation, statistics
+- [How the avatar applies state](#how-the-avatar-applies-state) — movement and interpolation, flags and
+  stance, equipment, weapons and throws, gestures, the outfit change, phased gestures and the loot kneel
+- [A CActor is not the player](#a-cactor-is-not-the-player) — the guard idioms, literal player ids,
+  a GAMMA triage rule
+- [The player's record](#the-players-record) — PeerDb, health and vitals, rank and reputation, the
+  PDA ranking, statistics
 - [Faction, goodwill and disguise](#faction-goodwill-and-disguise)
-- [Wounded and rescue](#wounded-and-rescue)
+- [Wounded and rescue](#wounded-and-rescue) — the flow, arming, the downed player, exit, rescue, the
+  messages, the rescuer's view, the session rules
 - [Decisions that stand](#decisions-that-stand)
 - [Known gaps](#known-gaps)
 - [Where the code lives](#where-the-code-lives)
@@ -48,12 +53,13 @@ path; it does not copy it.
 **The owner is the authority for its own player.** Each machine sends the state of its own actor.
 The host relays a peer's state to the other peers. Health, death, wounded state, rank, reputation and
 statistics are decided by the machine whose player it is. The host decides what its world decides:
-NPC hostility, disguise exposure, faction relations, and the missiles a player throws.
+NPC hostility, disguise exposure, faction relations, goodwill, and the missiles a player throws.
 
 **The host keeps every peer's record.** PeerDb (`player/xrr_peer_db.*`) holds what a peer must get
-back after a rejoin or a level change: gear, inventory, rank, reputation, money, statistics, condition,
-faction, disguise. It is saved beside the host's save (`<save>.xrr_peers`). A peer has no save of its
-own, so this record is the only memory of its player.
+back after a rejoin or a level change: gear, inventory, health, rank, reputation, money, statistics,
+condition, faction, disguise. It is saved beside the host's save (`<save>.xrr_peers`). A peer has no
+save of its own, so this record is the only memory of its player. How fresh PeerDb's pstor and m_data
+copies are at a save or a rejoin is in [session_lifecycle.md](session_lifecycle.md#actor-pstor-and-m_data).
 
 ## The registry
 
@@ -67,6 +73,8 @@ own, so this record is the only memory of its player.
 - The host's own actor is id 0, and id 0 reads as each receiver's own actor. So its avatar goes out
   under a minted wire id (`host_actor_wire_id`, `player/xrr_peer_proxy.cpp`).
 - `dummies().host_id(netid)` returns 0 for "no avatar".
+- The host dictates the class: the section travels in the spawn row, and `proxy_section_for_faction`
+  (`player/xrr_peer_proxy.cpp`) is the single choke point. It returns `[xrr_avatar]` for every faction.
 
 From Lua, `XrrPlayers():IsPlayerDummy(id)` takes the local object id: pass `obj:id()`.
 
@@ -88,7 +96,7 @@ are spread out: `player/xrr_player_sync.cpp` (state, equipment, death, push),
 | `PLAYER_GRENADE_THROW` | reliable | thrower → host → all | Launch origin and velocity; the host mints the missile |
 | `PLAYER_DIED` | reliable | owner → host → others | The only death of an avatar |
 | `PEER_ACTOR_HIT` | reliable | hitter → host → victim | A hit on an avatar, applied by its owner |
-| `PEER_ANIM` | reliable | owner → host → others | Item use, instruments, gestures, cancel |
+| `PEER_ANIM` | reliable | owner → host → others | Item use, instruments, gestures, phased edges, cancel |
 | `PEER_PUSH` | reliable | pusher → host → target | A push on an idle avatar |
 | `PLAYER_INVENTORY`, `REQUEST_INVENTORY`, `PLAYER_QUICKSLOTS` | reliable | peer ↔ host | Full inventory snapshot (recovery, on demand), quickslot assignments |
 | `ITEM_INTENT` | reliable | mostly peer → host | Per-item reports and verbs, including drop (`XRR_INTENT_DROP`) and ground pickup (`XRR_INTENT_TAKE_GROUND`) |
@@ -101,7 +109,7 @@ are spread out: `player/xrr_player_sync.cpp` (state, equipment, death, push),
   `PLAYER_PHYS`.
 - `AI_FLAGS` also goes every tick (7 bytes), so a lost movement edge heals on the next packet. It holds
   the flag byte, slot, visual tier, and a `u32` movement word whose high bits carry
-  `XRR_MSTATE_WOUNDED` and `XRR_MSTATE_SEATED`.
+  `XRR_MSTATE_WOUNDED` and `XRR_MSTATE_SEATED`. Both writers build the word with `derive_player_mstate`.
 - `AI_HEALTH`, `PLAYER_RADIATION` and `PLAYER_LEAN` (torso roll) go when they pass a threshold.
 - `PLAYER_VEL` goes while the actor moves and on the stop sample. It is `NET_SavedAccel`, an
   acceleration, not a speed ([local-view landmines](../engine/actor-avatar-npc.md#local-view-landmines-in-cactor-code)).
@@ -133,8 +141,8 @@ shooter (`xrr_is_remote_authored_or_corpse`), because the damage is dealt where 
 **Health is the owner's.** `CXrrPeerAvatar::Hit` never applies damage. It relays the hit to the owner
 (`xrr_relay_npc_hit_to_peer` on the host, `xrr_send_peer_actor_hit` on a peer), and the owner's health
 returns in `PLAYER_STATE`. `apply_player_state` keeps streamed health above zero, so only
-`PLAYER_DIED` kills an avatar (`apply_death`). The host zeroes the peer's PeerDb health on that edge,
-because the sampled stream stops before the killing blow arrives.
+`PLAYER_DIED` kills an avatar (`apply_death`). The host zeroes the peer's PeerDb health on that edge
+(`handle_player_died`), because the sampled stream stops before the killing blow arrives.
 
 **`PEER_PUSH` moves an idle player.**
 1. **Pusher:** after 150 ms of contact with an avatar, it sends `PEER_PUSH` to that avatar's owner.
@@ -164,7 +172,8 @@ because the sampled stream stops before the killing blow arrives.
 
 `apply_player_state` builds a vanilla net-update snapshot and hands it to `CActorMP::process_packet`
 and `postprocess_packet`, which xrRazom made protected for this. It then does the three things
-vanilla's `M_CL_UPDATE` handler did, because the RPC path bypasses that handler:
+vanilla's `M_CL_UPDATE` handler does, because the RPC path bypasses that handler (its call sites in
+`Level_network_messages.cpp` are gated on `OnClient()`, which is false on every xrRazom machine):
 1. **`Level().UpdateDeltaUpd`.** It is the only writer of `lvInterpSteps`. Without it the interpolation
    window is zero, and every correction is a near-snap (stutter and teleports at 100 ms ping).
 2. **A pinned window.** Adaptive interpolation (`net_cl_interpolation 0`) measures one process-wide
@@ -185,19 +194,30 @@ not read `Direction()`: that carries `g_Orientate`'s strafe lean, which the rece
 **Testing under bad networks:** `xrr_net_sim <lag_ms> [loss_pct] [reorder_pct] [reorder_ms]`, or
 `xrr_net_sim off` (`net/xrr_transport.cpp`). Run it on one machine only, because the effects stack.
 Lag is per direction. Reorder is what causes jitter; constant lag alone does not reproduce stutter.
-It is guaranteed on the standalone GNS transport; whether the Steam transport honours it is not
-verified.
+The command prints the values it reads back from the transport (-1 where the transport reports none)
+and warns when a value is rejected; that line shows whether the Steam transport honours it. It is a
+raw console command (`CCC_XrrNetSim`), never saved.
 
-### Flags
+### Flags and stance
 
 The avatar reads three bits of the `AI_FLAGS` byte; the others have no reader on it.
-- **`FLAG_STRAPPED`:** a timed holster or draw gesture, then `strapped_mode` with the weapon drawn on
-  the strap bones (`g_WeaponBones` override).
+- **`FLAG_STRAPPED`:** a slung weapon (below).
 - **`FLAG_SAFE`:** writes `m_bSafemode` directly. `set_safemode` would reach `g_player_hud` and Lua
   callbacks, which are the observer's own.
 - **`FLAG_AIM`:** `CWeapon::xrr_set_zoom_state`. `OnZoomIn` would touch screen DOF, night vision and
   HUD globals. `FLAG_AIM` reuses the bit the NPC stream calls `FLAG_RUN`. It drives both the rifle
   aim pose and the detector's `aim_0`.
+
+**A slung weapon stays the active item.** The sender reports `NO_ACTIVE_SLOT`, and
+`apply_player_state` skips `inventory().Activate(active_slot)` while `FLAG_STRAPPED` is set. The flag
+plays a timed holster or draw gesture (`apply_strap_transition`, 700 ms holster, 600 ms draw), then
+sets `strapped_mode`, which poses the body empty-handed. `CXrrPeerAvatar::g_WeaponBones` returns the
+weapon's `strap_bone0/1`, cached per weapon id, or the hand bones when the skeleton lacks them.
+
+**An unarmed or lowered actor stands relaxed.** `xrr_relaxed` in `CActor::g_SetAnimation` picks relaxed
+legs and a lowered-arm torso in the normal stance (not crouch or climb) with no active item, safe mode, a slung
+weapon or binoculars not zoomed ([animation](../engine/actor-avatar-npc.md#animation)). It runs on every
+actor, solo included (see [Decisions that stand](#decisions-that-stand)).
 
 ### Equipment
 
@@ -210,6 +230,12 @@ The avatar reads three bits of the `AI_FLAGS` byte; the others have no reader on
 4. The fire mode, and a silent `SetGrenadeLauncherMode`. That serves both as the join seed and as a
    backstop for a lost or refused `eSwitch` edge.
 
+**A lit head torch comes back after a gear restore.** `PLAYER_EQUIPPED` carries
+the torch-slot id and a lights mask (`XRR_LIGHT_HEAD_TORCH`, `player/xrr_player_sync.h`); the avatar
+lights its torch from it. On the peer's own actor, `XrrPendingRestore` calls Lua
+`xrr_restore_head_torch` (`xrr_callbacks.script`) once the restore settles, which goes through
+`item_device.toggle_torch` so the device binder keeps it on.
+
 **The sender reports the weapon the avatar should show, not the raw active item.** An actor holsters
 to fists, so `resolve_avatar_weapon` reports the last in-hand slot as slung, shows the incoming weapon
 during a switch, and never treats a PDA or an animation item as held (`avatar_can_hold`). Every
@@ -218,8 +244,14 @@ diverges from what the avatar can show.
 
 ### Weapons and throws
 
-Rocket attach, knife swings, the shared missile and weapon state enum, and launcher-mode edges are in
-[replaying weapons on the avatar](../engine/actor-avatar-npc.md#replaying-weapons-on-the-avatar).
+Rocket attach, knife swings, misfires, the shared missile and weapon state enum, and launcher-mode
+edges are in [replaying weapons on the avatar](../engine/actor-avatar-npc.md#replaying-weapons-on-the-avatar).
+
+**A reload edge runs the real reload where it can.** `CXrrPeerAvatar::apply_weapon_state` runs a
+magazine weapon's own `OnStateSwitch(eReload)` (its safe-mode tail is `ParentIsLocalActor`-gated). A
+tri-state weapon (`IsTriStateReload`) gets a raw `SetState(eReload)` and one
+`CWeaponMagazined::xrr_play_reload_sound`: `CWeaponShotgun::OnStateSwitch` is an ammo machine the
+avatar cannot feed, and it fires a no-ammo callback per shell. The edge is skipped mid slot switch.
 
 **A thrown grenade is minted once, on the host.** `PLAYER_GRENADE_THROW` carries the launch origin and
 velocity. The host spawns the missile and relays the throw to every peer, the thrower included. Each
@@ -234,26 +266,41 @@ Without the exemption the grenade is pushed out of the thrower's body at spawn, 
 slightly off.
 
 **A thrown bolt flies like a grenade; the bolt in the hand is local.** `CBolt::Throw` on an avatar
-plays the pose only (`Bolt.cpp`); the flying bolt comes from `PLAYER_GRENADE_THROW`. The bolt held
-for the gesture is never replicated: each machine mints its own (`mint_local_bolt`).
-`drive_throw_pose` is only a fallback swing for a throw that came with no edge.
+plays the pose only (`Bolt.cpp`); the flying bolt comes from `PLAYER_GRENADE_THROW`. It has its own
+`xrr_is_remote_authored` early-out, because its body (the fake-missile respawn, `m_thrown`) runs before
+it chains to `CMissile::Throw`. The bolt held for the gesture is never replicated: each machine mints
+its own (`mint_local_bolt`). `drive_throw_pose` is only a fallback swing for a throw with no edge.
+The bolt items themselves are in [item_sync.md](item_sync.md#bolts).
 
 ### Gestures
 
 **`PEER_ANIM` plays item use and instruments.** The owner sends it; the host fans the raw packet out to
-everyone except the sender. Flags (`player/xrr_peer_avatar.h`): bit 0 hand usage, bit 1 full body,
-bit 2 loop, `0x08` cancel, `0x10` a full-body clip played as a torso overlay, `0x40` an edge of a phased
-set (`XrrPhasedGesture`). The avatar plays it with `play_use_anim` and attaches a hand prop with
-`ensure_prop`. Consumable use starts in C++ (`xrr_on_actor_item_use`, from `CInventory::Eat`).
+everyone except the sender. Flags: `0x08` cancel, `0x10` a full-body clip played as a torso overlay
+(`player/xrr_peer_avatar.h`); `0x40` a phased edge and `0x80` its confirm (`XRR_PEER_ANIM_*`,
+`player/xrr_phased_gesture.h`). The senders also set `0x01|0x02` (and `0x04` for a loop), which no
+receiver reads; full body or torso comes from the clip's bone part. The avatar plays it with `play_use_anim` and attaches a
+hand prop with `ensure_prop`. Consumable use starts in C++ (`xrr_on_actor_item_use`, from
+`CInventory::Eat`).
+
+**A full-body clip is held for its wire duration plus 200 ms** (`m_xrr_full_body_end_ms`), through
+`CXrrPeerAvatar::xrr_full_body_motion`, which `g_SetAnimation` consults before the wounded crawl. The
+`0x08` cancel drops the prop, the torso overlay and the full-body override.
 
 **The use clip's torso latch is released at its deadline, unconditionally.** `m_bAnimTorsoPlayed` is
 also released on cancel and when a full-body clip supersedes it (`play_use_anim`). Any override that
 presets the torso motion (the wounded crawl, a ladder climb, a mounted gun) would otherwise strand the
 latch and pin the torso for good.
 
-**The avatar's motions come from one OMF.** `xrr_proxy_player.omf`, in
-`xrRazom/gamedata/meshes/actors/modded_stalker_animations/`, loads after every other bank, so its clips
-shadow theirs. The hand-device torso machine is in
+**A gesturing body lowers its hands.** `CActor::m_xrr_gesture_playing`, set while a full-body gesture
+or a torso overlay runs, turns off the spine and shoulder aim bend and hides the in-hand world model
+unless it is a strapped weapon (render only;
+[visuals and attachments](../engine/render-physics-anim.md#visuals-and-attachments)).
+
+**The avatar's motions come from the OMFs in `modded_stalker_animations/`,** which load after the
+stalker bank and shadow its clips ([full-body gestures](../engine/render-physics-anim.md#full-body-gestures)).
+xrRazom ships `xrr_proxy_player.omf` (the general set), `xrr_wounded.omf` (the crawl),
+`xrr_leer_rescue_anims.omf` (the rescue kneel), `xrr_leer_search_anims.omf` (the loot kneel) and
+`xrr_leer_outfit_anims.omf` (the outfit change). The hand-device torso machine is in
 [animation](../engine/actor-avatar-npc.md#animation).
 
 **xrMPE's aim clips are fidgets under vanilla names.** xrMPE's `stalker_animation_new.omf` files a
@@ -263,26 +310,81 @@ unzoomed hold (`ActorAnimation.cpp`), so a held item would fidget. Our OMF overr
 crouched-rifle and crouched-unarmed names, and the PDA's `norm_torso_pda_aim_0/1`. None of these is
 visibly affected; the PDA pose comes from the device machine.
 
+### The outfit change
+
+**Changing outfit plays Leer's `xrr_leer_outfit` as a torso overlay.** The sender
+(`xrr_player_sync_poll_equipped`) sends it with `xrr_player_send_anim_torso_item` (flag `0x10`, the
+clip's duration) on an outfit change that is not a resync, while alive and not seated. The own body
+plays it from `CCustomOutfit::OnMoveToSlot` / `OnMoveToRuck` → `xrr_on_outfit_worn_changed`, solo too,
+unless a join restore is pending or the actor is seated or dead: it resets the local phased gesture and
+calls `CActor::xrr_play_torso_overlay`. `g_SetAnimation` checks its deadline, and a visual change stops
+it (`Actor_Network.cpp`).
+
+### Phased gestures and the loot kneel
+
+**A phased gesture is a clip family the receiver sequences.** The sender sends only edges; the body
+runs every transition on the clip-end signal
+([full-body gestures](../engine/render-physics-anim.md#full-body-gestures)). The loot kneel is the user.
+`xrr_leer_search_anims.omf` holds `xrr_leer_search_in`, `_idle` (looped), `_action`, `_out` and
+`_action_out`, full-skeleton, at authored speed; a speed change goes in the OMF's `spd`. Its
+`root_stalker` is at identity, as in vanilla clips, so a re-export must keep the armature unrotated.
+
+**The wire** is `PEER_ANIM` with the base name as `motion`: `0x40` ENTER, `0x40|0x80` CONFIRM,
+`0x40|0x08` EXIT (`xrr_phased_flags`); duration, sound and item are unused. A lost EXIT leaves the body
+kneeling until its next move, death or gesture, never locked.
+
+**The receiver** (`XrrPhasedGesture`, `player/xrr_phased_gesture.*`) has phases `NONE`, `IN`, `IDLE`,
+`OUT` and one pending exit:
+1. ENTER from `NONE` or `OUT` resolves the clips (`ID_Cycle_Safe`; no `_idle` is skipped and logged) and
+   starts `IN`, or `IDLE` when `_in` is missing or the wire word has `mcCrouch`. ENTER during `IN`
+   clears a pending exit; during `IDLE` it is ignored.
+2. CONFIRM or EXIT from `IDLE` starts `OUT`; during `IN` it is the pending exit (CONFIRM wins). `IN`
+   ending starts the pending exit, or `IDLE`.
+3. Standing, CONFIRM plays `_action_out` and EXIT `_out`. Crouched, CONFIRM plays `_action` and
+   releases into the crouch; EXIT releases at once.
+4. It releases when `OUT` ends, the visual changes (motion ids belong to the visual),
+   `XRR_MSTATE_WOUNDED` arrives (the kneel would hide the crawl), or the wire word moves once armed
+   (armed at the first still frame or at `IN` end). The wire word, because `g_cl_ValidateMState` clears
+   the avatar's own `mstate_real` against a wall. `apply_death` and any non-phased `PEER_ANIM` reset it.
+
+`play_use_anim` routes a phased edge ahead of its cancel branch, so `0x08` on a phased set is EXIT; while
+active it stops the torso overlay and the deadline full-body override. The own body runs the same
+machine: `XrrPlayers():SendPeerGesture(base, edge)` sends the edge and applies it to
+`XrrPlayerSyncState::local_gesture`, which `CActor::xrr_full_body_motion` reads through
+`xrr_local_full_body_motion`. It resets outside a session, when dead, or when the outfit-change overlay starts.
+
+**The sender** is `xrr_loot_gesture.script`, in a session only:
+- **Corpse or stash:** `GUI_on_show("UIInventory")` in loot mode sends ENTER for a box whose origin is
+  at most 0.6 m above the feet (`MAX_KNEEL_BOX_HEIGHT`) or a dead `IsStalker`; a companion's inventory
+  never kneels. Its own `ActorMenu_on_mode_changed` handler sends EXIT on close.
+- **Mutant:** `monster_on_actor_use_callback` (past `bind_monster`'s knife gate) sends ENTER, and
+  `GUI_on_show("UIMutantLoot")` again, since a peer's UI opens after the host round-trip. A wrap of
+  `ui_mutant_loot.UIMutantLoot.Loot` sends ENTER if the UI is not shown (Redone's `auto_loot_all`),
+  compares the summed `self.loot` counts around the call, and sends the terminal edge if the UI closed;
+  `GUI_on_hide` outside `Loot` sends it on cancel. Terminal is CONFIRM if something was looted, else
+  EXIT.
+- ENTER is deduplicated within one frame, because a mutant use without a UI sends no terminal edge.
+
 ## A CActor is not the player
 
 Every `CActor` method, and every global the local player's actor touches, also runs for each avatar.
 Vanilla and modded-exes code written for one `CActor` writes player-wide state without asking whose
 actor it is. How the avatar meets the class objections (not the player, no binder, its own clsid,
-third-person render, its own death) is in [the peer avatar](../engine/actor-avatar-npc.md#the-peer-avatar)
-and the [avatar pivot design](../designs/avatar/xrr_actor_avatar_pivot.md). What stays open is every
-site that tests "is a `CActor`" and means "is the player".
+third-person render, its own death) is in [the peer avatar](../engine/actor-avatar-npc.md#the-peer-avatar).
+What stays open is every site that tests "is a `CActor`" and means "is the player".
 
 **The guard idioms in the tree:**
 
 | Idiom | Use it where | Examples |
 |---|---|---|
-| `CHudItem::ParentIsLocalActor()` | An item's owner must be the local player | About 50 sites: HUD attach, safe mode, sprint, second viewport, no-ammo callbacks, devices, PDA; the `WPN_STATE_EDGE` sender |
+| `CHudItem::ParentIsLocalActor()` | An item's owner must be the local player | `ParentIsActor()` and the parent is not a player dummy (`HudItem.cpp`). About 30 sites: HUD attach, safe mode, sprint, second viewport, no-ammo callbacks, devices, PDA; the `WPN_STATE_EDGE` sender |
 | `xrr_is_remote_actor(a)` (`a != g_actor`) | A `CActor` method's tail writes player globals | `CActor::UpdateCL` (Discord, the shader's `actor_data`, the HUD zone readout); `ActorCameras.cpp`'s function-static HUD sway |
 | `xrr_is_player_dummy(ID())` | A Lua functor is raised from a movement path that also runs for avatars | `g_cl_ValidateMState`'s `_G.CActor_on_land` (`Actor_Movement.cpp`). `CActor_on_jump` is safe only because it sits in the control-only `g_cl_CheckControls` |
-| Identity, `== Actor()` | The choice is "the local player or someone else" | Monster abilities (controller, burer, bloodsucker, gigant, psy-dog) choose the local effect or `xrr_send_monster_ability_effect`; `xrr_on_weapon_shot` (`ai/xrr_ai_broadcast.cpp`). Never `smart_cast<CActor*>`: a class test once echoed replayed shots back as the observer's own |
+| Identity, `== Actor()` | The choice is "the local player or someone else" | Monster abilities (controller, burer, bloodsucker, gigant, psy-dog) choose the local effect or `xrr_send_monster_ability_effect`; `xrr_on_weapon_shot` (`ai/xrr_ai_broadcast.cpp`). Never `smart_cast<CActor*>`: a class test echoes replayed shots back as the observer's own |
 | An avatar override | The base method keeps player-wide state | `UpdateArtefactsOnBeltAndOutfit` is empty; `TransferInfo` / `HasInfo` forward to the local actor; `g_fireParams` uses the sender's ray |
 | Owner check on the item | An inventory bridge fires for avatars too | `CActor::OnItemTake` / `OnItemDrop` call `xrr_on_actor_item_take` / `_drop` for avatars; the bridge checks `H_Parent()`, or `xrr_actor_owned_item` for the mutation bridges (`net/xrr_item_intent_send.cpp`) |
 | The Lua swaps | Lua tests the player by class or by `db.actor` | `XrrAvatarAwareCall`, `XrrPlayerIdentityCall`, the `character_community` fix, the `death_manager.decide_items_to_keep` guard (`xrr_patch_common.script`; see [class tests](../engine/actor-avatar-npc.md#class-tests) and [the identity swap](../engine/actor-avatar-npc.md#the-identity-swap)) |
+| `XrrIsPlayerId(id)` | A Lua `id == 0` player test | `id == 0`, or in a session any player-dummy id (`xrr_patch_common.script`); in a mod body, through an `xrr_rewrites` row ([literal player ids](#literal-player-ids)) |
 
 Vanilla's own correct guards are `IsFocused()` (`CurrentEntity() == this`) and `CurrentViewEntity()`.
 The unguarded sites are mostly modded-exes additions. `Actor()`, the HUD, the cameras and the
@@ -296,18 +398,52 @@ class `CXrrPeerAvatar` and the server class `CSE_ALifeCreatureActor` under one c
 `clsid.xrr_avatar`. The avatar has no Lua binder, so no binder puts it in `db.storage` or
 `db.OnlineStalkers`. Its CSE is still in the a-life registry on both machines. On the host only,
 `heli_sync_proxy_targets` (`xrr_callbacks.script`) puts each live avatar in `db.storage[id].object`
-every 1.5 s, for heli targeting. The full site audit is
+every 1.5 s, for heli targeting. GAMMA's corpse-danger rewrite (`xrr_gamma_ai.ltx` `[xr_danger]`) reads
+that entry too, so a kill in the first 1.5 s resolves late. The full site audit is
 [xrr_isstalker_avatar_sweep.md](../audits/xrr_isstalker_avatar_sweep.md).
 
 **An avatar's community is `actor_<faction>`.** It follows a disguise, so an armour-less peer reads
 `actor_stalker`. A mod that keys a table by plain faction names drops avatars even after an
 `IsStalker` fix.
 
-**GAMMA triage rule.** When a mod reacts to another player's action as if it were your own (a screen
-shake when a peer lands, a sound on a peer's jump), suspect a global Lua functor or a global write
-reachable from an avatar before suspecting a sync relay. The effect relays are whitelisted and
-host-gated; the avatar's `CActor`-ness is the open door. `actor_on_land` reached five GAMMA mods at
-once this way. The fix is an owner guard at the engine site, not a patch per mod.
+### Literal player ids
+
+**A literal player test compares an id against 0** (`obj:id() == 0`, `killer_id ~= 0`,
+`parent_id == 0`) instead of `AC_ID` or `db.actor`. Every process burns id 0 for its own actor, so a
+peer passes its own literal tests; the class is host-side, about other players, whose avatars have
+ordinary minted ids. The identity swap rebinds references (`db.actor`, `AC_ID`, `IsStalker`), never a
+literal, and `obj:id()` is also the key scripts store and look up by, so no shim on `id()` can work.
+
+**Two classes take two fixes:**
+- **Identity sites** run inside a scoped surface (before-hit, danger). The literal is rewritten to
+  `XrrIsPlayerId(...)`, and the surface's identity swap does the rest. The danger surface is the
+  `xr_danger.evaluator_danger:evaluate` wrap, keyed on the danger's source
+  ([the identity swap](../engine/actor-avatar-npc.md#the-identity-swap)).
+- **"Any player" sites** have no acting player to swap to: polling loops, task conditions, companion
+  updates, `npc_on_death_callback` readers (`tasks_*` `best_enemy():id() == 0`, `parent_id == 0`
+  quest-item checks, `axr_task_manager` bounty credit, `axr_companions` assist). Each is fixed per task
+  with `XrrIsPlayerId`, when reported.
+
+The rewrite is the load-time exact-string rewriter (`core/xrr_script_rewrite.cpp`, rows in
+`xrRazom/gamedata/configs/xrr_rewrites/`, one ltx per mod); its rules are in
+[rewriting a script at load](../engine/lua-script-env.md#rewriting-a-script-at-load).
+
+**Recipe for a new literal site:**
+1. Confirm the body runs (`debug.getinfo(module.fn, "S")` at `apply()`; a grep is not evidence).
+2. Wrap at the surface. `XrrPlayers():IsPlayerDummy(x:id())` on the actor-shaped argument is the only
+   test; a non-dummy calls the original untouched.
+3. Re-ask, do not re-implement. Replicate only a last gate of a line or two. A literal in a mod body
+   becomes an `xrr_rewrites` row; a long prefix or body is deferred with its consequence recorded.
+4. If the mod registered its function by value, unregister it and register the wrapper.
+5. Log one install line and one `INSTALL FAILED` line.
+
+### A GAMMA triage rule
+
+**When a mod reacts to another player's action as if it were your own** (a screen shake when a peer
+lands, a sound on a peer's jump), suspect a global Lua functor or a global write reachable from an
+avatar before suspecting a sync relay. The effect relays are whitelisted and host-gated; the avatar's
+`CActor`-ness is the open door. `actor_on_land` reached five GAMMA mods at once this way. The fix is an
+owner guard at the engine site, not a patch per mod.
 
 **Before routing an avatar through a vanilla method,** check that the method's side effects depend
 only on synced state. A method that reads local bookkeeping the avatar does not mirror (ammo,
@@ -325,55 +461,111 @@ older sidecar reads as a strict prefix. A change to an existing field's shape ne
 
 | Message | Owner | What it carries | Restore |
 |---|---|---|---|
-| `PEER_PROGRESS` | peer, polled about every 0.5 s | Rank, reputation, money | Sent at the avatar spawn |
-| `PEER_PROGRESS_DELTA` | host, every 500 ms | Rank and reputation the engine granted the peer's avatar | — |
+| `PEER_PROGRESS` | peer, polled about every 0.5 s | `s32 rank, s32 rep, u32 money`; the direction tells report from restore | Sent at the avatar spawn |
+| `PEER_PROGRESS_DELTA` | host, every 500 ms | `s32` rank and reputation drift the engine granted the avatar | — |
 | `PEER_STATS` | peer, ~1 s and on level change | `game_statistics` counts and visited levels, as an opaque Lua blob | Sent at the avatar spawn, always, even empty |
-| `PEER_CONDITION` | peer | Hunger, thirst, sleep | Sent at the avatar spawn |
+| `PEER_CONDITION` | peer | The condition blob: satiety, thirst, sleep, radiation, wounds, boosters; never health | Sent at the avatar spawn |
 | `PEER_VAR` | peer | A key → value store; an empty value deletes | Echoed back at the respawn |
 
 **A reporter stays disarmed until its restore lands.** A reload or rejoin recreates the peer's actor
 at default values (rank 15, empty statistics) before the host's restore arrives. A report sent then
 would ship those defaults over PeerDb. So each reporter disarms when it sees a new `CActor`, and the
-restore's seed re-arms it. The actor pointer is not enough on its own, because the allocator can reuse
-the old address; the session reset disarms too (`xrr_peer_report_session_reset`). That is why the
-restore is sent even when empty: it is what arms a first-time joiner.
+restore's seed re-arms it; either arrival order converges. The actor pointer is not enough on its own,
+because the allocator can reuse the old address; the session reset disarms too
+(`xrr_peer_report_session_reset`). That is why the restore is sent even when empty: it is what arms a
+first-time joiner.
+
+### Health and vitals
+
+**Peer health is not in the condition blob.** It rides `PLAYER_STATE` into `PeerPlayerData::health`. On
+a rejoin the host writes it into `WORLD_CREATE`, and `xrr_seed_join_health` puts it on the actor's CSE,
+which `CEntity::net_Spawn` applies after `conditions().reinit()`. A peer that died rejoins alive at
+0.01 and is killed once its world is live and it has reported itself alive once
+(`tick_peer_world_entry`). The chain is in [session_lifecycle.md](session_lifecycle.md#join).
+
+**The blob keeps what has no engine seam.** `xrr_collect_condition_blob` (`xrr_net_client.script`)
+collects radiation, wounds, satiety, thirst, sleep and boosters. No spawn path applies radiation
+(`CActor::net_Import`'s `SetfRadiation` is the dormant MP client path). `OnPeerConditionRestore`
+re-applies satiety, radiation and wounds at 1 s and 3 s (the same `reinit()` race); thirst, sleep and
+boosters are applied once.
+
+### Rank, reputation and money
+
+**Rank and reputation are peer-authored, recorded scalars.** The peer earns them from about a dozen
+local `game_statistics` sources the host never sees; they are stored, never recomputed from statistics.
+
+**The report** (`xrr_peer_progress_poll`) runs every 30 calls (frame-counted, about 0.5 s), only while
+armed and no gear restore is pending (`pending_restore().has_pending()`), and sends on any change.
+Money rides here because PeerDb otherwise caught money only on an equipment change, so a host save
+between two changes stored a stale amount.
+
+**On the host,** `xrr_handle_peer_progress` takes the sender's row from the connection. It writes rank,
+reputation and money into PeerDb first, then forwards any drift not yet sent (the forward banks credit
+on top of that write), then sets the avatar's values and takes them as the new baseline.
+
+**On the peer,** the restore sets rank, reputation and money, drops the gear bundle's older money
+(`pending_restore().drop_money()`) and seeds the reporter. Lua `OnPeerProgressRestore` then re-runs
+`game_statistics.create_relations_tables` and `check_for_rank_change(true)` /
+`check_for_reputation_change(true)`: the peer never loads a save, so its notification baseline would
+sit at new-game defaults and the first gain would pop a spurious rank-change news.
 
 **Rank and reputation the engine grants the avatar are forwarded as drift.** On the host, the engine's
 own cascades credit the avatar, not the peer: attack reputation per hit, kill rank and reputation,
-fight-help reputation. The **drift** is the avatar's current rank and reputation minus a per-peer
-baseline.
+fight-help reputation. Every rank and reputation write, Lua `game_statistics.increment_*` included,
+funnels through the virtual `CInventoryOwner::SetRank` / `ChangeRank` / `SetReputation` /
+`ChangeReputation`, so drift measured on the avatar catches every source. The **drift** is the avatar's
+current rank and reputation minus a per-peer baseline.
 1. **Host:** every 500 ms, `forward_progress_delta` computes the drift, banks it into PeerDb at once,
-   moves the baseline, and sends the drift as `PEER_PROGRESS_DELTA`.
-2. **Peer:** applies it through `game_statistics.increment_rank` / `increment_reputation`.
-3. **Peer:** its next `PEER_PROGRESS` reports the new totals. The host forwards any drift not yet sent,
-   then writes the totals as the new baseline.
+   moves the baseline, and sends it as `PEER_PROGRESS_DELTA`. A new avatar's first look adopts the
+   current value instead of forwarding it: before `InitSpecificCharacter` the CSE reads `NO_RANK`,
+   which would ship as fake progress.
+2. **Peer:** `xrr_handle_peer_progress_delta` applies it with `CInventoryOwner::ChangeRank` /
+   `ChangeReputation`, the setters the solo cascade uses, never `game_statistics.increment_rank`.
+3. **Peer:** its next `PEER_PROGRESS` reports the new totals (handled as above).
 4. **On a disconnect,** `xrr_absorb_proxy_progress_drift` banks the last drift into PeerDb instead.
 
 Two rules follow:
 - Credit is measured as drift, not counted per event. A death is deferred to the victim's next
   update, and attack reputation comes per hit, so a hook on the hit or on the death misses part of it.
+  Drift also credits grenade kills, bleed-outs after the last hit and fight-help reputation.
 - On a peer, `CEntityAlive::Die` skips the KILL cascade for a mirror (`entity_alive.cpp`), because
   the host already ran it and forwards the drift. Credit is therefore given once.
 
-**Kill counters are counted on the peer, as in solo.** `NPC_DIED` carries the host's killer, so the
-peer's own death callbacks (`xr_motivator` → `game_statistics`, `bind_monster`) count a kill by its
-player. When the killer is an avatar on the host, `game_relations.online_npc_on_death` runs under the
-`IsStalker` swap (`xrr_patch_common.script`). Helicopter kills are the exception: the heli lives on the
-host, so `patch_heli_kill_attribution` sends `STAT_INCREMENT` to the peer for `helicopters_downed`.
+### The PDA ranking
+
+**A peer's leaderboard comes from the host.** On a peer, `xrr_patch_pda.script` replaces
+`pda.calculate_rankings` with a `RANKING_REQUEST` carrying the actor's rank (5 s cooldown, plus a
+prefetch 3 s after `actor_on_first_update`). The host's `on_ranking_request` builds the list and the
+peer's place and answers `RANKING_RESPONSE`. On the host, vanilla's sweep filters on `IsStalker`, so
+avatars are inserted afterwards by rank, read through their client objects (`avatar_entry_obj`).
+
+**A row renders once, so a rising rank needs a forced refresh.** `CUIRankingsCoC::Update` calls
+`set_name` / `set_description` only when a row enters the list. `coc_rankings_can_show` hides the
+actor's forced slot until a reply arrives, then makes it false for one frame per response
+(`_forced_dirty`), so the row re-renders. The stored rank is not the cause: `CInventoryOwner::SetRank` /
+`SetReputation` write the trader CSE on every change; the row froze only because it renders once.
+Rank titles come in wide bands (`game_relations.ltx`), so a rising rank can look
+stuck.
+
+### Statistics
+
+**Kill counters are counted on the peer, as in solo.** `NPC_DIED` carries the host's killer, and the
+killing peer gets its own actor as the killer (`send_npc_died` writes `XRR_ITEM_DEST_SELF`,
+`sync/xrr_alife_send.cpp`), so its own death callbacks (`xr_motivator` → `game_statistics`,
+`bind_monster`) count the kill. When the killer is an avatar, `patch_motivator_death_dispatch`
+re-raises `npc_on_death_callback`, which vanilla gates on `IsStalker`, and
+`game_relations.online_npc_on_death` runs under the `IsStalker` swap
+(`patch_game_relations_avatar_killer`, `xrr_patch_common.script`). The
+PDA counters are pure Lua state, so no C++ chokepoint can exist for them.
+
+**`STAT_INCREMENT` carries what the peer cannot count.** Its users are `patch_heli_kill_attribution`
+(`helicopters_downed`: the heli lives on the host, and a `CHelicopter` never reaches
+`CEntityAlive::Die`) and `xrr_patch_stealth_kill_detection.script`. The peer applies it with
+`game_statistics.increment_statistic`.
 
 **`OnPeerStatsRestore` sets counts; it never increments them.** It writes `actor_statistics[k].count`
 as `game_statistics.load_state` does (`xrr_net_client.script`). `increment_statistic` would award the
 rank and reputation of every counted event again.
-
-**The PDA ranking reads the CSE rank, which a peer never refreshes.** Vanilla refreshes the server
-entity's rank from the client's only on save, and a peer never saves.
-`xrr_sync_actor_se_progress` writes the CSE's rank and reputation. `CUIRankingsCoC::Update` queries a
-row only when it enters the list, so `xrr_patch_pda.script` forces a refresh by making `can_show` false
-for one frame (`_forced_dirty`). Rank titles come in wide bands (`game_relations.ltx`), so a rising
-rank can look stuck.
-
-The authority model, and the fixes behind it, are in
-[peer_rep_rank_persistence.md](../designs/session/peer_rep_rank_persistence.md).
 
 ## Faction, goodwill and disguise
 
@@ -395,24 +587,62 @@ Two details:
 
 ### Goodwill and relations
 
-**Community goodwill is shared by the party.** `xrr_on_community_goodwill_written`
-(`sync/xrr_relation_sync.cpp`) sees every community-goodwill write toward an actor:
-- On the host, a write toward the host's actor is applied to every connected peer: to its avatar if it
-  is live, otherwise to its PeerDb row (`share_with_peers`).
-- On a peer, a write toward its own actor goes up as `PEER_GOODWILL`. A shared write lands on the host's
-  actor, whose hook shares it again with everyone, the sender included. An own-scope write lands on that
-  peer's avatar only.
-- A condlist effect that ran on both machines is not forwarded from the peer (`in_condlist_replay`).
+**The avatar is the only source of truth for a peer's goodwill;** the peer's own actor is a display
+copy that `RELATION_SYNC` sets.
 
-`RELATION_SYNC` brings the avatar's resulting goodwill, rank and reputation back to its peer. The
-design is [xrr_peer_faction_goodwill.md](../designs/features/xrr_peer_faction_goodwill.md).
+**Every community-goodwill write is seen at the engine setter.** `RELATION_REGISTRY::SetCommunityGoodwill`
+and `ChangeCommunityGoodwill` (`relation_registry.cpp`) call `xrr_on_community_goodwill_written`
+(`sync/xrr_relation_sync.cpp`) after the write. `Change` holds `XrrCommunityGoodwillChangeScope`
+across its inner `Set`, so a relative write travels once, as its delta (each player gains the same
+increment, clamped on its own); an absolute write travels as its value. Depth counters stop double
+reports: `s_change_depth` (the inner `Set` of a `Change`),
+`s_own_depth` and `s_apply_depth` (`GoodwillApplyScope`, xrRazom's own writes). A write aimed at an
+avatar id is neither shared nor forwarded, and outside an apply scope it logs a Lua traceback, so a
+stray writer names itself.
+
+**On the host, a write toward the host's actor is shared** with every connected peer unless it is in
+an own-scope (`share_with_peers`): to its live avatar, then a `RELATION_SYNC` coalesced over 250 ms;
+otherwise to its PeerDb row (`write_saved_community_goodwill`), clamped per write, since clamping once
+at restore would turn +3500 then −600 into 2900, not 2400. A disconnected peer's row is left alone: a
+player not in the session gets no reward for a story it was not part of.
+
+**On a peer, a write toward its own actor goes up as `PEER_GOODWILL`** (`u8 count`, then `u8
+community`, `u8 kind`, `s32 value`; kind bits `GW_KIND_SET`, `GW_KIND_OWN`). Not forwarded: xrRazom's
+own apply, and a condlist effect that ran on both machines (`in_condlist_replay` reads the global
+`xrr_in_condlist_effects`, which the `xpcall` bracket in `xrr_patch_quest_story_effects.script`
+always restores; a global read, not a call into Lua). `send_peer_goodwill` sends only once the world is live, which keeps out the Survival
+start's −5000. The peer keeps its local write until the next `RELATION_SYNC`. The host
+(`xrr_handle_peer_goodwill`) takes the sender from the connection: an own write goes to that peer
+only; a shared one lands on the host's actor, whose hook shares it with everyone, the sender included.
+
+**An own-scope keeps a write to one player,** on host and peer alike; an absolute set is not own by
+itself (`game_relations.set_level_faction_community` stays shared). In C++, `XrrOwnGoodwillScope`
+covers the hit and kill cascade in `RELATION_REGISTRY::Action`, so it penalises the attacker alone. In
+Lua, `XrrWorld():BeginOwnGoodwill()` / `EndOwnGoodwill()` wrap as Begin, `pcall(orig, ...)`, End,
+rethrow, or an error leaves the scope stuck. Users: `patch_reset_goodwill_own`
+(`game_relations.reset_goodwill`) and `xrr_patch_killing_friends.script` (GAMMA's
+`relation_kill_check`, re-registered on `npc_on_death_callback`, which holds it by value); both are
+inert outside a session.
+
+**Goodwill is signed end to end** (snapshot, restore, sidecar, `RELATION_SYNC`; limits −3000..3000).
+Nothing unregisters an avatar's `RELATION_DATA`, so `restore_peer_session_state` calls
+`ClearRelations(proxy_id)` before the restore, or a reused id would inherit another avatar's entries.
+It then sends `COMMUNITY_RELATIONS` and `RELATION_SYNC`, so a joining peer's first vector is restored.
+
+**`RELATION_SYNC` carries goodwill only:** every community index (0 where the avatar has none; the
+engine has no communities-only clear), then up to 128 NPC → avatar personal entries (the effective
+`GetGoodwill`), applied on the peer as mirror → actor. Mirrors never run the hit cascade, so this is how
+aggro reaches the peer. Rank and reputation come back through `xrr_send_peer_progress_restore`.
+
+**Quest rewards carry no goodwill.** The host's real write reaches everyone through the hook, side
+effects included ([quest_task_sync.md](quest_task_sync.md#rewards)); a dialog reward runs on the
+machine that runs the dialog and spreads the same way.
 
 **An avatar inherits the actor's personal goodwill, rebased.** A squad's `relationship = friend` is
 written as a personal-goodwill offset toward actor id 0, and the offset is correct only against the
 actor's own community overlay. `xrr_proxy_goodwill_fallback` (called from `relation_registry.cpp`)
 gives the avatar the actor's entry, with the actor's community term swapped for the avatar's.
-The community-to-community term is deliberately not compensated: a peer of another faction keeps its
-own faction's standing.
+The community-to-community term is not compensated (see [Decisions that stand](#decisions-that-stand)).
 
 **The community matrix and NPC communities are host-authored.** The matrix changes at runtime (quests,
 goodwill thresholds), so a peer starting from the ltx defaults would disagree.
@@ -423,30 +653,35 @@ goodwill thresholds), so a peer starting from the ltx defaults would disagree.
 - An NPC that comes online gets its personal goodwill toward each avatar pushed
   (`xrr_send_npc_goodwill_on_online`).
 
-The `[rel-dbg]` goodwill tracers in `sync/xrr_relation_sync.cpp` are kept on purpose; they are
-throttled.
+The `[rel-dbg]` tracers are kept on purpose: `xrr_debug_goodwill_write` (personal writes, host only,
+deduplicated) and `xrr_debug_log_npc_attitude` (once per NPC and avatar per 30 s).
 
 ### Disguise
 
 **Vanilla `gameplay_disguise` works in co-op, with the authority split.** A mirror NPC's binder never
 ticks on a peer, so vanilla's suspicion in `npc_on_update` is dead there. Hostility is the host's
 anyway. So:
-1. **Peer:** once a second (`peer_report`), it reports its disguise community (`PEER_DISGUISE`) and
-   its half of the suspicion formula (`PEER_DISGUISE_INPUT`): the item factor and the spike, from its
-   own MCM weights.
+1. **Peer:** a 1 Hz poll (`peer_report`, armed by the restore) reports a community change
+   (`PEER_DISGUISE`) and, while disguised, its half of the suspicion formula (`PEER_DISGUISE_INPUT`):
+   the item factor and the spike, from its own MCM weights.
 2. **Host:** `xrr_disguise_host_tick` (`sync/xrr_disguise_sync.cpp`) runs vanilla's formula, ported
    to C++, at 4 Hz: awareness, distance, stay time, the best-enemy discount, and speed from the
    avatar's own movement. The weights come from Lua `refresh_host_config` (`xrr_patch_disguise.script`).
-3. **Host:** at the break point it applies the faction penalties through `XrrDisguiseExposePenalty`
-   (vanilla's `expose_actor` hits), reverts the avatar's community, and sends `DISGUISE_EXPOSE`.
+3. **Host:** at the break point it calls `XrrDisguiseExposePenalty` (through
+   `disg_lua_expose_penalty`), which runs vanilla's `expose_actor` lines (the faction-relation hit
+   under dynamic relations, `change_faction_relations`, and the goodwill hit,
+   `change_factions_community_num`) and returns the reputation hit; an enemy catch, or one by the true
+   faction, returns 0 and changes nothing. It reverts the
+   avatar's community and sends `DISGUISE_EXPOSE` with that hit.
 4. **Peer:** `OnDisguiseExpose` runs the local half: `set_comm(default)`, the reputation hit, the
    banner.
 5. **Host → peer:** `DISGUISE_SUSPICION` feeds the vanilla suspicion bar. The peer overrides
    `gameplay_disguise.hud_update` only while `XrrIsConnected()`.
 6. **Host → others:** `DISGUISE_MIRROR` puts a player's community on every other copy of its body.
 
-Companions are left out of suspicion and pinned friendly toward a disguised avatar
-(`ForceSetGoodwill`, `XRR_DISGUISE_ALLY_GW`); `disg_unpin_allies` undoes it on revert.
+Companions and the host's actor are left out of suspicion and pinned friendly toward a disguised
+avatar (`ForceSetGoodwill`, `XRR_DISGUISE_ALLY_GW`); `disg_unpin_allies` resets those entries to 0
+once the disguise cools or reverts.
 
 **A disguise survives a rejoin.** A rejoining peer starts a fresh game from its true faction, and
 vanilla disguise state is not restored on a peer. So:
@@ -461,65 +696,336 @@ vanilla disguise state is not restored on a peer. So:
 
 ## Wounded and rescue
 
-**A player who would die is downed instead, and another player can revive them.** The state machine is
-`sync/xrr_wounded.cpp`; input blocks, news and the medkit consume are in `xrr_wounded.script`. The
-design is [xrr_wounded_rescue.md](../designs/features/xrr_wounded_rescue.md).
+**A player who would die is downed instead, and another player can revive them.** Each machine owns
+its own actor's wounded state and the rescue grant; everything remote is presentation. The state
+machine is `sync/xrr_wounded.cpp`; input blocks, news and the medkit consume are in
+`xrr_wounded.script`; the rescuer's first-person layer is `sync/xrr_wounded_view.cpp`; the hint, prompt
+and ring are `ui/xrr_wounded_render.cpp`. The Lua surface is in [lua_api.md](lua_api.md#wounded--rescue).
 
-1. **Owner:** a lethal drop clamps health to a floor and enters the wounded state. It sends an `ENTER`
-   edge on `WOUNDED_STATE`, and sets `XRR_MSTATE_WOUNDED` in its `PLAYER_STATE` movement word.
+### The flow
+
+1. **Owner:** a lethal drop lands on a health floor, or health falls across the entry threshold, and
+   the player enters the wounded state. It sends an `ENTER` edge on `WOUNDED_STATE` and sets
+   `XRR_MSTATE_WOUNDED` in its `PLAYER_STATE` movement word.
 2. **Everyone:** the movement bit is absolute on every packet and the heartbeat re-states it. The
    receiver assigns it rather than toggling it, so it cannot stick. The avatar crawls; the party
-   panel tints that player's portrait and name red.
-3. **Rescuer:** holds the use key (F) on the downed player, within 2.5 m, for 3 s. It sends
-   `RESCUE_REQUEST`, routed through the host to the wounded player's machine.
+   panel tints that player's portrait and name red (`IsPeerWoundedAt`, `xrr_peer_hud.script`).
+3. **Rescuer:** holds the use key (F) on the downed player, within 2.5 m. The hold arms and the
+   kneeling gesture starts; any break cancels both. At 3 s it sends `RESCUE_REQUEST`, routed through the
+   host to the wounded player's machine.
 4. **Owner:** grants the request if it is still downed, and answers `RESCUE_RESULT`. A grant exits
    the wounded state, so a second rescuer's request is denied. The owner revives at a flat health and
    applies the medkit's effects (`CActorCondition::ApplyItemEffects(sect)`, the effects without the
    item).
-5. **Rescuer:** consumes its medkit only on a grant, so a rescuer who lost a race keeps it. The
-   kneeling gesture (`xrr_leer_rescue_3rd`, with an injector prop and the rescue sound) rides
-   `PEER_ANIM`.
+5. **Rescuer:** consumes its medkit only on a grant, so a rescuer who lost a race keeps it.
 
-**What the rescuer sees** ([xrr_rescue_first_person.md](../designs/features/xrr_rescue_first_person.md)):
-in first person, `sync/xrr_wounded_view.cpp` plays Leer's left-hand injector clip (the skin of the
-medkit being spent), a camera shake, a zoom toward the body and the sound, and blends the HUD FOV.
-For the hold, movement, look and the actor's keys are locked beside `IsTalking()`. Once armed, the
-hold is kept by distance to the downed player, not by the crosshair. Releasing F cancels it.
+### Arming and the numbers
 
-The downed player bleeds out on a wounded-scaled clock, capped so a full budget lasts at least 60 s of
-real time (`XRR_WND_BLEED_OUT_S`).
+**The feature is armed** (`armed()`) when `xrr_wounded_debug` is on, or in an active session with the
+`xrr_rescue` rule on; the host also needs `xrr_has_active_peers()`, and a connected peer always has the
+host. `armed()` has no Bar arena test, so the arena downs a player like anywhere else. The tunables are
+in `sync/xrr_wounded.cpp`'s constants block:
 
-**Two session rules, host-authored:** `xrr_rescue` (the feature) and `xrr_rescue_medkit` (whether a
-rescue spends and applies a medkit). Both default on and ride the MCM authority overlay; no message of
-their own. With `xrr_rescue_medkit` off, a rescue never spends or applies a medkit, even when the
-rescuer carries one. The design is [xrr_rescue_options.md](../designs/features/xrr_rescue_options.md).
-How a peer's options panel shows these rules locked is in
-[locked option panels](coop_ui.md#locked-option-panels).
+| Constant | Value | Meaning |
+|---|---|---|
+| `XRR_WND_ENTER_T` / `XRR_WND_FLOOR_HP` | 0.10 / 0.10 | Entry threshold; where a lethal drop lands |
+| `XRR_WND_EXIT_T` | 0.20 | Self-recovery exit (hysteresis) |
+| `XRR_WND_REVIVE_HP` / `XRR_WND_REVIVE_RAD` | 0.30 / 0.30 | Health after a rescue; radiation ceiling after it |
+| `XRR_WND_DMG_SCALE` | 0.12 | Damage and bleeding factor while wounded |
+| `XRR_WND_INVUL_S` | 2.0 | Invulnerability on entry |
+| `XRR_WND_BLEED_OUT_S` | 60 | Minimum real seconds a full bleed-out lasts |
+| `XRR_WND_MOVE_SCALE` | 0.35 | Crawl speed factor |
+| `XRR_RESCUE_HOLD_MS` / `XRR_RESCUE_DIST` | 3000 / 2.5 | Hold length; pick range in metres |
+| `XRR_RESCUE_HOLD_SLACK` | 0.5 | Extra reach once a hold is armed |
+| `XRR_RESCUE_PICK_GRACE_MS` | 400 | A pick miss tolerated before arming |
+| `XRR_RESCUE_REPLY_TIMEOUT_MS` | 5000 | Wait for an answer before a new hold may start |
+
+### Entry
+
+**The lethal clamp is the engine's dormant last-chance mechanism.** `xrr_wounded_on_condition_update`
+(around `inherited::UpdateCondition()` in `CActorCondition::UpdateCondition`) re-asserts
+`CEntityCondition::xrr_set_last_chance(ENTER_T, FLOOR_HP, INVUL_S)` every tick while armed and not
+wounded, and zeros otherwise, so a wounded or unarmed player dies as in vanilla. A falling edge across
+`ENTER_T` also enters; the cause byte (`XRR_WCAUSE_LETHAL_CLAMP` or `XRR_WCAUSE_THRESHOLD`) only reaches
+the log. Script health writes go through the wounded seam
+([scripted health writes](../engine/actor-avatar-npc.md#scripted-health-writes-and-death)).
+
+**`enter_wounded`** sets `CActor::m_xrr_wounded`; ejects from a seat or mounted gun
+(`use_HolderEx(nullptr, true)`) before the weapon block, so the block holsters what the exit restores
+([vehicle_sync.md](vehicle_sync.md#seating)); switches to `eacLookAt`; arms the invulnerability; and
+blocks the weapons (`SetWeaponHideState(INV_STATE_BLOCK_ALL, true)`) only when alive and the control
+entity, recorded in `s_weapons_blocked`, because an unmatched unblock would wrap the slot refcount and
+lock every slot. Then it adds its netid to `s_wounded_netids`, sends `ENTER` and calls
+`xrr_wounded.on_wounded_enter`.
+
+**A save made while downed loads downed.** `xrr_wounded_on_local_actor_spawn` sets
+`s_entry_check_pending`; the first armed condition tick with health above 0 enters wounded if health is
+at or below `ENTER_T`. The check is held while unarmed (peers reconnecting after a load) and dropped
+once health is above `ENTER_T`. The state is not in PeerDb; it is re-derived from health this way.
+
+### The downed player
+
+- The camera is third person. `xrr_wounded.script` swallows `kINVENTORY kARTEFACT kNEXT_SLOT
+  kPREV_SLOT kUSE kDROP kACTIVE_JOBS kCAM_1..3 kWPN_1..6 kQUICK_USE_1..4`; movement, mouse-look, torch,
+  night vision and crouch stay live. `on_wounded_enter` closes the inventory, the PDA and any dialogue.
+- On `m_xrr_wounded`, `CActor::g_cl_CheckControls` scales the accel by `XRR_WND_MOVE_SCALE`, and
+  `CanAccelerate` and `CanJump` return false. The own screen shows `st_xrr_wounded_hint`.
+- `xrr_wounded_scale_staged_hit` (in `CActorCondition::ConditionHit`) scales the staged
+  `m_fDeltaHealth` increment by `DMG_SCALE`; never a heal, never the shared `m_fHealthHitPart`.
+  `xrr_wounded_clamp_bleed` (in `CEntityCondition::UpdateHealth`) scales bleeding by the same factor,
+  then caps it at `FLOOR_HP / BLEED_OUT_S` per real second (it divides out `GetGameTimeFactor`).
+- The crawl comes from `xrr_wounded.omf` (`xrr_wounded_idle`, `_walk_fwd`, `_walk_back`, `_walk_l`,
+  `_walk_r`), picked by `xrr_wounded_full_body_clip` from the move direction. `g_SetAnimation` applies
+  it only when `xrr_full_body_motion()` gave nothing, with `ID_Cycle_Safe`, so a visual lacking the
+  clips keeps vanilla. The local actor reads its own state; any other actor reads the movement bit.
+
+### Exit
+
+**Exit reasons** (`XrrWoundedReason`): `RESCUED`; `SELF`, health reached `EXIT_T` from boosters or
+outfit regeneration; `DIED` (`xrr_wounded_notify_death`), which leaves camera and weapon to the death
+flow; `GATE`, the feature is no longer armed (fewer than two players, the rule off, the session ended),
+at current health. The exit zeroes the clamp, restores `eacFirstEye`, and undoes the weapon block only
+if `enter_wounded` issued it. `RESCUED` and `SELF` raise `xrr_on_actor_revived(reason, medkit_section)`
+for mods with their own health model (`xrr_patch_bhs.script`, `xrr_patch_arszi_psy.script`).
+
+**A recreated local actor** forgets the state instead of undoing it (no unblock, no news edge,
+`on_wounded_exit(GATE)`), and the entry check re-derives it. A peer that leaves is dropped from the set
+(`xrr_wounded_on_peer_left`).
+
+### Rescue
+
+**The target pick** (`pick_rescue_target`) uses `HUD().GetPick()`: within 2.5 m, a local avatar whose
+netid is in `s_wounded_netids`, alive, with a 400 ms grace for a momentary miss. On `kUSE`,
+`XrrPlayers():RescueKeyDown()` swallows F for a valid target, medkit or not, so `ActorUse` does not
+search the body under the teammate. The medkit is `cheapest_medkit()`, the cheapest `cost` among
+`medkit`, `medkit_army` and `medkit_scientic`, re-picked each frame. The prompt shows
+`st_xrr_rescue_hold` with the bound key, or `st_xrr_rescue_need_medkit`, over a procedural ring that
+fills with the hold and stays round off 4:3.
+
+**One owner says a hold is running: `s_hold_was_valid`,** written only by `begin_hold`, `end_hold` and
+`forget_hold`. `stop_rescue_gesture` is the `PEER_ANIM` cancel plus `end_hold`; completion is
+`end_hold` (the remote copy runs out its own deadline, the hold plus the receiver's 200 ms pad); an actor respawn is
+`forget_hold`, which undoes nothing on the new actor. `RescueKeyUp()` only clears the held flag. Any
+break (key up, no target, no medkit, a request pending, the rescuer downed) resets the progress and
+cancels the gesture.
+- **Arming waits for free hands:** in first person `xrr_wounded_view_can_start()` is
+  `g_player_hud->allow_script_anim()`, so a reload, a switch or FDDA eating delays it while F is held.
+- **Once armed, distance keeps the hold, not the crosshair:** the latched target must exist, be alive,
+  be downed and stay within 3.0 m feet to feet (`hold_target_in_reach`, the pick range plus the
+  slack, since feet distance runs longer than the eye-to-body pick).
+- **The hold locks the actor beside the talking gate:** `xrr_wounded_rescue_locks_input` is read in
+  `CActor::CanMove` and in `IR_OnKeyboardPress`, `IR_OnKeyboardHold`, `IR_OnMouseMove` and
+  `IR_OnMouseWheel` (`ActorInput.cpp`). Key release stays open, so no key sticks; UI keys, Esc, the
+  console and pause stay live, as in a dialogue. It applies in first and third person.
+- **At 3 s** it sends `RESCUE_REQUEST` and waits up to 5 s for the answer; one request per hold.
+
+**The owner grants** (`owner_handle_rescue_request`) if it is wounded and `!AlreadyDie()` (not
+`g_Alive()`: a mod's absolute write can leave health below zero until the next tick). It raises health
+to `REVIVE_HP` if lower, clears wounds (else the bleed eats the revive), caps radiation at
+`REVIVE_RAD`, calls `ApplyItemEffects(sect)` when the section is not empty, and exits with `RESCUED`.
+The rescuer (`rescuer_handle_result`) calls `xrr_wounded.on_rescue_granted(sect)` only for a grant with
+a section; it removes that section, or any rescue medkit as a fallback, and logs if none is left.
+
+### The messages
+
+**`WOUNDED_STATE`** is one reliable row with a leading sub byte (`XrrWoundedSub`, `sync/xrr_wounded.h`):
+
+| Sub | Payload | Route |
+|---|---|---|
+| `ENTER` | `u64 snetid, u8 cause` | owner → host → everyone else |
+| `EXIT` | `u64 snetid, u8 reason, u64 rescuer` (0 = none) | owner → host → everyone else |
+| `RESCUE_REQUEST` | `u64 rescuer, u64 target, str medkit_section` | rescuer → host → target |
+| `RESCUE_RESULT` | `u64 target, u64 rescuer, u8 granted, str medkit_section` | target → host → rescuer |
+
+The host forwards a request or a result to the addressee's netid unless it is the addressee itself
+(`xrr_wounded_handle_msg`). `ENTER` and `EXIT` are news only: each machine shows a toast
+(`st_xrr_news_down`, `_rescued`, `_recovered`; a died exit is left to the death news), echo-guarded on
+its own netid. A lost edge costs a toast, never state.
+
+### What the rescuer sees
+
+**At arm, everyone else sees the kneel.** `begin_hold` sends
+`xrr_player_send_anim_item(mgr, "xrr_leer_rescue_3rd", 3.0, "xrr_rescue\\xrr_rescue", "xrr_rescue_injector")`:
+the avatar plays the full-body kneel (`xrr_leer_rescue_anims.omf`, cut at the 3 s hold plus the 200 ms pad) with the
+injector prop and the sound. The rescuer's own third-person body gets the clip from
+`xrr_wounded_full_body_clip` and the prop from `xrr_attach_prop(g_actor, …)`. No message of its
+own: it is an ordinary `PEER_ANIM` with clip, sound and item.
+
+**In first person** (`active_cam() == eacFirstEye` at arm), `xrr_wounded_view_start` hides the detector
+if shown and remembers it, plays the left-hand clip (`script_anim_play(1, hud_section, "anm_rescue",
+…)`), plays the sound in 2D, and adds the camera shake (`CAnimatorCamEffector` 7788,
+`xrr_leer_rescue_cam.anm`) and then the zoom (`CXrrRescueZoom` 7789, unless one is alive), so the
+push-fronted zoom runs first. The HUD section follows the medkit (`rescue_hud_section`): `medkit` →
+`xrr_rescue_hud`, `medkit_army` → `xrr_rescue_hud_army`, `medkit_scientic` →
+`xrr_rescue_hud_scientific`, none → `xrr_rescue_hud`.
+- **The zoom** eases in over 1.0 s and out over 0.5 s with smoothstep `t²(3−2t)`, so a reversal does
+  not snap. It moves the camera along its view by `clamp(pick_range − 0.6, 0, 3)` and pitches it up
+  25°, relative to the current camera, so it composes with bobbing, hits and the `.anm`. Its state is in
+  module statics, cleared by its destructor and by `xrr_wounded_view_forget` on actor respawn
+  ([first-person camera](../engine/render-physics-anim.md#first-person-camera-and-hud)).
+- **The HUD FOV** blends toward the section's `hud_fov` (0.5) by the same phase
+  (`xrr_wounded_rescue_hud_fov`, last in `CActor::cam_Update`'s HUD-FOV block); the user's `hud_fov` is
+  never written.
+- **`xrr_wounded_view_stop`** stops the clip and sound and removes the shake; the zoom eases out by
+  itself. Only then, since `allow_activation` refuses a device during a script anim, it shows the
+  detector again, if it hid it and the rescuer is alive, leaving a death mid-hold to the death flow.
+
+**The rescue assets** are Leer's hands and item clips
+(`meshes/anomaly_weapons/hud_hands_animation/xrr_hoc_medkit_hud_hand.omf`,
+`meshes/dynamics/hoc_medical/hoc_medkit/xrr_hoc_medkit_hud.omf`), three HUD models and a world model under `meshes/dynamics/hoc_medical/`,
+three skins, `sounds/xrr_rescue/xrr_rescue.ogg` and `anims/camera_effects/xrr_leer_rescue_cam.anm`, with
+their sections in `configs/mod_system_xrr_rescue.ltx`. The HUD models' motion refs list only
+`dynamics\hoc_medical\hoc_medkit\xrr_hoc_medkit_hud`; a missing ref is fatal at `script_anim_play`, so a
+re-export must reference it alone. The prop helper `xrr_attach_prop` (`player/xrr_prop.h`) puts a prop
+in any body's single `script_attachment` slot, offsets in degrees (`xrr_hand_offset_pos/rot`); in first
+person the rescuer's own prop shows only in its shadow
+([visuals and attachments](../engine/render-physics-anim.md#visuals-and-attachments)).
+
+### The session rules
+
+**Two session rules, host-authored:** `xrr_rescue` (the feature, `XRR_SET_RESCUE`, bit 13) and
+`xrr_rescue_medkit` (whether a rescue spends and applies a medkit, `XRR_SET_RESCUE_MEDKIT`, bit 14),
+both default on (`core/xrr_settings.h`). The host's `push_session_rules()`
+(`xrr_travel_settings_authority.script`) publishes them on the MCM authority overlay; no message of
+their own. How a peer's options panel shows them locked is in
+[locked option panels](coop_ui.md#locked-option-panels); it reads `XrrPlayers():RescueEnabled()` /
+`RescueNeedsMedkit()`, the same resolver.
+
+**Every machine reads the host's value,** because the downed player's machine decides wound or kill
+and the rescuer's machine whether a hold may start. `session_rule` reads the overlay on a connected
+peer when the host authored the key, and the local flag otherwise. `xrr_rescue` is cached in
+`s_rule_rescue`, refreshed once per in-session frame, because `armed()` runs every condition tick.
+Until a session's first frame refreshes it, `armed()` reads the last cached value (`true` at process
+start); a peer whose overlay has not arrived yet reads its local flag.
+- **`xrr_rescue` off:** `armed()` is false, a lethal hit kills, and a player already down exits with
+  `GATE` at current health. `xrr_wounded_debug` still overrides.
+- **`xrr_rescue_medkit` off:** the hold runs with `""`, so the need-medkit prompt stays hidden; the
+  owner skips `ApplyItemEffects`, and the rescuer skips `on_rescue_granted`, whose fallback would
+  consume a medkit nobody committed. `xrr_on_actor_revived(0, "")` can fire.
+
+**Debug:** `xrr_wounded_debug <on|off|enter|exit>` (`CCC_XrrWoundedDebug`) arms the feature solo and
+forces entry or exit.
 
 ## Decisions that stand
 
 These are the project owner's decisions. Do not reverse them unprompted.
 
+Avatar:
 - **The "proxy" vocabulary stays.** Renaming the post-`CProxyStalker` names is not worth it. The
   blocker is the Lua-visible binding names (`IsProxySafemode`, `IsProxyWeaponStrapped`), which fail
-  silently at runtime if a call site is missed. Only `resolve_proxy_weapon` → `resolve_avatar_weapon`
-  was renamed.
+  silently at runtime if a call site is missed.
+- **No custom server entity and no Lua binder.** The avatar is a stock `CSE_ALifeCreatureActor`,
+  paired in the factory like vanilla's actor row.
 - **No global `IsStalker` flip.** The site audit backs the per-site swap
   ([xrr_isstalker_avatar_sweep.md](../audits/xrr_isstalker_avatar_sweep.md)).
 - **No per-item body rig.** The outfit visual replaces the whole body.
 - **No faction-ID card for avatars.** The mod's card does not render when driven from outside its own
   flow; revisit only on a complaint.
+- **The relaxed stance and the outfit-change gesture are deliberately not session-gated.** Both show
+  on the local player's own third-person body and shadow in solo too, an accepted exception to
+  "vanilla unchanged when inactive"; do not gate them. Accepted with it: no crouched relaxed idle; it ignores the device torso
+  (legs stay ready with a PDA, relax with a detector and empty hands); knife, grenade and artefact keep
+  the ready stance in safe mode.
 - **The calm bolt hold is for the bolt only.** Do not extend it to the other slots that file the same
   fidget clip.
 - **Ladder facing rides the receiver.** Since the body yaw is `-r_model_yaw`, the wire carries camera
   yaw on a ladder, and the receiver's own `g_LadderOrient()` restores the facing. Tested, accepted.
-- **The cross-faction community term is not compensated** in the goodwill fallback.
+- **`xrr_net_sim` is never saved.** Fake lag that survived a restart would be worse.
+
+Literal player ids:
+- **No engine-side id or relation lie.** Returning 0 from `CScriptGameObject::ID` corrupts every table
+  keyed by it; making a neutral peer read as a friend through `RELATION_REGISTRY` flips `is_enemy`, the
+  crosshair, meet, dialogs and companion targeting, unscoped. `xrr_proxy_goodwill_fallback` is real
+  quest-goodwill inheritance, not a precedent.
+- **No Lua `game_object.id` shim.** One accessor is both a comparison and a key, ids leak into stored
+  fields, and `:id()` is the hottest call in the VM.
+- **A literal in a mod body is rewritten, never replicated** around a long prefix: a replica of Useful
+  Idiots' last five gates would skip its safe-zone and story gates.
+- **The danger swap sits at `evaluate`, not `is_danger`.** `eval_danger` evaluates its inertion
+  condlist against `db.actor` before calling `is_danger`, so a swap there alone would let a peer's shot
+  through and hold NPCs in danger far longer (GAMMA's `ai_tweaks\xr_danger.ltx`: 3000 ms for a
+  non-enemy actor, 45000 ms otherwise).
+- **"Any player" sites are fixed per task when reported,** not swept.
+
+Record and goodwill:
+- **The peer owns rank and reputation; the host persists them.** An avatar cannot see the peer's local
+  earnings, so making it the accumulator is futile.
+- **Engine cascade credit is applied with the C++ setters, never `game_statistics.increment_*`,** so a
+  mod scaling Lua gains (GAMMA quarters `increment_rank`) does not scale engine credit.
+- **Health uses the engine's seam; the condition blob keeps only fields with none.**
+- **Never hand world-create a dead actor.** A CSE spawn at 0 or below hangs the load screen, and
+  `m_level_death_time` makes `AlreadyDie()` true so `Die()` never runs. Spawn at 0.01, kill at
+  world-live, and only after `last_alive`: `PLAYER_DIED` is an edge off it, so an earlier kill sends
+  nothing and freezes the stream.
+- **Goodwill is captured at the engine setter, not in Lua.** `inc_faction_goodwill_to_actor`'s side
+  changes are random, so the host's roll cannot be recomputed, and a measure around wrapped Lua effects
+  misses scripts that call `change_factions_community_num` directly. A pending list drained per tick
+  loses writes across an avatar release and a host load.
+- **Shared by default, own only inside a scope.** Over-sharing is fixed at its source with a scope,
+  never with a filter.
+- **Negative goodwill is legal and kept.** A positive-only filter discards every legitimate negative.
+- **Shared side effects can push a peer negative** (vanilla's `> 0` guards are evaluated on the host's
+  actor); accepted. Restrictor penalties (the mercs' theft penalty in `cit_killers_smart_logic.ltx`)
+  stay shared.
+- **Warfare and Azazel faction-goodwill sets are not supported in co-op.**
+  `set_community_goodwill_for_faction` writes the host's faction toward id 0, which is wrong for a peer
+  of another faction.
+- **The cross-faction community term is not compensated** in the goodwill fallback: a peer of another
+  faction keeps its own faction's standing.
+- **The disguise "exposed" news tip is not needed.**
+- **The exposure's goodwill hit stays dead.** Making it work would turn it into a shared, party-wide
+  goodwill write.
+
+Wounded and rescue:
 - **Rescue rules:** no give-up action; no one-shot deaths; the feature needs at least 2 connected
   players and exits at current health when the session drops below that; vanilla NPC targeting of a
   downed player; rescue on held F; a flat revive health, not scaled by medkit tier; fully disarmed
   while wounded; no special PvP or friendly-fire rules; the only failure clock is the bleed-out.
-  The Bar arena keeps vanilla death.
-- **The disguise "exposed" news tip is not needed.**
+- **The engine clamp, not a hand-rolled death veto.** Entry drives `killing_hit_treshold`,
+  `last_chance_health` and `invulnerable_time` (all 0 in Anomaly's `actor.ltx`); zeroing them restores
+  vanilla exactly. Damage is staged and applied on the condition tick, so that one seam sees the lethal
+  delta before it commits.
+- **Wounded is state, not an event.** It rides the movement word that picks the crawl, so state and
+  pose arrive in one packet. Do not add a join seed or an edge-driven wounded set.
+- **The owner grants, first request wins; the rescuer spends only on a grant.** No lock state to leak
+  on a disconnect, no double burn.
+- **The bleed-out cap is in real seconds:** the window is a teammate's run, which `time_factor` must not
+  shrink.
+- **Torch, night vision and crouch are deliberately not blocked while wounded;** crouch shows nothing,
+  since the crawl overrides the pose.
+- **"Disable rescue" means no wounded state at all;** a crawl without a rescue would only delay death.
+- **A rule flipped mid-hold is not re-validated;** a free revive or a spent medkit are both harmless.
+- **Both rules are phrased positively and default on,** so an old install behaves as before and no
+  checkbox is a double negative.
+- **A one-clip gesture gets no sequencer.** The NPC `cr_medical_*` bookends exist because an AI enters
+  from any state; a fixed-length player gesture is one clip on the deadline channel. A clip family (the
+  loot kneel) gets one, on the machine that renders it.
+- **One owner of "a hold is running,"** with no second deadline guarding it: a stuck lock is the worst
+  failure this feature can have, and a second owner is how you get one.
+- **The hold lock is the talking gate** (`CActor::CanMove`), not "everything but F".
+  `CActorInputHandler` is rejected: a single slot the Controller owns, and
+  `set_input_external_handler` zeroes `mstate_wishful`, which would stand a crouched rescuer up.
+- **The hold is kept by latched target and distance,** because the zoom moves the HUD pick off the body
+  and a pick-kept hold would break and re-arm in a loop.
+- **The 5.77 s kneel clip is cut at the 3 s hold (plus the receiver's 200 ms pad),** or the avatar would kneel on after the rescuer can
+  walk and slide. A 3 s re-cut from Leer is still the better fix.
+- **Leer's rescue script is not ported.** It was a second owner of the hold, wrote `m_FPCam` through
+  `set_cam_custom_position_direction`, blocked every bind in Lua (Esc, console and pause too), wrote
+  `hud_fov` through the console, and read the local `xrr_rescue_medkit`. Each has a C++ replacement.
+- **Accepted cosmetic gaps:** with the medkit rule off the hands still show an injection; one world
+  model, so third person always shows the general skin; a broken hold's remote sound plays out, since
+  `PEER_ANIM`'s cancel stops prop, overlay and full-body only; the first-person skin is fixed at arm
+  but the medkit spent is picked at completion, so they can differ if the inventory changes mid-hold.
+
+Loot kneel:
+- **The sender sends only edges; the avatar owns every transition** on the clip-end signal. A
+  wall-clock timer is one frame late, which is a visible frame-0 pop.
+- **No watch on the after-loot input lock** (`g_bDisableAllInput`): vanilla starts it one update late
+  and lam2 toggles it per action. An edge at UI close gives the same picture without grace constants.
+- **No per-mod code:** vanilla callbacks and one `Loot` wrap cover vanilla, FDDA and Redone.
+- **The held item is hidden by render only,** not holstered.
+- **Not bugs:** eating mid-loot cannot happen; slight overlaps with another gesture are accepted;
+  `xrr_leer_loot_creature` and the ledge-branch clips are out.
 
 ## Known gaps
 
@@ -538,7 +1044,30 @@ Behaviour:
   250 ms poll; edges go at once. It converges on the next equip.
 - **Belt and backpack placement do not follow** on the avatar; only weapon, outfit, helmet and torch
   reconcile by id.
+- **Night vision is not restored** after a gear restore: the lights mask has no night-vision bit.
 - **The first launcher shot after a fresh equip can be a dud** (the asynchronous rocket attach).
+- **Literal player ids:** `fighting_with_actor_npcs` is written only for `AC_ID`; for an avatar the host
+  raises `npc_on_fighting_actor` but never writes the table, so `is_enemy_fighting_actor` and
+  `sim_squad_scripted`'s empty-table test miss NPCs fighting a peer. `xr_combat_ignore.is_enemy` and
+  `ignore_enemy_by_overrides` still give avatars a hand-rolled answer (`relation >= 2`) instead of the
+  mod body. The "any player" sites (tasks, bounty credit, companion assist, heli flags) are not fixed.
+- **Vitals:** a host save and load after a peer died returns that peer alive at 1 % (the sidecar's 0.01
+  floor; a fix needs a persisted died flag). The condition blob is not flushed on disconnect
+  (`xrr_condition_report_flush` runs only on a level change), so the last 0–5 s of it is lost on a quit
+  and rejoin. A peer that left near death comes back with its wounds at full size and can bleed out in
+  seconds.
+- **Progress:** the report's `has_pending()` gate holds `PEER_PROGRESS` while an equip restore is
+  pending, and that restore waits while the actor is dead, so a peer that dies or rejoins dead with an
+  equip pending reports no rank, reputation or money until it lives again.
+- **Statistics:** `stashes_found` is credited to the host when a stash is cleaned through
+  `xrr_on_stash_cleaned` (`xrr_net_server.script`). Reported but not re-traced: `arena_battles` credited
+  to the host; `killed_companions`, `killed_prisoners`, `enemies_surrendered` and `boxes_smashed` not
+  credited for a peer.
+- **Goodwill:** a peer-side writer
+  outside a condlist that the host also runs would apply twice; none is known (watch for doubled
+  `forwarded shared` lines).
+- **Suspected:** the exposure reputation hit may be 0 (`XrrDisguiseExposePenalty` →
+  `change_factions_community_num` gets a name where an id is expected); unverified.
 - **Disguise:** the peer's re-disguise block after an exposure checks `anybody_see` (what mirrors
   perceive), not the host's `anybody_remember`, so the host can expose it again at once. Per-NPC
   suspicion memory resets on save and load, which errs in the player's favour. Another player's
@@ -547,49 +1076,66 @@ Behaviour:
 - **Faction change:** a peer joining a new faction gets the membership (reactions, relations, disguise
   base, persistence) but not the new faction's DRX storyline or the old one's cleanup. Those scripts
   are host-delegated and blind to the peer's a-life.
-- **Reputation drift during a peer's arena fight is dropped.** Vanilla `game_statistics.increment_reputation`
-  returns while `bar_arena_fight` is given, so the peer discards the delta and its next
-  `PEER_PROGRESS` report overwrites what the host banked.
 - **Peer-side Lua can still write its own community matrix** mid-session; the host's deltas re-assert
   it only on its next change. If drift shows, mute the peer-side writers in `xrr_patch_client.script`.
+- **Wounded polish is not built:** transition clips, a heartbeat or vignette, a world marker over downed
+  players, MCM sliders for the tunables.
+- **Loot kneel:** a tall box whose origin is at floor level still kneels. Whether Momopate's Loot
+  Stabilizer and Immersive Skinning keep `self.loot` shrinking synchronously and `IsShown()` final when
+  `UIMutantLoot.Loot` returns is unverified.
+- **Shipping blocker:** Leer has not confirmed that the Heart of Chernobyl injector models and three
+  texture sets may be redistributed, nor the credit.
 
 Code:
+- **Two channels activate the avatar's weapon:** `apply_player_state`'s `Activate(active_slot)` and
+  `apply_equipped`'s `MirrorRegistry::ensure_weapon`. A slot skew mid-switch may flap the weapon until
+  the next state packet.
 - `FLAG_FIRING`, `FLAG_RELOAD`, `FLAG_MENTAL_LO` and `FLAG_CROUCH` are set by `derive_player_flags`
   but nothing on the avatar reads them; crouch reaches it through the movement word.
 - On the host, `finish_player_state` builds a nickname string and does a string-keyed `XrrPeerDb::find`
   for every inbound `PLAYER_STATE`. PeerDb has no netid-keyed lookup.
-- The 60 ms send period was not re-derived after the interpolation window was restored.
+- The 60 ms send period has not been re-derived for the restored interpolation window.
 - Deferred: remove the 14 STogether detector motions from the OMF merge (the XRMPE set covers them).
 
 ## Where the code lives
 
 | Module | What it does |
 |---|---|
-| `player/xrr_player_sync.*` | `PLAYER_STATE` mask and tick, `send_full`, the equip poll, the weapon view, flags, `PEER_PUSH`, `PLAYER_DIED` |
+| `player/xrr_player_sync.*` | `PLAYER_STATE` mask and tick, `send_full`, the equip poll and outfit gesture, the weapon view, flags, `PEER_PUSH`, `PLAYER_DIED`, the local phased gesture |
 | `net/xrr_rpc_player_sync.cpp` | Most receivers, the host relay, `finish_player_state`; the `WPN_STATE_EDGE` and `PEER_ANIM` senders |
 | `net/xrr_rpc_npc_hit.cpp`, `sync/xrr_grenade_send.cpp`, `net/xrr_item_intent_send.cpp` | Avatar hits, grenade throws, item intents |
-| `player/xrr_peer_avatar.*` | `CXrrPeerAvatar`: `apply_player_state`, `apply_equipped`, `apply_weapon_edge`, `play_use_anim`, `Hit`, `Die` |
+| `player/xrr_peer_avatar.*` | `CXrrPeerAvatar`: `apply_player_state`, `apply_equipped`, `apply_weapon_edge`, `apply_weapon_state`, `play_use_anim`, `Hit`, `Die` |
 | `player/xrr_player_dummy_registry.*` | netid ↔ avatar ids, the parked `PLAYER_EQUIPPED` |
 | `player/xrr_peer_proxy.cpp` | The host's avatar spawn and the restores sent with it; the host actor's wire id |
 | `player/xrr_peer_db.*`, `player/xrr_peer_data.h` | PeerDb and its sidecar |
-| `sync/xrr_peer_report.*` | Rank, reputation, money, statistics, condition and vars: reports, restores, drift |
-| `sync/xrr_relation_sync.*` | Goodwill sharing, the fallback, the community matrix, NPC communities |
+| `sync/xrr_peer_report.*`, `xrr_patch_pda.script` | Rank, reputation, money, statistics, condition and vars; the PDA ranking |
+| `sync/xrr_relation_sync.*` | Goodwill sharing and forwarding, the fallback, the community matrix, NPC communities |
 | `sync/xrr_disguise_sync.*` + `xrr_patch_disguise.script` | Disguise and true faction |
-| `sync/xrr_wounded.*` + `xrr_wounded.script` | Wounded state and rescue |
-| `mirror/xrr_device_torso.*`, `player/xrr_phased_gesture.*` | Hand-device torso, phased gestures |
+| `core/xrr_script_rewrite.cpp`, `configs/xrr_rewrites/` | The load-time rewrite of literal player tests |
+| `sync/xrr_wounded.*` + `xrr_wounded.script` | Wounded state, the session rules, rescue |
+| `sync/xrr_wounded_view.*`, `ui/xrr_wounded_render.cpp`, `player/xrr_prop.h` + `xrr_avatar_prop.cpp` | The rescuer's first-person layer; hint, prompt and ring; hand props |
+| `mirror/xrr_device_torso.*`, `player/xrr_phased_gesture.*`, `xrr_loot_gesture.script` | Hand-device torso, phased gestures, the loot kneel's sender |
 
 ## Log lines
 
 - `[xrRazom][player-sync] send_full to peer=…` (host) and `send_full to host (reliable)` (peer): the
   join seed ran.
 - `[xrRazom][avatar-interp] lvInterpSteps=N (fixed_step=…, blend window ~… ms)`: logged when the window
-  changes. N is 10 when healthy; 0 means the interpolation window is gone.
+  changes. N is 10 when healthy; 0 means the interpolation window is gone. The dedupe is a
+  process-lifetime static, so a same-process rejoin with the same window logs nothing.
+- `[xrRazom][rewrite] <section>: N site(s) registered from <file>`, `… N site(s) rewritten`,
+  `[xrRazom][rewrite] INSTALL FAILED: …`: a literal-id rewrite installed or not.
 - `[xrRazom][progress] fwd peer=… rank+… rep+…` (host): drift forwarded. `absorb id=…`: drift banked on
-  a disconnect.
+  a disconnect. `restore rank=… rep=… money=…` and `delta rank… rep… -> actor …` (peer): a restore or a
+  drift applied.
 - `[xrRazom][goodwill] … -> host actor, shared|own`, `shared: N avatar(s), M saved row(s)`: a goodwill
-  write and where it went.
+  write and where it went. `PEER_GOODWILL from '<nick>': …` (host): a peer's write and its outcome.
+  `… -> avatar …` with a traceback: a stray write aimed at an avatar. `world not live, not forwarded`
+  (peer): a gated write.
 - `[xrRazom][disguise] restored disguise as …` (peer): the restore applied.
-- `[xrRazom][wounded] ENTER cause=…`, `RESCUE_REQUEST -> …`, `RESCUE_REQUEST from … -> granted|denied`,
-  `EXIT reason=…`.
+- `[xrRazom][wounded] ENTER cause=… hp=… rad=…`, `EXIT reason=…`, `RESCUE_REQUEST -> …`,
+  `RESCUE_REQUEST from … -> granted|denied`, `REVIVE hp=… rad … -> …`, `RESCUE_RESULT …`,
+  `peer … is DOWN`, `peer … is UP (reason=…)`. `local actor recreated — …`: an actor respawn forgot
+  the state; `on_rescue_granted: no medkit left to consume` (rescuer): a grant with nothing to spend.
 - `PLAYER_STATE: no avatar` while a join bulk applies is noise: the host's avatar spawns a few seconds
   after the peer's world is ready.

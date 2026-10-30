@@ -727,8 +727,7 @@ the manifest) is in [session_lifecycle.md](session_lifecycle.md#actor-pstor-and-
 The Rostok arena works in co-op. The design decisions:
 - all players enter together and fight the same (mirrored) enemies;
 - each player gets their own loadout and their own gear back;
-- every player gets the full reward;
-- death is vanilla: die and reload, no revive.
+- every player gets the full reward.
 Betting is not supported.
 
 How it is done (`xrr_patch_common.script` unless stated):

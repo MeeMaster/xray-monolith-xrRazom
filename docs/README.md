@@ -61,10 +61,7 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [xrr_actor_avatar_pivot.md](designs/avatar/xrr_actor_avatar_pivot.md) | implemented | Replace the CProxyStalker peer proxy with a CActorMP-derived CXrrPeerAvatar, staged with gap sweeps |
 | [xrr_draftsman_identity_swap.md](designs/avatar/xrr_draftsman_identity_swap.md) ⚠ | implemented | Scoped db.actor/AC_ID swap around before-hit callbacks so peer hits count as player hits |
-| [xrr_literal_zero_player_test.md](designs/avatar/xrr_literal_zero_player_test.md) | implemented | Census and fix for Lua gates testing the player by literal id 0 |
-| [xrr_peer_vitals_via_cse.md](designs/avatar/xrr_peer_vitals_via_cse.md) | implemented | Restore peer health through the actor CSE instead of the ad-hoc condition blob |
 
 ## designs/features/
 
@@ -73,13 +70,8 @@ When a doc's state changes, update its row here. The document's own header is no
 | [party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [xrr_coop_companions.md](designs/features/xrr_coop_companions.md) | implemented | Shared host-owned companions: peer orders, per-player follow, companion inventory and map spots |
 | [xrr_pda_taskboard_coop.md](designs/features/xrr_pda_taskboard_coop.md) | implemented | Make iTheon's PDA Taskboard list tasks on a peer via host-answered availability requests |
-| [xrr_peer_faction_goodwill.md](designs/features/xrr_peer_faction_goodwill.md) | implemented | Keep a peer's faction goodwill in step with the host, including side effects and negatives |
 | [xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
-| [xrr_rescue_animation.md](designs/features/xrr_rescue_animation.md) | superseded | Rescuer's dinamit gesture during the wounded-rescue hold, reusing PEER_ANIM; clip and lock replaced by xrr_rescue_first_person.md |
-| [xrr_rescue_first_person.md](designs/features/xrr_rescue_first_person.md) | implemented | Leer's rescue clips: first-person hands, per-medkit injector, zoom, shake and sound driven from the hold in C++, look and keys locked through the talking gate; a kneeling third-person clip with an injector prop replaces dinamit |
-| [xrr_rescue_options.md](designs/features/xrr_rescue_options.md) | implemented | Session rules to switch off the wounded state or the rescue medkit, plus a Lua seam applying an item section's effects |
 | [xrr_squad_registry_sync.md](designs/features/xrr_squad_registry_sync.md) ⚠ | implemented | Host-authoritative squad registry so peers see all squad PDA marks |
-| [xrr_wounded_rescue.md](designs/features/xrr_wounded_rescue.md) | implemented | Wounded and rescue-teammate co-op state with crawl clips and hold-to-rescue |
 
 ## designs/ids/
 
@@ -100,12 +92,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_peer_hit_callback_seam.md](designs/peer-authority/xrr_peer_hit_callback_seam.md) | implemented | Raise the victim's hit callback on a peer's shot via a host echo (PEER_NPC_HIT_ECHO) |
 | [xrr_peer_hit_scale.md](designs/peer-authority/xrr_peer_hit_scale.md) | implemented † | Land a peer's own hit perks on the host: damage factors on PEER_NPC_HIT, death loot/explosions and bleed as use-intent verbs |
 | [xrr_peer_item_fact_authority.md](designs/peer-authority/xrr_peer_item_fact_authority.md) | implemented | Make the peer follow every host item fact (remove, move, corpse online) so ids are perfect |
-
-## designs/session/
-
-| Doc | Status | What it is |
-|---|---|---|
-| [peer_rep_rank_persistence.md](designs/session/peer_rep_rank_persistence.md) | implemented | Authority model and fixes for a peer's reputation, rank and goodwill persistence |
 
 ## designs/world/
 
@@ -140,7 +126,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_isstalker_avatar_sweep.md](audits/xrr_isstalker_avatar_sweep.md) | reference | Per-site audit of IsStalker calls that misclassify the peer avatar clsid |
 | [xrr_live_session_385427c39.md](audits/xrr_live_session_385427c39.md) | reference | Findings from the first live session after the shared-id refactor, with fixes and retests |
 | [xrr_manager_state_of_the_code.md](audits/xrr_manager_state_of_the_code.md) | reference | Analysis of XrrNetManager flaws F1-F15 and the shape of its responsibilities |
-| [xrr_pr26_review_findings.md](audits/xrr_pr26_review_findings.md) | reference | Code-review findings for PR 26 (avatar netcode: CrPr blend, loss armor, net-sim command) |
 | [xrr_step2_decoupling_datapack.md](audits/xrr_step2_decoupling_datapack.md) | reference | Raw census data behind the XrrNetManager decoupling design (members, clusters, Lua binds) |
 | [xrr_world_items_analysis_2026-09-14.md](audits/xrr_world_items_analysis_2026-09-14.md) ⚠ | implemented | Structural analysis of the old xrr_world_items file and the plan to split it |
 
@@ -171,7 +156,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [alife-objects-ids.md](engine/alife-objects-ids.md) | reference | Ids, create/spawn/register, ownership events, release, online/offline, teardown, saving, items and id-keyed queues — vanilla engine and xrRazom |
 | [lua-script-env.md](engine/lua-script-env.md) | reference | The Lua VM's lifetime, modules and globals, load-time rewrites, luabind binding rules, callbacks, monkey-patch capture timing, lifecycle points seen from Lua, formatting and ini traps |
 | [networking.md](engine/networking.md) | reference | Network threads, the inbound queue and dispatch pumps, sending and reach, keeping the world clock in step, the host's NPC stream rates, wire and container traps |
-| [render-physics-anim.md](engine/render-physics-anim.md) | reference | Objects spawned during load that are never drawn, outfit visuals and attachments, bone callbacks lost on a visual change, the actor's torso hold clips, dead-body collision, ragdoll playback, grabs, corpse weapon geoms, throws, forced vs deferred weather, the rs_stats profiler |
+| [render-physics-anim.md](engine/render-physics-anim.md) | reference | Objects spawned during load that are never drawn, outfit visuals and attachments, bone callbacks lost on a visual change, the actor's torso hold clips, full-body gestures, dead-body collision, ragdoll playback, grabs, corpse weapon geoms, throws, forced vs deferred weather, the rs_stats profiler |
 | [threads-timing.md](engine/threads-timing.md) | reference | The MT frame and what runs on which thread, the scheduler's queues, Lua and physics on workers, the xrRazom worker-side hook table and rules, threading console variables and cross-machine divergence, the level loader and load-screen hold, frame time during a join, merging the MT upstream |
 | [ui-dxml-fonts.md](engine/ui-dxml-fonts.md) | reference | Script-window callbacks and keyboard capture, the Lua inventory and trade windows, dxml dispatch and XML file names, the options store and console variables, the main-menu patch, map spots, the GAMMA taskboard speaker, fonts and HUD text |
 | [vanilla-game-logic.md](engine/vanilla-game-logic.md) | reference | Info portions and their two-way replication, the encyclopedia unlock funnel, the attitude formula, goodwill reward side effects, the reset_all_relations bug, level-transition seams, time events, the input lock, level sizes |
@@ -189,7 +174,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [money_icons.md](guides/money_icons.md) | reference | How money items show as hryvnia icons and how to regenerate the atlas |
 | [npc_mirror_sync.md](guides/npc_mirror_sync.md) | reference | Mirror NPCs once they exist: the per-peer NPC stream and view LOD, the sim bubble and scope tier, fire and reload replay, monster abilities, telekinesis, helis, meet/talk/wounded dialog, teardown, known gaps |
 | [peer_world_actions.md](guides/peer_world_actions.md) | reference | How a peer changes the shared world: use-intent verbs and the verb list, Hideout Furniture (place, pick up, lamps, linked stashes, showcases), placed stashes and backpack deploys, glowsticks, beds, mines, using a live monster (PEER_NPC_USE), the host-owned world clock, the RF receiver, decisions and known gaps |
-| [player_sync.md](guides/player_sync.md) | reference | How another player's `CXrrPeerAvatar` is fed: the registry, the channels, join seeding, applying state, the "a CActor is not the player" guard idioms, the PeerDb record (rank, rep, stats), faction, goodwill and disguise, wounded and rescue, standing decisions, known gaps |
+| [player_sync.md](guides/player_sync.md) | reference | How another player's `CXrrPeerAvatar` is fed: the registry, the channels, join seeding, applying state (movement, flags and stance, equipment, weapons, gestures, the outfit change, phased gestures and the loot kneel), the "a CActor is not the player" guard idioms and literal player ids, the PeerDb record (health and vitals, rank, reputation, money, the PDA ranking, statistics), faction, goodwill and disguise, wounded and rescue (arming, entry, exit, rescue, the first-person view, the session rules), standing decisions, known gaps |
 | [quest_task_sync.md](guides/quest_task_sync.md) | reference | Quests and tasks in co-op: the host-owned journal, offer → accept → completion, what a peer never runs, task text, the task pstor rider and multifetch lists, targets and shadows, local tasks, the silent restore, team progress, rewards (relayed calls, fetch pay, party gather), dialog actions the host runs (DRX), info portions, PDA news (share by origin), achievements, the Bar arena, decisions, known gaps |
 | [session_lifecycle.md](guides/session_lifecycle.md) | reference | A session from the main menu to quit: the connect UI, the HELLO checks and the nickname identity, join and character select, the boot hold and the load-screen hold, join notices, the `LOAD_LEVEL` branches, the loading-peer barrier and the host's save load, saves and the PeerDb sidecar, host-authored settings (console variables, the MCM/options overlay, the read-only lock, difficulty, the clock), actor pstor and the m_data sweep, decisions, known gaps |
 | [vehicle_sync.md](guides/vehicle_sync.md) | reference | Cars, passengers and car guns: seating and the host echo, the driver's machine simulates and the rest replay, damage levels and the explode edge, the 10 Hz gun stream, join, level-change carry, the seat sidecar, teardown, known gaps |
@@ -290,7 +275,6 @@ Holding area for docs still being written; file each into its folder once it set
 |---|---|---|
 | [code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects found by the docs cleanup, held for a later revalidate-and-fix pass |
 | [docs_cleanup_scope.md](plans/docs_cleanup_scope.md) | in-progress | Scope for emptying `audits/` and reducing `designs/` to unbuilt designs: per-doc verdicts, target docs, work packages and phases |
-| [xrr_loot_gesture.md](plans/xrr_loot_gesture.md) | implemented | Phased kneeling loot/skin gesture, on the avatar and the looter's own body, from new OMF clips |
 
 ## archive/perf-legacy/
 

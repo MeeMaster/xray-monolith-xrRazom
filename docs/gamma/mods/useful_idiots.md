@@ -85,4 +85,4 @@ Verified in GAMMA: a peer shoots, NPCs react, and they stand down on the actor's
 
 The remaining literal-`0` sites (the `fighting_with_actor_npcs` write in
 `action_process_enemy:enemy_callback`, and the `is_enemy` realignment) are listed in the class
-design: [xrr_literal_zero_player_test.md](../../designs/avatar/xrr_literal_zero_player_test.md) §7.
+guide: [player_sync.md](../../guides/player_sync.md#literal-player-ids).
