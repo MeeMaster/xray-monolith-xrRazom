@@ -166,6 +166,25 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
 
 A new engine or vanilla fact goes into the matching doc, committed with the work that found it — not into memory.
 
+## Subsystem guides
+
+`docs/guides/` holds how each co-op subsystem works: the mechanism, the decisions that stand, the known gaps. Read the matching guide before changing that subsystem:
+
+- `world_sync_overview.md` — how the host's world reaches a peer: the model, the join end to end, the cut, world-wide state; links `world_sync_objects.md` (non-creatures, item facts, restrictors, zones) and `world_sync_creatures.md` (creature rows, MirrorRegistry and the predicates, squads).
+- `session_lifecycle.md` — connect, join, transitions, saves, settings, pstor, C++↔Lua.
+- `item_sync.md` — one host id per item, the lease, possession, intents, Lua item data, bolts, loot.
+- `player_sync.md` — the peer avatar feed, the PeerDb record, faction and goodwill, wounded and rescue.
+- `npc_mirror_sync.md` — mirror NPCs: the NPC stream, hits both ways, player-owned hit perks, companions.
+- `peer_world_actions.md` — use-intent verbs, Hideout Furniture, placed stashes, live-monster use, the world clock.
+- `quest_task_sync.md` — tasks, rewards, info portions, news, achievements, the Bar arena.
+- `vehicle_sync.md` — cars, passengers, mounted guns.
+- `coop_ui.md` — party panel, map marks, tags, connection health, locked panels.
+- `code_architecture.md` — how the C++ is cut and what `XrrNetManager` still owns.
+
+For mod authors and players: `modding_guide.md`, `lua_api.md`, `hosting_guide.md`. GAMMA per-mod notes are in `docs/gamma/mods/`.
+
+A change that alters a mechanism, a standing decision or a known gap updates its guide in the same commit. Code is cited by file + function, never by line number; **†** marks what was not run in-game.
+
 ---
 
 ## Message protocol
