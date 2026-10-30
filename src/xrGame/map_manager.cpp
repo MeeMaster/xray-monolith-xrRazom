@@ -350,9 +350,8 @@ void CMapManager::GetMapLocations(u16 id, xr_vector<CMapLocation*>& res)
 
 void CMapManager::Update()
 {
-	// The save dialog can cause Level::OnFrame to run twice before mt_Thread drains
-	// seqParallel, pushing this delegate twice. CMapLocation::Update asserts it is
-	// called at most once per frame, so guard here instead of letting it crash.
+	// xrRazom: the save dialog can run CLevel::OnFrame twice before GameThread drains
+	// seqParallel, pushing this delegate twice; run the location pass once per frame.
 	if (m_updatedFrame == Device.dwFrame)
 		return;
 	m_updatedFrame = Device.dwFrame;

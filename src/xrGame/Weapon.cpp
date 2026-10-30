@@ -1274,11 +1274,9 @@ BOOL CWeapon::AlwaysTheCrow()
 
 float CWeapon::shedule_Scale()
 {
-	// xrRazom companion to AlwaysTheCrow above: extend the AI-think-style schedule
-	// throttle "bubble" to the nearest of {host camera, every peer avatar} so the held
-	// weapon's first schedule tick bootstraps the per-frame crow promptly instead of
-	// waiting out the far-schedule interval. Owner-positioned and host-only; the -1
-	// sentinel keeps peer / single-player on the exact vanilla distance/200 path.
+	// xrRazom companion to AlwaysTheCrow: scale by the nearest of {camera, peer avatar}
+	// so a held weapon's first tick bootstraps the crow promptly. Measured from the owner
+	// on every machine (vanilla uses the weapon's own position); only the peer term is gated.
 	if (CObject* owner = H_Parent())
 	{
 		float nearest_sq = Device.vCameraPosition.distance_to_sqr(owner->Position());

@@ -74,8 +74,6 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [upstream_contribution_candidates_2026-10-12.md](audits/upstream_contribution_candidates_2026-10-12.md) | reference | Our engine edits that fix vanilla and upstream still lacks, ranked; plus ungated edits that change single-player |
-| [upstream_delta_2026-08-27.md](audits/upstream_delta_2026-08-27.md) | superseded | Verdict on which upstream modded-exes fixes to cherry-pick; policy replaced by full merges ([mt/upstream/00_plan.md](mt/upstream/00_plan.md)), analysis still used as its watch list |
 | [xrr_live_session_385427c39.md](audits/xrr_live_session_385427c39.md) | reference | Findings from the first live session after the shared-id refactor, with fixes and retests |
 | [xrr_manager_state_of_the_code.md](audits/xrr_manager_state_of_the_code.md) | reference | Analysis of XrrNetManager flaws F1-F15 and the shape of its responsibilities |
 | [xrr_step2_decoupling_datapack.md](audits/xrr_step2_decoupling_datapack.md) | reference | Raw census data behind the XrrNetManager decoupling design (members, clusters, Lua binds) |
@@ -140,8 +138,8 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [README.md](mt/README.md) | reference | What the MT track holds and where MT engine behaviour is documented |
-| [decisions.md](mt/decisions.md) | reference | Standing decisions: MT defaults in co-op, unsynced cvars accepted, merges not cherry-picks, frozen `develop`, engine-edit fidelity, multicore Lua a non-goal with reopen criteria; open unscheduled items |
-| [upstream/00_plan.md](mt/upstream/00_plan.md) | implemented | Merge upstream MT releases 2026.7.6 → 2026.9.12 in documented batches; develop-mt fast-forwarded to the tested tip 2026-09-30 |
+| [decisions.md](mt/decisions.md) | reference | Standing decisions: MT defaults in co-op, unsynced cvars accepted, merges not cherry-picks, frozen develop, engine-edit fidelity and the ungated single-player edits (accepted / owed), multicore Lua a non-goal with reopen criteria; open unscheduled items |
+| [upstream/00_plan.md](mt/upstream/00_plan.md) | reference | The merge procedure for every upstream MT release: rules, mechanics, standing conflict resolutions, the checks (incl. the vanilla fixes we carry), the release-doc template; used 2026.7.6 → 2026.10.11 |
 | [upstream/01_2026.7.6.md](mt/upstream/01_2026.7.6.md) | reference | Batch B1: what upstream 2026.7.6 brought, overlap checks, defects noted |
 | [upstream/02_2026.7.13.md](mt/upstream/02_2026.7.13.md) | reference † | Batch B2: 2026.7.13, pseudogiant stomp-dodge conflict, car rework notes |
 | [upstream/03_2026.7.22.md](mt/upstream/03_2026.7.22.md) | reference | Batch B3: 2026.7.22, FS_Path publish-then-leak conflict, loading callback, reload callbacks |
@@ -149,8 +147,8 @@ When a doc's state changes, update its row here. The document's own header is no
 | [upstream/05_2026.8.9.md](mt/upstream/05_2026.8.9.md) | reference | Batch B5: 2026.8.9, move_to_slot activation byte, AI binds, Lua mouse hooks |
 | [upstream/06_2026.8.16-8.17.md](mt/upstream/06_2026.8.16-8.17.md) | reference | Batch B6: 2026.8.16 + 8.17, actor visibility move, dxml/font/frameline UI, enemy-manager and actor.cpp-include fixes |
 | [upstream/07_2026.9.12.md](mt/upstream/07_2026.9.12.md) | reference | Batch B7: 2026.9.12, sound hooks, destroy queue under the before-render lock, jit.profile, stagger helper |
-| [upstream/08_2026.10.11.md](mt/upstream/08_2026.10.11.md) | implemented † | Batch 2026.10.11: merged 91ae14ff9, develop-mt fast-forwarded; create_on_level gate, spawn-overlay fingerprint, axr_main ordering, SSRS mirror guard |
-| [upstream/known_defects.md](mt/upstream/known_defects.md) | reference | Upstream + xrRazom defects found across the 7.6 → 10.11 merges, re-verified at the 9.12 tip and updated for 10.11, plus the first updated-GAMMA session: 38 hold, 12 fixed, 7 withdrawn |
+| [upstream/08_2026.10.11.md](mt/upstream/08_2026.10.11.md) | implemented | Batch 2026.10.11: merged 91ae14ff9, develop-mt fast-forwarded; create_on_level gate, spawn-overlay fingerprint, axr_main ordering, SSRS mirror guard |
+| [upstream/known_defects.md](mt/upstream/known_defects.md) | reference | Upstream + xrRazom defects found across the 7.6 → 10.11 merges and later sessions, anchored by function, re-checked 2026-10-30: 42 hold, 13 fixed, 10 withdrawn |
 
 ## perf/
 
