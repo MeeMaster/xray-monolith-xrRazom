@@ -154,11 +154,10 @@ On the peer, against a **stalker**:
   corpse explosion are death perks: dead for a peer on every stalker kill. So are Claw's meat,
   Beacon's teleport and Sandstone's kill buff, on stalkers.
 
-Both halves are the gap `xrr_peer_hit_callback_seam.md` (Answers §2) already records: the
-player-owned *mutation* half of a fused before-hit consumer is discarded on the peer and cannot be
+Both halves were one gap: the player-owned *mutation* half of a fused before-hit consumer is discarded on the peer and cannot be
 evaluated on the host without the peer's artefact state. On GAMMA the death half falls into the
 same hole because GBO fuses it into the damage write. General gap, per-peer-state class — not a
-PBA patch. Both halves have a design: `docs/designs/peer-authority/xrr_peer_hit_scale.md`.
+PBA patch. Both halves are built: [player-owned hit perks](../../guides/npc_mirror_sync.md#player-owned-hit-perks).
 
 Against a **monster** the death callback does fire on the peer (`NPC_DIED` → `Die(local actor)`,
 `who:id() == AC_ID` passes), which exposes a predicted crash — see 4c.
@@ -245,7 +244,7 @@ crashing machines' `.log` + `.bkp` + `.mdmp`.
 | Item | Class | Action |
 | --- | --- | --- |
 | Scar kills | mod-intended; co-op revive interaction | none until the tester answers "once or repeatedly" |
-| Peer's own Dragon's Eye / Miser's Skull / stalker death perks | general gap (per-peer state on the host), already recorded | implemented, both halves, untested in-game: `xrr_peer_hit_scale.md` |
-| Host's stalker perks firing for peer hits | mod patch — `xrr_patch_pba` missed the GBO path | fixed at `process_artefacts`; untested in-game |
-| Dragon's Eye monster-kill nil deref on a peer | mod patch | that body is replaced on a peer by the death half of `xrr_peer_hit_scale.md` (§6b); untested in-game |
+| Peer's own Dragon's Eye / Miser's Skull / stalker death perks | general gap (per-peer state on the host), already recorded | implemented, both halves: [player-owned hit perks](../../guides/npc_mirror_sync.md#player-owned-hit-perks) |
+| Host's stalker perks firing for peer hits | mod patch — `xrr_patch_pba` missed the GBO path | fixed at `process_artefacts` |
+| Dragon's Eye monster-kill nil deref on a peer | mod patch | that body is replaced on a peer by the death half of the player-owned hit perks |
 | Cell crash | unreproducible from source | tester details + dumps |

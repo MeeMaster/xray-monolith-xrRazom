@@ -233,7 +233,7 @@ at the same time; then the second package gets it.
 |---|---|---|
 | W1 | `guides/world_sync_overview.md` + `world_sync_objects.md` | connect-spawn ×2, world seeds ×4, se mutation, dyn-anomaly seed, restrictors, emission, shared id space, static id table, live-NPC item facts, peer container authority, item-fact authority, minting audit |
 | W2 | `guides/world_sync_creatures.md` | remote-authored predicates, register-before-online, wave 5, squad rows, squad registry, squad identity analysis |
-| N | `guides/npc_mirror_sync.md` | companions, hit callback seam, hit scale |
+| N | `guides/npc_mirror_sync.md` — **done** | companions, hit callback seam, hit scale |
 | I | `guides/item_sync.md` — **done** | track B, wave 6, stable item ids, lease, item mdata, parts, modular scope, anim props, container mutate, take seam, stash reads, corpse open, bolt pickup, money transfer, item-fact triage |
 | A | `guides/peer_world_actions.md` — **done** | use intent, monster use, workshop forwarding |
 | P | `guides/player_sync.md` — **done** | avatar pivot, literal zero, vitals, goodwill, rep/rank, wounded rescue, rescue ×3, loot gesture, PR 26 review |
@@ -356,6 +356,8 @@ found in docs other packages own; each package reads its rows before phase 1:
 | W1 | `designs/peer-authority/xrr_live_npc_item_facts.md`, `xrr_peer_item_fact_authority.md` | `device_torch` `anim_item` exemption → gone; "dead avatar refused as a `CONTAINER_MUTATE` container" → accepted (`dead_avatar` branch) | I |
 | W1, W2, C | `designs/ids/xrr_shared_id_space.md`, `xrr_wave5_creature_adoption.md`, `audits/peer_local_minting_audit_2026-09-13.md`, `audits/xrr_live_session_385427c39.md` | Still link deleted I designs (track B, wave 6, stable ids); all HISTORY or ABSORBED, so they go with their package | I |
 | W1 | `guides/item_sync.md` | Links `xrr_peer_container_content_authority.md`: repoint to `world_sync_objects.md` | I |
+| G | `gamma/` (wherever Fair Autocomplete Tasks Enhanced is listed as active) | `492- Fair Autocomplete Tasks Enhanced` is a post-hit kill-tracker consumer → disabled in the current `G.A.M.M.A` profile | N |
+| G / S | a gamma note or `session_lifecycle.md` | Missing: Experience Framework (tester mod, not in the profile) diverges NPC levels (the peer rolls `GetBaseNPCLevel` per mirror); persistence via `xrr_peer_mdata.register("experience_framework_savedata", …)` in `xrr_patch_experience_framework.script` | N |
 | E | `engine/vanilla-game-logic.md` "Goodwill limits and dead fields" | "Every row is 0.0 … changes no faction goodwill" → true of the community table, but `sim_squad_scripted:set_squad_sympathy` writes per-character sympathy from squad descriptions | P |
 | E | `audits/vanilla_substitution_audit_2026-09-05.md` `REWARD_CAPTURE.inc_faction_goodwill_to_actor` | "Unclear, needs a design call"; peer `is_enemy = RETURN_FALSE` → the capture is gone (the setter hook shares the host's write); the `is_enemy` claim is stale | P |
 | E | `designs/avatar/xrr_draftsman_identity_swap.md` §4c | `arti_jamming` `reduce_damage` row → its registration is commented out (dead) | P |

@@ -31,7 +31,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
 | [designs/architecture/xrr_step1_lifecycle_contract.md](designs/architecture/xrr_step1_lifecycle_contract.md) | proposed | Subsystem lifecycle contract: session-scope reset units replacing hand-listed teardown calls |
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
-| [designs/features/xrr_coop_companions.md](designs/features/xrr_coop_companions.md) | implemented | Shared host-owned companions: peer orders, per-player follow, companion inventory and map spots |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/ids/xrr_mirror_register_before_online.md](designs/ids/xrr_mirror_register_before_online.md) | implemented † | Register a mirror's CSE at dispatch and online it later, so join inventory sets and item facts land in stream order (#89) |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
@@ -68,7 +67,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
-| [xrr_coop_companions.md](designs/features/xrr_coop_companions.md) | implemented | Shared host-owned companions: peer orders, per-player follow, companion inventory and map spots |
 | [xrr_pda_taskboard_coop.md](designs/features/xrr_pda_taskboard_coop.md) | implemented | Make iTheon's PDA Taskboard list tasks on a peer via host-answered availability requests |
 | [xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [xrr_squad_registry_sync.md](designs/features/xrr_squad_registry_sync.md) ⚠ | implemented | Host-authoritative squad registry so peers see all squad PDA marks |
@@ -89,8 +87,6 @@ When a doc's state changes, update its row here. The document's own header is no
 |---|---|---|
 | [xrr_live_npc_item_facts.md](designs/peer-authority/xrr_live_npc_item_facts.md) | implemented | Live-NPC inventories ride the item-fact channel instead of snapshots |
 | [xrr_peer_container_content_authority.md](designs/peer-authority/xrr_peer_container_content_authority.md) | implemented | Seed every container's contents to peers at join and keep them across the a-life offline cycle |
-| [xrr_peer_hit_callback_seam.md](designs/peer-authority/xrr_peer_hit_callback_seam.md) | implemented | Raise the victim's hit callback on a peer's shot via a host echo (PEER_NPC_HIT_ECHO) |
-| [xrr_peer_hit_scale.md](designs/peer-authority/xrr_peer_hit_scale.md) | implemented † | Land a peer's own hit perks on the host: damage factors on PEER_NPC_HIT, death loot/explosions and bleed as use-intent verbs |
 | [xrr_peer_item_fact_authority.md](designs/peer-authority/xrr_peer_item_fact_authority.md) | implemented | Make the peer follow every host item fact (remove, move, corpse online) so ids are perfect |
 
 ## designs/world/
@@ -172,7 +168,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [lua_api.md](guides/lua_api.md) | reference | Reference for every Lua-callable accessor and function xrRazom exports |
 | [modding_guide.md](guides/modding_guide.md) | reference | Guide for mod authors on making their Anomaly mod work in xrRazom co-op |
 | [money_icons.md](guides/money_icons.md) | reference | How money items show as hryvnia icons and how to regenerate the atlas |
-| [npc_mirror_sync.md](guides/npc_mirror_sync.md) | reference | Mirror NPCs once they exist: the per-peer NPC stream and view LOD, the sim bubble and scope tier, fire and reload replay, monster abilities, telekinesis, helis, meet/talk/wounded dialog, teardown, known gaps |
+| [npc_mirror_sync.md](guides/npc_mirror_sync.md) | reference | Mirror NPCs once they exist: the per-peer NPC stream and view LOD, the sim bubble and scope tier, fire and reload replay, hits both ways (the peer's relayed hit and the host's echo, the host's hits on a peer, GAMMA before-hit consumers), player-owned hit perks (the hit-scale trailer, haru skills, PBA death perks), monster abilities, telekinesis, helis, meet/talk/wounded dialog, co-op companions (shared roster, orders, leader, inventory), teardown, decisions and known gaps |
 | [peer_world_actions.md](guides/peer_world_actions.md) | reference | How a peer changes the shared world: use-intent verbs and the verb list, Hideout Furniture (place, pick up, lamps, linked stashes, showcases), placed stashes and backpack deploys, glowsticks, beds, mines, using a live monster (PEER_NPC_USE), the host-owned world clock, the RF receiver, decisions and known gaps |
 | [player_sync.md](guides/player_sync.md) | reference | How another player's `CXrrPeerAvatar` is fed: the registry, the channels, join seeding, applying state (movement, flags and stance, equipment, weapons, gestures, the outfit change, phased gestures and the loot kneel), the "a CActor is not the player" guard idioms and literal player ids, the PeerDb record (health and vitals, rank, reputation, money, the PDA ranking, statistics), faction, goodwill and disguise, wounded and rescue (arming, entry, exit, rescue, the first-person view, the session rules), standing decisions, known gaps |
 | [quest_task_sync.md](guides/quest_task_sync.md) | reference | Quests and tasks in co-op: the host-owned journal, offer → accept → completion, what a peer never runs, task text, the task pstor rider and multifetch lists, targets and shadows, local tasks, the silent restore, team progress, rewards (relayed calls, fetch pay, party gather), dialog actions the host runs (DRX), info portions, PDA news (share by origin), achievements, the Bar arena, decisions, known gaps |

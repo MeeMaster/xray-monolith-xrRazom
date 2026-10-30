@@ -188,10 +188,8 @@ void CWeaponSSRS::SyncRockets()
 	}
 }
 
-// xrRazom: mirrors don't run the reload state machine, so re-attach a rocket
-// here whenever the magazine is empty. Spawn at most ONE — see the matching
-// RG6 override for the rationale (peer mini-server ID-pool exhaustion when
-// multiple SpawnRockets fire in one frame).
+// xrRazom: a mirror never reloads, so chamber one rocket here when none is attached: firing
+// needs only one, and this refill runs on every replayed burst.
 void CWeaponSSRS::RefillMagazineForMirror()
 {
 	inheritedWM::RefillMagazineForMirror();

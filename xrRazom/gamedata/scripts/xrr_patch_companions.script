@@ -686,8 +686,8 @@ function apply()
         end
     end
 
-    -- A guide squad is the host's task, so a mirror is never one; a squadless
-    -- mirror would index nil.
+    -- A guide squad is the host's task, so a mirror is never one; the originals also
+    -- index a squad that a parked or dropped row leaves nil.
     if tasks_guide then
         tasks_guide.is_guider_companion     = function() return false end
         tasks_guide.is_not_guider_companion = function() return true end

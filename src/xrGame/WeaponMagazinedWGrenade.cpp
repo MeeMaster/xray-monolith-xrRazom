@@ -549,9 +549,8 @@ void CWeaponMagazinedWGrenade::ReloadMagazine()
 	}
 }
 
-// xrRazom: mirror NPCs don't run the GL reload state machine, so re-attach the
-// underbarrel rocket here whenever the GL magazine is replenished. Mirrors mirror
-// of ReloadMagazine's tail rocket-respawn but called from the xrRazom refill path.
+// xrRazom: a mirror never runs the GL reload, so in grenade mode re-attach the underbarrel
+// rocket here when the refill leaves none attached, as ReloadMagazine's tail does.
 void CWeaponMagazinedWGrenade::RefillMagazineForMirror()
 {
 	inherited::RefillMagazineForMirror();

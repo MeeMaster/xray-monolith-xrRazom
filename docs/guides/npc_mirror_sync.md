@@ -1,7 +1,7 @@
 # NPC mirror sync: the live layer
 
-How a mirror NPC moves, fires, uses its abilities and talks on a peer once it exists, and how it goes
-away. [world_sync_creatures.md](world_sync_creatures.md) covers how a mirror is created and kept
+How a mirror NPC moves, fires, takes hits, uses its abilities, talks and follows as a companion on a
+peer once it exists, and how it goes away. [world_sync_creatures.md](world_sync_creatures.md) covers how a mirror is created and kept
 passive; read it first. Engine behaviour lives in
 [actor-avatar-npc.md](../engine/actor-avatar-npc.md) (mirror AI, interpolation, abilities, hits) and
 [networking.md](../engine/networking.md) (dispatch, the NPC stream rates); this guide links there
@@ -11,21 +11,27 @@ instead of repeating it. Paths are relative to `src/xrGame/xrRazom/` unless stat
 flags go out per tick as an unreliable delta, one packet per peer, sent more often for what that peer
 can see. Discrete events (weapon changes, planner and control-com edges, shells fired) go out reliably
 to every peer. The peer feeds the stream into the engine's own interpolation and replays the events
-through the engine's own weapon and control-com code. Monster attacks on a peer's avatar run on the
-host and reach that peer as effects. Talking to an NPC is a lock the host grants. On teardown the
-engine destroys the mirrors itself.
+through the engine's own weapon and control-com code. Every hit, in either direction, is judged on the
+host: a peer's shot on a mirror is relayed and echoed back, and the host's NPCs hit a peer's avatar for
+real. Monster attacks on a peer's avatar run on the host and reach that peer as effects. Talking to an
+NPC is a lock the host grants. Companions are one host roster that every player orders. On teardown
+the engine destroys the mirrors itself.
 
 ## Contents
 
 - [The NPC stream](#the-npc-stream)
 - [The sim bubble and the scope tier](#the-sim-bubble-and-the-scope-tier)
 - [Weapon fire and reload](#weapon-fire-and-reload)
+- [Hits](#hits)
+- [Player-owned hit perks](#player-owned-hit-perks)
 - [Monster abilities](#monster-abilities)
 - [Telekinesis](#telekinesis)
 - [Helicopters](#helicopters)
 - [Meet, talk and the wounded dialog](#meet-talk-and-the-wounded-dialog)
+- [Companions](#companions)
 - [Teardown](#teardown)
 - [Log lines](#log-lines)
+- [Decisions that stand](#decisions-that-stand)
 - [Known gaps](#known-gaps)
 
 ## The NPC stream
@@ -226,9 +232,12 @@ It must respect how the vanilla weapon fires:
 - **A puppeted reload is cleared first.** `FireStart` returns while the state is `eReload`, so the
   replay sets `eIdle` before a fresh burst.
 
-Damage never rides the replay. A mirror's shots hit nothing that counts; the host's real shots hit the
-peer's avatar, and the hit reaches the peer as `NPC_HIT_PEER`
-([Hits](../engine/actor-avatar-npc.md#hits)).
+Damage never rides the replay. A mirror's shots hit nothing that counts (`CShootingObject::SendHitAllowed`
+is false for a remote-authored shooter); the host's real shots hit the peer's avatar, and the hit
+reaches the peer as `NPC_HIT_PEER` ([the host's hits on a peer](#the-hosts-hits-on-a-peer)).
+
+`xrr_on_weapon_shot` is also where the local actor's shot is recorded for `ACTOR_SHOTS`. `NPC_SHOTS`
+carries at most 255 shells per NPC per frame.
 
 ### Reload
 
@@ -241,6 +250,212 @@ it:
 For reload, both use raw `SetState`, not `SwitchState`. Through `SwitchState`, the weapon's own reload
 machine would finish at once on the force-filled magazine. A dropped packet can miss a reload
 ([known gaps](#known-gaps)).
+
+## Hits
+
+Every hit is judged on the host. The engine half is in [Hits](../engine/actor-avatar-npc.md#hits): the
+draftsman, the real `weaponID` on the wire, the six steps of a peer's hit, invulnerability against the
+hitting peer, and the hit-then-death order. This section is what xrRazom adds around it, all in
+`net/xrr_rpc_npc_hit.cpp` unless stated otherwise.
+
+### A peer's hit on a mirror
+
+**Peer, send.**
+- `CAI_Stalker::Hit` and `CBaseMonster::Hit` call `xrr_on_mirror_hit` and return when `xrr_peer_world()`.
+  It is the first thing in `Hit`, ahead of the invulnerability gate, for live and dead victims alike.
+- `xrr_on_mirror_hit` acts only on a peer with a session, for `xrr_is_npc_mirror(victim)`, and only
+  when `hit.who` is the local actor (`Level().CurrentEntity()`). A hit by anything else on a mirror (an
+  NPC, a zone, an explosion) is dropped: nothing is relayed and nothing is applied.
+- `raise_before_hit` runs the before-hit chain on a live `CCustomMonster` whose `who` is a
+  `CGameObject`. It runs at the relayed power, with no invulnerability or smart-cover gate. A corpse
+  gets no raise.
+- The `CScriptHit` the chain mutated is discarded. `PEER_NPC_HIT` carries the original hit: `u64` sender
+  netid, `u16` victim id, `XrrHitWire`, then the [hit-scale trailer](#player-owned-hit-perks). It goes
+  reliably to the host.
+
+**Host, apply** (`xrr_handle_peer_npc_hit`).
+- The attacker is the sender's avatar (`dummies().host_id(netid)`). With no avatar yet the hit is
+  logged and dropped.
+- A dead target whose physics shell is active gets a zero-damage `applyHit` impulse, the ragdoll shove,
+  and nothing else: no damage, no echo.
+- A live target goes through `Hit()` with the avatar as `who`, under the invulnerability rule in
+  [invulnerability and relayed hits](../engine/actor-avatar-npc.md#invulnerability-and-relayed-hits).
+  The host's before-hit listeners run under the peer's identity (`patch_before_hit_identity_swap`,
+  `xrr_patch_common.script`).
+- **The echo goes only for an applied hit.** Applied means the hit was not refused as invulnerable, and
+  the target's health dropped or, for a stalker, its hit memory's `last_hit_time()` changed. The host
+  then sends `PEER_NPC_HIT_ECHO` reliably to the shooter only: `u16` id, `f32` health after, `f32`
+  health lost, `XrrHitWire` (the original hit).
+- A live target's hit ends with `xrr_request_relation_sync` for the avatar, applied or not. The request
+  is coalesced. The corpse shove and an invulnerable monster's dropped hit return before it.
+
+**Peer, echo** (`xrr_handle_peer_npc_hit_echo`).
+- It acts only on a live `CCustomMonster` that is an NPC mirror.
+- Health is lowered to the echoed value, never below `EPS`, and only when that is lower than the
+  mirror's own. The stream may already be newer, and `NPC_DIED` delivers the death.
+- `eHit` is raised with the local actor as `who`:
+  - For a monster it is skipped on a boneless or lethal hit. The amount is the health lost, and the
+    direction is turned into the victim's frame and inverted, as `CEntity::Hit` does.
+  - For a stalker it is raised on those too, because a vanilla stalker raises from hit memory before
+    `inherited::Hit`. The amount is `100 × power`, and the direction is in world space.
+
+**Script health writes on a remote-authored object are refused.** This covers mirrors, their corpses
+and avatars. The check is `xrr_script_health_write_refused` (`mirror/xrr_mirror_registry.cpp`), used by
+`CScriptGameObject::SetHealth`, `ChangeHealth` and `SetHealthEx`. It is the one guard that stops a hit
+listener (GBO's `set_health_ex`, a bleeding mod) from changing a mirror's health on the peer.
+
+### The host's hits on a peer
+
+- **Host, send.** `CXrrPeerAvatar::Hit` relays through `xrr_relay_npc_hit_to_peer`, on a host with a
+  session, for a local dummy.
+  - It skips a `CCustomZone` attacker: the peer runs the synced anomaly itself.
+  - The host actor's own hit goes only with `xrr_friendly_fire()`.
+  - `NPC_HIT_PEER` is `u16` attacker id (0 = none), then `XrrHitWire`, sent to that peer (`send_rpc_to`).
+- **Peer, apply** (`xrr_handle_npc_hit_peer`). The hit goes to the peer's own actor if it is alive. The
+  attacker is the mirror, corpse or avatar at that id (`MirrorRegistry::resolve_obj`) or, if none
+  resolves, the actor itself: the damage applies, with no cascade. The host player's own hit (friendly
+  fire) also arrives as id 0, since the host actor's id is 0.
+  - For a Wound or Strike hit from a `CBaseMonster` attacker, `xrr_apply_monster_hit_fx` adds the
+    monster hit feedback:
+    - the `monster_claws` HUD marks;
+    - an `effector_monster_hit_<0..7>` camera effector chosen by angle, skipped while
+      `effBigMonsterHit` runs;
+    - `lock_accel_from_monster_hit(power)`.
+
+How damage lands on the peer's actor (owner-applied health) is in [health and vitals](player_sync.md#health-and-vitals).
+
+### GAMMA before-hit consumers
+
+As of the 2026-10 `G.A.M.M.A` profile. Each listener splits into two halves. The half that changes the
+world runs on the host. The half that observes the hit runs on the hitter's machine, through
+`raise_before_hit`.
+
+| Consumer (winning copy) | What it does in before-hit | How co-op handles it |
+|---|---|---|
+| `grok_bo` (Close Quarter Combat copy) | `set_health_ex` on the NPC, `PBA_*` dispatch, then `power = 0.0001` | Host applies it; the peer's write is refused |
+| Perk-Based Artefacts (Artefacts Reinvention) | belt perks scale damage; death perks | [Player-owned hit perks](#player-owned-hit-perks) |
+| `haru_skills` | the hitter's skill multiplier | [Player-owned hit perks](#player-owned-hit-perks) |
+| Living Fire (`tasks_the_living_fire`, New Tasks) | on Prometheus: `power = 0`, `set_health_ex(1)`; a player's first hit kills that player (the revenge); in the finale a gauss head shot releases him | `xrr_patch_nta`: the revenge runs on the hitter's own machine (the host skips it for a peer's hit), the finale only on the host (the peer skips it, and the host needs the peer's weapon to resolve). Prometheus is an invulnerable stalker, so the relayed hit still reaches his listeners ([invulnerability and relayed hits](../engine/actor-avatar-npc.md#invulnerability-and-relayed-hits)) |
+| `grok_killing_friends_reduces_goodwill` | tests `draftsman:id() == 0` or a companion | The peer's own raise records the aggression; `xrr_patch_killing_friends` runs `relation_kill_check` in the own-goodwill scope on both sides |
+| `gameplay_silent_kills`, Catspaw's `stealth_kill_detection` | credit a silent kill | Rewrite `configs/xrr_rewrites/xrr_silent_kills.ltx` (`XrrIsPlayerId`); `xrr_patch_silent_kills` turns it off on a peer, so only the host judges, and `xrr_patch_stealth_kill_detection` credits the peer |
+| Arszi's Mutants Bleeding | — | Off in GAMMA: the enabled fixes mod ships an empty `arszi_mutant_bleeding.script` |
+
+The host-side declines that drop the player-owned half are `xrr_patch_skills`, `xrr_patch_pba`,
+`xrr_patch_npe_tutorial`, `xrr_patch_rostok_peace_zone` and `xrr_patch_nta`. The profile's other
+before-hit consumers were not re-read: `xcv_phantoms`, Stealth Overhaul, Hit Effects, Voiced Actor, Body
+Health System, AI Rework, `half_damage`, `hxf_tough_important_npcs`,
+`grok_additional_storyline_npc_invincible`, `grok_no_npc_friendly_fire`, `npe_gamma_tutorial_ammo_mcm`,
+`visual_memory_manager`, `grok_sin_allied_to_mutants`, `gameplay_peace_zone`, `tasks_brain_game`,
+`tasks_gambling_with_life`, `tasks_mystery_of_the_swamps`, `drx_da_main` and `momo_multihit_fix`. Re-run
+the sweep when the GAMMA profile changes.
+
+## Player-owned hit perks
+
+Some before-hit consumers change damage from state that only the hitter has: its belt, its skill
+levels, its dice. That change happens on the peer, against the copy the peer then discards. The
+host-side decline drops it again, so without help it lands nowhere. The hit-scale trailer carries it as
+a factor per consumer.
+
+### The trailer
+
+- **Wire.** `PEER_NPC_HIT` ends with `HitScales`: `u8 n`, then `n × {u32 key, f32 factor}`. The key is
+  the `crc32` of the consumer's string key (`scale_key`), computed in C++ on both sides. The trailer is
+  not part of `XrrHitWire`, which other messages share. The echo re-serialises the original hit without
+  it.
+- **Peer.** `xrr_on_mirror_hit` makes a stack-local `HitScales` current only across `raise_before_hit`
+  (the previous one is restored), then writes it after the hit.
+  - `xrr_hit_scale_declare(key, factor)` does nothing when no buffer is current.
+  - A repeated key multiplies into its entry.
+  - A fifth distinct key is dropped with `![xrRazom] hit scale '<key>' dropped: 4 consumers already
+    declared`.
+- **Host.** `xrr_handle_peer_npc_hit` reads the trailer with the hit, before any early return.
+  `HitScales::read` silently drops non-finite or negative factors and entries past 4. A factor of 0 is
+  kept. The buffer is current only across `target->Hit()`. `xrr_hit_scale_relayed(key)` returns the
+  factor, or 1.0 when no buffer is current or the key is absent. There is no upper cap: Dragon's Eye
+  sets power to 1000.
+- **Lua.** `XrrPlayers():DeclareHitScale(key, factor)` and `XrrPlayers():RelayedHitScale(key)`
+  (`net/xrr_net_script.cpp`).
+
+**A consumer follows one rule.**
+- Its peer branch measures `power` before and after its own body, and declares `after / before` when
+  `before > 0` and the power changed.
+- Its host branch, where the draftsman or `db.actor` is a player dummy, multiplies `power` by
+  `RelayedHitScale(key)` at the same call site instead of running the body.
+- A consumer that declares nothing keeps the old behaviour: its change lands nowhere.
+
+### Consumers today
+
+Both are in `xrRazom/gamedata/scripts/`.
+
+**`xrr_patch_skills`** (key `"haru_skills"`).
+- It wraps `haru_skills.creature_on_before_hit` and re-registers it on `npc_on_before_hit` and
+  `monster_on_before_hit`.
+- Drafted by a player dummy (only on the host): it scales the power and returns without running the body.
+- Peer (`XrrSessionActive and not XrrHosting`): it runs the body and declares the ratio.
+- Otherwise it runs vanilla.
+- Verb `skills:scavenge`: the peer runs `scavanger_effect` with scavenging skill 0 (XP only) and,
+  when its skill is above 0, forwards it. The host, for a dead NPC, runs the roll with the skill clamped to 0..100.
+  `death_manager.create_release_item` is wrapped to remove the `haruka_scavenger` time event while
+  `xrr_looting_for_peer`.
+
+**`xrr_patch_pba`** (key `"pba"`). The live script is the G.A.M.M.A. Artefacts Reinvention copy;
+`grok_bo` dispatches PBA's stalker perks itself, so `perk_based_artefacts.process_artefacts` is the one
+chokepoint (mod note: [perk_based_artefacts.md](../gamma/mods/perk_based_artefacts.md)).
+`route_perk_dispatch` wraps it:
+- **Host, under a peer's identity** (`XrrPeerCount > 0` and `db.actor` is a player dummy). The two
+  creature before-hit tables scale `s_hit.power` by `RelayedHitScale("pba")`. Every table returns
+  without running its perks.
+- **Peer**, once `install_peer_half` succeeded:
+  - the before-hit tables go to `peer_before_hit`, which measures, declares and records the hit;
+  - the NPC and monster death tables go to `peer_death`.
+- **Otherwise** it runs the original.
+- `install_peer_half` expects the perk tables it replaces (Miser's Skull, Lucifer, Thistle `af_repei`,
+  Sandstone, Dragon's Eye `on_death`, Claw `af_kogot.on_death`). If one is missing it logs `perk tables
+  not as expected …` and leaves the peer half off.
+
+**The death half.**
+- **The peer keeps one record per victim** (`records[id]`): `seen_at`, `hit_type`, `hit_bone`, the
+  Dragon's Eye and Claw rolls as values, and `kill_bone`.
+  - A record lives 30 s (`RECORD_TTL_MS`). It is cleared at death and at cleanup.
+  - `note_kill_bone` runs on `npc_on_hit_callback` (`who:id() == AC_ID`, numeric bone only). On a mirror
+    that callback comes only from the host's echo, so the last one is the lethal hit.
+    `npc_on_hit_callback` is a stalker callback (`xr_motivator`), so a monster's record never gets a
+    `kill_bone`.
+  - The motivator's synthetic hit callback (bone `"from_death_callback"`) is ignored.
+- **The trigger.** A stalker's death raises `artefact_on_npc_death_functions` from
+  `npc_on_death_callback` (`raise_stalker_death`, `who:id() == AC_ID`). It is registered only when
+  `grok_bo.PBA_odc` exists; without GBO, PBA's own handler is live. A monster's death runs PBA's own
+  `monster_on_death_callback`.
+- **Inside `peer_death`, the replaced bodies run.** These are Miser's Skull's death function, Dragon's
+  Eye's and Claw's `on_death`. They read the record, keep their local FX, sound and Lucifer changes, and
+  append to one pending request. After every perk has run, one `pba:corpse` request goes out:
+  - `obj_id` is the victim;
+  - `state` is `F_EXPLODE` (1) + `F_RELEASE` (2);
+  - `args` is `sec|sec|…`.
+
+  Nothing is sent when there are no sections and no flags.
+- **Host, `host_corpse`.**
+  - The creature must be a stalker or monster, with an id that is not the actor's and below 65535.
+  - It refuses (`[xrRazom][pba] corpse request on … refused: not that peer's fresh kill`) unless the
+    creature is dead, `db.storage[id].death_by_id` is the requester's avatar, and `xrr_pba_served` is not
+    yet set. Then it sets `xrr_pba_served`.
+  - It spawns at most 25 sections (`MAX_SECTIONS`), and only sections in `money_items` or among
+    `monster_to_meat`'s values.
+  - On `EXPLODE` it runs `explode_corpse`: it spawns `ied_new_blow`; once that is online, it releases the
+    corpse (`xrr_release_entity`) and calls `ied:explode(0)`. On `RELEASE` alone it releases the corpse.
+- **Thistle.**
+  - `forward_thistle_bleed` wraps `momopate_pba_tweaks.s_event` so that, inside Thistle's
+    `on_before_hit` on a peer, the timed bleed is swallowed instead of scheduled. It then sends
+    `pba:bleed` with `args = amount|effect_time`, only when the swallow fired and `amount < 0`. Without momopate it logs `momopate_pba_tweaks missing …` and keeps Thistle out of the
+    factor.
+  - The host's `host_bleed` refuses, with a log line, on bad args, a missing creature or avatar, or an
+    invulnerable victim whose `relation(avatar)` is not enemy. It clamps the amount to ≥ −1 and the
+    duration to ≤ 10 s (`MAX_BLEED_S`), then runs a 10 Hz timed effect that re-resolves the NPC each
+    cycle and applies `change_health(amount)` while it is alive.
+  - In a session, `guard_thistle_hud` re-resolves the victim by id on each cycle of Thistle's `on_hit`
+    HUD refresh. The mod holds a game object for 3.5 s, and a released mirror invalidates it.
+- `keep_out_of_factor(props.af_sandstone)` applies when base Sandstone has an `on_before_hit`.
+- The verbs are registered by `install_peer_half` and dispatch on the host only.
 
 ## Monster abilities
 
@@ -292,8 +507,8 @@ sounds, durations) from the mirror's own section, not from the wire.
 
 Damage never rides an effect. The host's attack hits the avatar, and the hit reaches the peer as
 `NPC_HIT_PEER`. On the peer, `xrr_handle_npc_hit_peer` (`net/xrr_rpc_npc_hit.cpp`) adds the monster
-hit feedback (shake, effector, movement lock) for a Wound or Strike hit whose attacker is a monster
-mirror.
+hit feedback (claw marks, a camera effector, a movement lock) for a Wound or Strike hit whose attacker
+is a monster mirror ([the host's hits on a peer](#the-hosts-hits-on-a-peer)).
 
 ### Attacking a peer's avatar
 
@@ -443,6 +658,198 @@ The help actions run on the host (`xrr_patch_wounded.script`):
    peer's avatar (`XrrPlayers():GetPeerLocalIdByConn`).
 3. `transfer_medkit` also counts `wounded_helped` on the peer.
 
+## Companions
+
+There is one companion roster. The host owns it and every player shares it: vanilla's
+`axr_companions.companion_squads`, whose squads follow the story id `"actor"`. Co-op adds a **leader**
+per companion, the player it follows. Scripts are in `xrRazom/gamedata/scripts/`: `xrr_patch_companions`
+(the core), `xrr_patch_useful_idiots` and `xrr_patch_individually_recruitable_companions` (IRC); the C++
+is `sync/xrr_npc_info_sync.cpp`.
+
+**Install.**
+- `xrr_callbacks.script` `on_game_start` calls `xrr_patch_companions.apply()`, then
+  `xrr_patch_useful_idiots.apply()`, which registers its ops on the former.
+- Each installs its host half only when `XrrIsHost() and XrrWillHost()`, so solo changes no
+  behaviour (the quest-accept handlers are registered but never called).
+- At `on_game_start` the core installs the host half, the quest-accept handlers, the peer's recruit,
+  dismiss, special-dialog and paid forwarders, and the `tasks_guide` stubs.
+- The peer's order wrappers (`install_peer_orders`) and both Useful Idiots halves wait for
+  `actor_on_first_update`, after every mod's `on_game_start`. Voiced Actor Refined redefines the setters,
+  and `z_idiots_patches` installs Useful Idiots late.
+- IRC installs from its own `on_game_start`.
+
+### Who is a companion: `NPC_INFO_PORTION`
+
+Companionship is the `npcx_is_companion` info on the NPC. `NPC_INFO_PORTION` replicates `npcx_*` infos
+(`is_npcx`), host → peers: `u16 n`, then per entry `u16 id, u8 add, str name`. Deltas and the snapshot
+share one shape.
+
+- **Host.** `CInventoryOwner::TransferInfo` (`inventory_owner_info.cpp`) calls `xrr_on_npc_info_portion`
+  when an NPC's info actually changes (`had_info != add_info`) and the owner is not a `CActor`. It sends
+  only with active peers (`send_rpc_all_incl_joining`).
+- **Join snapshot.** `XrrNpcInfoSync::send_snapshot` is called from `xrr_send_actor_snapshot`, right
+  behind `WORLD_CREATE` on the same reliable stream (`xrr_level_send_world_create`). It is chunked, and
+  its first entry is the clear-all sentinel (id `0xFFFF`). It then lists every `npcx_` info in the host's
+  `CInfoPortionRegistry` whose id resolves to a live `CSE_ALifeCreatureAbstract` that is also a
+  `CSE_ALifeTraderAbstract`. Released ids (the registry keeps infos on a recycled id) and dead companions
+  are skipped.
+- **Peer.** `XrrNpcInfoSync::handle` keeps a per-id set (`s_peer_infos`). If the mirror is online, it
+  applies through `TransferInfo` at once, skipping an info the mirror already has or lacks. A mirror that
+  arrives later gets its set on spawn (`on_mirror_net_spawn`, from `xrr_on_object_net_spawn`). After
+  each apply, `refresh_talk_with` refreshes the peer's open talk window when that NPC is the partner.
+- **The host owns these infos.** `xrr_npc_info_write_blocked`, checked first in `TransferInfo`, drops a
+  peer's local `npcx_` write to a host creature unless the sync itself is applying. That also drops
+  vanilla `xr_motivator`'s `npcx_is_companion` strip at `net_spawn`. Avatars never take this path:
+  `CXrrPeerAvatar::TransferInfo` forwards to the local actor.
+- **Forget.** `ENTITY_RELEASED` calls `XrrNpcInfoSync::forget(id)` (via `xrr_teardown_mirror`). The end
+  of a session calls `reset()` (`reset_session_modules`).
+
+### The peer's roster
+
+- C++ readers: `XrrMirrors():CompanionCount()`, `CompanionIdAt(i)` (0-based, 65535 out of range) and
+  `CompanionKnownCount()` (`net/xrr_net_script.cpp`).
+  - `CompanionCount` rebuilds a snapshot of the flagged ids whose mirror is online and
+    `xrr_peer_world_live`.
+  - `CompanionKnownCount` counts flagged ids online or not, but not a registered host creature that is
+    dead.
+- `peer_roster()` holds the live online companion objects, cached for 500 ms (`ROSTER_MS`).
+- `install_peer_orders` replaces three vanilla readers:
+  - `list_actor_squad_by_id` with the roster ids;
+  - `get_companion_count` with `CompanionKnownCount()`;
+  - `get_nearby_companion`: the target object if it is flagged and within 8 m, else whether the roster
+    is non-empty.
+- Useful Idiots' `NPC.getCompanions` filters `peer_roster()` through `NPC.isCompanion`. It is rebuilt
+  only when the roster changes.
+
+### Orders: the `xrr_comp` verb
+
+Every order from a peer goes to the host as the use-intent verb `xrr_comp`
+([use-intent verbs](peer_world_actions.md#use-intent-verbs)). `obj_id` is the NPC, or 65535 (`ALL`) for
+every companion, and `args` is `op|field|…`.
+
+**Host, `on_order`.** It checks, in order:
+1. An unknown op is dropped with a `printe`.
+2. A specific id must be online, alive and have `npcx_is_companion`; otherwise it is logged and dropped.
+3. `ALL` with an op that needs an NPC returns silently.
+4. The requester must have a live avatar (`xrr_use_intent.requester_avatar`); otherwise it is logged and
+   dropped.
+
+It then mutes `actor_menu.set_msg`, sets `applying` and `issuer` (the sender's lowercase nick), runs
+the op in a `pcall`, and restores all three.
+
+**Ops** (`register_op(name, fn, needs_npc)`, public for mod patches):
+
+| Op | Runs on the host |
+|---|---|
+| `set\|<name>` | `utils_obj.execute_script_on_squad(npc, fn)`. `is_setter` accepts only an `axr_companions` function named `set_companion_to_*`, `switch_companion_*`, `set_companion_combat_type_*` or `set_companion_hide_in_cover`; anything else is refused. Follow also assigns the leader |
+| `squad\|<kind>\|<mode>` | `set_companion_squad_<kind>_mode` (move, combat, stealth, loot, distance) |
+| `cycle\|<kind>\|<state>` | `cycle_companions_<kind>_mode(state, true)` |
+| `move\|<lvid>` | `move_all_to`: vanilla's `move_to_point` loop |
+| `wp_add`, `wp_clear` | `companion_add_waypoints` under the avatar's identity (`XrrPlayerIdentityCall`); the clear runs plainly |
+| `idiots\|group\|action\|0/1`, `idiots_move`, `idiots_look`, `idiots_away`, `idiots_reload`, `idiots_reset`, `idiots_unstick` | Useful Idiots' state, move, look, move-away (identity call), reload modes, reset to the host's `GLOBAL_STATE`, and unstick (saves the states, `teleport_object` in place) |
+
+**Peer wrappers** (`install_peer_orders`, once, flag `axr_companions._xrr_orders_forwarded`).
+- Every setter becomes a tagged forwarder (`set|<name>`).
+- The five `set_companion_squad_*_mode` forward `squad|…`.
+- `get_companion_<kind>_mode(nil)` reads the first roster companion. `cycle_companions_<kind>_mode`
+  computes the next state from it, shows the message locally, and forwards `cycle` with `ALL`.
+- `move_to_point` forwards `move|lvid` from the camera ray, but only when Useful Idiots is not loaded.
+- `companion_add_waypoints` and `companion_remove_waypoints` forward.
+- `utils_obj.execute_script_on_squad` is wrapped: a tagged forwarder is called once with the original
+  NPC, and any other function takes vanilla's member walk.
+
+**Useful Idiots on the peer** (`install_peer`).
+- `NPC.setState` forwards `idiots|…`. A no-op for a specific NPC is not sent, except for movement and
+  follow. With `npc == nil`, the peer's local `GLOBAL_STATE` is updated before forwarding.
+- `NPC.setStates(npc, GLOBAL_STATE)` forwards `idiots_reset`. Other `setStates` calls run locally.
+- `moveToPoint`, `lookAtPoint`, `moveOutOfTheWay`, `setReloadModes` and the wheel's "unstick" forward.
+
+### Recruit, dismiss and special dialogs
+
+These ride `SendQuestAccept` pseudo-ids. The NPC comes from the peer's talk lock
+(`xrr_pending_npc_lock_host_id()`). With no lock, the forward is logged and dropped.
+
+- **Recruit and dismiss.** On the peer, `dialogs_axr_companion.become_actor_companion` forwards
+  `__companion_add`, and `remove_companions_from_squad` forwards `__companion_remove`.
+  `add_to_actor_squad` and `remove_from_actor_squad` are aliased to them.
+  - The host's `__companion_add` runs `host_recruit`. It reads the squad's member ids **before**
+    `become_actor_companion`, because Useful Idiots splits the squad, and makes the sender each member's
+    leader.
+  - `__companion_remove` runs `remove_companions_from_squad(db.actor, npc)`.
+  - Both handlers log and return if the NPC is not online on the host.
+- **Special dialogs** (`SPECIAL_DIALOGS`). The peer forwards `__companion_dlg:<module>.<fn>`, and the
+  host runs `module[fn](db.actor, npc)`. Only rows whose function exists are installed:
+  - `dialogs_lostzone`: living legend, dismiss, Degtyarev's taskforce;
+  - `dialogs_agr_u.set_speaker_as_companion`;
+  - `dialogs_escape.set_esc_2_12_stalker_fanat_as_companion`;
+  - `dialogs.rescue_hostage`.
+- **Paid escort** (`txr_paid_companions`, if loaded).
+  - On the peer, `take_guard_money_1/2` is wrapped to remember the days, and `register_paid_companion`
+    forwards `__paid_companion:<days>` once. The dialog takes the money on the peer.
+  - The host's `host_register_contract` runs vanilla `register_paid_companion(db.actor, npc)`, then sets
+    the squad contract's `guard_period` to that many days (in seconds).
+- **IRC †** (needs `individually_recruitable_companions` and `stalker_cloning_utility`).
+  - The peer forwards `__irc_recruit` or `__irc_recruit_paid:<days>`.
+  - The host's `recruit_on_host` clones the NPC and `alife_release`s the original. A time event
+    (`xrr_irc`) waits for the clone to come online, then calls `host_recruit` (and the contract). The
+    mod's dialog reopen never runs on the host, and on the peer the dialog closes with the released
+    original.
+- On the peer, `tasks_guide.is_guider_companion` is always false and `is_not_guider_companion` always
+  true. A guide squad is the host's task.
+
+### The leader
+
+- **Storage.** `leaders[npc_id]` holds the leader's lowercase nick, the PeerDb key; no entry means the
+  host. It is saved under `m_data.xrr_companion_leaders`, pruned at save to ids that still have
+  `npcx_is_companion`.
+- **The swap.** `install_leader_swap` wraps `axr_beh.action_beh.execute`. When the NPC's leader resolves
+  to a live avatar, `db.actor` and `story_objects.object_id_by_story_id["actor"]` point at the avatar
+  for the call, then are restored, and an error is rethrown.
+  - Avatar ids per nick are rebuilt at most once a second and re-validated by section.
+  - If `axr_beh.action_beh.execute` is missing, it logs a `printe` and installs nothing.
+  - Condlists under the swap read infos through the avatar, which forwards `HasInfo` to the host actor
+    ([info portions](../engine/actor-avatar-npc.md#info-portions)).
+- **After the recruit, the leader changes only on an order** (`install_follow_tracking`). The orders that set it are:
+  - `set_companion_squad_move_mode(2, npc)`;
+  - a `cycle_companions_move_mode` that results in mode 2 (not while recruiting);
+  - the dialog's `set_companion_to_follow_state`;
+  - the `set` op with follow;
+  - Useful Idiots' host `NPC.setState(movement, follow, true)`, inside a keybind or wheel click, or a
+    forwarded order.
+
+  The leader is the `issuer` (nil means the host player). `remove_from_actor_squad` clears it. A rename
+  re-keys it on the host (`OnNameChanged` → `rename_leader`).
+
+### Map spot, defence and inventory
+
+- **Map spot.** `ui_pda2_companion_location` is in `xrr_pda_role.cpp`'s replicated role-spot list, so
+  it rides `MAP_SPOT_DELTA`.
+- **Defence.** `xrr_patch_common.script` wraps `xr_combat_ignore.action_process_enemy.enemy_callback`.
+  With peers and an avatar enemy, it raises `npc_on_fighting_actor` once per NPC per fight
+  (`fighting_players`, cleared on a false result, at death and at unregister).
+- **Goodwill †.** A companion is forced to ally toward an avatar only while that peer is disguised
+  (`disg_eval_proxy`, `sync/xrr_disguise_sync.cpp`). Whether a companion stays friendly to an
+  undisguised peer of a hostile faction is untested.
+- **Inventory, host** (`install_host_inventory`).
+  - The item se var `xrr_companion_item` holds the companion's id. `publish_assignment` sets or clears it
+    from vanilla's `is_assigned_item`. It is written in three places:
+    - `_G.xrr_companion_item_moved`, called by `xrr_host_process_buy` and `xrr_host_process_sell`
+      (`sync/xrr_trade_sync.cpp`) after a transfer;
+    - `ActorMenu_on_item_after_move` in loot mode;
+    - the wrapped `axr_companions.transfer_item`.
+  - `xrr_host_process_buy` asks `_G.xrr_companion_item_take_allowed` before a transfer. A companion's
+    unassigned item is refused, except a weapon with the se var `strapped_item`. The refusal is logged
+    (`trade-buy: … is not assigned … — refused`), and nothing is sent back.
+  - `host_voices_item` (`net/xrr_item_intent_send.cpp`) covers a companion's items in any place
+    (`xrr_companion_held_item`), beside any live NPC's ruck (`xrr_npc_ruck_item`). So the parts resync
+    broadcasts their se data.
+- **Inventory, peer** (`install_peer_inventory`).
+  - `is_assigned_item` reads the marker, then falls through to the earlier Useful Idiots wrap.
+    `is_assigned_companion` and `is_overweight` read the marker too. The cap is 30 kg (`MAX_CARRY_KG`).
+  - `transfer_item` just calls `npc_from:transfer_item`, and the engine routes it.
+  - An `ActorMenu_on_item_before_move` callback refuses a loot-mode move from the actor's bag to an
+    overweight companion.
+
 ## Teardown
 
 **Quit, transition and save load: the engine destroys the mirrors.** xrRazom runs no teardown of its
@@ -490,13 +897,81 @@ The stream is quiet by design. What there is:
   rest of the gate's inputs.
 - Host: `[xrRazom][wounded] __help_wounded HOST npc=… proxy=…` per medkit given.
 - Warnings: `PEER_HELI_HIT: no proxy for peer …`, `PEER_HELI_HIT: proxy … not online — hit dropped`,
-  `NPC_EDGE_BATCH: … exceeds remaining bytes`.
+  `NPC_EDGE_BATCH: … exceeds remaining bytes`, `PEER_NPC_HIT: no proxy for peer … (pre-CLIENT_READY?)`,
+  `hit scale '<key>' dropped: 4 consumers already declared`.
+- `[xrRazom] script health write on <id> refused: …` (at most once a second): a mod wrote a mirror's
+  or avatar's health.
+- `[xrRazom][common] INSTALL FAILED: _G.<name> missing`: the before-hit identity swap found no functor.
+- `[xrRazom][pba] corpse request on … refused: not that peer's fresh kill`; `perk tables not as expected
+  …` (the PBA peer half stayed off); `momopate_pba_tweaks missing …`.
+- `[xrRazom][companion] npcx snapshot: N infos (M chunks) -> peer …` at a join with companions;
+  `[xrRazom][companion] trade-buy: … is not assigned … — refused`.
 - `XRR_TRACE_MONSTER_LOCO` (`ai/xrr_ai_broadcast.cpp`) turns on `[xrRazom][monster-bcast]` per-monster
   traces; it is a compile-time switch.
 
 To see what an install was running with, read the `xrr_` console-variable block near the top of its
 log: a reset `user.ltx` (for example `xrr_host_session off`) shows there before it shows as a join
 timeout.
+
+## Decisions that stand
+
+**Hits.**
+- **The peer's `eHit` comes from the host's echo, not a local raise.** Vanilla never applies a bullet
+  on the shooter: the server applies it and clients raise `eHit` on receipt. A local raise showed every
+  enemy health bar one shot behind. It also read the host's invulnerability verdict, which was judged
+  against the host's player.
+- **The echo goes to the shooter only.** No mirror raises `eHit` for the host's own hits either.
+  Widening both is open ([known gaps](#known-gaps)).
+- **Before-hit runs at fire time on the peer, `eHit` on the echo**: vanilla's order.
+- **The peer runs the whole before-hit chain on a copy, discards it, and relays the original hit.**
+  Relaying the mutated hit would double every world mutation on the host (GBO's `set_health_ex`,
+  invincibility mods). Fused mods split into a mutation half on the host and an observation half on the
+  hitter, and the host-side declines drop the player-owned half.
+- **The peer's raise has no invulnerability gate**, because the mirror's flag is the host's verdict
+  against its own player. **There is no corpse raise**, because a corpse hit is a ragdoll shove. **The
+  power is the relayed one**, not scaled by rank or armour. **There is no smart-cover gate**: the peer
+  cannot see the host's cover state, and the over-grant is accepted.
+- **The mirror health guard is structural.** One guard covers every mod that writes victim health from
+  a hit listener, never a per-mod patch.
+- **Helicopters raise no peer `eHelicopterOnHit`.** `HELI_STATE` carries no health, so a bar would never
+  move.
+
+**Hit perks.**
+- **One factor per consumer, re-applied at the consumer's own chain position.** GBO recomputes a
+  stalker's damage from weapon stats and applies it itself. A single combined factor is wrong for one
+  pipeline or the other, and two consumers applying it would double it.
+- **Measured inside the consumer, not around `raise_before_hit`**: GBO ends the chain at
+  `power = 0.0001`.
+- **Rejected alternatives.**
+  - A combined factor pre-multiplied into the wire power: lost on a GBO stalker.
+  - Sending the peer's belt and skills for the host to evaluate: perks keep rolls, stacks and cooldowns
+    in module singletons, which would mix players.
+  - Redirecting `alife_create_item` to a verb during the death dispatch: the bodies poll the returned
+    id.
+  - Death intents in the hit trailer: the hitter half must run on the peer anyway.
+  - The lethal bone on `NPC_DIED`: the echo already gives it. This one is held in reserve.
+- **Rolls are recorded as values, not as a pass/fail latch.** Dragon's Eye's death gate has no pellet
+  divisor.
+- **`pba:corpse` checks the killer, serves once, and spawns only whitelisted sections.** The verb can
+  mint nothing else.
+- **`pba:bleed` applies the relayed-hit invulnerability rule and otherwise takes the requester's word.**
+  A peer can bleed any NPC it could also have shot.
+- **The verbs keep the `pba:` prefix**; rename them if a second mod wants them.
+
+**Companions.**
+- **One shared host roster, not one per player.** Per-player rosters would need an owner dimension in
+  `companion_squads`, `non_task_companions`, `_current_states`, Useful Idiots' `companionStates` and the
+  squad cap.
+- **The leader is implicit in "follow".** The last order wins, and there is no new UI. It is keyed per
+  NPC, because Useful Idiots splits squads into singles.
+- **One `db.actor` swap around `action_beh.execute`**, instead of patching each follow, cover and look
+  reader.
+- **Setter names on the wire are pattern-checked**, never called blind.
+- **The host does not re-check the squad cap.** Story recruits (`lazarus_join_companion`) skip it on
+  purpose, and the handler cannot tell which dialog sent the recruit.
+- **A per-mod roster patch over mirror squad identity.**
+- **Every player loses reputation when a shared companion dies.** Each player's mirror death callback
+  counts `killed_companions` (vanilla's −75).
 
 ## Known gaps
 
@@ -542,3 +1017,60 @@ timeout.
   GAMMA; surrendering to a peer; the corpse weapon geom strip (a hard-to-reproduce crash).
 - **Meet keeps the host's baked profile** for greeting and animation, and the dialog, trade, use and
   tip-text branches stay actor-only. The dialog override and abuse system are untouched.
+
+**Hits.**
+- **The echo has accepted misses.** Vanilla raises `eHit` in both of these cases; the echo does not:
+  - a second stalker hit within one tick whose loss the armour absorbs (the hit-memory stamp is
+    `dwTimeGlobal`);
+  - a monster with `can_be_harmed = false`, whose health never moves.
+- **A before-hit veto or zeroed power on the host sends no echo**, so the peer shows no bar. This is
+  intended.
+- **The peer's raise over-grants before-hit procs** to a stalker in a smart cover.
+- **Only the shooter gets the echo.** No mirror raises `eHit` for the host's hits or another peer's.
+- **A peer's non-actor hit on a mirror is dropped.** `xrr_on_mirror_hit` relays only hits whose `who`
+  is the local actor. Whether the peer's own explosives carry the actor as `who` has not been checked.
+- **An echo-raised `eHit` reaches the mirror's set-up scheme handlers.** A mirror's `net_spawn` sets up
+  `xr_logic` ([callbacks past the binder gate](../engine/actor-avatar-npc.md#callbacks-past-the-binder-gate)),
+  so the hit reaches `st.hit` and `st.combat_ignore` on the peer. Section switches are refused there.
+  Any other side effect of a scheme's hit handler has not been checked.
+- **The bribe cancel may disagree between machines.** `xr_combat_ignore` keys it on
+  `who:id() == AC_ID`, which is true on the peer and false on the host. Untested.
+- **Undeclared player-owned changes land nowhere.** Factors are multiplicative, so a consumer that adds
+  a flat amount is approximated. A player-owned veto is not carried. A host consumer that issues a
+  second avatar-drafted hit inside the relayed `Hit()` reads the same factor again; none is known.
+- **A mirror helicopter shows no health bar.** It would need a health float in `HELI_STATE`.
+
+**Hit perks (PBA).**
+- The rolls are those of the peer's last hit on that victim, not necessarily the lethal one.
+- A mutant's record has no lethal bone; no mutant death perk reads one.
+- An offline or queued mirror at `NPC_DIED` raises no death perks.
+- haru's melee multiplier on a stalker stays worth nothing, as in single player: GBO leaves 0.0001.
+- A poltergeist released in its own death callback has no `death_by_id`, so its corpse request is
+  refused.
+- Claw's Lucifer proc plays PBA's gibs, not momopate's.
+- Gibs and kill sounds play only on the killer's machine.
+- A shotgun relays one hit per pellet, each with its own factor.
+- A Thistle bleed kill is credited as `change_health` credits it on the host, as in single player.
+- `host_bleed` judges invulnerability with Lua `relation(avatar)`, while the C++ relayed-hit rule uses
+  `is_relation_enemy`. They may not be the same predicate.
+
+**Companions.**
+- **A companion mirror without its squad.** Since squad rows, a peer holds a squad whenever it holds a
+  member, so a mirror lacks its squad only while the row is parked or dropped
+  ([squads](world_sync_creatures.md#squads)). In that window, a mod dialog precondition that indexes
+  `get_object_squad(npc)` unguarded, past `is_actor_companion`, crashes the peer. `tasks_guide`'s two
+  such checks are patched.
+- **The snapshot's clear-all does not strip flags** already applied to a mirror that stays online
+  across it, for example over a same-level save load.
+- **A refused companion take gets no feedback** and no correction back to the peer.
+- **With no companion mirror online**, a peer's cycle forwards stale local state. This is harmless.
+- **Two peers recruiting at once can both pass the cap.**
+- **Useful Idiots.**
+  - A peer's `GLOBAL_STATE` display does not follow the host's global orders.
+  - `LOOT_SHARED_ITEMS` is host-only, and a peer's sell over the cap is checked on the peer only.
+  - `follow_sprint` and `follow_crouch` read the host's keys.
+  - Combat positioning near the actor, and gather-items' `near_actor`, use the host.
+  - The kill credit tests `who:id() == 0` or a companion.
+- **A `BUY` from a live non-companion NPC is not checked on the host.**
+- **Voiced Actor plays the voice line for a peer's order on the host.**
+- **Untested:** an undisguised peer of a hostile faction (see goodwill above) and the IRC recruit.

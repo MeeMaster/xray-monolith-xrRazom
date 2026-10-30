@@ -1148,9 +1148,8 @@ They also swap `game_statistics.increment_statistic` globally for the duration o
 each hit, building a fresh closure per hit on the host.
 
 Our own docs already hold the analysis: `docs/guides/player_sync.md#literal-player-ids`
-names this exact trio as "first candidate for the §4.6 escalation", and
-`docs/designs/peer-authority/xrr_peer_hit_callback_seam.md:462` records `gameplay_silent_kills` as
-"defeated: tests literal `id() == 0`".
+covers this exact trio, and `docs/guides/npc_mirror_sync.md#gamma-before-hit-consumers` holds the
+`gameplay_silent_kills` fix.
 
 **Aligned shape:** one `xrr_rewrites/xrr_silent_kills.ltx` with three same-line
 substitutions. The existing before-hit identity swap then carries the whole 60-line

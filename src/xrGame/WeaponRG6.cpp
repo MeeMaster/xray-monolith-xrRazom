@@ -180,12 +180,9 @@ u8 CWeaponRG6::AddCartridge(u8 cnt)
 	return t;
 }
 
-// xrRazom: mirrors don't run the reload state machine, so re-attach a rocket
-// here whenever the magazine is empty. Spawn at most ONE — multiple synchronous
-// SpawnRocket calls in the same frame exhaust the peer mini-server's ID block
-// pool (R_ASSERT2 "Not enough IDs" at id_generator.h:100), crashing within a
-// single refill cycle. Mirror cylinder shows 0-1 rockets visually, but the
-// FireStart gate (getRocketCount() >= 1) only needs one to fire each shot.
+// xrRazom: a mirror never reloads, so chamber a rocket here when none is attached. One is all
+// FireStart needs (it chambers the next after each launch); each is a real entity, and the gate
+// stays open until the async spawn attaches, so a batch here could repeat.
 void CWeaponRG6::RefillMagazineForMirror()
 {
 	inheritedSG::RefillMagazineForMirror();

@@ -79,9 +79,8 @@ unless `has_alife_info('…_killed_gg')` (`:339-345`); stage 26 needs the same i
 returns nil on a peer (`xrr_patch_client.script:137-149`), and `spawn_at_position` indexes
 it (`nta_utils.script:35`). The finale branch has the same dereference five times (`:697`).
 
-`docs/designs/peer-authority/xrr_peer_hit_callback_seam.md` (phase-2 audit table, row
-`tasks_the_living_fire`) calls the revenge branch safe on a peer and flags only the
-finale. Correct that row when this lands.
+The Living Fire row of the before-hit consumer table is in
+`docs/guides/npc_mirror_sync.md#gamma-before-hit-consumers`.
 
 ### 2.3 Host side: the hit is dropped
 
@@ -337,7 +336,7 @@ Vanilla would raise it on the shooter's machine.
 Rejected alternative: have the NTA patch forward the finale shot as a use-intent verb.
 It is per-mod wire use for something vanilla's hit path already does.
 
-Relation to `docs/designs/peer-authority/xrr_peer_hit_scale.md`: that design edits the
+Relation to the hit-scale trailer (`docs/guides/npc_mirror_sync.md#player-owned-hit-perks`): it edits the
 same function (it reads its factor trailer ahead of these early returns) and bumps the
 protocol; 1b does neither. They compose — with 1b, a peer's hit on an invulnerable
 neutral stalker runs the host's listeners, so hit-scale factors apply there as on any
@@ -654,7 +653,7 @@ separate follow-up.
 | G12 | all | Solo, no session | unchanged behaviour in the same quest beats |
 | G13 | 3 | Each player drops and picks up a lootable explosive (powder can, jerrycan); a peer joins with one on the ground | the other machine sees it appear, move owner and vanish; the joiner has it and keeps it past `JoinExplosivesAuth`; no duplicate |
 | G14 | 2 | Host at stage 23/24 leaves the level and returns with the peer | peer logs `[worldseed] delta applied` for the re-spawned ring |
-| G15 | 3 | Host wears Dragon's Eye (Perk-Based Artefacts) and gets an explosive kill near the peer; then the peer does | the peer sees both explosions. Before Fix 3 the host's own was invisible to the peer, which only took the blast (observed 2026-10-02, `xrr_peer_hit_scale.md` §13) |
+| G15 | 3 | Host wears Dragon's Eye (Perk-Based Artefacts) and gets an explosive kill near the peer; then the peer does | the peer sees both explosions. Before Fix 3 the host's own was invisible to the peer, which only took the blast (observed 2026-10-02) |
 
 Archive both logs before relaunching after any gate run.
 

@@ -186,8 +186,8 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
 
     // Only an applied hit is echoed. Armour can absorb a stalker's whole loss, so
     // the hit-memory stamp is the witness too. Missed: a second stalker hit in the
-    // same tick, and a can_be_harmed=false monster. An invulnerable stalker stamps
-    // its hit memory and then refuses the hit.
+    // same tick, and a can_be_harmed=false monster. A hit the invulnerability rule
+    // refused is never echoed.
     const bool refused = host_invuln && !bypass_gate;
     const bool applied = !refused && (target->GetfHealth() < hp_before ||
         (stalker_target && stalker_target->memory().hit().last_hit_time() != hit_time_before));
