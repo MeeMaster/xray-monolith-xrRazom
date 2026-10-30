@@ -14,7 +14,6 @@ Guides, engine reference, unbuilt designs and mod-support notes for xrRazom. Fol
 | `perf/` | Performance plans, audits and captures |
 | `gamma/` | GAMMA mod-pack support: status matrix, hook surface, per-mod notes |
 | `release/`, `moddb/` | Release notes (one `release/v<version>/` folder per release), release-packaging designs and the ModDB page sources |
-| `archive/` | Superseded or abandoned designs and old history; do not edit |
 
 Status: `proposed` (designed, not built), `in-progress` (partly built), `implemented` (in the tree), `superseded`, `abandoned`, `reference` (living or finished-record doc, no lifecycle).
 
@@ -197,24 +196,11 @@ When a doc's state changes, update its row here. The document's own header is no
 | [release_notes_v1.4.md](release/v1.4/release_notes_v1.4.md) | in-progress | Player-facing release notes for the release after v1.3-mt-fixed (version number not yet set in the tree) |
 | [xrr_fomod_package.md](release/xrr_fomod_package.md) | implemented † | FOMOD installer in the release zip: what MO2 does with it, the options layer in the archive, the wizard pages |
 
-## archive/
-
-| Doc | Status | What it is |
-|---|---|---|
-| [xrr_dyn_anomaly_ownership.md](archive/xrr_dyn_anomaly_ownership.md) | superseded | Design note asking whether the world seed should own dynamic anomalies |
-| [xrr_nearest_player_actor_gates.md](archive/xrr_nearest_player_actor_gates.md) | superseded | Make xr_logic on_actor_dist gates use the nearest player instead of the db.actor singleton |
-| [xrr_step2_netmanager_shrink.md](archive/xrr_step2_netmanager_shrink.md) | superseded | Narrow six-field shrink of XrrNetManager, later widened into the decoupling design |
-| [xrr_step4_msg_table.md](archive/xrr_step4_msg_table.md) | superseded | Fixed-value message-slot table design, replaced by compiler-numbered rows and fingerprint |
-
 ## plans/
 
-Holding area for docs still being written; file each into its folder once it settles.
+Cross-cutting worklists.
 
 | Doc | Status | What it is |
 |---|---|---|
 | [code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects found by the docs cleanup, held for a later revalidate-and-fix pass |
 | [docs_structure_followups.md](plans/docs_structure_followups.md) | in-progress | Doc fixes and additions the docs cleanup handed on to the structure step, grouped by target doc; open questions for the user |
-
-## archive/perf-legacy/
-
-Early perf-probe history (batch state, instrumentation notes, probe prompts). Not reviewed.

@@ -13,8 +13,6 @@ $ARGUMENTS is a file path, a partial name/topic, a directory (e.g. `docs/gamma/`
 - Empty → ask which doc(s); do not sweep all of `docs/` unprompted.
 - `fix` anywhere in $ARGUMENTS → apply all edits without the Step 4 confirmation (unverifiable-claim flags still only get flagged, never deleted).
 
-**Never touch `docs/archive/`** — that tree is history, excluded even when a directory sweep would include it.
-
 Before judging a doc, classify it, because the standard differs:
 
 - **Living reference** (`docs/gamma/HOOK_SURFACE.md`, `docs/guides/`): must be current and terse; stale claims are findings.

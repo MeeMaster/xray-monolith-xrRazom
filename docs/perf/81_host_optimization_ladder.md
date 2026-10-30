@@ -7,7 +7,7 @@ ladder. **Ordering is by expected host frame-time win**; the *landing order*
 (§ Landing order, bottom) differs because one small fix changes every
 measurement taken after it.
 
-Shared rules (inherited from [`legacy/00_overview.md`](../archive/perf-legacy/00_overview.md)): vanilla /
+Shared rules: vanilla /
 single-player path byte-identical when xrRazom is inactive; sync correctness
 preserved when active; no multithreading (lives on `develop-gamma`); no wire
 format changes anywhere in this ladder; behaviour-altering co-op changes ship
