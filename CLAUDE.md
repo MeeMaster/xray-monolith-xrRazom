@@ -106,7 +106,7 @@ GAMMA co-op runs against ~577 active mods; we have no full map of what can break
    - **General gap:** a *class* of mod behaviour we don't handle (exemplar: B4 — peer-side `alife():release` sweeps from `actor_on_update`; one structural guard covers every mod in the class). If several mods could trigger the same failure, it's a gap — prefer the structural fix over per-mod patches. This is the align-with-vanilla principle applied to mod support.
 
 3. **Fix per class:**
-   - **Mod patch** → `xrr_patch_*.script` / config override. One dedicated patch per mod — never fold several mods into a shared patch file.
+   - **Mod patch** → `xrr_patch_*.script` / config override. One dedicated patch per mod — never fold several mods into a shared patch file. Exception: a mod's redundant world-init on the peer (a first-run spawner, a release sweep) is muted by one row in the shared `xrr_patch_peer_world_init.script`, not a file of its own.
    - **Gap fix** → a structural change in xrRazom proper, in its own clean commit — never mixed with mod patches.
 
 **Protocol changes for mod compat must generalize.** If a compat fix seems to need a new RPC, first look for the general mechanism: extend an existing message (sub-action byte, sentinel flag — see *Message protocol*) or design one message that covers the whole *class* of mod behaviour. Per-mod, non-reusable wire cases are how we drown. Improving the network layer is welcome — but the design gets thought through and stated out loud before a slot is minted.
