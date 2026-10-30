@@ -25,10 +25,8 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [designs/ids/xrr_deferred_queue_deadlines.md](designs/ids/xrr_deferred_queue_deadlines.md) | proposed | Wall-clock deadlines that still drop one-shot wire state in deferred queues (avatar materialize, grenade phase 2, PDA role, three parks to classify); the rule and the fixed queues: [engine/alife-objects-ids.md](engine/alife-objects-ids.md#deferred-and-id-keyed-queues) |
-| [designs/architecture/xrr_architecture_direction.md](designs/architecture/xrr_architecture_direction.md) | in-progress | ADR-001: lifecycle contract, NetManager shrink, test seam, message-slot table |
 | [designs/architecture/xrr_gns_lane_separation.md](designs/architecture/xrr_gns_lane_separation.md) | proposed | Split the single reliable FIFO into GNS lanes for QoS tiering, gated on a trigger condition |
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
-| [designs/architecture/xrr_step1_lifecycle_contract.md](designs/architecture/xrr_step1_lifecycle_contract.md) | proposed | Subsystem lifecycle contract: session-scope reset units replacing hand-listed teardown calls |
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
@@ -40,14 +38,8 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [xrr_architecture_direction.md](designs/architecture/xrr_architecture_direction.md) | in-progress | ADR-001: lifecycle contract, NetManager shrink, test seam, message-slot table |
-| [xrr_container_sync_split.md](designs/architecture/xrr_container_sync_split.md) | implemented | Split xrr_container_sync.cpp into sync plus xrr_container_intent, wire-identical |
 | [xrr_gns_lane_separation.md](designs/architecture/xrr_gns_lane_separation.md) | proposed | Split the single reliable FIFO into GNS lanes for QoS tiering, gated on a trigger condition |
-| [xrr_manager_cleanup_plan.md](designs/architecture/xrr_manager_cleanup_plan.md) | implemented | Move host transition, Lua bind table and other non-member code out of XrrNetManager (P1-P7) |
-| [xrr_manager_separation_plan.md](designs/architecture/xrr_manager_separation_plan.md) ⚠ | implemented | Separate XrrNetManager into a link type, a lifecycle sequencer and refiled domain senders |
 | [xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
-| [xrr_step1_lifecycle_contract.md](designs/architecture/xrr_step1_lifecycle_contract.md) | proposed | Subsystem lifecycle contract: session-scope reset units replacing hand-listed teardown calls |
-| [xrr_step2_netmanager_decoupling.md](designs/architecture/xrr_step2_netmanager_decoupling.md) | implemented | Widened decoupling of XrrNetManager: delete XrrSendChannel, move state and senders to modules |
 
 ## designs/features/
 
@@ -70,15 +62,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
 | [xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; fix the Noah oscillator first. The built restrictor model: [guides/world_sync_objects.md](guides/world_sync_objects.md#restrictors-and-doors) |
 
-## audits/
-
-| Doc | Status | What it is |
-|---|---|---|
-| [xrr_live_session_385427c39.md](audits/xrr_live_session_385427c39.md) | reference | Findings from the first live session after the shared-id refactor, with fixes and retests |
-| [xrr_manager_state_of_the_code.md](audits/xrr_manager_state_of_the_code.md) | reference | Analysis of XrrNetManager flaws F1-F15 and the shape of its responsibilities |
-| [xrr_step2_decoupling_datapack.md](audits/xrr_step2_decoupling_datapack.md) | reference | Raw census data behind the XrrNetManager decoupling design (members, clusters, Lua binds) |
-| [xrr_world_items_analysis_2026-09-14.md](audits/xrr_world_items_analysis_2026-09-14.md) ⚠ | implemented | Structural analysis of the old xrr_world_items file and the plan to split it |
-
 ## journeys/
 
 | Doc | Status | What it is |
@@ -95,7 +78,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [xrr_issue62_wire_shapes_handoff.md](handoffs/xrr_issue62_wire_shapes_handoff.md) | reference | Handoff for the issue-62 wire-shape audit: one struct per recurring request form |
-| [xrr_step2_decoupling_grounding_task.md](handoffs/xrr_step2_decoupling_grounding_task.md) | reference | Task spec for the multi-agent grounding pass on XrrNetManager decoupling |
 
 ## engine/
 
@@ -116,6 +98,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [attachment_tuner.md](guides/attachment_tuner.md) | reference | How to use the in-game console tool that live-tunes attachment, prop and weapon offsets |
+| [code_architecture.md](guides/code_architecture.md) | reference | How xrRazom's own C++ is cut: the engine boundary, what XrrNetManager still is (composition root, session sequencer, routing primitives) and what moved off it (XrrLink, XrrHostTransition, XrrWorldEntry, domain modules), writers beside readers, the inbound dispatch chain, message-table mechanics, the broadcast guards, the item and container module map, decisions and known gaps |
 | [coop_ui.md](guides/coop_ui.md) | reference | What players see of each other: the party panel, map arrows and palette colours, engine point spots and sticky arrows, map marks, ping tags, party focus, PAW switched off in co-op, squad and stash mark traps, connection health, message boxes, locked option panels, text rebuilt in the reader's language, known gaps |
 | [hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
 | [item_sync.md](guides/item_sync.md) | reference | Items players hold, move and loot: one host id per item, the peer's lease and the gear-id seams, possession on the host (the transfer, the avatar's real inventory, death settlement), XrrItemSnapshot and bake-then-apply, which items ride the channels, ammo, scopes and the attached flag, Lua item data and parts, the peer's own inventory, intents (routing, takes, drops, gifts, money, container writes, applying host moves), bolts, stash reads, corpse and mutant loot, traders, a dead player's body, decisions and known gaps |

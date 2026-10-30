@@ -881,7 +881,7 @@ void CMissile::activate_physic_shell()
 }
 
 // xrRazom: peer-side grenade activation — bypasses animation state machine
-// Called from XrrNetManager::drain_pending_grenades after spawn completes.
+// Called from MirrorRegistry::drain_pending_grenades after spawn completes.
 void CMissile::peer_activate_throw(const Fvector& pos, const Fvector& vel, u16 initiator_id)
 {
 	// The throw origin is camera-derived (head height) — inside the thrower's

@@ -1,0 +1,20 @@
+# Contradictions — package C, check group 1 (ADR-001, manager state audit, CLAUDE.md)
+
+Ledgers: `xrr_architecture_direction.md`, `xrr_manager_state_of_the_code.md`, `memory_C_adr.md`. Paths relative
+to `src/xrGame/xrRazom/`. All settled by code unless marked OPEN.
+
+| # | Source | Doc says | Code does | Settled? |
+|---|---|---|---|---|
+| C1-1 | ADR Step 4 | table `net/xrr_msg_table.inc`, `XRR_MSG(NAME, VALUE, JOINFLOW)`, `XRR_MSG_RETIRED(0xNN)`, values byte-identical, uniqueness `static_assert` | `net/xrr_msg_table.h`, `XRR_MSG(name, jf, short)`, no value column, no retired rows; compiler numbers rows; `static_assert`s on row floor, short-name uniqueness, HELLO == 0 (`net/xrr_net_rpc.cpp`) | by code |
+| C1-2 | ADR Step 4 diagnosis, "Explicitly not doing" | keep slot numbers stable as policy; 4a "next free number, never reuse a retired one"; no renumbering in 4c | numbers are positional; reordering is free because `xrr_msg_table_fingerprint` (row names in order) is in HELLO and a mismatch is rejected (`xrr_on_hello_received`) | by code |
+| C1-3 | ADR Step 2b | rank/rep + stats-blob + condition-blob cluster → `sync/xrr_relation_sync.*` | it lives in `sync/xrr_peer_report.*` (`xrr_handle_peer_progress`, `xrr_send_peer_stats_restore`, `xrr_send_peer_condition_restore`); `xrr_relation_sync.*` holds relations and goodwill | by code |
+| C1-4 | ADR Step 2 item 8 | leave the `XrrNet()` Lua facade untouched | `XrrNetType` reduced to 24 binds; MCM binds moved to `XrrMcm()` (`net/xrr_net_script.cpp`) | by code |
+| C1-5 | ADR Context / open item 1; CLAUDE.md *Adding a message* step 3 | dispatch = 348 case labels in 7 files / reader is a "`dispatch_one` switch case" in `xrr_net_rpc.cpp`; writers in `xrr_net_manager_send.cpp` | `dispatch_one` is a wrapper; `dispatch_typed` runs pre-gates, then six chained `xrr_dispatch_*_msg` (`net/xrr_rpc_*.cpp`), then a residual switch; `xrr_net_manager_send.cpp` does not exist (writers are domain free functions) | by code; CLAUDE.md wording slightly stale |
+| C1-6 | ADR Step 3 / memory | "proven feasible": probe exe linked against `xrCore.lib` and run | no harness project, no test source, no probe artifact in the tree; `AiStateMask` not split out | OPEN (claim unverifiable; not built) |
+| C1-7 | ADR Context | 63,403 lines / 165 files; bridge ~190 functions in ~120 engine files; `XrrNetManager` header 1,264 lines / ~279 methods; 349 `is_host()` sites | 61,907 lines / 229 files; ~266 bridge decls, 148 engine includers; header 355 lines, 31 `m_` members, 88 out-of-line definitions; 460 `is_host()`/`m_is_host` uses in 72 files | by code (figures history) |
+| C1-8 | ADR Lifecycle scopes; memory step-1 note | `xrr_intent_clear_all_inflight` cascaded only from the level path (`xrr_world_items.cpp`), a latent leak | `sync/xrr_world_items.cpp` gone; cascaded from `xrr_item_facts_clear` (`sync/xrr_item_facts.cpp`), called on both level and session paths | by code |
+| C1-9 | CLAUDE.md *Engine injection pattern* / layout | `xrr_engine_bridge.h` is the only xrRazom header engine files include | `xrEngine/x_ray.cpp` also includes `net/xrr_net_init.h` (decl-only, commented as a deliberate non-bridge include) | by code; CLAUDE.md overstates by one |
+| C1-10 | audit §0–§2 | link is part of the manager (`poll_loop`, `on_connection_changed`, handoff queues in `xrr_net_manager.cpp`); "the thread boundary is a comment" (F9) | `XrrLink` (`net/xrr_link.{h,cpp}`) owns them; manager holds `m_link` | by code |
+| C1-11 | audit F2/F3/F4 | live latch defects in `m_level_change_in_flight`, `m_pending_save_load_notify`, pending-join members | state moved to `XrrHostTransition` / `XrrWorldEntry` / `XrrPendingJoin`; `abort()`, `reset()` cover the paths | by code |
+| C1-12 | audit F12 | peer transition is a C++ → Lua `OnLoadLevel` → C++ round trip via `_G.XrrChangeLevelIssued` | no `OnLoadLevel`, no `XrrChangeLevelIssued` anywhere in tree | by code |
+| C1-13 | audit F11 | `sync/xrr_teleport_sync.cpp` walks into `peers().empty()` on a peer | `xrr_teleport_send_all` returns early unless `is_host()` | by code |

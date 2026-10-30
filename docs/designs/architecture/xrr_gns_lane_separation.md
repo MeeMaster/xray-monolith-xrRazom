@@ -95,7 +95,7 @@ Not a config flip:
    bypassing `m_rpc` entirely. The interface was deleted for that reason. Lanes would have to be
    threaded through the ~14 routing primitives on `XrrNetManager` themselves, which is the bulk of
    this step's cost — growing a send interface to cover them instead is the one-implementation
-   god-interface ADR-001's Option B rejects.
+   god-interface [code_architecture.md](../../guides/code_architecture.md#decisions-that-stand) rejects.
 3. `ConfigureConnectionLanes` runs once per connection, host side, right after connect (peer-side
    lanes are independent — GNS lanes are per-direction).
 4. Every `XrrMsgType` needs a lane assignment (§3) plus the ordering audit (§4).

@@ -92,12 +92,11 @@ public:
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
 
     // Once per world entry, when the gear restore settled or the actor is dead;
-    // the host's transition barrier waits on it. On the manager: reads
-    // m_pending_restore and owns m_live_sent.
+    // the host's transition barrier waits on it. On the manager: it writes
+    // m_live_sent, which has no public setter.
     void send_peer_live_if_settled();
     bool peer_live_sent() const { return m_live_sent; }
     // false = gated (no live world, or PEER_LIVE not sent yet), nothing sent.
-    // On the manager: reads m_live_sent.
     bool send_peer_goodwill(u8 community, u8 kind, s32 value);
 
     // Local actor only. From fake_start it sends CLIENT_READY despite a pending

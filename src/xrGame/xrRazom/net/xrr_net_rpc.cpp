@@ -916,8 +916,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
 // Queue drain (main-thread only)
 
-// Touches no world state, so enqueue() may call it off the main thread. Built at
-// compile time to avoid a thread-safe-init guard on that path.
+// Built at compile time, so the per-message lookup needs no static-init guard.
 struct XrrJoinFlowTable { bool v[256]; };
 
 static constexpr XrrJoinFlowTable xrr_make_join_flow_table()

@@ -69,7 +69,7 @@ void XrrWorldEntry::reset()
     m_pending_world_sync      = false;
     m_join_bulk_received      = false;
     m_boot_in_flight          = false;
-    // Deliberately kept: m_coop_boot_latch (it reports a mid-boot end_session),
+    // Kept once booted: m_coop_boot_latch (it reports a mid-boot end_session),
     // m_host_auto_attempted (no re-host after a disconnect) and m_shroud_on.
     m_deferred_load_level.clear();
     m_held_actor_state.clear();
