@@ -30,6 +30,8 @@ The message table, wire format and handshake rules are in CLAUDE.md → *Message
 - [The world clock](#the-world-clock) — reading it mid-frame, sub-minute corrections, `TIME_SYNC`,
   the world-create seed, the ChangeLevel drift.
 - [The host's NPC stream rates](#the-hosts-npc-stream-rates) — crows and the scope wedge's three copies.
+- [The game type stays single](#the-game-type-stays-single) — what a non-`single` type would switch,
+  the MP branches xrRazom reimplements, the `&&` co-guard, what the guards cost.
 - [Containers, packets and init traps](#containers-packets-and-init-traps) — `xr_vector{N}`, empty
   readers, null `shared_str`, static containers, global threads, corrupt event packets.
 
@@ -104,7 +106,10 @@ two calls, which are not equivalent:
   after `LOAD_LEVEL` tore the level down.
 
 So a message without `jf=1` waits, silently, until the world is built. Nothing logs the delay, so it
-reads as "the feature did not work". A message that must apply before the world, such as
+reads as "the feature did not work". Most world state therefore lands only once the world is live,
+inside the join's long frames; the queues that then act on an id later are in
+[alife-objects-ids.md](alife-objects-ids.md#deferred-and-id-keyed-queues). A message that must apply
+before the world, such as
 `MCM_AUTHORITY` (the host's MCM overlay, read by mods at module load), needs two things:
 1. `jf=1` on its row. Its order against `SHOW_START` and `LOAD_LEVEL` then follows from the FIFO
    drain, since they are join-flow too.
@@ -124,9 +129,10 @@ path is easy to forget. In a join-flow handler write `g_pGameLevel ? Actor() : n
 `Actor()` is safe.
 
 **xrRazom: the peer holds the actor's state until its first update.** `dispatch_typed`
-(`net/xrr_net_rpc.cpp`) holds back `is_actor_state_msg` types (info portions, `JOIN_ACTOR_PSTOR`,
-`PEER_PSTOR`, `JOIN_TASK_BULK`, `JOIN_PRE_COMPLETE`), in arrival order, while the peer's world is not
-live. `XrrNetManager::set_game_loaded(true)` replays them. The actor binder's first update reaches that
+(`net/xrr_net_rpc.cpp`) holds back the six `is_actor_state_msg` types — `JOIN_INFO_PORTIONS`,
+`INFO_PORTION_DISABLE`, `JOIN_ACTOR_PSTOR`, `PEER_PSTOR` (every sub-action), `JOIN_TASK_BULK`,
+`JOIN_PRE_COMPLETE` — in arrival order, while on a non-host `!(is_game_loaded() && g_pGameLevel)`.
+`NPC_INFO_PORTION` is not held. `XrrNetManager::set_game_loaded(true)` replays them. The actor binder's first update reaches that
 call before any `actor_on_first_update` reader runs.
 
 A boot in flight also holds a newer `LOAD_LEVEL`, and what follows it, until the world is ready.
@@ -189,13 +195,18 @@ peer that has a character. The peer meanwhile waits behind its load-screen hold.
 
 **xrRazom: `PEER_LIVE`, not `CLIENT_READY`, lets the host make a transition.** `CLIENT_READY` only
 marks a peer ready for the join bulk. The peer sends `PEER_LIVE` (`send_peer_live_if_settled`,
-`net/xrr_net_manager.cpp`) once it is past the load screen and its gear restore has settled. While a
-peer is still in flight (`xrr_level_any_peer_in_flight`), two gates refuse, both in
-`net/xrr_net_level_change.cpp`, and both queue a "waiting" notice:
-- `xrr_level_change_refused` refuses a host `change_level`. It also retracts a transition notice
-  already sent and aborts the host transition. The refusal is not queued, so a refused scripted
-  `change_level_now` is lost.
-- `xrr_block_host_save_load` refuses a host save load; its caller then skips the load.
+`net/xrr_net_manager.cpp`) once it is past the load screen and its gear restore has settled. A peer is
+in flight (`xrr_level_any_peer_in_flight`) while it is connected, has a character in PeerDb and has
+not sent `PEER_LIVE`; a peer without a character, one still on the faction screen, never blocks. While
+one is, three gates refuse, all in `net/xrr_net_level_change.cpp`
+([who starts a transition](../guides/session_lifecycle.md#who-starts-a-transition)):
+- `xrr_level_change_refused` refuses a host `change_level` and queues a "waiting" notice. It also
+  retracts a transition notice already sent and aborts the host transition. The refusal is not
+  queued, so a refused scripted `change_level_now` is lost.
+- `xrr_block_host_save_load` refuses a host save load and queues a "waiting" notice; its caller then
+  skips the load.
+- `xrr_level_handle_peer_request` refuses a peer's `PEER_LEVEL_REQUEST` and answers the requester
+  with `PEER_SCREEN_MSG` kind 2.
 
 **xrRazom: a host level change sends `LOAD_LEVEL` before the host's own save and reload.**
 `on_host_level_change` (`net/xrr_net_level_change.cpp`) runs inside `CALifeUpdateManager::change_level`,
@@ -353,6 +364,100 @@ peer's ordinary crow wedge stays bounded at 100 m, so long range never crows in 
 serving the NPCs nearest a peer before the rest. A strict near-first order
 would starve far mirrors. A capped near share would need a design, and none is chosen. The cap's
 analysis is item 9 of [83_complexity_audit.md](../perf/83_complexity_audit.md).
+
+## The game type stays single
+
+**xrRazom: every process runs a `single` game, and xrRazom never touches the game type.** No code
+under `src/xrGame/xrRazom/` uses `m_e_game_type`, `m_game_type`, `eGameID` or `IsGameTypeSingle`. Host
+and peer each run a single-player game with its own local `xrServer`. The engine's own client/server
+replication is dormant on both; xrRazom replicates on its own wire.
+
+**Vanilla: a non-`single` type selects a different game, not a set of MP features.** The type is the
+second token of the start options (`IGame_Persistent::params`, parsed in `GamePersistent.cpp`). Any
+other value:
+- makes the `CLevel` start (`Level_start.cpp`) create `xrGameSpyServer` instead of `xrServer`;
+- makes `xrServer::Connect` (`xrServer_Connect.cpp`, `game_base.cpp`) build `game_sv_Deathmatch`, TDM,
+  AHunt or CTA instead of `game_sv_Single`, the only game that owns ALife;
+- makes `CSObjectItemClientServerSingleMp::client_object` / `server_object`
+  (`src/xrServerEntities/object_item_client_server_inline.h`) construct `CActorMP` / `CSE_ActorMP`;
+- trips `Actor()`'s assert (`Actor_Network.cpp`, [above](#the-inbound-queue-and-the-dispatch-pumps));
+- deletes every script binder object (the binder's `IsGameTypeSingle` branch, `script_binder.cpp`);
+- makes `CInventoryOwner` (`InventoryOwner.cpp`) load the `mp_actor` character and skip trader and
+  profile init;
+- picks the `_mp` key group (`GamePersistent.cpp`);
+- switches off the alife commands, `save` and `ph_*` (`console_commands.cpp`).
+
+`IsGameTypeSingle` is bound to Lua (`level_script.cpp`), so vanilla and mod scripts branch on it too.
+
+The guarded sites fall into four classes:
+1. **Game selection:** the list above.
+2. **SP gameplay that MP switches off:** satiety, power leak, overweight, the alcohol, psy and death
+   effectors, boosters on game time, `eActorBeforeDeath`, `CActor::Hit`'s SP block (`Actor.cpp`; it
+   also carries `xrr_wounded_note_hit`), upgrade armour in `BoneProtections.cpp`, spawn upgrades,
+   weapon bore and hide, PDA tasks, ranking and logs, `CMapManager`'s map-location callbacks, relation
+   crosshair colours, the trade and money UI, `GE_KILL_SOMEONE` → `CBaseMonster::on_kill_enemy`, and the
+   focus hints in `Actor.cpp` (which carry `xrr_npc_is_busy` / `xrr_npc_talk_allowed`).
+3. **Engine NET-layer replication**, dead whatever the type, because `OnClient()` co-guards it or it
+   needs an engine client: `xrServer::SendUpdatesToAll` (`M_UPDATE_OBJECTS`), the PPMD/LZO compression
+   (`xrServer_updates_compressor.cpp`, `Level_start.cpp`), the `Level_network.cpp` throttle,
+   `NETFLAG_MINIMIZEUPDATES` (`Level_network_spawn.cpp`), `CLevel`'s disconnect clear (`Level.cpp`),
+   `CInventory::Action`'s `kDROP` → `SendActionEvent` (`Inventory.cpp`, inside `OnClient()`),
+   `CLevel::ClearAllObjects`'s MP log-instead-of-FATAL (`Level_network.cpp`), and the MP `players` map
+   (`game_cl_base.cpp`, `game_sv_base.cpp`; xrRazom's equivalent is `player/xrr_player_manager`).
+4. **DM/TDM/AH/CTA rules:** spectator, teams, votes, radmin, the reward generator, auto-removal timers,
+   respawn invincibility, lean-blocks-fire. No co-op use.
+
+**xrRazom: the MP branches co-op needs are reimplemented on xrRazom's wire.**
+
+| Vanilla MP branch | xrRazom |
+|---|---|
+| `CInventoryItem::net_Export` / `Interpolate` (`inventory_item.cpp`), `CPhysicObject` (`PhysicObject.cpp`), `CWeapon`, `CWeaponAmmo`, `CGrenade` (`make_Interpolation`) | `sync/xrr_physics_sync` (host-clock playback), item facts and snapshots, `xrr_send_grenade_throw` / `xrr_send_player_grenade_throw` (`sync/xrr_grenade_send.cpp`) |
+| Actor PH-state export, the remote actor (`Actor_Network.cpp`) | the `PLAYER_PHYS` bit: `compute_player_delta_mask` / `write_player_state` (`player/xrr_player_sync.cpp`), read by `handle_player_state` (`net/xrr_rpc_player_sync.cpp`). `CXrrPeerAvatar` derives from `CActorMP` and reuses its CrPr and interpolation; no `actor_mp_*` file carries a game-type guard |
+| `ClientEat` (`ActorInput.cpp`), `GEG_PLAYER_USE_BOOSTER` (`eatable_item.cpp`, `actor_mp_client.cpp`) | `xrr_on_actor_item_use` (`player/xrr_player_sync.cpp`, called from `Inventory.cpp`). `CXrrPeerAvatar::OnEvent` (`player/xrr_peer_avatar.h`) skips `CActorMP`'s booster path by calling `actor_inherited::OnEvent` |
+| `SHit`'s SP-only `aim_bullet` (`Hit.cpp`) | `core/xrr_hit_wire.h` always carries `aim_bullet` |
+| `CWeaponMagazinedWGrenade`'s `net_Spawn` GL rebuild (`WeaponMagazinedWGrenade.cpp`) | `XrrItemSnapshot::apply_to` (`sync/xrr_item_snapshot.cpp`) fills `m_magazine2` to the real count |
+| Ownership checks (`Inventory.cpp`, `xrServer_process_event_ownership.cpp`) | intents and facts: `net/xrr_item_intent_send.cpp`, `sync/xrr_possession.cpp`, `sync/xrr_container_intent.cpp` |
+| MP disables crows globally: `rsDisableObjectsAsCrows` (the `CLevel` frame, `Level.cpp`) | scoped, on the host: `CAI_Stalker::AlwaysTheCrow`, `CCustomMonster::AlwaysTheCrow`, `CWeapon::AlwaysTheCrow` → `xrr_peer_wants_crow_id` ([NPC stream rates](#the-hosts-npc-stream-rates)). Peer mirrors stay on the SP crow model: `xrr_apply_npc_state_bulk` (`mirror/xrr_mirror_apply.cpp`) pushes position onto a mirror whose `UpdateCL` is not running (`updatecl_stale`), and `xrr_mirror_add_script_anim` clears a dormant mirror's queue |
+| MP never spawns debris locally (`PHDestroyable.cpp`) | edited in place: `peer_skip_debris` |
+
+**xrRazom relies on SP-only plumbing.** Flipping the type would remove it: `CEntityAlive::Die`'s
+`GE_ASSIGN_KILLER` (`entity_alive.cpp`; `CXrrPeerAvatar::Die` calls `CEntityAlive::Die` for it), the
+killer event in `Entity.cpp`, the failed-take `GE_OWNERSHIP_REJECT` in `Actor_Events.cpp`,
+`GE_KILL_SOMEONE` in `xrServer_process_event.cpp`, and the script binders (`script_binder.cpp`).
+
+**xrRazom: an SP branch is narrowed with `&&`, never by flipping the type.** The SP guard stays and an
+xrr predicate is conjoined to it:
+- `PHDestroyable.cpp`: `IsGameTypeSingle() && !peer_skip_debris`;
+- `CEntityAlive::Die` (`entity_alive.cpp`): `IsGameTypeSingle() && !xrr_is_remote_authored_or_corpse(this)`
+  before `RELATION_REGISTRY().Action(… KILL)`;
+- `MainMenu.cpp`: `IsGameTypeSingle() && !xrr_has_active_peers()` for the pause
+  ([ui-dxml-fonts.md](ui-dxml-fonts.md#the-main-menu)).
+
+**xrRazom: what the guards cost, and the workarounds.**
+- `CInventoryItem::net_Export` bails under the guard, so `CSE_ALifeInventoryItem::UPDATE_Read`'s
+  `o_Position` write never runs. `xrr_transfer_item` and `xrr_move_item` (`sync/xrr_possession.cpp`)
+  write `o_Position`, node and graph themselves. Creature CSEs do track.
+- There are no MP update-rate knobs: `register_mp_console_commands()` is commented out in
+  `console_commands.cpp`, and `psNET_ServerUpdate` is read only past `xrServer::SendUpdatesToAll`'s
+  single early return. The avatar rate is xrRazom's own `xrr_player_sync_ms` (`g_xrr_player_sync_ms`,
+  `console_commands.cpp`).
+- There is no vanilla auto-select on pickup: `CActor::SelectBestWeapon` (`Actor_Weapon.cpp`) returns
+  under the guard. The dead-parent take refusal (`xrServer_process_event_ownership.cpp`) is MP-only.
+
+So the type stays `single`, and no MP branch is ever enabled wholesale. A single MP branch is adopted
+only on a matching symptom, by co-guarding it in place with an xrr predicate as `peer_skip_debris`
+does, never by a new global flag. If the `UpdateCL`-not-running workarounds in
+`mirror/xrr_mirror_apply.cpp` grow, the aligned fix is a peer-side mirror crow bubble, not the global
+crow flag.
+
+**Known gaps: two MP branches are not ported, and no symptom has been reported for either.**
+- Teleport damage grace: the MP branch of `CActor` and `CCustomMonster` (`Actor.cpp`,
+  `CustomMonster.cpp`) calls `BlockDamageSet` after `ForceTransform`; nothing under `xrRazom/` does. If
+  a peer or a mirror takes damage on a sync-driven teleport, gate that branch on
+  `xrr_session_active()`.
+- Ragdoll integration: `CharacterPhysicsSupport.cpp`'s MP branch calls `SetIgnoreDynamic()` instead of
+  `SetPrefereExactIntegration()` + `SetDeadBody()`. It matters only if mirror corpses fight dynamic
+  props (`sync/xrr_corpse_sync` streams the pose).
 
 ## Containers, packets and init traps
 

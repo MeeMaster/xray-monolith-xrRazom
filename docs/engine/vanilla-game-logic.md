@@ -1,7 +1,8 @@
 # Vanilla game logic
 
 Game-rule behaviour to know before you touch story state, factions or travel, in vanilla Anomaly and
-in xrRazom: how info portions carry story mode and how xrRazom replicates the actor's, where every
+in xrRazom: how info portions carry story mode and how xrRazom replicates the actor's, how a condlist
+is parsed and whose actor a task condlist sees, where every
 encyclopedia unlock passes, how faction relations and goodwill are computed and where vanilla corrupts
 them, what a level transition does before the level loads, and how big the levels are. Each fact names
 the file and function it describes, so you can re-check it against the tree. **Vanilla** marks engine
@@ -22,6 +23,8 @@ or base-script behaviour; **xrRazom** marks what this repo adds.
 
 - [Info portions](#info-portions) — story mode as an info portion, the two-way replication of the
   actor's info portions, the ones that never replicate, the condlist back door.
+- [Condlists](#condlists) — the grammar as compiled, `~N` chances, typed params, the actor a task
+  condlist gets.
 - [The encyclopedia](#the-encyclopedia) — the one function pair every unlock passes through.
 - [Relations and goodwill](#relations-and-goodwill) — the attitude formula and thresholds,
   `ForceSetGoodwill`, the random side effects of a goodwill reward, limits and sympathy, the
@@ -96,6 +99,21 @@ reaches the host, and host restrictors that are not peer-aware react to it. Only
   `_G.xrr_suppress_condlist_info_sync` on a peer (`xrr_patch_quest_story_effects.script`), and
   `send_info_portion` reads it before a peer sends.
 
+## Condlists
+
+**Vanilla: a condlist's clauses are typed when it is compiled.** `xr_logic.extract_conditions` types the
+five clause prefixes `+`, `-`, `=`, `!` and `~` as 1–5. It converts each function parameter with
+`tonumber(p) or p`, so a numeric parameter reaches the condition function as a number, not a string.
+
+**Vanilla: `~N` passes N % of the time.** `xr_logic.pick_section_from_condlist` fails the clause when
+`N < math.random(100)`, so `~30` is a 30 % chance.
+
+**Vanilla: task condlists get the actor on both arguments.** `task_objects.script` and
+`task_manager.script` evaluate every task condlist (`on_init`, `on_complete`, `on_fail`, `on_cancel`,
+`on_reversed`, the status and reward condlists) with `(db.actor, db.actor)`. On a host that is the host's actor, whichever player acted.
+How a condlist treats an avatar passed as the actor is in
+[actor-avatar-npc.md](actor-avatar-npc.md#meet-talk-and-conditions).
+
 ## The encyclopedia
 
 **Vanilla: every unlock passes through `unlock_note` / `unlock_article`.** Both live in
@@ -162,10 +180,14 @@ reproduce them either, because they are random. Measure the actor's goodwill bef
 **Vanilla: goodwill limits and dead fields.**
 - Faction goodwill toward the actor is clamped to `community_goodwill_limits`, −3000..3000
   (`game_relations.ltx`, read in `relation_registry.cpp`). Negative values are legal.
-- An NPC's sympathy comes from its faction's `[communities_sympathy]` row
-  (`CCharacterInfo`, `character_info.cpp`), and every row is 0.0. The engine's attack and kill cascade
-  scales its faction-goodwill change by sympathy (`relation_registry_actions.cpp`), so it changes no
-  faction goodwill. Personal goodwill still changes.
+- An NPC's sympathy defaults to its faction's `[communities_sympathy]` row
+  (`CCharacterInfo`, `character_info.cpp`), and every row is 0.0. A squad description can override it:
+  `sim_squad_scripted:set_squad_sympathy` (on creation and load) sets its `sympathy` on each member,
+  directly when online and through `db.goodwill.sympathy`, applied at the member's `xr_motivator` net
+  spawn, when offline. Several base squads set `sympathy = 1` (Marsh base, Jupiter Yanov leaders, a
+  Zaton squad). The engine's attack and kill cascade scales its faction-goodwill change by sympathy
+  (`relation_registry_actions.cpp`), so it changes faction goodwill only for those NPCs. Personal
+  goodwill always changes.
 
 ### The `reset_all_relations` bug
 

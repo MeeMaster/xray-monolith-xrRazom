@@ -24,7 +24,7 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [audits/deferred_state_timer_audit_2026-08-29.md](audits/deferred_state_timer_audit_2026-08-29.md) ⚠ | in-progress | Audit of wall-clock deadlines that drop wire state in deferred queues, with fixes for the worst ones |
+| [designs/ids/xrr_deferred_queue_deadlines.md](designs/ids/xrr_deferred_queue_deadlines.md) | proposed | Wall-clock deadlines that still drop one-shot wire state in deferred queues (avatar materialize, grenade phase 2, PDA role, three parks to classify); the rule and the fixed queues: [engine/alife-objects-ids.md](engine/alife-objects-ids.md#deferred-and-id-keyed-queues) |
 | [designs/architecture/xrr_architecture_direction.md](designs/architecture/xrr_architecture_direction.md) | in-progress | ADR-001: lifecycle contract, NetManager shrink, test seam, message-slot table |
 | [designs/architecture/xrr_gns_lane_separation.md](designs/architecture/xrr_gns_lane_separation.md) | proposed | Split the single reliable FIFO into GNS lanes for QoS tiering, gated on a trigger condition |
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
@@ -50,12 +50,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_step1_lifecycle_contract.md](designs/architecture/xrr_step1_lifecycle_contract.md) | proposed | Subsystem lifecycle contract: session-scope reset units replacing hand-listed teardown calls |
 | [xrr_step2_netmanager_decoupling.md](designs/architecture/xrr_step2_netmanager_decoupling.md) | implemented | Widened decoupling of XrrNetManager: delete XrrSendChannel, move state and senders to modules |
 
-## designs/avatar/
-
-| Doc | Status | What it is |
-|---|---|---|
-| [xrr_draftsman_identity_swap.md](designs/avatar/xrr_draftsman_identity_swap.md) ⚠ | implemented | Scoped db.actor/AC_ID swap around before-hit callbacks so peer hits count as player hits |
-
 ## designs/features/
 
 | Doc | Status | What it is |
@@ -68,6 +62,7 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
+| [xrr_deferred_queue_deadlines.md](designs/ids/xrr_deferred_queue_deadlines.md) | proposed | Wall-clock deadlines that still drop one-shot wire state in deferred queues; the rule and the fixed queues are in [engine/alife-objects-ids.md](engine/alife-objects-ids.md#deferred-and-id-keyed-queues) |
 | [xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 
 ## designs/world/
@@ -83,16 +78,10 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [anomaly_modding_book_notes.md](audits/anomaly_modding_book_notes.md) ⚠ | reference † | Study notes on the community Anomaly modding book, cross-checked against engine source and our tree |
-| [deferred_state_timer_audit_2026-08-29.md](audits/deferred_state_timer_audit_2026-08-29.md) ⚠ | in-progress | Audit of wall-clock deadlines that drop wire state in deferred queues, with fixes for the worst ones |
 | [gamma_session_triage_2026-10-04.md](audits/gamma_session_triage_2026-10-04.md) | reference | Two-run GAMMA session triage: peer drop-callback export, role flip on session loss, join item-move drops, emission statics, settlement vs PeerDb reload |
 | [gamma_session_triage_2026-10-13.md](audits/gamma_session_triage_2026-10-13.md) | in-progress | GAMMA session (host + pes, 17 joins): peer -dbg info leak, Haruka scavenging rolled with the host's skill, PeerDb drift, duplicate NPC snapshots on save-load joins; per-commit in-game verdicts |
-| [modded_exes_gamedata_audit.md](audits/modded_exes_gamedata_audit.md) ⚠ | reference | Audit of the modded-exes gamedata bundle: hidden dependencies and unused tools |
-| [single_game_type_guard_audit_2026-10-12.md](audits/single_game_type_guard_audit_2026-10-12.md) | reference | Every IsGameTypeSingle / eGameIDSingle site classified: why the game type stays "single" and which MP branches xrRazom already reimplements |
 | [upstream_contribution_candidates_2026-10-12.md](audits/upstream_contribution_candidates_2026-10-12.md) | reference | Our engine edits that fix vanilla and upstream still lacks, ranked; plus ungated edits that change single-player |
 | [upstream_delta_2026-08-27.md](audits/upstream_delta_2026-08-27.md) | superseded | Verdict on which upstream modded-exes fixes to cherry-pick; policy replaced by full merges ([mt/upstream/00_plan.md](mt/upstream/00_plan.md)), analysis still used as its watch list |
-| [vanilla_substitution_audit_2026-09-05.md](audits/vanilla_substitution_audit_2026-09-05.md) | reference | Audit of places xrRazom replaces a vanilla function with its own answer |
-| [xrr_isstalker_avatar_sweep.md](audits/xrr_isstalker_avatar_sweep.md) | reference | Per-site audit of IsStalker calls that misclassify the peer avatar clsid |
 | [xrr_live_session_385427c39.md](audits/xrr_live_session_385427c39.md) | reference | Findings from the first live session after the shared-id refactor, with fixes and retests |
 | [xrr_manager_state_of_the_code.md](audits/xrr_manager_state_of_the_code.md) | reference | Analysis of XrrNetManager flaws F1-F15 and the shape of its responsibilities |
 | [xrr_step2_decoupling_datapack.md](audits/xrr_step2_decoupling_datapack.md) | reference | Raw census data behind the XrrNetManager decoupling design (members, clusters, Lua binds) |
@@ -120,15 +109,15 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [actor-avatar-npc.md](engine/actor-avatar-npc.md) | reference | The actor's movement, condition and health writes, the peer avatar and how vanilla code and Lua see it, hits and before-hit callbacks, what a mirror NPC still runs, monster abilities on mirrors, NPC refresh and interpolation |
+| [actor-avatar-npc.md](engine/actor-avatar-npc.md) | reference | The actor's movement, condition and health writes, the peer avatar and how vanilla code and Lua see it (class tests, the before-hit identity swap), hits and before-hit callbacks, what a mirror NPC still runs, monster abilities on mirrors, NPC refresh and interpolation |
 | [build-configs.md](engine/build-configs.md) | reference | Which build configurations evaluate VERIFY, what the shipping build does not check, how xrRazom's cross-module includes resolve, the vanilla 1.5.3 engine commit |
-| [alife-objects-ids.md](engine/alife-objects-ids.md) | reference | Ids, create/spawn/register, ownership events, release, online/offline, teardown, saving, items and id-keyed queues — vanilla engine and xrRazom |
-| [lua-script-env.md](engine/lua-script-env.md) | reference | The Lua VM's lifetime, modules and globals, load-time rewrites, luabind binding rules, callbacks, monkey-patch capture timing, lifecycle points seen from Lua, formatting and ini traps |
-| [networking.md](engine/networking.md) | reference | Network threads, the inbound queue and dispatch pumps, sending and reach, keeping the world clock in step, the host's NPC stream rates, wire and container traps |
+| [alife-objects-ids.md](engine/alife-objects-ids.md) | reference | Ids (generator reuse order, the lease), create/spawn/register, ownership events, release, online/offline, teardown, saving, items and deferred / id-keyed queues (the frame-deadline rule) — vanilla engine and xrRazom |
+| [lua-script-env.md](engine/lua-script-env.md) | reference | The companion gamedata, the Lua VM's lifetime, modules and globals, load-time rewrites, luabind binding rules, callbacks and functors, monkey-patch capture timing, lifecycle points seen from Lua, vanilla script state traps (the xr_logic "nil" save poison), formatting and ini traps |
+| [networking.md](engine/networking.md) | reference | Network threads, the inbound queue and dispatch pumps, sending and reach, keeping the world clock in step, the host's NPC stream rates, why the game type stays single, wire and container traps |
 | [render-physics-anim.md](engine/render-physics-anim.md) | reference | Objects spawned during load that are never drawn, outfit visuals and attachments, bone callbacks lost on a visual change, the actor's torso hold clips, full-body gestures, dead-body collision, ragdoll playback, grabs, corpse weapon geoms, throws, forced vs deferred weather, the rs_stats profiler |
 | [threads-timing.md](engine/threads-timing.md) | reference | The MT frame and what runs on which thread, the scheduler's queues, Lua and physics on workers, the xrRazom worker-side hook table and rules, threading console variables and cross-machine divergence, the level loader and load-screen hold, frame time during a join, merging the MT upstream |
-| [ui-dxml-fonts.md](engine/ui-dxml-fonts.md) | reference | Script-window callbacks and keyboard capture, the Lua inventory and trade windows, dxml dispatch and XML file names, the options store and console variables, the main-menu patch, map spots, the GAMMA taskboard speaker, fonts and HUD text |
-| [vanilla-game-logic.md](engine/vanilla-game-logic.md) | reference | Info portions and their two-way replication, the encyclopedia unlock funnel, the attitude formula, goodwill reward side effects, the reset_all_relations bug, level-transition seams, time events, the input lock, level sizes |
+| [ui-dxml-fonts.md](engine/ui-dxml-fonts.md) | reference | Script-window callbacks and keyboard capture, the Lua inventory and trade windows, dxml dispatch and XML file names, ltx and DLTX loading, the options store and console variables, the main-menu patch, map spots, the GAMMA taskboard speaker, fonts and HUD text |
+| [vanilla-game-logic.md](engine/vanilla-game-logic.md) | reference | Info portions and their two-way replication, the encyclopedia unlock funnel, condlists, the attitude formula, goodwill reward side effects, the reset_all_relations bug, level-transition seams, time events, the input lock, level sizes |
 
 ## guides/
 

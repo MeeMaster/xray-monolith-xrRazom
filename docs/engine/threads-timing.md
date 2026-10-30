@@ -30,7 +30,7 @@ scheduler, crows and bones. The multithreading track's standing decisions and me
 - [The level loader](#the-level-loader) — the load task, the `bReady` latch, the join seed, the
   peer's load-screen hold, the shader Lua state.
 - [Frame time during a join](#frame-time-during-a-join) — the frozen load clock, the multi-second
-  apply frame, message age.
+  apply frame and later stall frames, message age.
 - [Merging the MT upstream](#merging-the-mt-upstream) — what to diff against, what to keep.
 
 ## Threads and what runs where
@@ -443,6 +443,13 @@ consequences:
   frame delta on their next update, which adds the whole long frame again.
 - Objects updated in the same frame sit on either side of the dispatch: some have already updated this
   frame, some have not.
+
+Frames after the apply stall too. On a GAMMA peer, the 15.7 s from `JOIN_PRE_COMPLETE` to the first
+mirror spawn held one 11.3 s frame and others of 2.4–3.9 s, and a 30.4 s step came just before
+`JOIN_PRE_COMPLETE`. One such
+frame crosses any wall-clock deadline of a few seconds in one step, which is why queues of one-shot
+wire state are bounded by edges or frame counts instead
+([alife-objects-ids.md](alife-objects-ids.md#deferred-and-id-keyed-queues)).
 
 The rule: seed a frame-integrated value (one the object advances by frame delta on each update) from
 the clock the object was last advanced to, not from now. The peer's handler computes:

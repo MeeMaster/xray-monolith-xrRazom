@@ -357,26 +357,98 @@ vanilla sets. It is not session-gated, so the local player's third-person body a
 
 **Vanilla: `IsStalker` and `character_community` reject the avatar.** `IsStalker` (`_g.script`)
 admits only `clsid.script_stalker`, `script_actor`, `stalker` and `actor`. The avatar's clsid,
-`XRRAVATR`, is none of them. `character_community` answers `"monster"` for anything `IsStalker` rejects,
-so without a patch the avatar reads as an enemy to every faction.
+`XRRAVATR`, is none of them. One registration backs both the object and its server entity
+(`ADD(CXrrPeerAvatar, CSE_ALifeCreatureActor, CLSID_XRR_PEER_AVATAR, "xrr_avatar")`,
+`src/xrServerEntities/object_factory_register.cpp`), so `se_obj:clsid()` is `clsid.xrr_avatar` too,
+and every `IsStalker(nil, se_obj:clsid())` alife sweep (vanilla `pda.calculate_rankings`, the repo-root
+`aaaa_script_fixes_mp.script` override of it) also rejects the avatar. `character_community` answers
+`"monster"` for anything `IsStalker` rejects, so without a patch the avatar reads as an enemy to every
+faction. `IsStalker` is the only `Is*` helper in `_g.script` that names actor clsids; the base scripts'
+direct `clsid.actor` checks (e.g. `utils_obj.is_actor`) are real actor-identity tests.
 
 xrRazom fixes the two differently (`xrRazom/gamedata/scripts/xrr_patch_common.script`):
 - `character_community` is patched globally (`patch_character_community_avatar`): for the avatar's
-  clsid it returns the object's own `character_community()`.
-- `IsStalker` is not patched globally but swapped per site. `XrrAvatarAwareCall` (the local
-  `call_with_proxy_isstalker`) installs an `IsStalker` that also admits the avatar. It calls the wrapped
-  function under `pcall`, then restores the global synchronously; the swap is depth-counted. A mod
-  that saved `IsStalker` mid-swap and restored it afterwards leaves the proxy installed. The swap
-  guards against that: it never captures its own proxy as the original, which would recurse.
+  clsid it returns the object's own `character_community()` when that is non-empty, else falls back to
+  vanilla (`"monster"`). The avatar carries `actor_<faction>`, tracking its disguise outfit
+  (`actor_stalker` without armour), as vanilla's raw return does for the real actor. So a mod that keys
+  a table by plain faction names drops avatars even after an `IsStalker` fix; strip the prefix, as
+  `player_faction` does ([Meet, talk and conditions](#meet-talk-and-conditions)).
+- `IsStalker` is not patched globally but swapped per site, because many vanilla gates must keep
+  excluding the avatar (below). `XrrAvatarAwareCall` (the local `call_with_proxy_isstalker`) installs
+  an `IsStalker` that also admits the avatar. It calls the wrapped function under `pcall`, then
+  restores the global synchronously; the swap is depth-counted. A mod that saved `IsStalker` mid-swap
+  and restored it afterwards leaves the proxy installed. The swap guards against that: it never
+  captures its own proxy as the original, which would recurse.
+
+**xrRazom: read avatar state through the client object, never its server entity.** The avatar's CSE
+serves none of the trader or creature luabind methods (`alive`, `rank` and `character_name` resolve
+nil), so a Lua `se:` call on it errors; C++ `smart_cast` is unaffected. That was seen in a run once and
+not re-checked. `avatar_entry_obj` (`xrr_patch_pda.script`) reads through the client object. So never
+let a swap admit an avatar into code that then calls CSE methods on it: `xrr_patch_kill_tracker.script`
+wraps only `ish_kill_tracker.safename`, not `new_kill`, whose `kse_obj:character_name()` branch errors on
+the avatar CSE.
+
+**xrRazom: where an avatar meets an `IsStalker` gate.** Its binder is empty and its CSE is never saved
+([The peer avatar](#the-peer-avatar)), so it is never in `db.OnlineStalkers` or the natural
+`db.storage` (the host's helicopter registration, `heli_sync_proxy_targets`, is the exception). Its CSE
+is in the live alife registry on both machines, so `alife():object(i)` sweeps meet it, as do
+`level.object_by_id`, a death or hit `who` and a zone's `obj`. On a peer only the other players are
+avatars; mirrors keep their real clsid, so `IsStalker` is right for them. AI-side streams run only on
+the host, so the patched gates below are host-side.
 
 Some vanilla `IsStalker` gates are correct as they stand: they decline an avatar, and need no guard.
 - `game_statistics.increment_npc_statistic`: a peer's action never credits the host's stats there.
 - `bind_monster`'s killer branch (`IsStalker(who) and who:alive()`, repo-root
   `gamedata/scripts/bind_monster.script`).
+- The `xr_corpse_detection` corpse scan (`IsStalker(obj) or IsMonster(obj)` on dead objects): admitting
+  an avatar would queue a downed player's body and end in `corpse:transfer_item`, an NPC stripping the
+  player.
+- The `s_kill_count` gate (`IsStalker(who) and who:alive()`) in
+  `xr_motivator.motivator_binder:death_callback`: inert in vanilla, since it loads, clamps and saves the
+  count without incrementing it.
+- The `bind_heli.heli_binder` and `bind_physic_object` killer branches; a peer's heli kill is credited
+  by `patch_heli_kill_attribution` (`xrr_patch_common.script`).
+- `xrs_facer` (and the repo-root `aaaa_script_fixes_mp.script` copy): `xrs_facer.check_enemy` refuses an
+  avatar regardless of `IsStalker`.
 
-Other gates are patched because they must see a peer. `patch_motivator_death_dispatch` patches
-`xr_motivator.motivator_binder.death_callback`: when the killer is an avatar, it re-raises
-`npc_on_death_callback` and stamps `death_by_id`.
+Other gates are patched because they must see a peer. Each engages only when
+`XrrPlayers():IsPlayerDummy` holds for the killer or target (the `is_enemy` /
+`ignore_enemy_by_overrides` wraps also need `XrrPeerCount > 0`); all are in `xrr_patch_common.script` unless
+named:
+- `patch_motivator_death_dispatch`: after the original `xr_motivator.motivator_binder.death_callback`
+  runs, it re-raises `npc_on_death_callback` for an avatar killer and stamps `death_by_id` and
+  `death_time` (`game.get_game_time()`). Vanilla's own dispatch stays gated out, so a listener sees the
+  death once.
+- `patch_game_relations_avatar_killer`: wraps `game_relations.online_npc_on_death` in the swap and
+  re-registers it on `npc_on_death_callback`, because vanilla registers it by function value.
+- `patch_dynamic_news_avatar`: class patches of `DynamicNewsManager:monster_on_death_callback` and
+  `:RadioInHeli`. The manager registers `self`, so a class patch covers the GAMMA override too. On a peer
+  both are stubbed out (`xrr_patch_client.script`).
+- `patch_combat_ignore_proxy_bypass` on `xr_combat_ignore.is_enemy`: for an avatar it dispatches
+  `on_enemy_eval` under the swap and honours `flags.override` before its relation check. The vanilla
+  body it skips is `on_enemy_eval`'s only dispatch point, so without this every mod hooking it (truce
+  zones, alliances, companion protection; e.g. `xrr_patch_rostok_peace_zone`, `xrr_patch_pba`) is inert
+  for peers. On a peer the wrapper never runs ([What a mirror still runs](#what-a-mirror-still-runs)).
+- PDA rankings (`xrr_patch_pda.script`): vanilla `calculate_rankings` runs untouched; the
+  `on_game_start` wrapper then inserts each live avatar into the visible slice by `character_rank()`,
+  and `on_ranking_request` builds avatar rows and counts the peer's place through `avatar_entry_obj`.
+  Avatars are kept out of the vanilla CSE sweep on purpose: routed through it, `on_ranking_request`
+  fails at `se:alive()` and the peer's board stays empty.
+- GAMMA target-ID mods are one class, handled with `XrrAvatarAwareCall`, one patch file per mod, each a
+  no-op without its mod: `xrr_patch_kill_tracker.script` (`ish_kill_tracker.safename`) †, and
+  `xrr_patch_stealth.script` (`visual_memory_manager.get_visible_value`, gated on `stealth_mcm`; the
+  engine looks the functor up by name per call, so it needs no re-registration).
+
+Known gaps:
+- `ranks.get_obj_rank_name` picks the stalker rank table only for `IsStalker` / `IsTrader` clsids, and
+  `xrr_patch_pda.script` calls it on the avatar outside `XrrAvatarAwareCall`
+  (`coc_rankings_set_description` and the ranking pack). The avatar's rank name in the PDA rankings
+  comes from the monster table, on the host and in what peers receive.
+- Low-confidence AI sites reject a peer and stay unfixed until a tester reports the behaviour:
+  `xr_camper`'s `action_patrol:process_danger` (the urgent-danger test on `best_danger_object`),
+  `mob_camp:select_state` (its `h.who` gate), and `npc_on_hear_callback` (in the table below).
+- GAMMA's `factionID_hud_mcm` shows no faction-ID card on a teammate; it is deliberately left
+  unhandled.
 
 **xrRazom: C++ type checks see the avatar as an actor; Lua clsid checks do not.** The avatar is a
 `CActor`, so every `smart_cast<CActor*>` site treats it as an actor automatically. Two examples are the
@@ -451,12 +523,17 @@ are base-game scripts. "repo-root" means the engine's companion `gamedata/script
 
 **xrRazom: `XrrPlayerIdentityCall` runs a function as if the avatar were the player.**
 `call_with_player_identity(avatar, fn, ...)` (`xrr_patch_common.script`) sets `db.actor` and `AC_ID` to
-the avatar and runs `fn` inside the `IsStalker` swap. It then restores both and re-raises any error.
+the avatar and runs `fn` inside the `IsStalker` swap. All three are needed: `AC_ID` alone misses every
+`db.actor:id()` gate and leaves code that passes its gate reading the host's `db.actor`; `db.actor`
+alone misses the `AC_ID` tests; without `IsStalker` the stand-in fails a test the real actor passes. It
+saves the values it finds rather than vanilla's, so it nests. It takes the swap's `(ok, result)` pair
+directly, restores both globals, then raises `error(result)` on failure; a second `pcall` layer would
+turn a handler error into a silently discarded hit.
 Users:
 - `patch_before_hit_identity_swap` wraps `CAI_Stalker__BeforeHitCallback` and
   `CBaseMonster__BeforeHitCallback`. A hit whose draftsman (the hit's attacker, see [Hits](#hits)) is
   an avatar runs under that peer's identity, because mods identify the player as
-  `shit.draftsman:id() == AC_ID`.
+  `shit.draftsman:id() == AC_ID`. Details below.
 - `xr_danger.evaluator_danger:evaluate` runs under the identity of the peer behind a danger
   (`patch_combat_ignore_proxy_bypass`). The source is `dependent_object() or object()`, except that a
   grenade danger takes `object()`, the thrower, first. Any other source keeps only the `IsStalker`
@@ -464,8 +541,55 @@ Users:
   original under `pcall` only.
 - Per-mod patches run one mod function for one peer, e.g. `xrr_patch_companions.script`.
 
+**Vanilla: the engine looks the before-hit dispatcher up by name on every hit.** `CAI_Stalker::Hit`
+(`ai/stalker/ai_stalker_fire.cpp`) and `CBaseMonster::Hit` (`ai/monsters/basemonster/base_monster.cpp`)
+fetch `_G.CAI_Stalker__BeforeHitCallback` / `_G.CBaseMonster__BeforeHitCallback` through
+`ai().script_engine().functor` each time (unless `lua_use_functor_cache` is on:
+[lua-script-env.md](lua-script-env.md#callbacks-and-registries)), and discard the hit when it returns
+false or nil (`if (!funct(...)) return;`).
+
+**xrRazom: the before-hit wrap runs at the dispatcher, for avatar-attributed hits on the host.**
+- `patch_before_hit_identity_swap` is installed from `xrr_patch_common.apply()`, which
+  `xrr_callbacks.script`'s `on_game_start` calls after every mod script has loaded. A mod that replaces
+  either global at file scope is therefore captured as the original and runs under the wrap. The wrap
+  returns the dispatcher's result unchanged.
+- It tests `XrrPlayers():IsPlayerDummy(shit.draftsman:id())` and nothing else. That is false in solo and
+  for a peer's own (id 0) draftsman, so it engages only on the host, for any hit whose `who` is an
+  avatar: relayed through `xrr_handle_peer_npc_hit` or native to the host. Unlike most
+  `xrr_patch_common` wraps it is not gated on `XrrPeerCount > 0`. `draftsman` stays the avatar, so a
+  handler can still recognise the peer and decline.
+- It sits at the dispatcher rather than in `xrr_handle_peer_npc_hit` so it covers native host-side hits
+  too; setting Lua globals from C++ around `Hit()` would be a DLL→Lua→DLL round-trip.
+- Only those two dispatchers are wrapped. `CActor__BeforeHitCallback` (`CActor::Hit`, `Actor.cpp`) is
+  left out on purpose: a hit on an avatar never reaches it on the host, because `CXrrPeerAvatar::Hit`
+  relays instead of calling the inherited `Hit`, and a PvP hit is applied on the victim's machine with
+  the victim as attacker (`xrr_handle_peer_actor_hit`), so a swap there would turn an external hit into
+  a self-hit. `CPseudoGigant__BeforeHitCallback` (`CPseudoGigant::on_threaten_execute`,
+  `pseudo_gigant.cpp`) has the gigant as attacker by construction.
+- The install logs `[xrRazom][common] before-hit dispatch: peer hits judged as player hits`, or
+  `INSTALL FAILED: _G.<name> missing` when a global is absent.
+
+**xrRazom: the swap is blanket, with enumerated declines.** Most before-hit handlers are world-facing
+and become correct under it, so a future mod in the idiom defaults to correct. The swap fixes gates,
+not where effects land: a player-personal handler (skill XP, belt perks, tutorial flags, a crime bit)
+would write the host's state, so `xrr_patch_skills`, `xrr_patch_pba`, `xrr_patch_npe_tutorial`,
+`xrr_patch_rostok_peace_zone` and `xrr_patch_nta` decline on the host, and the peer applies its own
+through `raise_before_hit` (mechanism in
+[npc_mirror_sync.md](../guides/npc_mirror_sync.md#player-owned-hit-perks)). Re-audit the before-hit subscribers when the GAMMA
+profile changes.
+
+Known gaps:
+- The post-hit binder dispatch (`npc_on_hit_callback` / `monster_on_hit_callback`) is not swapped;
+  PBA, for one, gates it on `who:id() ~= AC_ID`.
+- No scoped swap reaches a handler that stores the draftsman's id at hit time and classifies it later:
+  GAMMA's Soulslike records `draftsman_id` at the hit and reads it at death, so a peer kill reads as
+  `Other`.
+
 **xrRazom: `XrrIsPlayerId(id)` is the co-op reading of a script's `id == 0` test.** It needs no swap:
-it is true for id 0 and, in a session, for any avatar id (`xrr_patch_common.script`).
+it is true for id 0 and, in a session, for any avatar id (`xrr_patch_common.script`). `AC_ID` is the
+constant 0 (`_g.script`), so a mod that writes `draftsman:id() == 0` instead of `== AC_ID` is out of the
+swap's reach; such a site takes `XrrIsPlayerId` through a rewrite or a per-mod patch, as
+`xrr_silent_kills.ltx` does.
 
 ### Meet, talk and conditions
 
@@ -487,7 +611,13 @@ condlist still read `db.actor`.
 neutral profile once, against the host's community. `xrr_patch_meet.script` re-derives the two fields
 talking depends on, `use` and `snd_on_use`, per player. `player_faction` reads the avatar's own
 `character_community()` and strips an `actor_` prefix; it never calls the `character_community` global.
-Known gap: greeting and animation keep the profile baked against the host.
+Known gaps:
+- Greeting and animation keep the profile baked against the host.
+- While the host has peers (`meet_sync_active()`), `eva_evaluate` (`xrr_patch_meet.script`)
+  re-implements `xr_meet.evaluator_contact.evaluate` and never calls the captured original, so a mod's
+  wrap of it is skipped: GAMMA Perk-Based Artefacts' Phantom Pacifist (`af_star_phantom` /
+  `af_moh_invisibility`) stops working on the host. The `process_npc_usability` wrap calls the original
+  first, so PBA's wrap of that survives.
 
 ### Helicopters
 
@@ -530,13 +660,14 @@ Two further gates, `CAI_Stalker::feel_touch_contact` and `feel_touch_on_contact`
 The **draftsman** is the hit's attacker as Lua sees it (`shit.draftsman`; `SHit::who` in C++).
 
 **Vanilla: the `SHit` constructors zero `weaponID`.** Both constructors in `Hit.cpp` set
-`weaponID = 0`. Scripts that resolve the weapon ignore a hit whose weapon does not resolve. For
-example, GAMMA's `grok_actor_damage_balancer.actor_on_before_hit` returns (without vetoing) when
-`level.object_by_id(shit.weapon_id)` is nil for a `fire_wound`. A relayed bullet then lands as raw
-main-health damage, and Body Health System's limb damage never runs.
+`weaponID = 0`, and id 0 is the actor (`AC_ID`, `_g.script`), so `level.object_by_id(shit.weapon_id)`
+on such a hit is the actor, not a weapon: a handler that reads the weapon takes the actor for one. For
+example, GAMMA's `grok_actor_damage_balancer.actor_on_before_hit` reads the weapon of a `fire_wound`
+this way. A relayed bullet whose id does not resolve to a weapon lands as raw main-health damage, and
+Body Health System's limb damage never runs.
 
 **xrRazom: every hit relay carries the sender's real `weaponID`**, in `XrrHitWire`
-(`core/xrr_hit_wire.h`).
+(`core/xrr_hit_wire.h`; `to_shit` sets `h.weaponID`).
 
 ### Before-hit callbacks run on both machines
 
@@ -642,9 +773,13 @@ What still runs:
 
 **xrRazom: on top of the C++ cut, the peer replaces vanilla AI Lua with no-ops.**
 `xrRazom/gamedata/scripts/xrr_patch_client.script` makes dozens of `xr_*` / `axr_*` / `state_mgr_*`
-evaluators return false, empties `state_manager:update` and `move_mgr:update`, sets
-`xr_combat_ignore.is_enemy` to return false, and turns the strafe helpers into plain moves. The patch
-is peer-wide, because on a peer every creature is the host's. Some of the no-ops are still reached:
+evaluators return false, empties `state_manager:update` and `move_mgr:update`, and turns the strafe
+helpers into plain moves. It sets `xr_combat_ignore.is_enemy` to a relation-only test (both alive and
+`obj:relation(enemy) >= game_object.enemy`), with no `on_enemy_eval` dispatch and no overrides. That
+assignment does not chain: `xrr_callbacks.script`'s `on_game_start` runs `xrr_patch_common.apply()`
+first, so the avatar wrapper of `is_enemy` (`patch_combat_ignore_proxy_bypass`) is overwritten on a
+peer and runs only on the host. The patch is peer-wide, because on a peer every creature is the host's.
+Some of the no-ops are still reached:
 - a stalker mirror runs `memory().update`, whose enemy manager asks the Lua enemy callback
   (`CEnemyManager::useful`, `enemy_manager.cpp`);
 - a corpse's binder ticks.

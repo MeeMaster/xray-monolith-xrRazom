@@ -25,8 +25,8 @@ world; this doc covers the engine underneath it. Where files live:
 - [World teardown and load](#world-teardown-and-load)
 - [Saving](#saving) — what the save walk writes, `flCanSave`, bolts, what xrRazom never saves.
 - [Items](#items) — item condition, parts, upgrades, addons, ammo, held items, item data kept in Lua.
-- [Deferred and id-keyed queues](#deferred-and-id-keyed-queues) — queues that act on an id later, and
-  how to survive id reuse.
+- [Deferred and id-keyed queues](#deferred-and-id-keyed-queues) — queues that act on an id later, how
+  to survive id reuse, and how to bound them without losing state in a join stall.
 
 ## Ids
 
@@ -47,13 +47,29 @@ machine only `M_SPAWN_OBJECT_ASPLAYER` decides "this is me". xrRazom's avatar sp
 
 **Vanilla: the generator covers `[0, 0xFFFE]`, and id 0 is the actor.** `id_generator_type` in
 `xrServer.h` is a `CID_Generator` (`id_generator.h`) over `[0, 0xFFFE]` in 256-id blocks; `0xFFFF` is
-invalid. Id 0 is an ordinary id, and a new game burns it for the actor (`PerformIDgen(0x0000)` in
+invalid. That is 256 blocks, and the last one covers `0xFF00..0xFFFE`, 255 ids
+(`CID_Generator::tfInitialCount`); on the host the wire sentinels come out of it (below). Id 0 is an
+ordinary id, and a new game burns it for the actor (`PerformIDgen(0x0000)` in
 `CALifeUpdateManager::new_game`). So **the local actor is id 0 on every machine**.
 
 **Vanilla: freed ids come back slowly.** `vfFreeID` stamps the id's block with the time of the free.
 `tfGetID` takes the block with the lowest stamp (`std::min_element`), and a block never freed from has
 stamp 0. So new ids come from untouched blocks until those run out, and a freed id is not the next one
 minted.
+
+The stamp decides where a freed id lands in that order. An engine release (`xrServer::entity_Destroy`)
+stamps `Device.TimerAsync()`, which puts the block behind every untouched block. `FreeID(id, 0)` stamps
+0, the same as every never-freed block: it ties with them, and `min_element` takes the lowest-index block
+among ties (the comparator, `SID_Block::operator<`, skips empty blocks). Within a block the free list is
+LIFO (`vfFreeID` appends, `tfGetFromBlock` pops the end), so an id freed with stamp 0 into the block the
+generator is drawing from is the very next fresh mint. Vanilla uses `FreeID(id, 0)` to hand an id back
+for an immediate named re-reserve: the online-parent branch of `CALifeSimulator__spawn_item2` (and likewise
+`CALifeSimulator__spawn_ammo` and `reprocess_spawn`, `alife_simulator_script.cpp`) mints, `Spawn_Write`s,
+`FreeID(id, 0)`s, and `Process_spawn` takes the same id back with `PerformIDgen(E->ID)`; a fresh mint
+between the two would get that id. xrRazom's `FreeID(id, 0)` callers: `host_free_lease`,
+`peer_clear_lease_pool` and `peer_pool_withdraw` (`core/xrr_id_space.cpp`), `xrr_proxy_spawn`
+(`player/xrr_peer_proxy.cpp`), `xrr_spawn_item_with_snapshot` (`sync/xrr_item_snapshot.cpp`) and
+`sync/xrr_possession.cpp`.
 
 **Vanilla: `vfFreeID` is unchecked.** It appends the id to its block's free list without checking that
 the id was taken; the `VERIFY` and the DEBUG duplicate scan compile out in release. Freeing an id twice,
@@ -76,11 +92,25 @@ same seam. Keep "reserved in the generator" apart from "id ↔ thing" bookkeepin
 lifetimes.
 
 **Vanilla: reserving a taken id is a CTD.** `PerformIDgen(id)` on an id that is not in its block's free
-list hits an `R_ASSERT` in `tfGetFromBlock`. Probe first: xrRazom adds the const probe
+list hits the collision assert in `tfGetFromBlock` (below). Probe first: xrRazom adds the const probe
 `xrServer::xrr_id_is_free` (`CID_Generator::bIsFree`) for this. The generator gains only const probes
 (`bIsFree`, `uBlockCount`, `uBlockSize`, `uBlockUsedCount`, `uUsedCount`, `uUsedBlockTop`, exposed on
 `xrServer` as `xrr_id_*`);
 `xrr::idspace::log_high_water` (`core/xrr_id_space.cpp`) logs the occupancy at each host session start.
+
+**Vanilla: the generator's two asserts mean different things.** Both are `R_ASSERT2`, so both are live in
+release.
+- `"Not enough IDs"` (`CID_Generator::tfGetID`) is exhaustion. It fires only for a fresh mint
+  (`0xffff`) when `m_available_count`, the number of non-empty blocks, is 0: every block is empty.
+- `"Requesting ID has already been used!"` (`tfGetFromBlock`) is a collision. It fires for a requested
+  id that is not in its block's free list, including a request into an empty block: a reservation or
+  bookkeeping bug, not exhaustion.
+
+**xrRazom: `HOST_ID_RESERVE` (1024) keeps vanilla's mints clear of `"Not enough IDs"`.** It is xrRazom
+policy, not a generator property. `host_free_id_count` (`core/xrr_id_space.cpp`) is
+`0xFFFF − xrr_id_used_count()` minus the reserve. `host_mint_into_lease` clamps a grant to it (logs
+`generator has only %u free — short grant`), and `host_mint_possession_id` refuses at 0 (logs
+`possession mint: id generator exhausted`).
 
 **xrRazom: a spawn at a requested id.** `CALifeSimulatorBase::spawn_item(…, u16 xrr_requested_id = 0xffff)`
 (`alife_simulator_base.cpp`) sets `abstract->ID = PerformIDgen(xrr_requested_id)`: `0xffff` is the vanilla
@@ -91,12 +121,17 @@ spawn (`sync/xrr_world_objects.cpp`) and the gear restore (`player/xrr_pending_r
 
 **Vanilla: online ↔ offline keeps the id.** `CALifeSwitchManager::remove_online` destroys the server
 entity and immediately re-reserves the same id. Only a real release (`entity_Destroy` → `vfFreeID`)
-frees an id; a corpse keeps its id until its cleanup release.
+frees an id for good; a corpse keeps its id until its cleanup release. Both switches do free and re-take
+the id on the way (`add_online`: `entity_Destroy`, then `Process_spawn` on the existing entity;
+`remove_online`: `Perform_destroy`, then `PerformIDgen(object_id)`), so every switch restamps that block
+with `TimerAsync()` and pushes it to the back of fresh-mint order.
 
 **xrRazom: the peer uses the host's ids.** The peer's world is the host's registry at the host's ids. A
 peer never creates a host object under an id of its own (`xrr_claim_host_id`, `sync/xrr_mirror_map.cpp`;
-see [the claim](../guides/world_sync_objects.md#the-claim)). The peer mints ids only for its own actor's
-items, and takes them from a pool the host leases to it:
+see [the claim](../guides/world_sync_objects.md#the-claim)). Every fresh mint the peer does make
+(`PerformIDgen(0xffff)`) draws from a pool the host leases to it first, whatever asks: its actor's items, the local bolt of each remote avatar (`CXrrPeerAvatar::mint_local_bolt`,
+`player/xrr_peer_avatar.cpp`), task shadows (`xrr_create_task_shadow`, `mirror/xrr_mirror_registry.cpp`)
+and squad beacons (`ensure_beacon`, section `xrr_squad_beacon`, `sync/xrr_squad_sync.cpp`):
 - `xrServer::PerformIDgen(0xffff)` first calls `xrr_lease_draw` (`core/xrr_id_space.cpp`).
 - In a peer session `xrr_lease_draw` pops a leased id. Otherwise it returns `0xffff`, and
   `PerformIDgen` falls through to the vanilla mint.
@@ -117,7 +152,8 @@ value.**
   - Item parentage uses `XRR_PARENT_HOST_ACTOR` instead.
   - The host actor's avatar travels under a minted stand-in id (`host_actor_wire_id`,
     `player/xrr_peer_proxy.cpp`). A peer finds the host's avatar only through
-    `xrr_proxy_host_avatar_host_id(mgr)`, which returns 0 for "not known yet".
+    `xrr_proxy_host_avatar_host_id(mgr)`, which returns 0 for "not known yet". The stand-in's
+    lifecycle: [records, not rows](../guides/world_sync_creatures.md#records-not-rows).
 
   A peer that decodes a wire 0 as an id lands on its own actor.
 - **A netid (u64) of 0** is "the host" as a player identity
@@ -141,7 +177,7 @@ single-player game with its own local `xrServer`, so `OnServer()` is true on the
 Engine-internal C++ spawns (`CWeapon::SpawnAmmo`, `F_entity_Create` + `M_SPAWN`) therefore run on the
 peer and create objects the host never sees. The peer's spawn gate covers only the Lua bindings (next
 paragraph). Any new engine-internal C++ on the peer that creates or changes a host-owned item needs its
-own seam.
+own seam. The rule behind this: [the game type stays single](networking.md#the-game-type-stays-single).
 
 **xrRazom: on a connected peer, the Lua spawn gate refuses world creates.** `alife():create`,
 `create_ammo`, `create_on_level`, `register` and `release` are bound to `xrr_gated_*` wrappers
@@ -357,11 +393,20 @@ Consequences:
   item in its slot for `ffGetTheBestWeapon` to read. Use `DropItem` (as the orphan path in
   `xrr_destroy_client_object` does).
 
+**Vanilla: `! ERROR on rejecting: entity not found` is a reject for an id whose CSE is already gone**
+(`xrServer::Process_event_reject`, reached from `GE_OWNERSHIP_REJECT`, `GE_TRADE_SELL` and
+`GE_LAUNCH_ROCKET`): logged and ignored, nothing changes. It is vanilla code. An online release does not
+produce it: `CALifeSimulator__release` sends `GE_DESTROY`, and the inline reject in
+`Process_event_destroy` has just found the entity. The line is a later reject naming an id already
+destroyed; its sender in a given log is untraced (see X12 in
+[known_defects.md](../mt/upstream/known_defects.md)).
+
 **Vanilla: AI caches pointers to items it evaluates.** `CAI_Stalker::m_best_item_to_kill` and the
 best-weapon evaluators hold the item. Ripping an equipped item out from under a live NPC, without the
 engine's drop/relcase path, leaves them dangling. xrRazom: peers never mint a weapon for an NPC mirror.
 An NPC's weapon is the host's item and arrives at the host's id; `MirrorRegistry::spawn_weapon_entity`
-(`mirror/xrr_mirror_weapon.cpp`) refuses to mint one and logs. Only the avatar's local bolt is minted.
+(`mirror/xrr_mirror_weapon.cpp`) refuses to mint one and logs. What the peer does mint is listed under
+[ids](#ids) ("the peer uses the host's ids").
 
 **Vanilla: a corpse holds its weapon's geoms.** The death ragdoll's `CreateShell` grafts the active
 weapon's collision boxes into the corpse shell (`CCharacterPhysicsSupport::AddActiveWeaponCollision`),
@@ -380,6 +425,21 @@ where the holder is still known:
 In a session, `_G.alife_release` (`xrRazom/gamedata/scripts/xrr_core.script`) sends item and prop CSEs
 to `xrr_release_entity`, so Lua never reaches the `CALifeSimulator__release` binding. An engine hook
 placed only in that binding therefore runs in solo play only.
+
+**Vanilla: `alife_release` raises `server_entity_on_unregister` for item classes.** `alife_release`
+(`_g.script`) reads the section's `class` and, for classes in `_ALIFE_UNREGISTER` (filled in
+`class_registrator.script`: outfits, detectors, torches, PDAs, eatables, …), raises
+`server_entity_on_unregister` before releasing. It is the only raise for those classes. Every
+`se_*.script` `on_unregister` raises its own (vanilla, and repo-root `se_projector`, `se_stmgun`,
+`sim_squad_scripted`), as each `on_register` raises `server_entity_on_register`. Both are observe-only:
+they fire after the engine has committed.
+xrRazom's host-ownership gate (`xrr_is_host_owned_entity`, `core/xrr_engine_bridge.h`, and the
+`_G.alife_release` wrapper) runs before the mutation, so it is never a place to refuse one.
+
+Known gap: xrRazom's `_G.alife_release` (`xrRazom/gamedata/scripts/xrr_core.script`) replaces vanilla's
+at file scope on every machine, solo included, and never raises that callback. Its consumers
+(`axr_main`'s `se_object` tables, `xrr_item_mdata.server_entity_on_unregister`, the `fighting_players`
+clear in `xrr_patch_common.script` `patch_combat_ignore_proxy_bypass`) never prune for those classes.
 
 **Vanilla: `safe_release_manager` is for creatures.** It defers a release until
 `db.storage[id].object` is gone (`execute_destroy_callback`). Items never enter `db.storage`, so an item
@@ -417,6 +477,24 @@ The peer cannot infer "offline" from distance. On a host save load or level tran
 reconciliation onlines and then offlines entities inside the shared bubble. So offline is the host's
 call: the host sends `ENTITY_OFFLINE` to every connection, without waiting for that connection to be
 ready (the creature may have arrived with the join bulk).
+
+Squads: [the engine facts squads rest on](../guides/world_sync_creatures.md#the-engine-facts-squads-rest-on).
+
+**Vanilla: zones never switch offline.** `CSE_ALifeSpaceRestrictor::can_switch_offline`
+(`xrServer_Objects_ALife.cpp`) returns false, and `CSE_ALifeCustomZone` / anomalous zones, smart zones
+and level changers inherit it; no vanilla or repo-root script class overrides it for a restrictor.
+
+**Vanilla: `client_data` survives only where `keep_saved_data_anyway()` is true.**
+`CSE_ALifeDynamicObject::clear_client_data` (called from, among others, `switch_offline`, an off-level
+`on_register`, a failed switch-online, offline-adding children, `CALifeSwitchManager::try_switch_online`,
+squad members in `alife_online_offline_group.cpp` and trader children in `alife_trader_abstract.cpp`) and the connect spawn (`xrServer_CL_connect.cpp`)
+clear it otherwise. In C++ the base `CSE_ALifeObject::keep_saved_data_anyway` (`alife_object.cpp`) is
+false and `CSE_ALifeAnomalousZone` (`alife_anomalous_zone.cpp`) returns true; campfires are that class
+(`CZoneCampfire`, `object_factory_register.cpp`). It is also a luabind virtual
+(`xrServer_script_macroses.h`), and the script classes registered in `class_registrator.script` return
+true for cars (`se_car`), helis (`se_heli`), physic objects (`se_item.se_physic`), lamps
+(`se_item.se_lamp`), food (`se_item.se_eatable`), traders (`se_stalker.se_trader`) and script restrictors
+(`se_zones.se_restrictor`), as do the repo-root `se_projector` and `se_stmgun`.
 
 **Vanilla: objects created during precache are not drawn.** A static `CObject` created while
 `Device.dwPrecacheFrame > 0` is never registered by the renderer: it is present and flagged visible,
@@ -507,6 +585,21 @@ peer's inventory reporting.
 `device_torch` and `wpn_binoc`, but vanilla's only meaning for it is "do not spawn on corpses"
 (`defines.ltx`).
 
+**Vanilla: smart-terrain job state rides the server entity.** `se_smart_terrain:STATE_Write` /
+`STATE_Read` (`smart_terrain.script`) have their `USE_MARSHAL` early return commented out, so
+`arriving_npc`, `npc_info` (job section, `begin_job`, `need_job`), the respawn bookkeeping
+(`already_spawned`, `last_respawn_update`) and `smart_alarm_time` are in the packet.
+
+**Vanilla: static objects have no persisted pstor.** `USE_MARSHAL` is `marshal ~= nil` (`_g.script`);
+under it `xr_logic.pstor_save_all` writes nothing to the packet. `CALifeStorageManager_before_save`
+(`alife_storage_manager.script`) copies `db.storage[id].pstor` only for ids with an `m_data.game_object`
+entry, and only `get_game_object_state(obj, true)` creates one, called from `bind_stalker`,
+`bind_monster`, `bind_trader` and `xr_motivator`.
+
+**Vanilla: the actor's `STATE_Write` callbacks carry no bytes.** `se_actor.script` sends
+`se_actor_on_STATE_Write` / `se_actor_on_STATE_Read` with only `self`, so a handler cannot add data to the
+actor's packet.
+
 ### What xrRazom never saves
 
 - The host never saves avatars or their inventories.
@@ -563,6 +656,20 @@ Apply an addon state only when it actually changes. `InitAddons` re-registers ge
 worker iterates, and an unconditional call during a reconcile has left a dangling `ph_ref_object` that
 crashed in `play_object`. Pattern: `XrrItemSnapshot::apply_to` (`sync/xrr_item_snapshot.cpp`),
 `mirror/xrr_mirror_weapon.cpp`.
+
+**Vanilla: a modular scope's index lived only in the client object** (`CWeapon::save` / `load`,
+`m_cur_scope`). For a modular weapon whose scope bit is set, with index 0 and more than one scope,
+`CWeapon::net_Spawn` rolled `::Random.randI(1, m_scopes.size())`, so any re-spawn from the CSE (offline
+and back, a transfer between machines) re-rolled the optic. xrRazom:
+- `CSE_ALifeItemWeapon::m_cur_scope` is the last byte of `STATE_Write` (`xrServer_Objects_ALife_Items.cpp`)
+  and `SPAWN_VERSION` is 129. `STATE_Read` reads it only when `m_wVersion > 128` and the packet has bytes
+  left, because `utils_stpk.set_weapon_data` builds script packets that end at the grenade byte. It is not
+  in `UPDATE_*`.
+- `CWeapon::sync_cur_scope_to_server` copies the client value onto the weapon's own CSE, from
+  `CWeaponMagazined::Attach`, `DetachScope`, `CWeapon::set_cur_scope` (the item-snapshot apply) and the end
+  of `net_Spawn` for every modular weapon.
+- `net_Spawn` takes the CSE index when it is in `(0, size)` and rolls only otherwise (a pre-129 save or an
+  all.spawn weapon). Solo play keeps the optic across offline too.
 
 **Vanilla: set the ammo type before the count.** `SetAmmoElapsed` fills the magazine from
 `m_ammoTypes[m_ammoType]` unchecked, and rebuilds the magazine only when its size changes. So set and
@@ -635,3 +742,56 @@ live object.
 xrRazom's deferred-fact queues share one shape: an id plus a frame deadline (`XrrDeferred`, drained by
 `xrr_drain_deferred`, `sync/xrr_item_facts.h`). Their entries carry an `XrrItemSnapshot`, which holds
 the section. Engine-side holders matter too: `CPHCommander` conditions keep ids across frames.
+
+**Rule: bound a queue of one-shot wire state by its invalidation edges or by a frame deadline, never by
+a short wall-clock deadline.** A peer's stall frame during a join
+([frame time during a join](threads-timing.md#frame-time-during-a-join)) crosses a wall-clock deadline of
+a few seconds in one step. The host sends each such fact once, so an expired entry is lost for the
+session. `XrrDeferred` keeps `queued` / `deadline` in `Device.dwFrame` and `xrr_drain_deferred` drops
+loudly at the deadline, so a stall costs one frame, not the deadline. A parented item fact waiting for
+its holder is one: `PendingParentedSpawn` with `PARENTED_WAIT_FRAMES` 3600 (about 25 s at 144 fps; `xrr_park_parented_spawn`,
+`sync/xrr_item_facts_peer.cpp`), invalidated by `drop_parked_spawn`, `retarget_parked_spawn` and
+`xrr_release_bolts_of`, and dropped with `ItemSpawn(parent) ... never landed`.
+
+**Mirror setup waits with no deadline.** `PendingMirrorSetup` (`mirror/xrr_mirror_registry.h`) has no
+deadline field; `MirrorRegistry::drain_pending_mirror_setups` (`mirror/xrr_mirror_spawn.cpp`) keeps an
+entry until `net_Find(client_id)` resolves. Its bounds:
+- `MirrorRegistry::push_mirror_setup` keeps one entry per `client_id`, newest wins.
+- `MirrorRegistry::drop_pending_setup` runs on the despawn edges: `xrr_offline_mirror`
+  (`net/xrr_rpc_alife.cpp`) and `MirrorRegistry::teardown_registered` (`mirror/xrr_mirror_registry.cpp`,
+  reached from `xrr_teardown_mirror`). It also clears a stranded avatar's deferred equipped state
+  (`dummies().clear_deferred_equipped(netid)` for `planner_state == 254`).
+- `MirrorRegistry::begin_level_teardown` clears `m_pending_setups`.
+
+The queue holds the join load screen by design: it feeds `MirrorRegistry::has_pending_spawns()`, the
+load-hold predicate in `net/xrr_net_manager.cpp`, which has no timeout. That is safe because only the
+in-process spawn pipeline pushes setups (`MirrorRegistry::reonline_mirror` and the spawn drain, never the
+wire), and holding beats handing over a half-spawned world.
+
+**A mirror weapon change waits with no deadline.** `PendingWeaponChange` (`mirror/xrr_mirror_registry.h`)
+is applied by `MirrorRegistry::drain_pending_weapon_changes` (`mirror/xrr_mirror_weapon.cpp`) once
+`resolve_obj(id)` succeeds. `MirrorRegistry::cancel_pending_arm` bounds it: it runs unconditionally in
+`MirrorRegistry::teardown_registered` (before the registered/avatar check, since a change can target an id
+whose mirror is still only queued), in `MirrorRegistry::remove_client` and in `xrr_offline_mirror`;
+`begin_level_teardown` clears `m_pending_weapon_changes`. The release edge rides the reliable stream ahead
+of any re-mint of the id (see the comment on `xrr_teardown_mirror`), which is what makes waiting without
+a deadline safe against id reuse.
+
+**Deferred item props keep a wall-clock deadline, long where the holder is still coming.** In
+`s_pending_props` (`sync/xrr_container_sync.cpp`):
+- `xrr_defer_item_props` defaults to 2000 ms (`sync/xrr_container_sync.h`).
+- `xrr_defer_child_props` passes `HOLDER_ONLINE_PROPS_DEADLINE_MS` (120000) when
+  `MirrorRegistry::awaiting_online(holder)`, the default for a live holder, and bakes the snapshot into
+  the CSE without deferring for a distance-offline holder. On this path the long deadline outlasts a
+  join stall †.
+- `player/xrr_pending_restore.cpp` passes a literal 120000.
+- On a peer, deferring the same id again replaces the entry and keeps the later deadline.
+- `xrr_tick_pending_item_props` drops an entry whose CSE is gone (a release), logs
+  `pending item props EXPIRED` at the deadline and `pending item props DROPPED` when another section now
+  wears the id.
+
+The deadline stays because `s_pending_props` has no session or level clear, so an entry that never
+resolves would otherwise persist; the fingerprint drop fires only once the id resolves.
+
+The queues that still drop one-shot state at a short wall-clock deadline are listed in
+[xrr_deferred_queue_deadlines.md](../designs/ids/xrr_deferred_queue_deadlines.md).

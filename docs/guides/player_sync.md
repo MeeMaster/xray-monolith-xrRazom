@@ -400,8 +400,8 @@ class `CXrrPeerAvatar` and the server class `CSE_ALifeCreatureActor` under one c
 `db.OnlineStalkers`. Its CSE is still in the a-life registry on both machines. On the host only,
 `heli_sync_proxy_targets` (`xrr_callbacks.script`) puts each live avatar in `db.storage[id].object`
 every 1.5 s, for heli targeting. GAMMA's corpse-danger rewrite (`xrr_gamma_ai.ltx` `[xr_danger]`) reads
-that entry too, so a kill in the first 1.5 s resolves late. The full site audit is
-[xrr_isstalker_avatar_sweep.md](../audits/xrr_isstalker_avatar_sweep.md).
+that entry too, so a kill in the first 1.5 s resolves late. The class tests, site by site, are in
+[actor-avatar-npc.md](../engine/actor-avatar-npc.md#class-tests).
 
 **An avatar's community is `actor_<faction>`.** It follows a disguise, so an armour-less peer reads
 `actor_stalker`. A mod that keys a table by plain faction names drops avatars even after an
@@ -917,8 +917,8 @@ Avatar:
   silently at runtime if a call site is missed.
 - **No custom server entity and no Lua binder.** The avatar is a stock `CSE_ALifeCreatureActor`,
   paired in the factory like vanilla's actor row.
-- **No global `IsStalker` flip.** The site audit backs the per-site swap
-  ([xrr_isstalker_avatar_sweep.md](../audits/xrr_isstalker_avatar_sweep.md)).
+- **No global `IsStalker` flip.** Many vanilla gates must keep excluding the avatar, so the swap is
+  per site ([class tests](../engine/actor-avatar-npc.md#class-tests)).
 - **No per-item body rig.** The outfit visual replaces the whole body.
 - **No faction-ID card for avatars.** The mod's card does not render when driven from outside its own
   flow; revisit only on a complaint.
