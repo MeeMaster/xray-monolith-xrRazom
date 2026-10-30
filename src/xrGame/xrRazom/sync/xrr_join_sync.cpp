@@ -334,7 +334,7 @@ void time_sync(HSteamNetConnection conn, u64 netid)
     w.w_u64(game_time_ms);
     w.w_f32(time_factor);
     // Join flag: the peer rebaselines its condition clock so the host's elapsed
-    // playtime isn't billed as starvation. The periodic TIME_SYNC omits it.
+    // playtime isn't billed as starvation. The event-driven TIME_SYNC omits it.
     w.w_u8(1);
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TIME_SYNC, w.buf);
     Msg("[xrRazom][JoinSync] time_sync: game_time=%llu tf=%.1f -> peer=%llu",

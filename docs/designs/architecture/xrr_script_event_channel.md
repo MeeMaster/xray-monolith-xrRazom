@@ -180,8 +180,8 @@ This section becomes the modding-guide text.
   per-item mdata, or pstor.
 - **Not a request channel.** A peer asking the host to change the world is `xrr_use_intent`.
   **Not a reply channel for verbs either:** use-intent's load-bearing principle is that
-  answers come back as replicated state (`docs/designs/peer-authority/xrr_peer_use_intent_seam.md`, "The
-  response path stays channel-less"). An event answering a verb would add a second source of
+  answers come back as replicated state (`docs/guides/peer_world_actions.md#decisions-that-stand`,
+  "One authority per half"). An event answering a verb would add a second source of
   truth next to the state the verb changed.
 - **What it is for:** what happens on the receiving machine and nowhere else — a message, a
   sound, a prompt, a HUD cue, or the receiver's own actor half.

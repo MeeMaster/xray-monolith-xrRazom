@@ -25,8 +25,8 @@ Five files across four mods make up the feature. `modlist.txt` is highest-priori
 The Reinvention copy differs from mod 52's: the `af_ball` monster-use wrappers
 (`generic_object_binder.use_kick` / `.update`) are commented out and replaced by an
 `on_key_press` handler; several LUT indexes are clamped to 5; `on_before_level_changing` is gone.
-`docs/designs/peer-authority/xrr_peer_monster_use_seam.md` describes mod 52's copy as the active
-one — that is inverted.
+For that reason [peer_world_actions.md](../../guides/peer_world_actions.md#using-a-live-monster)
+relays only vanilla's kick in GAMMA.
 
 ## 2. How the mod works
 

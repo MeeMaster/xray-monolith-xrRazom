@@ -235,7 +235,7 @@ at the same time; then the second package gets it.
 | W2 | `guides/world_sync_creatures.md` | remote-authored predicates, register-before-online, wave 5, squad rows, squad registry, squad identity analysis |
 | N | `guides/npc_mirror_sync.md` | companions, hit callback seam, hit scale |
 | I | `guides/item_sync.md` | track B, wave 6, stable item ids, lease, item mdata, parts, modular scope, anim props, container mutate, take seam, stash reads, corpse open, bolt pickup, money transfer, item-fact triage |
-| A | `guides/peer_world_actions.md` | use intent, monster use, workshop forwarding |
+| A | `guides/peer_world_actions.md` — **done** | use intent, monster use, workshop forwarding |
 | P | `guides/player_sync.md` | avatar pivot, literal zero, vitals, goodwill, rep/rank, wounded rescue, rescue ×3, loot gesture, PR 26 review |
 | Q | `guides/quest_task_sync.md` — **done** | task guards, task setup state, reward relay, news policy |
 | U | `guides/coop_ui.md` — **done** | map marks, PAW pins, locale gaps |
@@ -343,6 +343,8 @@ found in docs other packages own; each package reads its rows before phase 1:
 | G | `gamma/SUPPORT_STATUS.md` | No PAW entry → PAW is switched off in co-op (`guides/coop_ui.md`) | U |
 | G | `gamma/SUPPORT_STATUS.md` | YACS row: save gate "uncommitted/untested" → shipped and tested; world-mode flags are issue 100 | S |
 | G | `gamma/INVESTIGATION_RESULTS.md` | PAW REVIEW row → moot: `switch_off_in_session` unregisters all PAW callbacks | Q |
+| G | `gamma/SUPPORT_STATUS.md` class-level open item #3 and the `143- Keep Crafting Window Opened` row | `xrr_patch_workshop` captures originals at file scope, load order could drop a patch → it captures none: `gate_button` wraps `InitCallBacks` and resolves `self[method]` at click time; the user confirmed the window stays open on a peer | A |
+| G | `gamma/INVESTIGATION_RESULTS.md` row 143 (REVIEW, who-wraps-whom) | moot for the same reason | A |
 | G | `gamma/PEER_PERSISTENCE.md` body | Pstor replicates wholesale; `xrr_local_` stripped from both paths; arena bridge location; PER_PLAYER counts → allowlist down, a peer's `xrr_local_` keys go to PeerDb (`session_lifecycle.md`) | S |
 | M | `guides/lua_api.md`, PeerVar paragraph | "`xrr_local_` never crosses the wire", "saved every few seconds" → keys reach the host every 5 s and disk only at a host save | S |
 | M | `guides/modding_guide.md` §5.2 | "this blob applies last" → the m_data blob applies first, at world create | S |
