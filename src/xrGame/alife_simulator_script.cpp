@@ -663,13 +663,9 @@ xr_vector<u16>& get_children(const CALifeSimulator *self, CSE_Abstract *object)
 	return object->children;
 }
 
-// xrRazom: client-side alife-spawn gate. On a connected peer every Lua-facing
-// alife():create / create_ammo / register is refused — the host owns spawning.
-// Armed from xrr_patch_client.apply, inert otherwise, so solo and host stay
-// byte-identical. Escapes: the ungated xrr_create_direct alias, and the
-// dialog chains' scoped peer-chain window (XrrNet():SetPeerChainWindow).
-// id_parent == 0 (the local actor) is exempt — the peer owns its own inventory,
-// and delta-inventory reporting syncs an item created there like a pickup.
+// xrRazom: on a connected peer Lua-facing creates and registers are refused unless
+// actor-parented; the host owns spawning. Armed from xrr_patch_client.apply. Escapes:
+// xrr_create_direct and the peer-chain window (XrrNet():SetPeerChainWindow).
 static CSE_ALifeDynamicObject* xrr_gated_create(CALifeSimulator* self, ALife::_SPAWN_ID spawn_id)
 {
 	if (xrr_client_alife_create_blocked("create")) return nullptr;

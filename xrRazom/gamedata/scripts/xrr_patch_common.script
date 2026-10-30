@@ -693,7 +693,7 @@ local function patch_arena_gear_ownership()
                 ids[#ids + 1] = item:id()
             end)
             -- Persisted too: a mid-match save+load resets the module record.
-            -- The host's copy is xrr_local_ pstor, which never crosses the wire.
+            -- The host's copy is an actor pstor key outside the host-owned families, so no peer receives it.
             local csv = #ids > 0 and table.concat(ids, ",") or nil
             if XrrIsConnected() then
                 XrrPlayers():SetPeerVar("arena_deposit", csv or "")

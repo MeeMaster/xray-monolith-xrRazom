@@ -127,8 +127,8 @@ exists where it used to.
 
 **Changed:** `XrrAlife():SendQuestReward` takes three arguments; the fourth,
 `gw_blob`, is gone — faction goodwill now follows the host's own goodwill
-changes. `xrr_peer_mdata.dump_keys` is gone; `dump_sends` logs the keys each
-send carries.
+changes. `xrr_peer_mdata.dump_keys` is gone; set the flag
+`xrr_peer_mdata.dump_sends = true` to log the keys each send carries.
 
 ---
 
@@ -204,10 +204,10 @@ the socket once the level is ready, off the `xrr_host_session` / `xrr_host_steam
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `Connect(input)` | `string` | — | Join. `input` is either a Steam64 id or `"IP:PORT"` / `"IP/port=PORT"`. May throw — the menu wraps it in `pcall`. Check `IsConnected()` afterwards; a connect in flight raises the `ConsumeShowConnecting` edge. |
+| `Connect(input)` | `string` | — | Join by direct IP. `input` is `"IP:PORT"` or `"IP/port=PORT"`; the port defaults to 27015, and an input without a `.` is ignored — a Steam join arrives through the Steam overlay, not this call. May throw — the menu wraps it in `pcall`. Check `IsConnected()` afterwards; a connect in flight raises the `ConsumeShowConnecting` edge. |
 | `EndSession()` | — | — | Tear the session down. |
 | `Update()` | — | — | Drives one manager tick. **Only for menu contexts** where the normal in-game update loop isn't running (`ui_main_menu`, the peer-faction dialog). Do not call from gameplay code. |
-| `SetGameLoaded(loaded)` | `bool` | — | Tell the manager the level is live. Drives the deferred auto-host and the join gate. |
+| `SetGameLoaded(loaded)` | `bool` | — | Tell the manager the level is live (`true`, from `actor_on_first_update` in `xrr_callbacks`) or gone (`false`). Opens the peer's held join messages and the per-tick join steps, and re-asserts `XrrSessionActive` / `XrrHosting` / `XrrPeerCount`. Auto-host does not wait on it. |
 | `ConsumePendingAutoRejoin()` | — | `bool` | Read-and-clear edge: a rejoin was requested. |
 | `ConsumeShowConnecting()` | — | `bool` | Read-and-clear edge: raise the "Connecting…" dialog. |
 | `SetPendingError(msg)` | `string` | — | Post an error for the menu watchdog to display. |
@@ -217,7 +217,8 @@ the socket once the level is ready, off the `xrr_host_session` / `xrr_host_steam
 ### Settings
 
 xrRazom's 21 player-facing options are **engine console variables**, not Lua
-values: Options → xrRazom edits them and `user.ltx` stores them. There is
+values: Options → xrRazom edits 20 of them (`xrr_skip_mod_check` is
+console-only) and `user.ltx` stores them. There is
 nothing to push from Lua, and no `Set*` binding for any of them.
 
 Read one from Lua at the point of use — `get_console_cmd(1, "xrr_chat_enable")`
@@ -247,7 +248,7 @@ Use this for any Lua-owned channel that ships composed player-facing text
 | `SetPeerChainWindow(on)` / `PeerChainWindow()` | `bool` / — | The peer-chain window: one scoped window around a dialog click that bypasses the create gate, forwards a host-owned `alife_release` instead of refusing it, and forwards the peer's field writes to container-held items. Open, `pcall` the chain, close — an error with the window open defeats all three for the session (see `run_peer_chain` in `xrr_patch_workshop.script`). Per-call alternative for a spawn alone: `alife():xrr_create_direct(...)`, the ungated alias of `create`. |
 | `XrrMcmDeclare(prefix, authority)` | `string, "host"\|"local"` | **Mod extension point** (a Lua global, not a method — listed here because this is where you look for one). Declares an MCM subtree host-authored or peer-local. Full semantics and the three rules: [`XrrMcm()`](#xrrmcm--host-authored-mcm-settings). |
 | `xrr_script_event.register(name, handler)` | `string, function` | **Mod extension point** (a Lua module, not a method — listed here because this is where you look for one). Registers a handler for a named cross-machine event sent with `SendScriptEvent` / `xrr_script_event.send`. See the [modding guide](modding_guide.md#7-telling-another-players-machine-to-do-something-xrr_script_event). |
-| `xrr_squad_pda_shows(faction)` | `string` → `bool` | **Mod extension point** (a Lua global *you define*; the engine calls it). A peer draws non-warfare squad markers from the host's squad registry, by vanilla's `sim_squad_scripted:show()` PDA rule (PDA 2.0: own faction, PDA 3.1: not enemy). A mod that replaces that rule defines this global to answer for every PDA instead. It is asked once per faction every 500 ms; `faction` is a squad community name, with every monster squad passed as `"monster"`. An error hides that faction for the pass. `xrr_patch_milspec_pda.script` defines it. |
+| `xrr_squad_pda_shows(faction)` | `string` → `bool` | **Mod extension point** (a Lua global *you define*; the engine calls it). A peer draws non-warfare squad markers from the host's squad registry, by vanilla's `sim_squad_scripted:show()` PDA rule (PDA 2.0: own faction, PDA 3.1: not enemy). A mod that replaces that rule defines this global to answer for every PDA instead — it then decides alone, with or without a PDA. Every 500 ms the peer asks it once per faction that has such a squad on the peer's level; `faction` is the squad's community name. Monster and zombied squads never reach the registry, so it is never asked about them. An error is logged and hides that faction for the pass. `xrr_patch_milspec_pda.script` defines it. |
 
 ---
 
@@ -298,7 +299,7 @@ set, which is what makes an asymmetric mod set harmless in both directions.
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `OverlayTag(path)` | `string` | `int` | `-1` when `path` is not host-authored right now; otherwise the stored kind (`0` bool, `1` number, `2` string). **This is the "is the host managing this?" predicate** — use it to grey your own UI. |
+| `OverlayTag(path)` | `string` | `int` | `-1` when `path` is not host-authored right now; otherwise the stored kind (`0` bool, `1` number, `2` string). **This is the "is the host managing this?" predicate** — use it to grey your own UI. Only meaningful on a connected peer: on the host the map holds its own authored values, so it answers `≥ 0` for them there; gate the greying on `XrrIsConnected()`. |
 | `OverlayBool(path)` | `string` | `bool` | Host's value, coerced from whatever kind was stored. `false` when not authored. |
 | `OverlayNumber(path)` | `string` | `number` | Same, `0` when not authored. |
 | `OverlayString(path)` | `string` | `string` | Same, `""` when not authored. |
@@ -350,6 +351,8 @@ only for the duration of one UI build, and key persistent state on netid.
 | `IsPeerHostAt(idx)` | `number` | `bool` | This entry is the session host (leader-star marker). Always `false` on the host itself. |
 | `IsPeerWoundedAt(idx)` | `number` | `bool` | "Needs rescue" marker. |
 | `GetPeerFaction(nickname)` | `string` | `string` | Host-only: true faction from `peer_db`, keyed by nickname. `""` off the host. |
+| `PeerNickByNetid(netid)` | `string` | `string` | Host: a connected peer's nickname — the key `GetPeerFaction`, `HasPeerData` and `…PeerVarOf` take — from its netid. Needs no live avatar. `""` when unknown. |
+| `PeerNickByConn(conn)` | `number` | `string` | Host: the same, from an inbound handler's `conn`. |
 | `HasPeerData(nickname)` | `string` | `bool` | Host-only: a `peer_db` record with a created character exists for this nickname. |
 | `GetPeerLocalIdByConn(conn)` | `number` | `number` | Host-side: resolve an inbound handler's `conn` to the acting peer's avatar id. `0` if unresolved. Use this in host-side dialog-delegation handlers so relation changes aim at the *acting* peer rather than the host actor. |
 | `PlayerDummyPeerNetid(host_id)` | `number` | `string` | Avatar entity id → owning peer's netid. `"0"` when the id is not an avatar. |
@@ -368,7 +371,7 @@ ones only. For the host-only "who is closest to this map point", see
 | `AnyPlayerInside(zone_id)` | `number` | `bool` | **Host-only** (`false` elsewhere, solo included). Is any player inside this space restrictor? |
 | `AllPlayersInside(zone_id)` | `number` | `bool` | **Host-only.** Is every player inside it? `false` when nobody is alive. |
 | `NearestPlayerDistSqr(x, y, z)` | 3×`float` | `number` | Either side. Squared distance from the point to the nearest player; a huge number when nobody is alive. Backs the `XrrAnyPlayerWithin` global. |
-| `AnyPeerBeyond(radius)` | `number` (float) | `bool` | Any peer avatar farther than `radius` from the local actor. Used to gate actions that require the party to be together. |
+| `AnyPeerBeyond(radius)` | `number` (float) | `bool` | Any peer avatar farther than `radius` from the local actor, living or not. Used to gate actions that require the party to be together. |
 
 ### Peer vars — persistent per-peer key→value store
 
@@ -380,6 +383,8 @@ change callback: poll `GetPeerVar` where the value is used. On the host,
 `Set/GetPeerVar` is session-only scratch (the host's own state belongs in its
 pstor, which rides the savegame); use the `…Of(nickname, …)` pair to reach any
 peer's store. Limits: key ≤ 64 chars, value ≤ 4096 bytes, 32 vars per peer.
+The 32-var cap is enforced by the host: a peer's 33rd var still reads back
+locally until its next rejoin, and the drop is logged on the host.
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
@@ -390,13 +395,15 @@ peer's store. Limits: key ≤ 64 chars, value ≤ 4096 bytes, 32 vars per peer.
 
 Related: the **actor pstor** (`save_var(db.actor, …)`) **is split by
 ownership**. Host-owned keys — task ids and their `_fetch` / `_fetch_count`
-keys, anything ending in `_target_id`, and a few storyline and
-faction-relation families — come from the host, at join and when tasks
-change. **Every other key is per-player**: a peer's own values stand, are
-saved per player beside the host's savegame every few seconds, and come back
-at rejoin — so plain per-player pstor state needs no peer var. The **`xrr_local_`**
-prefix marks a key machine-local: it never crosses the wire, and on the host
-it rides the savegame (e.g. `xrr_local_arena_deposit`).
+keys, anything ending in `_target_id`, six story literals and the `drx_sl_*` /
+`drx_df_*_relations` families — come from the host, at join and with each task
+update. **Every other key is per-player**: a peer's own values stand, reach the
+host's PeerDb every 5 s (and at session end and level load), are written to
+disk with the host's next save (the `<save>.xrr_peers` sidecar), and come back
+at rejoin — so plain per-player pstor state needs no peer var. There is no
+machine-local prefix for the actor pstor: a peer's `xrr_local_*` key travels to
+the host's PeerDb like any other own key, and a host's key stays on the host
+because only the host-owned families above ever go host → peer.
 
 ### Avatar lifecycle (internal)
 
@@ -415,7 +422,7 @@ it rides the savegame (e.g. `xrr_local_arena_deposit`).
 | `SendMoneyTransfer(target_netid, amount)` | `string, number` | `number` | Clamps to the local actor's balance, deducts and sends in one step. Returns the amount **actually** sent — `0` means refused (broke, bad target, no session). Pre-clamp to `db.actor:money()` in Lua so the value fits `u32`. |
 | `SendChat(text)` | `string` | — | Co-op text chat. C++ owns the echo, transmission and overlay — there is no inbound Lua callback to write. |
 | `SetChatInputOpen(open)` | `bool` | — | Tell C++ the chat input box is focused (suppresses game input binds). |
-| `SendScriptEvent(target, name, args)` | `string, string, string` | `bool` | A named mod event to `""` (every other player), `"host"`, or a decimal netid. `true` when handed to the network. Not state — see the [modding guide](modding_guide.md#7-telling-another-players-machine-to-do-something-xrr_script_event); call through `xrr_script_event.send` rather than this directly. |
+| `SendScriptEvent(target, name, args)` | `string, string, string` | `bool` | A named mod event to `""` (every other player), `"host"`, or a decimal netid. `true` when handed to the network; `false` with no session, for an empty name, a name over 64 bytes, args over 4096 bytes or a target that is no netid, and on the host for `"host"` or a peer that is not connected and live (a peer's targeted send is checked by the host instead). Not state — see the [modding guide](modding_guide.md#7-telling-another-players-machine-to-do-something-xrr_script_event); call through `xrr_script_event.send` rather than this directly. |
 
 ### Teleport
 
@@ -515,7 +522,7 @@ and read the resulting meter for the vanilla bar.
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `NearestPlayerInRangeXZ(x, z, max_dist)` | 3×`float` | `string` | Host-only. Nearest player within `max_dist` (horizontal XZ) of `(x,z)`: `""` = none, `"host"` = the host actor, otherwise a decimal netid. Lets a peer standing on an unowned base trigger and sustain a capture the same way the host actor does. |
+| `NearestPlayerInRangeXZ(x, z, max_dist)` | 3×`float` | `string` | Host-only. Nearest player, living or not, within `max_dist` (horizontal XZ) of `(x,z)`: `""` = none, `"host"` = the host actor, otherwise a decimal netid. Lets a peer standing on an unowned base trigger and sustain a capture the same way the host actor does. |
 
 ### Animations
 
@@ -538,6 +545,15 @@ player avatar is identified with `XrrPlayers():IsPlayerDummy(obj:id())`.
 
 Mirrors run no AI. Do not attach scheme logic to them. Script health writes to a
 mirror or a mirror corpse are ignored — the host streams that health.
+
+The accessor itself carries the co-op companion roster (the mechanism is in
+[npc_mirror_sync.md](npc_mirror_sync.md)):
+
+| Method | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `CompanionCount()` | — | `number` | Takes a fresh snapshot of the companions whose mirror is live and returns its size. |
+| `CompanionIdAt(index)` | `number` | `number` (u16) | **0-based** index into the snapshot the last `CompanionCount()` took (the party list is 1-based); `65535` out of range. |
+| `CompanionKnownCount()` | — | `number` | Every companion this peer knows of that is not a dead mirror — offline ones included. |
 
 ---
 
@@ -592,6 +608,8 @@ reward.
 | --- | --- | --- | --- |
 | `PartyItemCount(section)` | `string` | `number` | **Host-only** (returns `0` elsewhere). Sum of all connected peers' holdings of `section`, read straight from the host's copy of each peer's inventory — quest items included. **Unit matches vanilla:** *uses* for a multi-use section, *instances* otherwise. Counting instances would under-report every multi-use section — the vanilla medkits (`[booster_multi]`, `max_uses = 2`), for one. |
 | `ConsumePartyItems(section, count)` | `string, number(u16)` | — | Host: distribute a turn-in's remaining consume across the party after the host removed its own share. Removes by entity id, so each removal reaches its owner unambiguously. |
+| `GatherPartyItems(section, count)` | `string, number` | `number` (u16) | **Host-only.** Move at least `count` units of `section` from the connected peers into the host actor — uses for a multi-use section; the last item moves whole, so it can overshoot. Returns the units moved, `0` off the host. |
+| `PeerRecordHolds(item_id, section)` | `number(u16), string` | `bool` | **Host-only.** Some peer's stored record, connected or not, holds this item id with this section. |
 | `ArmQuestConsume()` | — | — | Host: open the quest-consume window immediately before running a task's `on_complete` effects. Needed because most quest families remove their item by id from inside vanilla Lua — xrRazom never sees the id, only the moment. Self-closing; there is deliberately no `close()`. |
 
 ### Radio bindings
@@ -831,7 +849,7 @@ Registered in the Lua global namespace, not on an accessor object.
 
 | Function | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `xrr_release_entity(id)` | `number` (u16) | — | The correct way to remove an entity. Picks the safe teardown per case: server-side release when there is a server object (CSE), `GE_DESTROY` when the object is online, orphan destroy when there is none. **Never call `alife():release()` on an online object** — use this. In a peer session the call is ownership-gated: releasing a host-owned id on a peer is refused with a log line. |
+| `xrr_release_entity(id)` | `number` (u16) | — | The correct way to remove an entity. Picks the safe teardown per case: an online alife object gets `GE_DESTROY`, an offline one (or a squad) the alife release, a non-alife server entity `GE_DESTROY`, and an id with no server entity the orphan destroy. **Never call `alife():release()` on an online object** — use this. In a peer session the call is ownership-gated: releasing a host-owned id on a peer is refused with a log line. |
 | `xrr_force_destroy_object(id)` | `number` (u16) | — | Low-level `GE_DESTROY` on a local object. Prefer `xrr_release_entity`; this is the orphan fallback it delegates to. Ownership-gated like `xrr_release_entity`. |
 | `xrr_is_host_owned(id)` | `number` (u16) | `bool` | The gate's rule as a silent predicate: `true` when releasing this id on this machine would be refused. For code that must decide *before* touching its local bookkeeping. |
 | `xrr_release_direct(id)` | `number` (u16) | — | The ungated release — bypasses the ownership gate. Only for peer-local entities the gate cannot classify (shadow anchors); on a host-owned id it desyncs. |
@@ -853,7 +871,9 @@ Methods xrRazom adds to, or changes on, the engine's own Lua classes.
 | --- | --- | --- | --- |
 | `cond:ApplyItemEffects(section)` | `string` | `bool` | On `db.actor:cast_Actor():conditions()`. Applies an eatable section's whole effect — instant `eat_*` values, the timed heal, every `boost_*` line — without an item. Works solo too, local player only. `false` when the section lacks a complete set of eatable keys, or while an earlier timed heal is running (then only the boosters land). Absent on other executables: guard with `if cond.ApplyItemEffects then`. |
 | `alife():xrr_create_direct(...)` | as `create` | as `create` | The ungated alias of `alife():create`, same overloads. For a peer-side spawn the host has sanctioned — see `SetPeerChainWindow`. |
-| `alife():create` / `create_ammo` / `register` | unchanged | unchanged | On a connected peer, return `nil` unless the call names the local actor as parent (`create(section, pos, lv, gv, 0)`, `create_ammo(…, 0, …)`) or a peer-chain window is open (see `SetClientCreateGate`). |
+| `alife():create` / `create_ammo` / `create_on_level` / `register` | unchanged | unchanged | On a connected peer, return `nil` unless the call names the local actor as parent (`create(section, pos, lv, gv, 0)`, `create_ammo(…, 0, …)`, `register` of an actor-parented object) or a peer-chain window is open (see `SetClientCreateGate`). `create(spawn_id)` and `create_on_level` take no parent and are always refused there. |
+| `alife():release` | unchanged | unchanged | On a connected peer, a host-owned object is refused with a log line — see `xrr_release_entity`. |
+| `alife():teleport_object` | unchanged | unchanged | In a session a world fixture's move goes through the host, which moves it and tells the peers; on a peer a host-owned NPC or squad is refused. Anything else is the vanilla call. |
 
 ---
 
@@ -884,6 +904,14 @@ Two more fire solo too, for the map-mark menu on the PDA map:
 
 Cross-machine events between mods are not callbacks: they go through
 `xrr_script_event.register` / `.send` (see [Extension hooks](#extension-hooks)).
+
+Some **vanilla** callbacks also fire for an event the local player did not
+cause. On a peer, for an event the host drove: `actor_on_sleep`
+(`xrr_patch_weather.script`) and `actor_on_interaction("anomalies", nil,
+"pulse")` (`xrr_patch_anomalies.script`). On the host, for an NPC fighting or
+killed by a peer's avatar: `npc_on_fighting_actor` and `npc_on_death_callback`
+(`xrr_patch_common.script`). A handler that assumes "only for something the
+local player did" should check.
 
 ---
 

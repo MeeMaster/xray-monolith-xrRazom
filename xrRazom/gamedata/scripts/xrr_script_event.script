@@ -29,7 +29,8 @@ function dispatch(name, args, sender)
 end
 
 -- target: nil / "" = every other player, "host", or a netid string. Returns
--- false solo or when refused (oversized name/args, bad target).
+-- false with no session or when refused (an empty or oversized name, oversized
+-- args, a target the sender can reject); a peer's targeted send is checked by the host.
 function send(name, target, args)
     return XrrPlayers():SendScriptEvent(target or "", name, args or "")
 end

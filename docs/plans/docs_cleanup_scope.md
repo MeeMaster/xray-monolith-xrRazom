@@ -242,7 +242,7 @@ at the same time; then the second package gets it.
 | S | `guides/session_lifecycle.md` — **done** | pstor ownership + stage 0 + diff, state before first update, save gate, host-authored settings, MCM authority, settings migration, main menu, join barrier, load hold, rename, config manifest, peer mdata sweep, host-save considerations |
 | V | `guides/vehicle_sync.md` (new) — **done, pilot** | vehicle sync, passengers, mounted gun |
 | C | `guides/code_architecture.md` (new) | ADR (done steps), manager cleanup, separation, step 2, container split, manager state, datapack, world items, step-2 handoff |
-| M | `guides/modding_guide.md` + `lua_api.md` | script event channel, modding-book advice |
+| M | `guides/modding_guide.md` + `lua_api.md` — **done** | script event channel, modding-book advice |
 | E | `engine/*` (one writer per file) | identity swap, isstalker sweep, modding-book facts, modded-exes audit, game-type audit, substitution audit, deferred-timer A1–A3 |
 | G | `gamma/` | DAO, PDA taskboard, Living Fire, triage ×2 |
 | T | `mt/` | upstream delta, contribution candidates |
@@ -365,6 +365,7 @@ found in docs other packages own; each package reads its rows before phase 1:
 | G | `gamma/INVESTIGATION_RESULTS.md` | Unmuted first-run mods on the peer: `TB_Remove_Bugged_Stashes`, Fair Fast Travel (`fft_restrictors_spawned`), the release half of ZCP `item_removal_done` (none in `xrr_patch_peer_world_init.script`) | W1 |
 | — | `guides/item_sync.md` "The lease" and "The runtime voice of se data"; `guides/world_sync_creatures.md` known gaps; `guides/npc_mirror_sync.md` torch | Lease grant / refill facts (closeout_W1 (f) F2), the fixture-channel link (F3); creature rows carry no attach tail, `CSE_ALifeMonsterBase::on_spawn` ungated, the arm-timeout burst (F7); the NPC torch mechanism and the lit-torch-on-a-dead-corpse gap (F8). Closed packages: do at the structure step | W1 |
 | — | `net/xrr_net_level_change.h` | The parameter `with_seed` now means "with the cut": rename to `with_cut` (a code change) | W1 |
+| — | `guides/session_lifecycle.md` (pstor caps) | "An over-cap key keeps its previous baseline instead of reading as a delete" → holds only for the 4 KB value cap; a key past the 256-key or 64 B name cap reads as a delete (code-issue row). Package S closed: structure step | M |
 | G | `gamma/` (wherever Fair Autocomplete Tasks Enhanced is listed as active) | `492- Fair Autocomplete Tasks Enhanced` is a post-hit kill-tracker consumer → disabled in the current `G.A.M.M.A` profile | N |
 | G / S | a gamma note or `session_lifecycle.md` | Missing: Experience Framework (tester mod, not in the profile) diverges NPC levels (the peer rolls `GetBaseNPCLevel` per mirror); persistence via `xrr_peer_mdata.register("experience_framework_savedata", …)` in `xrr_patch_experience_framework.script` | N |
 | E | `engine/vanilla-game-logic.md` "Goodwill limits and dead fields" | "Every row is 0.0 … changes no faction goodwill" → true of the community table, but `sim_squad_scripted:set_squad_sympathy` writes per-character sympathy from squad descriptions | P |

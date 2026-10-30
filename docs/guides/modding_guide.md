@@ -34,7 +34,7 @@ alone.
    - 5.1 [Why peers lose your mod's data](#51-why-peers-lose-your-mods-data)
    - 5.2 [Mod data in `m_data`: add it to the manifest](#52-mod-data-in-m_data-add-it-to-the-manifest)
    - 5.3 [Peer Vars: the explicit per-player store](#53-peer-vars-the-explicit-per-player-store)
-   - 5.4 [Machine-local pstor keys](#54-machine-local-pstor-keys)
+   - 5.4 [No pstor key is machine-local](#54-no-pstor-key-is-machine-local)
    - 5.5 [Choosing, at a glance](#55-choosing-at-a-glance)
    - 5.6 [World registries in `m_data`: the world manifest](#56-world-registries-in-m_data-the-world-manifest)
    - 5.7 [Per-item state: it rides with the item](#57-per-item-state-it-rides-with-the-item)
@@ -47,8 +47,9 @@ alone.
 7. [Telling another player's machine to do something: `xrr_script_event`](#7-telling-another-players-machine-to-do-something-xrr_script_event)
 8. [Smaller tools you will reach for](#8-smaller-tools-you-will-reach-for)
 9. [A worked catalog: the shipped patches](#9-a-worked-catalog-the-shipped-patches)
-10. [Testing your patch](#10-testing-your-patch)
-11. [Things that are NOT yours to solve](#11-things-that-are-not-yours-to-solve)
+10. [Anomaly scripting facts that bite patches](#10-anomaly-scripting-facts-that-bite-patches)
+11. [Testing your patch](#11-testing-your-patch)
+12. [Things that are NOT yours to solve](#12-things-that-are-not-yours-to-solve)
 
 ---
 
@@ -176,11 +177,18 @@ Short version of everything that bites people:
    Steam64 number too big for Lua numbers. Every API passes it as a decimal
    *string*. Never call `tonumber` on it — the low digits silently corrupt.
 5. **One patch file per mod.** Look at the `xrr_patch_*.script` files: each
-   supports exactly one mod. Do the same for yours, and start it with a
-   check that the target mod is actually installed (`if not some_module then
-   return end`).
-6. **Wrap, don't replace.** Save the original function into a local, call it
-   from your wrapper. Other mods may be wrapping the same function.
+   supports exactly one mod. Do the same for yours, and check that the target
+   mod is actually installed (`if not some_module then return end`) **inside
+   `on_game_start`**, not at file scope: naming a module that isn't loaded yet
+   loads it on the spot (`CScriptEngine::process_file_if_exists`), ahead of its
+   turn. Use its lowercased file name.
+6. **Wrap, don't replace — and capture late.** Save the original function into
+   a local and call it from your wrapper; other mods may be wrapping the same
+   function. Take that local in `on_game_start`, not at file scope:
+   `axr_main.on_game_start` runs every script's file scope (in name order)
+   before any `on_game_start`, and mods patch from `zz*` files that sort after
+   `xrr_*`, so a file-scope capture misses their replacement. Details:
+   [Monkey-patching and capture timing](../engine/lua-script-env.md#monkey-patching-and-capture-timing).
 
 ---
 
@@ -326,11 +334,16 @@ RegisterScriptCallback("npc_on_death_callback", wrapped_fn)
 
 The shipped instance is `patch_game_relations_avatar_killer` in
 `xrr_patch_common.script`, which re-registers
-`game_relations.online_npc_on_death`.
+`game_relations.online_npc_on_death`. The registry keys on the function
+value (`axr_main.callback_set`), which is also why setting a registered field
+to a no-op (`mod.handler = NOP`) switches nothing off: the original keeps
+running, and the mod's own `UnregisterScriptCallback` stops matching. To
+silence a registered handler, unregister it (`unregister_cb` in
+`xrr_patch_client.script`).
 
-More `XrrAvatarAwareCall` users to crib from: `xrr_patch_stealth.script`,
-`xrr_patch_paw.script`, and several sites inside `xrr_patch_common.script`
-(death news, faction relations, anomaly activation).
+More `XrrAvatarAwareCall` users to crib from: `xrr_patch_stealth.script` and
+several sites inside `xrr_patch_common.script` (death news, faction
+relations, anomaly activation).
 
 One related helper: `character_community(avatar)` already returns the remote
 player's real faction — xrRazom fixes that globally, you don't need to.
@@ -404,19 +417,20 @@ Know them before you debug "my call did nothing":
 
 | On a peer, this call… | …does this instead |
 | --- | --- |
-| `alife():create(...)` / `create_ammo` / `register` unless the local actor is named as the parent | returns `nil` — the host spawns world objects |
-| `xrr_release_entity`, `alife():release`, `obj:destroy_object()` on an item inside a box, corpse or NPC, on a mirror NPC or avatar | refused, with a log line |
+| `alife():create(...)` / `create_ammo` / `register` unless the local actor is named as the parent; `create(spawn_id)` and `create_on_level` always | returns `nil` — the host spawns world objects |
+| `xrr_release_entity`, `alife():release`, `obj:destroy_object()` on anything the host owns that is not in your own inventory — an item in a box, corpse, NPC or another player's inventory, a world fixture, a squad, a mirror NPC or an avatar | refused, with a log line |
+| `alife():teleport_object(...)` on a world object (a prop, a car, a stash) | sent to the host, which moves it and tells everyone. On a mirror NPC or a squad: refused |
 | a script health write (`obj.health = …`, `change_health`, `set_health_ex`) on a mirror NPC, a mirror corpse or another player's avatar | ignored — the host streams that health |
-| `ammo_set_count` on an ammo box in a shared box or a corpse | ignored |
-| `unload_magazine` / `force_unload_magazine` / `weapon_addon_detach` on a weapon in a box or corpse (unload also on the ground) | sent to the host to do; the result arrives as sync |
+| `ammo_set_count` on an ammo box the host owns (in a box, corpse, NPC or another player's inventory, or a world fixture) | ignored, with a log line (at most one a second) |
+| `unload_magazine` / `force_unload_magazine` / `weapon_addon_detach` on a weapon in a box or corpse (unload also on the ground) | sent to the host to do; the result arrives as sync. On a live NPC's weapon, unload is refused |
 | `obj:explode()` on an explosive lying in the world | ignored — the host's explosion is replayed instead |
 | `npc:buy_supplies(...)` (trader restock) | silently ignored — restock runs on the host |
 | `level.change_game_time(...)` | blocked — see "An action that spends game time on a peer" in §8 |
 | a task's `on_init` effects | never run on the peer — the host runs them and the result replicates |
 
-Two notes on the table. The release row does **not** cover an item lying
-loose on the ground: a peer can still delete one locally, and must not — ask
-the host with `RequestEntityDespawn`. And the health row applies on the host
+Two notes on the table. The release and ammo rows do **not** cover an item the
+host dropped loose on the ground: a peer can still delete or change one
+locally, and must not — ask the host (`RequestEntityDespawn` for a removal). And the health row applies on the host
 too: a script health write to a peer's avatar is ignored there, because that
 player's own machine owns their health.
 
@@ -809,14 +823,19 @@ Two facts about co-op decide where per-player data can live:
    task state, quest targets and similar — is delivered host→peer so quests
    resolve on every machine. Every other key is per-player: on a peer,
    `save_var(db.actor, ...)` writes the peer's *own* value, and xrRazom
-   automatically stores those values per player in a sidecar file next to the
-   host's save (`<save>.xrr_peers`, so it follows the host's save/load) and
-   restores them at the next rejoin. **Plain pstor persistence therefore
-   already works for peers, with no changes to your mod** — within the
-   limits: a value up to 4 KB serialized, 256 keys and 64 KB in total per
-   player, and tables nested at most 3 levels deep (deeper ones are
-   dropped). A key over the limit stops updating — the host keeps its last
-   value that fit — with a line in the peer's log.
+   collects those values every 5 seconds into the host's record for that
+   player and restores them at the next rejoin. The record is written to a
+   sidecar file next to the host's save (`<save>.xrr_peers`) whenever the host
+   saves, so it follows the host's save/load — and what changed since the
+   host's last save is lost if the host quits without saving. **Plain pstor
+   persistence therefore already works for peers, with no changes to your
+   mod** — within the limits: a value up to 4 KB serialized, 256 keys and
+   64 KB in total per player, key names up to 64 bytes, and tables nested at
+   most 3 levels deep (deeper ones are dropped). A value over 4 KB stops
+   updating — the host keeps its last value that fit — and the peer's log
+   counts it (`[xrRazom][PeerPstor] N key(s) over cap`). Past 256 keys or with
+   a longer name, a key is not kept at all and can read as deleted on the host.
+   Past 64 KB in total the host drops the key, and only the host's log says so.
 
    The host-owned set is decided by **key name**: task ids, anything ending
    in `_target_id`, and a few storyline and faction-relation families. Don't
@@ -837,11 +856,13 @@ key **per-player**. xrRazom then automatically:
 - ships it to the host, which stores it per player in the sidecar file next
   to the host's save,
 - puts it back into the peer's `m_data` at the next join and fires your mod's
-  `load_state` against it, so the mod just works.
+  `load_state` against it, so the mod just works. (On a first join there is
+  nothing stored, so no `load_state` fires — the same as a vanilla new game.)
 
-The restore runs after every mod's `on_game_start` and before the peer's gear
-is placed. A mod that reads `m_data` from `actor_item_to_slot` (which the actor's
-gear raises as it spawns) sees the restored value, not its default.
+The restore runs once, as the peer's world is created: after every mod's
+`on_game_start` and before the peer's actor and gear come online. A mod that
+reads `m_data` from `actor_item_to_slot` (raised as the gear comes online)
+sees the restored value, not its default.
 
 The list of covered keys is the `manifest` table in
 `xrr_peer_mdata.script`. There are three ways to get your key onto it —
@@ -857,7 +878,10 @@ if xrr_peer_mdata then
 end
 ```
 
-`register` is safe to call twice for one key. If the key's table **mixes**
+`register` is safe to call twice for one key. The manifest is read when the
+channel arms, on the first world-ready tick after a join, so a `register` after
+that waits for the next level change; a key name over 64 bytes is skipped. If
+the key's table **mixes**
 per-player state with host-owned or transient state, pass the list of
 sub-keys that should travel as the second argument —
 `xrr_peer_mdata.register("my_mod_state", { "xp", "unlocks" })` — and the
@@ -883,11 +907,14 @@ Rules for a manifest key, whichever route you take:
   mixes both, split it first. A world *registry* peers need to read goes in
   the world manifest instead (section 5.6).
 - **It must not be keyed by item id.** A table of `[item_id] = state` belongs
-  to the items, not to the player holding them today: this blob applies last,
-  at join, and would beat the live per-item channel that already carries the
-  same ids. Declare it in `xrr_item_mdata` instead (section 5.7).
-- **Plain data only**: tables, numbers, strings, booleans, up to 8 levels of
-  nesting. `CTime` values are handled for you. Functions and other engine
+  to the items, not to the player holding them today. This blob is assigned
+  whole at world creation, over the entries the peer's own gear has just
+  restored, and the 5-second sweep then keeps a second copy of every id on the
+  host — one value with two writers. Declare it in `xrr_item_mdata` instead
+  (section 5.7).
+- **Plain data only**: tables, numbers, strings, booleans, up to 7 levels of
+  tables inside the key's value (8 counting `m_data` itself; deeper tables
+  arrive as `nil`). `CTime` values are handled for you. Functions and other engine
   objects (a game object, a vector) are dropped.
 - **Up to 32 KB per key** serialized, 64 KB and 256 keys across all of them.
   A key over that is logged once and skipped until it shrinks.
@@ -896,7 +923,8 @@ Rules for a manifest key, whichever route you take:
 
 **If your mod writes the key only inside `save_state`**, the peer's copy goes
 stale. The channel reads the peer's live `m_data` every 5 seconds, but a peer
-fires `save_state` only at level change and session end (the full fire costs
+fires `save_state` only once when the channel arms after a join, at level
+change and at session end (the full fire costs
 tens of milliseconds, so it never runs on a timer). A key your mod keeps as a
 live table in `m_data` is always current. A key it rebuilds as a fresh copy on
 each save (`m_data.my_list = copy_of(my_list)`) holds whatever the last fire
@@ -975,17 +1003,15 @@ local v = XrrPlayers():GetPeerVarOf(nickname, "mymod_flag")
 Both halves share one store per key, so if the peer writes a key itself, pick
 distinct key names for host-written state.
 
-### 5.4 Machine-local pstor keys
+### 5.4 No pstor key is machine-local
 
-If patch logic needs a pstor key that must *never* travel to another machine
-— scratch bookkeeping, debug flags, records meaningless anywhere else —
-prefix it with **`xrr_local_`**. Keys in that namespace never cross the wire
-in either direction; on the host they still ride the savegame like any pstor
-key:
-
-```lua
-save_var(db.actor, "xrr_local_arena_deposit", csv)  -- stays on this machine
-```
+The actor pstor has no machine-local namespace, whatever the key is called. A
+host key outside the host-owned shapes (5.1) never reaches a peer and rides the
+host's savegame. A peer's key is that player's own and is kept and restored by
+the host like the rest, including one named `xrr_local_…`: that prefix is
+stripped only from an NPC's pstor in the dialog hand-over, never from the
+actor's. State a peer must not keep across a rejoin (scratch bookkeeping, debug
+flags) belongs in a module-local variable, not the pstor.
 
 ### 5.5 Choosing, at a glance
 
@@ -1045,8 +1071,8 @@ hook that refreshes the module copy instead:
 xrr_world_mdata.on_apply("my_world_registry", function(v) my_mod.registry = v or {} end)
 ```
 
-`xrr_patch_anomalous_stash.script` does this for The Anomalous Stash's hidden
-box id, and pushes the mod's own `save_state` into `m_data` before each touch
+`xrr_patch_anomalous_stash.script` does this for The Anomalous Stash's two
+keys, and pushes the mod's own `save_state` into `m_data` before each touch
 on the host, since that mod writes `m_data` only on save.
 
 Adding your mod's key is one manifest line, by the same three routes as 5.2.
@@ -1059,8 +1085,10 @@ end
 ```
 
 Do this at file scope or in `on_game_start` — xrRazom reads the manifest once
-per session, when the first peer joins, so a load-time insert is always early
-enough. Data rules are the same as 5.2: plain data up to 8 levels of nesting,
+per session, the first time the host has a peer to send to (the first rotation
+tick, touch or join push, whichever comes first), so a load-time insert is
+always early enough. An insert after that is ignored until the next session,
+with no log line. Data rules are the same as 5.2: plain data up to 8 levels of nesting,
 `CTime` handled, other engine objects dropped; a value over 64 KB is dropped
 with a log line.
 
@@ -1122,17 +1150,20 @@ Rules:
 - **The table must be keyed by item id and nothing else.** A key that mixes item
   ids with section names or global flags is not per-item; split it.
 - **Plain data, up to 8 levels**, same as the other two manifests.
-- **Never also list the key in the per-player manifest** (5.2). That blob applies
-  last, at join, and would overwrite what the item's own channel just delivered.
+- **Never also list the key in the per-player manifest** (5.2). That blob is
+  assigned whole at world creation, over the entries the peer's own gear has just
+  restored, and its sweep keeps a second copy of every id on the host — one value
+  with two writers.
 - **Ownership is per entry, not per key.** The machine holding the item is the
   one whose value counts: a peer for its own inventory, the host for the world,
   boxes and corpses. You do not gate anything yourself — but do not *create* a
   default for an item the machine does not hold: it would overwrite the real
   value.
 - Change detection is a once-a-second content check over the local actor's
-  inventory, so direct table writes are picked up with no setter to wrap. An item
-  sitting in a container the host has open is the one gap: it converges when the
-  container is reopened.
+  inventory, so direct table writes are picked up with no setter to wrap. The one
+  gap is an entry changed for an item outside the changing machine's own
+  inventory: the host editing an item in a box a peer already has open leaves the
+  peer's copy stale until the box is reopened.
 
 ---
 
@@ -1216,9 +1247,11 @@ is a workbench's linked stash box, which the mod creates lazily on first use
 the answer is already visible in replicated state. If yes, done — no network
 traffic at all (which also makes the same code correct on the host and solo).
 If no, the request goes out and `resolve` is polled until the host's changes
-arrive. (On the host and solo there is nobody to ask, so make sure your
-host/solo path creates the thing *before* calling `request`; a miss there just
-times out.)
+arrive. (On the host and solo there is nobody to ask, so a miss there just
+times out. Solo is the trap: `host_bridge` below writes only while hosting, so
+a bridge-key `resolve` never answers solo. Do what every shipped patch does —
+call `request` only `if XrrIsClient()`, and run the mod's own function
+otherwise.)
 
 ```lua
 xrr_use_intent.request{
@@ -1234,9 +1267,10 @@ xrr_use_intent.request{
 }
 ```
 
-While a request for the same verb+object is in flight, repeat calls are
-no-ops — a double-click can't ask the host twice. On timeout it gives up with
-a log line.
+While a waiting request (one with `resolve`) for the same verb+object is in
+flight, a repeat call sends nothing — a double-click can't ask the host twice.
+Fire-and-forget requests (6.3) are not deduplicated. On timeout it gives up
+with a log line.
 
 For the *host → peer* direction of this dance, the framework has a simple
 carrier: **bridge keys**. The host publishes a value onto the object's
@@ -1267,8 +1301,9 @@ xrr_use_intent.request{
 }                                                    -- peer's copy is ready
 ```
 
-The resolver validates that the id really is an inventory box before
-answering. It takes an optional second argument, `mirror_fn(owner_id, box_id)`,
+`open_box_when_online(box_id, timeout_ms)` waits for the box to come online
+on the peer (default 10 s, then it logs and gives up). The resolver validates
+that the id really is an inventory box before answering. It takes an optional second argument, `mirror_fn(owner_id, box_id)`,
 which runs each time the resolver finds the box — use it to copy the link
 into the mod's own table when the mod looks it up there
 (`xrr_patch_hf_expansion.script` does this for `m_data.stove_stashes`). Omit
@@ -1335,10 +1370,24 @@ xrr_script_event.send("mymod:server_wide_tip", nil, text)
 ```
 
 `send(name, target, args)` returns `true` when the event was handed to the
-network — sent, not necessarily delivered — and `false` solo or when refused.
-It refuses a name over 64 bytes, args over 4096 bytes (never truncated) and a
-bad target, and logs the refusal for you, so don't add your own. Namespace
-event names `"mymod:event"`, the same convention as use-intent verbs.
+network — sent, not necessarily delivered — and `false` when no session is up
+or the send is refused. Every refusal logs itself, so don't add your own line:
+
+| Sender | Refused (`false` + a log line) |
+| --- | --- |
+| any | an empty name, a name over 64 bytes, args over 4096 bytes (never truncated), a target that is not `""`, `"host"` or a netid |
+| host | `"host"` (a machine never sends to itself); a netid that is not a connected peer whose world is live |
+| peer | nothing more — any netid returns `true`; an unknown, still-joining or own netid is dropped by the host, and only the host's log says so |
+
+A host with nobody connected still gets `true` for `""`: there is simply no
+one to deliver to.
+
+`register` keeps one handler per name; a second `register` replaces the first
+and logs the overwrite, so two mods cannot share an event name. Namespace
+event names `"mymod:event"`, the same convention as use-intent verbs. There
+is no load step: `xrr_script_event` loads itself on every machine at game
+start. Don't assign `OnScriptEvent` — that global is how the engine hands
+events in. An error in your handler is caught and logged.
 
 An event is **not state**:
 
@@ -1358,7 +1407,10 @@ answer to that request is replicated state, not an event sent back. Answering
 a verb with an event would give that piece of state two sources of truth.
 
 **Validate anything whose sender is not `"host"`** — it was written by a
-peer's mod code, the same as a use-intent handler's `args`. An unregistered
+peer's mod code, the same as a use-intent handler's `args`. The sender itself
+can be trusted: the host fills it in from the connection the event arrived on
+and ignores what the peer wrote, so a peer cannot pass an event off as the
+host's. The host also re-checks the size caps before relaying. An unregistered
 event name is not an error: the receiving machine may simply lack your mod
 (the join check compares configs, not scripts), so it logs one drop line
 and moves on.
@@ -1366,7 +1418,8 @@ and moves on.
 **Timing:** reliable and ordered per connection, dispatched on the receiver's
 main tick once its world is live. Peer → peer always goes through the host.
 **Don't spam it** — there is no rate limit, and an event every frame backs up
-the same reliable connection everything else rides on.
+the same reliable connection everything else rides on. RPC stats count events
+under `SCRIPT_EVT`.
 
 | | `xrr_use_intent` | `xrr_script_event` |
 | --- | --- | --- |
@@ -1374,6 +1427,24 @@ the same reliable connection everything else rides on.
 | What it changes | the shared world, on the host | nothing shared — local effects on the receiver |
 | How the answer arrives | replicated state, polled via `resolve` | there is no answer — it's fire-and-forget |
 | When to use | "make the host do X to the world" | "make machine Y show/play/run something local" |
+
+xrRazom's own users are the warfare capture tip (`xrr:warfare_capture_tip`,
+host → the peer who triggered it, `announce_capture` in
+`xrr_patch_warfare.script`) and the peer save refusal (`xrr:save_refused`,
+`OnPeerQuicksaveRequest` in `xrr_net_server.script`).
+
+**Why it is shaped this way.** The host stamps the sender and re-serializes
+every relayed event rather than forwarding the peer's packet, which would also
+reach still-joining peers. A named registry was chosen over script callbacks:
+an `axr_main` callback name the receiver lacks prints an error and a callstack,
+and one shared callback would run every listener for every event. Making the
+old `PEER_SCREEN_MSG` kinds registrable was rejected (one-byte kinds collide,
+host → one peer only, display only), and so was running use-intent both ways
+(it is host-gated, and its object id and state mean nothing for an event).
+`PEER_SCREEN_MSG` survives only for the one kind C++ sends at a level change.
+The host is a valid target because the host is a player too; the contract
+above, not the wire, separates events from requests. There are no acks and no
+chunking: an event over 4096 bytes is refused, not split.
 
 ---
 
@@ -1525,9 +1596,12 @@ XrrWorld():DisarmTimeForward() -- always, even when the call threw
 if not ok then error(r, 0) end
 ```
 
-The host applies the jump for everyone and then fires `xrr_on_time_advanced`
-with `(minutes, reason)` — register there if your mod owes the party
-something after the skip. `call_armed` in `xrr_patch_fasttravel.script` is the
+The arm covers only the next blocked jump, and only jumps of 1 to 43200
+minutes are forwarded; the host ignores an identical request from the same
+peer within 4 s. The host applies the jump for everyone and then fires
+`xrr_on_time_advanced` with `(minutes, reason)` on the host — only for jumps a
+peer forwarded, never for the host's own. Register there if your mod owes the
+party something after a peer's skip. `call_armed` in `xrr_patch_fasttravel.script` is the
 shipped example.
 
 **Apply an item's effects without the item.** `db.actor:eat(obj)` needs a real
@@ -1559,9 +1633,11 @@ local id = xrr_spawn_actor_item("bandage")   -- the new item's id, or -1
 if id ~= -1 then ... end                      -- never `if id then`: -1 is true in Lua
 ```
 
-**A peer opening a container your mod added?** If your mod opens inventory
-boxes through its own UI path, ask the host for fresh contents first:
-`XrrWorld():RequestContainerContents(box_id, 0)`.
+**A peer opening a container your mod added?** A box the player `use`s
+already asks the host for fresh contents. If your mod opens inventory boxes
+through its own UI path, without that use callback, ask first:
+`XrrWorld():RequestContainerContents(box_id, 0)` (`0` = box, `1` = corpse; it
+does nothing except on a peer).
 
 **Screen effects the party should share.** The vanilla `xr_effects` camera
 effects, post-process effects and `play_sound_on_actor` are relayed from the
@@ -1610,8 +1686,9 @@ These are config values, so every machine must ship the same ones.
 
 **Your mod adds its own map marker type.** Markers the host adds with
 `level.map_add_object_spot` / `_ser` reach the peers only for spot types
-xrRazom knows: stash markers (`treasure*`), smart-terrain circles, `fast_travel`,
-the NPC role markers. A spot type your mod defines stays on the host until you
+xrRazom knows: stash markers (`treasure*` and the sleeping-place spot), the
+smart-terrain `circle_*` markers and `primary_object`, `fast_travel`, the NPC
+role markers. A spot type your mod defines stays on the host until you
 register it, on every machine, in a family that says how the peer places it:
 
 ```lua
@@ -1628,9 +1705,13 @@ Register only markers every player should see — a per-player waypoint stays
 unregistered. `xrr_patch_anomalous_stash.script` registers `anombp`.
 
 **Your mod changes which squads the PDA shows.** On a peer, squad markers are
-drawn by the engine from the host's squad registry, using vanilla's PDA rule. If
-your mod replaces `sim_squad_scripted:show()`'s PDA rule, define the global the
-engine asks instead, answering per faction for whatever PDA is equipped:
+drawn by the engine from a copy of the host's stalker-faction squads (monster
+and zombied squads are not in it). Warfare squads follow Warfare's own map
+rule; for the rest the engine applies vanilla's PDA rule. If your mod replaces
+`sim_squad_scripted:show()`'s PDA rule, define the global the engine asks
+instead. It then decides alone, with or without a PDA equipped, and is asked
+once per faction every 500 ms for squads on the player's level; an error hides
+that faction for the pass:
 
 ```lua
 _G.xrr_squad_pda_shows = function(faction)
@@ -1648,7 +1729,7 @@ the whole party and saved with the game:
 
 ```lua
 local id = map_marks.add(level.name(), pos, 0, "Rendezvous", map_marks.palette()[1])
-if id == 0 then return end              -- refused (full board, bad icon)
+if id == 0 then return end              -- refused (full board, bad icon, bad level or position)
 -- On a peer id is 4294967295: the host mints the id; the mark appears on every
 -- machine when its answer comes back. Find it later with map_marks.list().
 ```
@@ -1716,7 +1797,104 @@ with one of xrRazom's wraps, and load order decides who wraps whom.
 
 ---
 
-## 10. Testing your patch
+## 10. Anomaly scripting facts that bite patches
+
+Not co-op rules — plain Anomaly behaviour that patch authors keep tripping
+over. The engine side of each is in
+[`docs/engine/lua-script-env.md`](../engine/lua-script-env.md).
+
+**Patching a `local`.** A `local function` usually just calls a module field
+(`actor_effects.script`'s local `actor_on_item_use` calls `play_item_fx`):
+wrap that field. If the target really is a local, ship an *unlocalizer*:
+`configs/unlocalizers/<anything>.ltx` (directly in that folder, not a
+subfolder), a section named after the script and one bare name per line. The
+engine drops the column-0 `local` as the script loads, without moving any
+line (`CScriptStorage::do_file`). Sections merge across files; xrRazom ships
+five (`unlocalizer_xrr_*.ltx`).
+
+**Callback order is fixed.** `axr_main.callback_set` runs handlers by tier
+(`RegisterScriptCallbackPre`, normal, `Post`), then by the `before` / `after`
+lists given at registration, then in registration order. When your handler
+must run around another mod's, pass `before` / `after`, or unregister theirs
+and call it from yours — don't reach for load-order tricks.
+
+**Declaring your own callback.** `AddScriptCallback(name)` only creates the
+handler list, and a `RegisterScriptCallback` for a name not yet added logs
+`callback … doesn't exist!` and is dropped. Add it at file scope, which runs
+before every `on_game_start`. xrRazom's ten (§4.6, §4.7, §8) are declared that
+way in `xrr_callbacks.script`, `xrr_net_server.script`,
+`xrr_patch_weather.script` and `xrr_wounded.script`.
+
+**Prefix your globals.** A mod global named like an engine namespace (the
+lists are in `lua_help.script`, `lua_help_ex.script`, `lua_help_imgui.script`)
+shadows it. xrRazom uses `Xrr` / `xrr_`.
+
+**Time events are neither saved nor game-time.** `CreateTimeEvent`
+(`_g_patches.script`) keeps its queue in a file-local table, so every pending
+event is gone after a save load or a level change. The delay is in real-time
+seconds (`time_global()`, not game time), and pending events are pushed back while the
+player sleeps. `delay = 0` fires next frame — the usual way to poll until an
+`alife_create`d object comes online. The function re-runs every frame until it
+returns exactly `true`; a second create with the same `(ev_id, act_id)` is
+ignored, and `ResetTimeEvent` restarts the countdown. Persist anything that
+must survive in `m_data`, and capture `obj:id()` in the closure rather than
+the object — re-resolve it with `level.object_by_id` when the event fires.
+
+**Condlists.**
+- `~N` is an N % chance: `~30` passes 30 % of the time
+  (`xr_logic.pick_section_from_condlist`).
+- Function parameters are converted with `tonumber` where they can be:
+  `=fn(5:abc)` passes the number `5` and the string `"abc"`
+  (`xr_logic.extract_conditions`).
+- Task condlists get the actor as both arguments
+  (`pick_section_from_condlist(db.actor, db.actor, …)` in `task_objects.script`
+  and `task_manager.script`). On the host that is the host's actor, even when a
+  peer did the work.
+- Two parsers with different signatures: `xr_logic.parse_condlist(npc,
+  section, field, src)` and `utils_data.parse_condlist(src)`.
+  `alun_utils.parse_condlist` is gone (`utils_obj.script` replaces
+  `alun_utils` with a stub).
+- A scheme's active section is saved per object (`xr_logic.save_obj` /
+  `load_obj`) and restored instead of re-evaluating `active`, so renaming a
+  section in a scheme rewrite strands objects saved in it.
+
+**Your own windows.** Call the base class from your override
+(`CUIScriptWnd.Update(self)` inside `:Update()`), close the window on
+`actor_on_net_destroy` (a window left open across a level change or save load
+points at a destroyed actor; `xrr_peer_hud.script` does this), and register it
+with `Register_UI` (`_g.script`) so the global UI sweeps see it.
+
+**DLTX** (`CInifile::LTXLoad`) has six forms: `![sec]` override, `@[sec]`
+create-or-override, `!![sec]` delete a section, `!key` delete a key,
+`>key = a, b` / `<key = a` add to / remove from a list. Parents change with
+`![sec]:new_parent` or `![sec]:!old_parent`; an override restates no parent
+chain. Redefining a section without `!` or `@` is a fatal "Duplicate section".
+`mod_<root>_*.ltx` patches only a **root** file and only from the same folder
+(`system.ltx` → `mod_system_*.ltx`); a file reached through `#include` is not
+a root, so target the root that includes it.
+
+**String ids share one namespace per language.** Every `text\<lang>\*.xml` is
+loaded into one table (`CStringTable::Load`), and a duplicate id silently
+keeps the later file's text in a shipping build. Prefix your ids. The files
+are cp1251.
+
+**Specific characters** have two hooks of their own, raised by the companion
+`dxml_core.script`: `on_specific_character_init(character_id, data)` and
+`on_specific_character_dialog_list(character_id, dialog_list)`.
+
+**MCM.** MCM loads every root-level `*mcm.script` and calls its
+`on_mcm_load()`. `ui_mcm.get()` asserts (`cannot be called during script load
+or on_mcm_load()!`) while MCM is still gathering — that text in a log is a mod
+ordering bug. Keybind options are per machine; `xrr_mcm_authority` never
+authors them (§8).
+
+**HUD motions.** `game.stop_hud_motion()` cancels whatever `play_hud_motion`
+clip is running, another mod's included. To stop only your own, use the `.anm`
+API: `play_hud_anm`, `stop_hud_anm(name, force)`.
+
+---
+
+## 11. Testing your patch
 
 A patch is not done until it survives this list:
 
@@ -1734,16 +1912,36 @@ A patch is not done until it survives this list:
    prefix and is deliberately loud about dropped verbs, refused writes and
    oversized Peer Vars. An error on the *other* machine is easy to miss —
    always check both. (The log is truncated at every launch — copy it before
-   relaunching if a run matters.)
-5. **Mod missing on one side.** A mod that ships any config file must be on
-   both machines — the host refuses a peer whose configs differ. For a
-   script-only mod, if only the host has it (or only the peer), nothing should
-   crash: unknown verbs drop loudly, and your patch's
+   relaunching if a run matters. The `clear_log` console command clears only
+   the console; it flushes the buffered lines to the file and never
+   truncates it.)
+5. **Mod missing on one side.** A mod that ships configs must be on both
+   machines — the host refuses a peer whose merged system configs (`system.ltx`
+   and everything it includes) or script rewrites differ, unless the host has
+   switched the mod check off, and always one whose task configs or world spawn
+   data differ. XML (dialogs,
+   characters, UI, string tables) and other separately loaded files are not
+   compared, so a mismatch there is not caught for you. For a script-only mod,
+   if only the host has it (or only the peer), nothing should crash: unknown
+   verbs and events drop loudly, and your patch's
    `if not target_mod then return end` guard covers the rest.
+
+**A Lua debugger.** The companion `gamedata/scripts/` ships LuaPanda
+(`LuaPanda.lua`, `global.lua`, an ImGui "LuaDebug" menu in
+`imgui_lua_debug.script`, a `.vscode/launch.json`). Set the console variable
+`lua_debug 1`; it takes effect when the script VM is next built (a new game or
+a load). In VSCode, install the Lua and LuaPanda extensions and open the
+`gamedata/scripts` folder. The `-ldbg` command-line switch attaches at start,
+but it needs `lua_debug 1` as well, since that is what loads `global.lua`.
+
+**Two players from one install †.** The `-overlaypath <dir>` switch moves the
+log and appdata roots to `<dir>` (`CLocatorAPI`), which should let two copies
+of one install run as host and peer without sharing a log. It has not been
+tried for co-op; separate installs are the tested route.
 
 ---
 
-## 11. Things that are NOT yours to solve
+## 12. Things that are NOT yours to solve
 
 For completeness — problems you might notice that belong to xrRazom itself,
 not to a mod patch:
