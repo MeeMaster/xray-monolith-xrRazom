@@ -6,7 +6,6 @@ Guides, engine reference, unbuilt designs and mod-support notes for xrRazom. Fol
 |---|---|
 | `designs/<area>/` | Designs not yet built (proposed or partly built), grouped by area: `architecture`, `features`, `ids`, `world` |
 | `journeys/` | Post-mortem narratives of how a hard problem was worked out |
-| `handoffs/` | One-shot task prompts written for another agent |
 | `guides/` | How each co-op subsystem works (mechanism, decisions that stand, known gaps), plus hosting, modding and the Lua API |
 | `plans/` | Cross-cutting worklists: suspected code defects and doc follow-ups |
 | `engine/` | Engine and vanilla behaviour, with xrRazom's additions, by subject; every fact names the code it describes |
@@ -75,12 +74,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_sequencer_input_receiver_lifetime.md](journeys/xrr_sequencer_input_receiver_lifetime.md) | reference | Root cause of CUISequencer dangling input receiver crash after level change, and its fix |
 | [xrr_wounded_rescue_impl_results.md](journeys/xrr_wounded_rescue_impl_results.md) | reference | End-of-day implementation results and polish backlog for the wounded/rescue feature |
 
-## handoffs/
-
-| Doc | Status | What it is |
-|---|---|---|
-| [xrr_issue62_wire_shapes_handoff.md](handoffs/xrr_issue62_wire_shapes_handoff.md) | reference | Handoff for the issue-62 wire-shape audit: one struct per recurring request form |
-
 ## engine/
 
 | Doc | Status | What it is |
@@ -143,8 +136,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [81_host_optimization_ladder.md](perf/81_host_optimization_ladder.md) | implemented | Ordered ladder of host optimizations W1-W9 built from the report 80 capture |
 | [82_avatar_inventory_dematerialization.md](perf/82_avatar_inventory_dematerialization.md) | abandoned | Dependency map and candidate design for not materializing the avatar inventory |
 | [83_complexity_audit.md](perf/83_complexity_audit.md) | reference | Code-only sweep for algorithmic-complexity hot spots across the xrRazom tree |
-| [84_pr27_review_findings.md](perf/84_pr27_review_findings.md) | reference | PR 27 review findings with per-candidate verification verdicts |
-| [85_pr27_review_round2.md](perf/85_pr27_review_round2.md) | reference | Second PR 27 review round with confirmed, latent and refuted findings |
 | [86_optick_host_captures_2026-09-15.md](perf/86_optick_host_captures_2026-09-15.md) | reference | Optick captures comparing solo, peerless host and one-peer host frame costs |
 
 ## gamma/
