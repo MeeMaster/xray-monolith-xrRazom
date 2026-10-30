@@ -435,7 +435,8 @@ bool xrr_vehicle_is_kinematic(u16 id);
 // Display only; never gates compatibility.
 pcstr xrr_mod_version();
 
-// Also true when no session is active.
+// True before the manager exists, but false in single-player once it does: gate a path that must
+// also run solo on !xrr_is_peer_session() instead.
 bool xrr_is_host();
 
 // A host's session stays active while peerless; this needs a connected peer.

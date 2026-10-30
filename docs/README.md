@@ -37,7 +37,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/features/xrr_peer_task_setup_state.md](designs/features/xrr_peer_task_setup_state.md) | implemented † | Fetch items and multifetch lists reach peers: TASK_UPDATE carries the task's pstor key family, multifetch_data joins the world m_data manifest, peer task verdicts only from FORCED_TASK |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/features/xrr_quest_reward_relay.md](designs/features/xrr_quest_reward_relay.md) | in-progress † | Quest rewards run the installed effects instead of copied formulas; party items gathered to the host before completion |
-| [designs/features/xrr_vehicle_passengers.md](designs/features/xrr_vehicle_passengers.md) | implemented † | Passenger seats in cars: an engine passenger mode, per-seat co-op sync, seat kept in the save sidecar |
 | [designs/ids/xrr_mirror_register_before_online.md](designs/ids/xrr_mirror_register_before_online.md) | implemented † | Register a mirror's CSE at dispatch and online it later, so join inventory sets and item facts land in stream order (#89) |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 | [designs/world/xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | implemented † | Squads ride host rows as real records on the peer, so `get_object_squad(mirror)` works; scope A (squads with held members) is built and untested in-game, B (every squad) is an extension |
@@ -79,7 +78,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [xrr_coop_companions.md](designs/features/xrr_coop_companions.md) | implemented | Shared host-owned companions: peer orders, per-player follow, companion inventory and map spots |
 | [xrr_coop_map_marks.md](designs/features/xrr_coop_map_marks.md) | implemented | Engine point spots + map marks (solo and co-op), pings on the map, other players' selected-task arrows |
-| [xrr_mounted_gun_sync.md](designs/features/xrr_mounted_gun_sync.md) | implemented † | Replay the host's scripted mounted gun on peers: one unreliable state message, visual-only peer bullets |
 | [xrr_money_transfer.md](designs/features/xrr_money_transfer.md) | implemented † | Send money to another player from the inventory screen via a MONEY_TRANSFER message |
 | [xrr_news_broadcast_policy.md](designs/features/xrr_news_broadcast_policy.md) | implemented | Host PDA news stays local by default; share by declared origin with a stack-walk classifier |
 | [xrr_pda_taskboard_coop.md](designs/features/xrr_pda_taskboard_coop.md) | implemented | Make iTheon's PDA Taskboard list tasks on a peer via host-answered availability requests |
@@ -95,8 +93,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_squad_registry_sync.md](designs/features/xrr_squad_registry_sync.md) ⚠ | implemented | Host-authoritative squad registry so peers see all squad PDA marks |
 | [xrr_task_replication_guards.md](designs/features/xrr_task_replication_guards.md) ⚠ | implemented † | Peer task replication guards after PAW waypoint CTD: host-resolved task text, local-task opt-out |
 | [xrr_thrown_bolt_pickup.md](designs/features/xrr_thrown_bolt_pickup.md) | implemented † | Thrown-bolt pickup for peers under limited bolts, dropping the LINK round trip |
-| [xrr_vehicle_passengers.md](designs/features/xrr_vehicle_passengers.md) | implemented † | Passenger seats in cars: an engine passenger mode, per-seat co-op sync, seat kept in the save sidecar |
-| [xrr_vehicle_sync.md](designs/features/xrr_vehicle_sync.md) | implemented † | Co-op cars: seating, driving replay, damage, destruction, the car gun and level changes (PR 93) |
 | [xrr_wounded_rescue.md](designs/features/xrr_wounded_rescue.md) | implemented | Wounded and rescue-teammate co-op state with crawl clips and hold-to-rescue |
 
 ## designs/ids/
@@ -240,6 +236,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [player_sync.md](guides/player_sync.md) | reference | How another player's `CXrrPeerAvatar` is fed: the registry, the channels, join seeding, applying state, the "a CActor is not the player" guard idioms, the PeerDb record (rank, rep, stats), faction, goodwill and disguise, wounded and rescue, standing decisions, known gaps |
 | [quest_task_sync.md](guides/quest_task_sync.md) | reference | Quests and tasks in co-op: the host-owned journal, offer → accept → completion, what a peer never runs, task text, targets and shadows, local tasks, the silent restore, team progress, rewards, dialog actions the host runs (DRX), info portions, news, achievements, the Bar arena, known gaps |
 | [session_lifecycle.md](guides/session_lifecycle.md) | reference | A session from connect to quit: the HELLO checks, join and character select, the `LOAD_LEVEL` branches and the host's save load, save ownership, host-authored settings and difficulty, pstor ownership, C++↔Lua by phase, known gaps |
+| [vehicle_sync.md](guides/vehicle_sync.md) | reference | Cars, passengers and car guns: seating and the host echo, the driver's machine simulates and the rest replay, damage levels and the explode edge, the 10 Hz gun stream, join, level-change carry, the seat sidecar, teardown, known gaps |
 | [world_sync_overview.md](guides/world_sync_overview.md) | reference | How the host's world reaches a peer: the model (the peer holds the host's registry), shared rules, the join end to end, message map; links into the two guides below |
 | [world_sync_objects.md](guides/world_sync_objects.md) | reference | Non-creatures: the cut, the peer build, creation rows, releases, the id claim, item facts, boxes and traders, helis, stashes, debris, known gaps |
 | [world_sync_creatures.md](guides/world_sync_creatures.md) | reference | Creatures: online/offline edges as rows, peer create and refresh, the online drain, passivity gates, MirrorRegistry, records, squads, known gaps |
@@ -335,6 +332,8 @@ Holding area for docs still being written; file each into its folder once it set
 
 | Doc | Status | What it is |
 |---|---|---|
+| [code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects found by the docs cleanup, held for a later revalidate-and-fix pass |
+| [docs_cleanup_scope.md](plans/docs_cleanup_scope.md) | in-progress | Scope for emptying `audits/` and reducing `designs/` to unbuilt designs: per-doc verdicts, target docs, work packages and phases |
 | [xrr_loot_gesture.md](plans/xrr_loot_gesture.md) | implemented | Phased kneeling loot/skin gesture, on the avatar and the looter's own body, from new OMF clips |
 
 ## archive/perf-legacy/
