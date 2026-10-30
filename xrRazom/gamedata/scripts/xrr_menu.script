@@ -162,7 +162,7 @@ local function install_methods()
         self.xrr_msg_box:ShowDialog(true)
     end
 
-    -- Peer saves live host-side and the console commands are blocked.
+    -- A peer has no saves of its own: the save and load dialogs stay shut.
     cls.OnButton_load_clicked = function(self, ...)
         if XrrIsClient and XrrIsClient() then return end
         return orig_load_clicked(self, ...)
@@ -227,8 +227,8 @@ local function install_methods()
     log("[xrRazom] menu: 12 methods installed on ui_main_menu.main_menu")
 end
 
--- Fires as the last statement of main_menu:__init, so shniaga, message_box
--- and the callback table all exist.
+-- Fires from main_menu:__init after InitControls and InitCallBacks, so
+-- shniaga, message_box and the callback table all exist.
 function on_main_menu_init(menu)
     install_methods()
 

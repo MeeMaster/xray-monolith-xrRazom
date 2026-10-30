@@ -6,8 +6,7 @@
 ]]
 
 -- Top-level m_data keys that belong to the peer alone; a key absent here stays
--- empty every session. Never list a key another channel replicates live — this
--- blob applies last and would beat it.
+-- empty every session. Never list a key another channel replicates live.
 manifest = {
 	-- Skill System (haru_skills) — skill name → level.
 	"skills_levels",
@@ -72,8 +71,9 @@ dump_timing = false
 -- Log every tick send; off by default because skills_levels changes on every step.
 dump_sends = false
 
--- The PSTOR codec's table recursion limit for this channel; the engine side
--- passes the same 8. Deeper sub-tables serialise as nil, so the walk stops too.
+-- The PSTOR codec's table recursion limit for this channel, counting the
+-- enclosing m_data table; the engine side passes 7 per value. Deeper sub-tables
+-- serialise as nil, so the walk stops too.
 local MAX_DEPTH = 8
 
 -- CTime is the one userdata class vanilla supports inside m_data. The engine

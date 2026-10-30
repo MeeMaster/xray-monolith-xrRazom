@@ -447,7 +447,7 @@ static void handle_world_create(XrrReader& rd)
     if (!rd.ok || !(join_health >= 0.f)) join_health = 1.f;
     xrr_world_entry().set_join_health(join_health);
 
-    // The m_data blob, always present: its delivery arms the harvest. A bad
+    // The m_data blob, always present: its delivery lets the sweep arm. A bad
     // length loses the gear block's position, so the whole bundle is skipped.
     {
         const u32 mdata_len = rd.r_u32();
@@ -1032,8 +1032,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     else
         xrr::idspace::host_grant_lease(snetid, xrr::idspace::LEASE_INITIAL);
 
-    // Lua's player_ready survives ChangeLevel; the C++ ready set is the one
-    // cleared per level, so it alone gates the proxy spawn.
+    // Lua's player_ready dies with the host's VM at every world entry; the C++
+    // ready set is cleared per level and alone gates the proxy spawn.
     if (!mgr->get_player_manager()->sync_join_all(snetid, L))
         return;
 

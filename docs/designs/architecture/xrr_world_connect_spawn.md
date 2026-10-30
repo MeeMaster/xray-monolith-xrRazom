@@ -7,8 +7,8 @@
 so far, the measurements, and the open questions. The staged implementation plan, which resolves
 the open questions below and corrects several claims here (marked *Corrected*), is
 [xrr_world_connect_spawn_plan.md](xrr_world_connect_spawn_plan.md). Builds on
-[xrr_static_id_table.md](../ids/xrr_static_id_table.md) and weighs the brute-force alternative in
-[shipped_host_save_considerations_2026-10-17.md](../../audits/shipped_host_save_considerations_2026-10-17.md).
+[xrr_static_id_table.md](../ids/xrr_static_id_table.md) and weighs the brute-force alternative of loading the host's save on the peer
+([session_lifecycle.md](../../guides/session_lifecycle.md#decisions-that-stand)).
 
 ## Why
 

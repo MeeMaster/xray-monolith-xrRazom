@@ -21,7 +21,6 @@ local BTN = { name = "btn",
               attr = { name = "btn_multiplayer", caption = "ui_xrr_connect" } }
 
 -- Anchored on btn_quit so another mod's insertions don't shift ours.
--- insertElementBefore is broken (never reaches .kids), hence insertElement + pos.
 local function inject_list(xml_obj, list_name)
     local list = xml_obj:query(list_name)[1]
     if not list then return false end

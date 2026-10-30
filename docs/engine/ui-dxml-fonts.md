@@ -36,8 +36,11 @@ Where files live:
   the Lua mode hook always vetoes, adding a context-menu entry.
 - [dxml and XML loading](#dxml-and-xml-loading) — which scripts dxml calls, the name a callback sees,
   aspect-ratio files, the locale filter, the cache, the message-box file.
+- [The main menu](#the-main-menu) — the fixed button lists, `main_menu_on_init`, the patch seams,
+  greyed buttons, no pause in a session.
 - [The options store](#the-options-store) — two stores, keeping a console-backed option in one, bools,
-  `user.ltx` timing, the dialog's control registries, locking a panel, difficulty edits.
+  `user.ltx` timing, the dialog's control registries, locking a panel, appending a page, caption keys,
+  difficulty edits.
 - [Map spots](#map-spots) — spots without an owner object.
 - [The PDA taskboard](#the-pda-taskboard) — GAMMA's speaker overrides.
 - [Fonts and HUD text](#fonts-and-hud-text) — `Out` is printf-style, atlases and case, the atlas
@@ -208,6 +211,51 @@ post-callback string per file name, and later loads of that file return it witho
 callback. This is harmless when every edit is unconditional, because the cached string already holds
 them all. An edit that depends on runtime state must leave `cache` false.
 
+## The main menu
+
+**Vanilla: the menu's button lists are fixed per state.** `CUIMMShniaga::InitShniaga`
+(`ui/UIMMShniaga.cpp`) builds from `menu_main` / `menu_main_last_save` (no level; the second when the
+last save is valid), `menu_new_game`, `menu_main_single` / `menu_main_single_dead`, `menu_main_mm` and
+`menu_network_game`. A button injected into the first two lists is therefore absent from the in-game
+ESC menu.
+
+**Vanilla: `main_menu_on_init` fires from `main_menu:__init` after `InitControls()` and
+`InitCallBacks()`,** but not last: registering `on_localization_change` and
+`xrs_debug_tools.on_game_start()` follow it.
+
+**Vanilla: `CUIMessageBoxEx::SendMessage` (`ui/UIMessageBoxEx.cpp`) hides the box before forwarding a
+button message to its target** (OK, YES, NO, CANCEL, QUIT_WIN, QUIT_GAME), so a menu callback that
+wants the box back must show it again.
+
+**Vanilla: `Dispatch(cmd == 2)` calls `self:OnButton_multiplayer_clicked()`, which vanilla and MCM never
+define.** Its callers are the dormant MP failure paths through `CMainMenu::SwitchToMultiplayerMenu`;
+with xrRazom's method defined, they open the direct-IP box.
+
+**xrRazom: the main menu is patched at `main_menu_on_init`, never shipped whole.**
+`modxml_xrr_main_menu.script` registers two callbacks, and only when
+`get_console_cmd(0, "xrr_player_name")` answers, so an exe without xrRazom gets no button:
+- `inject_button` on `on_xml_read`: for `ui\ui_mm_main.xml` and `ui\ui_mm_main_16.xml`, it inserts
+  `btn_multiplayer` into `menu_main` and `menu_main_last_save` before `btn_quit` (appended if absent),
+  skipping a list that already has one;
+- `xrr_menu.on_main_menu_init` on `main_menu_on_init`: `install_methods` assigns 12 methods on the class
+  once per Lua VM, then the patched methods are re-registered on the instance (see
+  [Script windows](#script-windows)).
+
+Patching at `main_menu_on_init` rather than at dxml gather patches whichever `ui_main_menu.script` won
+the layer chain, and does not force-load it at gather.
+
+**xrRazom: `CUIMMShniaga::SetButtonDisabled` / `IsButtonDisabled` grey a button by name,** and
+`OnBtnClick` swallows a click on a greyed one (exported in `ui/UIWindow_script.cpp`).
+
+**xrRazom: in a session with peers, the menu neither pauses the game nor stops its frames.**
+`CMainMenu::Activate` (`MainMenu.cpp`) skips its first `Device.Pause` while `xrr_session_active()`, and
+its second pause and the `seqFrame` removal whenever a peer is connected (`b_is_single` is
+`IsGameTypeSingle() && !xrr_has_active_peers()`; the removal also needs no session), so `xrr_tick` keeps
+running behind the ESC menu. A host with no peers yet still pauses at the second. The menu-time pump
+(`xrr_menu_tick()` from `CMainMenu::OnFrame`, [networking.md](networking.md#the-inbound-queue-and-the-dispatch-pumps))
+keys on `IsActive()`, which stays true behind Options, MCM and the faction screen, so a sub-dialog
+does not stall it.
+
 ## The options store
 
 **Vanilla: the options menu has two stores.** `ui_options.script`'s `UIOptions:On_Accept` writes every
@@ -275,6 +323,36 @@ rows). Locking a panel whose values the host owns takes three steps inside a `Re
 2. Remove `curr_tree.presets` for the render: a preset click fills `opt_temp` for the whole panel.
 3. After the render, disable every control in the five registries. A disabled control never writes
    `opt_temp`, and `On_Accept` iterates `opt_temp` only, so Apply and Default do nothing.
+
+Only `_Track` and the captured `_Check` hold anything: nothing fills `_List`, `_Input` or `_Radio`, so a
+locked panel's lists, inputs and radios stay enabled.
+
+**Vanilla: `axr_main.config` is `gamedata\configs\axr_options.ltx`, behind a per-instance cache.**
+`ini_file_ex` (`_g.script`) caches every `r_value` / `w_value` per instance (`self.cache[s.."&"..k]`).
+A wrap of the instance's methods sits above that cache. `ui_mcm.get` asserts while dxml gathers and
+writes a missing key's default back to the store; `ui_options.get` does neither.
+
+**Vanilla: `init_opt_coder` cannot be re-run, so a page is appended without it.** It addresses vanilla
+subtrees by hard-coded index (`options[5].gr[3]…`, `options[2].gr[3]`) and appends another
+`playlist_name_*` set on each run. A page is therefore added with `table.insert(ui_options.options, …)`
+inside an `init_opt_base` wrap (`modxml_xrr_options.script` `on_xml_read`). `ui_options.get` cannot
+read such a page's rows, since its missing-key fallback needs `init_opt_coder`'s index: read the
+console variable instead.
+
+**Vanilla: an option's text keys come from its path.** The caption is `ui_mm_<path, / → _>` and the
+description `…_desc`; `hint` overrides the caption key only, because `UIOptions:Update` builds the
+description key from the path regardless. `options_builder.page` force-prefixes the slide id with
+`slide_modded_exes_` and defaults the text key to `ui_mm_<id>_modded_exes`, so a page that is not
+Modded Exes' own writes its heads and slides by hand (`modxml_xrr_options.script` `slide`).
+
+**Vanilla: input rows coerce differently under G.A.M.M.A. UI.** Its `UIOptions:Callback_Input` turns
+the value into a number on `v.val == 1`; vanilla's does on `v.val == 2`. An input that must behave the
+same under both uses `val = 0` and lets the console variable range-check it (`host_lan_port`).
+
+**Vanilla: a `CCC_String` value with spaces survives `user.ltx`, collapsed.** `CCC_LoadCFG` feeds raw
+lines to the console, `text_editor::remove_spaces` (`src/xrEngine/line_edit_control.cpp`) collapses runs
+of spaces and trims the edges, the command splits at the first space, and `CCC_String` keeps case. So
+`"a  b"` comes back as `"a b"`, with no quoting needed.
 
 **Vanilla: difficulty edits funnel through two functors, with exceptions.** Every gameplay- and
 economy-difficulty row in the options menu calls `ui_options.func_gameplay_diff` or `func_economy_diff`,

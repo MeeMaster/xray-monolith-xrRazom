@@ -105,7 +105,7 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     // rejoining.
     w.w_f32(health);
 
-    // Sent even when empty: its delivery arms the peer's harvest.
+    // Sent even when empty: its delivery lets the peer's m_data sweep arm.
     {
         XrrWriter body;
         if (pd) xrr_peer_mdata_assemble(*pd, body);

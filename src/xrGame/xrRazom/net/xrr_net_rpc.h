@@ -32,7 +32,7 @@ enum XrrPeerPstorSub : u8
 {
     XRR_PSTOR_DELTA         = 0x00,
     XRR_PSTOR_RESTORE       = 0x01,
-    XRR_PSTOR_MDATA         = 0x02,   // the restore direction rides the LOAD_LEVEL gear bundle
+    XRR_PSTOR_MDATA         = 0x02,   // the restore direction rides WORLD_CREATE
     // Empty body. Ends the actor snapshot group behind LOAD_LEVEL; the peer's
     // first-update wait keys on it.
     XRR_PSTOR_SNAPSHOT_END  = 0x04,

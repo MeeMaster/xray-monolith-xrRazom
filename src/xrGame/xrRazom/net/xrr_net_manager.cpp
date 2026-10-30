@@ -165,7 +165,7 @@ void XrrNetManager::set_game_loaded(bool loaded)
         if (!m_is_host)
             xrr::idspace::peer_apply_stashed_lease();
 
-        // From here a save load's second LOAD_LEVEL (the gear bundle) is not a boot request.
+        // From here a LOAD_LEVEL is a new move, not this boot's request.
         xrr_world_entry().clear_boot_latches();
 
         // This call is the binder's first update, ahead of every actor_on_first_update
@@ -1449,7 +1449,7 @@ void XrrNetManager::end_session()
 void XrrNetManager::send_final_peer_reports(lua_State* L)
 {
     xrr_peer_pstor_flush(this, L, "session end");
-    // The only boundary that runs the registry fire; a skip here is an error.
+    // The last boundary: a skip here is an error.
     xrr_peer_mdata_send(this, L, "session end", true /* final boundary */);
 
     // A later session in the same world mints its own stand-in.

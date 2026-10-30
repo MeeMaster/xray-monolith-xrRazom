@@ -9,7 +9,6 @@ Where a design doc already describes one part in detail, this guide gives the ru
 
 | Design | What it holds |
 |---|---|
-| [xrr_actor_pstor_ownership.md](../designs/session/xrr_actor_pstor_ownership.md) | The essentials allowlist, the peer's own pstor and m_data in PeerDb |
 | [xrr_host_authoritative_restrictors.md](../designs/world/xrr_host_authoritative_restrictors.md) | Restrictor logic evaluated on the host for every player |
 
 Engine and vanilla facts this guide relies on are in [docs/engine/](../engine/); it links to them
@@ -710,9 +709,7 @@ the matching apply function. The unlock line is local news, so it appears once o
 ## The actor pstor
 
 The ownership model (the essentials allowlist down, the peer's own keys into PeerDb, m_data through
-the manifest) is in [session_lifecycle.md](session_lifecycle.md#actor-pstor-and-m_data); the design is
-[xrr_actor_pstor_ownership.md](../designs/session/xrr_actor_pstor_ownership.md). What it means for
-quests:
+the manifest) is in [session_lifecycle.md](session_lifecycle.md#actor-pstor-and-m_data). What it means for quests:
 
 - **Quest state is the host's.** The allowlist is mostly the quest layer: task-id keys with their
   `_fetch` / `_fetch_count` derivatives, `*_target_id`, and the DRX storyline cursor (`drx_sl_*`). A

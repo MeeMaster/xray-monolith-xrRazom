@@ -389,13 +389,28 @@ and `_lua_Create` take `creationGuard`, as the generic renderer variant does.
 `load_screen_renderer.stop()` is skipped and the "press any key" prompt never appears, while
 `FrameMove` and `GameThread` run normally. It is true while `pending_world_sync` is set and
 `world_sync_ready()` is false, that is, until `JOIN_BULK_COMPLETE` has landed and the mirror spawn
-queue has drained. `end_session` clears it. The hold has no timeout. Unlike the `g_loading_events`
+queue has drained. `XrrWorldEntry::reset_for_level` and the session-end reset clear it too. The hold
+has no timeout. Unlike the `g_loading_events`
 steps, it does not freeze `dwTimeGlobal`.
 
 While the hold is up, `XrrNetManager::shroud_reconcile` (run on every `update`, above the `game_live`
 gate) mutes master volume, sets `g_bDisableAllInput` and `AF_GODMODE_RT`. `shroud_release` undoes all
 three when the hold clears or the session ends. `xrr_intercept_level_change` drops a level-changer
-touch that arrives during the hold.
+touch that arrives during the hold. Details:
+- Input needs sealing because the hold suppresses vanilla's prompt `CUISequencer`, which would
+  otherwise `IR_Capture()` input (`ui/UIGameTutorial.cpp`), so `CLevel` stays the input receiver. The
+  sequencer ignores `g_bDisableAllInput`, so the prompt works on the frame the hold releases.
+- The shroud is re-asserted every tick, not set once: `CRenderDevice` restores master volume to 1.0 when
+  precache ends (`src/xrEngine/device.cpp`), and a load-time script's `show_indicators()` clears
+  `AF_GODMODE_RT`.
+- `AF_GODMODE_RT` is vanilla's scripted-sequence invulnerability bit (`CActorCondition::GodMode` tests
+  it with `AF_GODMODE`), not console-backed. The release clears it unconditionally, as
+  `show_indicators()` does, and never touches the player's `g_god` (`AF_GODMODE`).
+- `xrr_should_hold_load`'s ready branch releases the shroud inside the same `game_loaded()` call that
+  then creates the prompt, so input returns on the prompt's frame. `reset_session_flags` releases it at
+  `end_session`, where `update` may never run again; the per-tick reconcile catches any other clear.
+- Logged on the edges: `hold shroud ON — input locked, god RT set, sound muted` and
+  `hold shroud OFF (<reason>)`.
 
 **Vanilla (script): `scheduler_flush` lifts the scheduler's item cap for the level's first seconds.**
 `level.scheduler_flush(true)` (`level_script.cpp`) sets `IGame_Level::schedulerFlush`.

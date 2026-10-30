@@ -763,7 +763,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
                 return;
             }
             xrr_world_entry().hold_actor_state(sender, raw);
-            // The boot hold after a DETACH waits for this terminator.
+            // Every boot hold waits for this terminator.
             if (type == XrrMsgType::PEER_PSTOR && raw.size() >= 2
                 && raw[1] == XRR_PSTOR_SNAPSHOT_END)
             {

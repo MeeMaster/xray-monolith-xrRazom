@@ -79,9 +79,10 @@ These came out of source checks during the pass and matter beyond any single row
    button that did nothing) were general xrRazom gaps — the missing replicated trader bit and the
    dialog-only interaction lock — and are fixed in xrRazom proper.
 6. **The campfire-save peer CTD belongs to 203- YACS Better Campfire Saves - Ishmaeel** (not Nitpickers Modpack,
-   whose `ish_*` files are unrelated). The co-op save gate closed it: F1–F3 of
-   [xrr_coop_save_gate.md](../designs/session/xrr_coop_save_gate.md) are shipped and verified in-game (v1.4). F4, the
-   world-mode flags (`IsCampfireMode()` and ~8 others are false on every peer), is still open.
+   whose `ish_*` files are unrelated). The co-op save gate closed it
+   ([session_lifecycle.md](../guides/session_lifecycle.md#saves)); shipped and verified in-game (v1.4). The
+   world-mode flags (`IsCampfireMode()` and ~8 others are false on every peer) are still open:
+   [issue 100](https://github.com/Riabkov/xray-monolith-xrRazom/issues/100).
 7. **NPC friendly-fire correction:** the shipped friendly-fire gate (41623e596) is player-vs-player only.
    G.A.M.M.A. No NPC Friendly Fire's `npc_on_before_hit` power-zeroing is NOT covered by it.
 8. **The TB_RF_Receiver_Packages mods (154, 254, 332) are a bespoke mechanic** distinct from the vanilla

@@ -21,19 +21,23 @@ Where files live:
 ## Contents
 
 - [Roles](#roles) — host, peer, and the session predicates.
+- [The main menu](#the-main-menu) — connect, the connecting and error boxes, the faction screen, quit.
 - [Connect: the HELLO checks](#connect-the-hello-checks) — what the host checks, in order, before a
-  peer may join.
-- [Join](#join) — known player or new character, the one ordered stream, the boot hold.
+  peer may join; the config diff; the nickname as identity and the rename.
+- [Join](#join) — known player or new character, the one ordered stream, the boot hold, the
+  load-screen hold, join notices.
 - [Ids in a session](#ids-in-a-session) — the lease and the stable gear ids.
-- [Moving the party](#moving-the-party) — `LOAD_LEVEL` and its three branches, who may start a
-  transition, the host's save load.
-- [Saves](#saves) — the host owns them; what a peer has instead.
-- [Host-authored rules](#host-authored-rules) — xrRazom's settings, the MCM overlay, difficulty, the clock.
+- [Moving the party](#moving-the-party) — `LOAD_LEVEL` and its three branches, the wrong-level
+  redirect, the loading-peer barrier, the host's save load.
+- [Saves](#saves) — the host owns them; the two save gates; the sidecar.
+- [Host-authored rules](#host-authored-rules) — xrRazom's settings and their classes, the MCM overlay
+  and its `options/` channel, the lock, difficulty, the clock.
 - [Actor pstor and m_data](#actor-pstor-and-m_data) — which script-storage keys are the host's and which
-  are the player's.
+  are the player's, and how each direction travels.
 - [C++ and Lua](#c-and-lua) — who may call whom, by phase.
 - [Cross-module invariants](#cross-module-invariants)
 - [Log lines that prove it](#log-lines-that-prove-it)
+- [Decisions that stand](#decisions-that-stand)
 - [Known gaps](#known-gaps)
 
 ## Roles
@@ -55,6 +59,46 @@ In Lua, `XrrIsHosted()` is the host's predicate (true even with no peers yet) an
 the peer's; neither is true in solo play. `XrrIsHosted()` is false through `on_game_start` on the
 host's first world entry ([lua-script-env.md](../engine/lua-script-env.md#engine-lifecycle-points-seen-from-lua)).
 
+## The main menu
+
+`xrr_menu.script` patches whichever `ui_main_menu.script` won the layer chain; the seams
+(`modxml_xrr_main_menu.script`, `main_menu_on_init`, class-method assignment) are in
+[ui-dxml-fonts.md](../engine/ui-dxml-fonts.md#the-main-menu). `xrr_menu.INSTANCE` is the menu of the
+moment; C++ and `xrr_net_client.script` reach the menu only through it.
+
+**Connect opens a direct-IP box.** `OnButton_multiplayer_clicked` opens `msg_box_xrr_direct_ip`,
+pre-filled with the saved address (`axr_options.ltx` `[xrrazom] last_ip`; Remember is ticked when one is
+saved). OK (`OnMsgYes`, mode 4) trims the input (default `127.0.0.1`), stores or clears the address and
+calls `Connect` under `pcall`: a throw becomes `SetPendingError`, a call that leaves no connection shows
+`ui_xrr_invalid_address`.
+
+**`Update` drives the rest from polls** (after the base `Update`):
+- the `ConsumeShowConnecting` edge raises the connecting box; its OK (`OnXrrMsgOk`) is `EndSession`,
+  which cancels the connect. `ShowFactionUI` and `StartGame` close it;
+- connecting and no longer connected → `OnXrrConnectFailed(PendingError())` (a token is translated,
+  else the text is shown, else `ui_xrr_connection_failed`);
+- otherwise a non-empty `PendingError()` (a mid-game loss, kept across the disconnect) is shown once;
+- `ConsumePendingAutoRejoin()` with no level → `StartGame`.
+
+`OnSessionReset`, `OnSessionLost` and `close_faction_screen` (`xrr_net_client.script`) take fast paths
+through `INSTANCE`: connecting → `OnXrrConnectFailed`; faction screen open → `CloseToMenu` and a queued
+error.
+
+**The faction screen splits by role.** `ShowFactionUI` on a connected peer shows
+`xrr_ui_peer_faction.UIPeerFaction` (cached per menu, cleared on a locale change); the host and solo get
+vanilla `UINewGame`. `xrr_patch_currency.apply_menu()` runs at every menu construction, because the
+faction screen is pre-game.
+
+**`StartGame` replaces vanilla's, it does not wrap it.** It closes the connecting box, disconnects a
+running a-life, unpauses the device and starts `server(all/single/alife/new) client(localhost)`, without
+vanilla's closing `main_menu off`.
+
+**A peer's menu has no saves.** `btn_save` / `btn_load` are greyed on a peer in game and their handlers
+return; "Last save" sends `SendPeerLoadLastSaveRequest()` (see [Saves](#saves)).
+
+**Quit ends the session first.** `OnMessageQuitGame` / `OnMessageQuitWin` call `EndSession` (under
+`pcall`) before the base body, so the other side sees an application close, not a timeout.
+
 ## Connect: the HELLO checks
 
 1. **Peer:** the GNS connection comes up. The link's poll thread sends `HELLO` (protocol version,
@@ -63,8 +107,11 @@ host's first world entry ([lua-script-env.md](../engine/lua-script-env.md#engine
 2. **Host:** `xrr_on_hello_received` (`net/xrr_net_handshake.cpp`) handles it inline, at the pull, and
    runs the checks below in order. A failed check closes the connection with a reason string, which
    the peer's menu shows through `PendingError()`.
-3. **Host:** on success it sends the MCM snapshot (`XrrMcmSync::send_snapshot`, see
-   [the MCM overlay](#the-mcm-overlay)), then calls Lua `OnPlayerConnected`.
+3. **Host:** on success it adds the peer, creates or reuses its PeerDb record
+   (`peer_db().ensure(nick, …)`, see [the nickname is the identity](#the-nickname-is-the-identity)),
+   sends the MCM snapshot (`XrrMcmSync::send_snapshot`, see [the MCM overlay](#the-mcm-overlay)), then
+   calls Lua `OnPlayerConnected`. Every reject but the repeated-`HELLO` case also queues a host
+   [join notice](#join-notices).
 
 | Check | Reason string | Why |
 |---|---|---|
@@ -75,38 +122,82 @@ host's first world entry ([lua-script-env.md](../engine/lua-script-env.md#engine
 | World fingerprint (`xrr_local_spawn_fingerprint`): the all.spawn header, spawn overlays and level packs, `game.ltx`'s level rows | `ui_xrr_world_mismatch` | The peer builds its world from the host's rows at the host's ids; a different spawn graph cannot hold them |
 | LAN id ≠ the host's own | `ui_xrr_duplicate_identity` | A cloned install copies `appdata\xrrazom_lan_id.bin`; accepted, it would hang on the connecting screen |
 | LAN id not already connected | none: the `HELLO` is ignored, the connection stays | A repeated `HELLO` from a known peer is not a new player |
-| Peer count < `xrr_max_players` | `ui_xrr_session_full` | `xrr_max_players` does not count the host |
-| Nickname not taken, and not the host's | `ui_xrr_nickname_taken` | PeerDb keys a player's record by nickname |
+| Peer count < `xrr_max_players` (1–4) | `ui_xrr_session_full` | `xrr_max_players` does not count the host |
+| Nickname not taken by a connected peer or the host, case-insensitive | `ui_xrr_nickname_taken` | PeerDb keys a player's record by nickname |
 
 **The config fingerprint is a CRC over the merged `pSettings`,** minus the per-install
 `[string_table]` section, plus the load-time script rewrites. It is computed once, after engine init.
 
 **A config mismatch names the files.** On a mismatch the host logs a diff and sends its manifest back
-as `HELLO_MODS_DIFF`, lingering so the message flushes before the close. The peer handles that message
-inline too and logs the same diff. The manifest comes from the ini loader's own record of each file it
-opened (`CInifile::record_loaded_file`, `src/xrCore/Xr_ini.cpp`):
-- On the wire, each entry is the config-relative lowercase path and the byte crc32 with `0x0D` dropped.
-- `localization.ltx` is left out, since the display language is per install.
-- When a side prints a diff line, it adds its own size, loaded path and the archive the file came from.
-  A `DIFFERS` line shows both crcs.
+as `HELLO_MODS_DIFF` (`u8 waived` + the manifest), lingering so the message flushes before the close. It
+sends the same when `xrr_skip_mod_check` waives the check, without closing. The peer handles that
+message inline too and logs the same diff, headed "host rejected the join" or "host WAIVED the mod
+check".
+
+The manifest comes from the ini loader's own record of each file it opened
+(`CInifile::record_loaded_file`, `src/xrCore/Xr_ini.cpp`), called from `CInifile::Load` and
+`CInifile::loadFile`, so every `#include` and DLTX `mod_*` file is in it:
+- Each entry is the config-relative lowercase path and the crc32 of the opened bytes with every `0x0D`
+  skipped. `localization.ltx` is left out, since the display language is per install.
+- The record has no bridge guard: `pSettings` loads at engine init, before any session, and the record
+  is a read-only side table.
+- A cache-served `CInifile` (DLTX `CachedData`) returns before `Load` and has an empty record.
+  `pSettings` is always a full load.
+- The reader (`xrr_read_config_manifest`, `net/xrr_net_handshake.cpp`) treats the manifest as untrusted
+  pre-auth input: it caps the count at 65535, reserves only what the bytes can hold, and re-sorts.
+
+`xrr_log_config_manifest_diff` merge-walks both sorted lists. A `DIFFERS` line carries both crcs, an
+`ONLY HERE` line the local crc; both add the local size, loaded path and archive. A `NOT HERE` line
+carries only the remote crc: the file is not local. The diff stops at 60 lines ("... and N more") and
+ends with a summary, `cfg-diff vs <side>: N differ, N missing here, N extra here (…)`. The archive is
+looked up on the lowercased path, because `FS.exist` does not fold case as `r_open` does; unfolded, an
+archived file reads as loose.
 
 The archive answers the usual objection ("I hashed that file and it is identical"): the player may
-have hashed an MO2 folder copy the engine never loads. Design:
-[xrr_config_manifest_exact.md](../designs/architecture/xrr_config_manifest_exact.md).
+have hashed an MO2 folder copy the engine never loads.
 
 **The world check reads the all.spawn header raw.** `CALifeSpawnHeader::load` asserts on a version mismatch,
 which is the very case being checked. If either side cannot read all.spawn, the check is skipped
 and logged, not failed.
 
+### The nickname is the identity
+
+**PeerDb keys a player by lowercased nickname** (`XrrPeerDb::to_lower`, `player/xrr_peer_db.cpp`).
+`HELLO` accept calls `peer_db().ensure(nick, netid)`: an offline record under that name is reused and
+marked connected, which is how a reconnect gets its character back. The join check does not look at
+offline records.
+
+**A mid-session rename goes through the host.** The name is the console variable `xrr_player_name`.
+On a change, `xrr_settings_on_player_name_changed` (`core/xrr_settings.cpp`):
+- out of session sets the nickname directly (`""` becomes `"Player"`);
+- in session before the join completes rolls the cvar back to the name in use;
+- otherwise sends `PLAYER_NAME_CHANGE` `REQUEST` (`xrr_request_name_change`, `sync/xrr_rename_sync.cpp`).
+
+The host (`host_apply_name_change`) takes the requester from the connection and drops a request from a
+peer that is not ready. It sanitizes the name (strips `%` and `"`, trims, caps at 63 bytes; empty is
+invalid), then checks collisions more strictly than `HELLO`: a case-only change of one's own name is
+fine; another connected peer, the host's name, or any PeerDb record, offline included, rejects
+(`XrrNameChangeReason`). On accept it re-keys the record (`XrrPeerDb::rename`, payload intact),
+renames the avatar's live and CSE names, sends `NOTIFY` (netid, old, new) to every ready peer and fires
+`OnNameChanged`. A host self-rename changes only its own nickname and actor; the host has no PeerDb
+record.
+
+The renamed peer persists the accepted name into its cvar, so the next `HELLO` carries it; a `REJECT`
+rolls the cvar back. Lua: `OnNameChanged(netid_str, old, new, is_self)` and
+`OnNameRejected(reason, attempted)` (`xrr_net_client.script`) show the notices; the host also re-keys
+companion leaders (`xrr_patch_companions.rename_leader`). The sidecar takes the new key at the next
+save.
+
 ## Join
 
 ### Known player or new character
 
-**Host: `OnPlayerConnected` (`xrr_net_server.script`) routes by PeerDb.** It asks
-`XrrPlayers():HasPeerData(nick)`:
+**Host: `OnPlayerConnected` (`xrr_net_server.script`) routes by PeerDb,** when the host is in a level
+(not `fake_start`). It asks `XrrPlayers():HasPeerData(nick)`:
 - **Known nickname:** `SendLoadLevel`, with the faction PeerDb holds. The destination is the player's
   saved position if it is on this level, else the host actor's (`lua_players_send_load_level`,
-  `net/xrr_net_script.cpp`). The peer gets its stored character back.
+  `net/xrr_net_script.cpp`), so a peer always joins on the host's level. The peer gets its stored
+  character back.
 - **New nickname:** `SendShowStart` with the game-mode flags (story mode, warfare) and the host's
   economy difficulty tier.
 
@@ -152,32 +243,99 @@ The host's `LOAD_LEVEL` sender, `xrr_level_send_load_level` → `xrr_level_send_
    Stream order is precedence. The host's essentials overwrite those keys in the pstor the peer
    already has. The peer's own keys follow; they are a disjoint set.
 
-Health is sent as stored, 0 included. 0 marks death, so a dead peer does not come back alive by
-rejoining.
+**Health is sent as stored, 0 included.** 0 marks death, so a dead peer does not come back alive by
+rejoining. The actor still spawns at 0.01 hp or more (`xrr_seed_join_health`,
+`net/xrr_net_level_change.cpp`), so its first update runs and the held state replays;
+`XrrNetManager::tick_peer_world_entry` then kills it at world-live through the ordinary `Die()`.
+
+**A peer entry has three holds.** The *boot hold* keeps the load going until the host's data is in;
+the *actor-state hold* parks actor-scoped messages until the first update; the
+[load-screen hold](#the-load-screen-hold) keeps the load image up until the join bulk has landed.
 
 **Peer: the boot waits on the loading screen, never at the menu.** `handle_load_level` starts the boot.
-The boot pulls the cut itself before `net_start1`, then holds in `CLevel::xrr_net_start_hold` until
-`WORLD_CREATE` and the snapshot land ([the loading-screen pump](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)).
-A wait in the menu would crash: `CMainMenu::OnFrame` ticks `update()` before its `g_pGameLevel` guard.
+The boot pulls the cut itself before `net_start1` (`CLevel::xrr_net_start_await_cut`), then holds in
+`CLevel::xrr_net_start_hold` until `WORLD_CREATE` and the snapshot land
+([the loading-screen pump](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)):
+- Every `LOAD_LEVEL` arms both waits (`arm_await_bundle`): `WORLD_CREATE` clears one, and
+  `SNAPSHOT_END` clears the other where it is *held* (`dispatch_typed`, `net/xrr_net_rpc.cpp`), not
+  where its handler runs. The handler runs at the replay, which needs the first update the hold blocks.
+- One real-time ceiling covers both: 120 s (`XRR_AWAIT_BUNDLE_MS`, `net/xrr_rpc_join.cpp`, on
+  `TimerAsync` because `dwTimeGlobal` is frozen in the pump). Expiry shows `ui_xrr_gear_bundle_timeout`
+  and requests a session reset; a lost connection or a `SESSION_RESET` aborts the same way
+  (`boot_abort_reason`).
+- A `WORLD_CREATE` with no boot in flight is discarded (`handle_world_create`), so its stash cannot leak
+  into the next world.
+
 An abort of the hold after the connect frees only the server half. Never call `net_Stop()` before the
 client has connected: `remove_objects` reaches `GameID()` through the still-null client game.
+
+**A move that arrives mid-boot waits for that boot.** A `LOAD_LEVEL` that reaches a peer while a boot is
+in flight is deferred, and the actor-state messages behind it go into the deferred queue with it, not
+into the hold: they belong to the next world (`dispatch_typed`). Two outcomes:
+- A boot that builds from a cut and finds the newer `LOAD_LEVEL` while it awaits the cut aborts
+  (`boot_abort_superseded`, from `xrr_await_world_cut`): it requeues the newest held `LOAD_LEVEL` and
+  what followed it, drops the held actor state and the pending cut, and returns to the menu, whose join
+  pump starts the newer boot.
+- Any other boot proceeds. Once its world is live, `replay_deferred_load_level`
+  (`net/xrr_net_manager.cpp`) runs only the newest held `LOAD_LEVEL` and what followed it, and drops the
+  earlier ones.
 
 **Peer: gear and m_data land at world creation, not at world ready.** `xrr_inject_peer_gear`
 (`net/xrr_net_level_change.cpp`) applies them in the world step, before the inventory spawns, because
 `actor_item_to_slot` fires for every slotted item as it spawns
 ([lua-script-env.md](../engine/lua-script-env.md#engine-lifecycle-points-seen-from-lua)). An empty set of
 quickslots is skipped: a fresh character ships all-empty slots, which would wipe `actor.ltx`'s F1–F4
-defaults (`xrr_rpc_join.cpp`).
+defaults (`xrr_rpc_join.cpp`). The m_data apply in detail: [the peer's m_data](#the-peers-m_data).
 
 **Peer: actor-scoped state waits for the first update.** The snapshot's messages are held until the
 actor binder's first update and replayed then
-([the actor-state hold](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)). So actor
-state rides the snapshot. The join bulk follows `CLIENT_READY`, too late for the first update.
+([the actor-state hold](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)). What the
+session adds to that hold:
+- **Deltas reach a joining peer.** `send_info_portion` / `send_info_portion_disabled`
+  (`net/xrr_rpc_join.cpp`) route with `include_joining=true`, so a give or disable on the host during
+  the peer's load is held and replays in order after the snapshot; none is lost.
+- **Lifetime.** `reset_for_level()` does not clear the hold (it runs inside the boot the hold
+  outlives); `XrrWorldEntry::reset()` does, at session end. A DETACH drops it (see
+  [the three branches](#load_level-and-its-three-branches)), and so does a superseded boot.
 
 **Peer → host: `CLIENT_READY`, then the join bulk.** `handle_client_ready` re-takes the peer's
 recorded gear ids, grants a lease only if the peer has none (`WORLD_CREATE` normally carried it), and
 runs `XrrPlayerManager::sync_join_all` (`player/xrr_player_manager.cpp`). Its two phases, the creature
 bulk and `JOIN_BULK_COMPLETE` are in [a join, end to end](world_sync_overview.md#a-join-end-to-end).
+
+### The load-screen hold
+
+**Peer: "press any key" waits for the join bulk.** `CGamePersistent::game_loaded` returns at once
+while `xrr_should_hold_load()` holds, so the load image stays until `JOIN_BULK_COMPLETE` has landed and
+the mirror spawn queue has drained; the engine runs behind it
+([threads-timing.md](../engine/threads-timing.md#the-level-loader)). Only a peer arms it:
+`handle_load_level` sets `pending_world_sync` on the fresh-rejoin and pre-game branches, and on the
+ChangeLevel branch only once `lua_change_level` returned true, so a refused ChangeLevel never arms.
+`XrrWorldEntry::reset_for_level` and `reset` clear it besides the release.
+
+While it is up, the *shroud* seals the peer (`XrrNetManager::shroud_reconcile`, mechanism in
+[threads-timing.md](../engine/threads-timing.md#the-level-loader)), and a level-changer touch is dropped, not deferred
+(`xrr_intercept_level_change`): a queued request would fire a stale group transition at the release,
+and stepping back into the changer re-triggers it.
+
+### Join notices
+
+**The host gets a tip at each join stage.** All go through `deferred_tip` (`xrr_net_server.script`), a
+one-tick `CreateTimeEvent` with a per-tip sequence number. `give_game_news` from RPC dispatch can run
+inside `MapManager::Update`'s iteration and crash.
+
+| Stage | Source | String |
+|---|---|---|
+| Connecting (host in a level) | `OnPlayerConnected` | `ui_xrr_join_loading` (known nickname) / `ui_xrr_join_creating` |
+| Character picked | `handle_peer_character_select` → `OnJoinNotice(nick, "char", faction)` | `ui_xrr_join_char_picked` |
+| Joined (first ready per host world) | `OnClientReady` | `ui_xrr_join_joined` |
+| Rejected | each `HELLO` reject but a repeated `HELLO` → `queue_join_notice(nick, "reject", <reason token>)` | `ui_xrr_join_rejected` |
+| Left | `OnPlayerDisconnected` | `ui_xrr_join_left` (was ready) / `ui_xrr_join_left_early` |
+| Waiting | a refused host transition or save load ([the barrier](#who-starts-a-transition)) | `ui_xrr_waiting_for_player` |
+
+`XrrNetManager::queue_join_notice` stores strings only (no netid crosses luabind as a number);
+`fire_pending_join_notices` drains them into `OnJoinNotice` under `game_live`, and
+`reset_session_flags` clears them.
 
 ## Ids in a session
 
@@ -223,21 +381,31 @@ the gear ids of the host's freshly loaded world.
 
 **Each branch drops the messages that preceded it** ([the `LOAD_LEVEL`
 drop](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)). A DETACH also drops the
-held actor-state messages: they belong to the discarded timeline.
+held actor-state messages: they belong to the discarded timeline. Every dispatched `LOAD_LEVEL`, of any
+kind, first flushes the peer's pstor and m_data to the host and disarms both
+(`xrr_dispatch_join_msg`, see [Actor pstor and m_data](#actor-pstor-and-m_data)).
 
 **A refused ChangeLevel rolls back.** If `lua_change_level` does not issue the change, the handler
 clears the pending join and the await flags. Left armed, they would make the next changer contact
 transition the peer alone, with `CLIENT_READY` suppressed.
 
+**A boot that lands on the wrong level heals.** `handle_client_ready` answers a `CLIENT_READY` from a
+level other than the host's with a `TRANSITION` `LOAD_LEVEL` to the host actor's position (PeerDb
+faction and health, no bundle), at most 3 times (`XrrHostTransition::redirects`) and only for a peer
+with a character; a matching ready resets the count. Two `fake_start` landings feed it:
+- Connected: `on_local_actor_net_spawned` (`net/xrr_net_send_level.cpp`) normally suppresses
+  `CLIENT_READY` while a join is pending, but sends it when the actor spawned on `fake_start` with a
+  different target, so the host redirects.
+- Session gone: `check_coop_boot_landing` (`net/xrr_net_manager.cpp`) consumes the co-op boot latch at
+  game-live; on `fake_start` with no connection it calls `OnCoopBootLost`
+  (`ui_xrr_session_lost_during_load`, cleanup, `disconnect`). `XrrWorldEntry::reset` drops the latch
+  when an auto-rejoin was only queued, so a later solo new game through `fake_start` is not taken for a
+  lost session.
+
 **A fresh boot resets `game_statistics`' rank and reputation baselines to 0.** The first kill after a
 rejoin would then pop "rank improved". `OnPeerProgressRestore` (`xrr_net_client.script`) re-baselines
 with `check_for_rank_change(true)` and `check_for_reputation_change(true)`, after
 `create_relations_tables()`.
-
-**Persistence follows the branch.** Outside a cross-level reload, the peer's state comes from the host's
-PeerDb, never from a peer save. A cross-level reload is the one path where the peer's autosave carries
-state, so every peer-side spawn must be `flCanSave = FALSE`, or it comes back from that autosave and
-duplicates the host's re-send ([saving](../engine/alife-objects-ids.md#saving)).
 
 ### Who starts a transition
 
@@ -253,10 +421,20 @@ still rides `WORLD_CREATE`.
 (`xrr_level_handle_peer_request`) injects `M_CHANGE_LEVEL` and runs its own transition, which moves the
 whole party as above.
 
-**Nothing moves while a peer is still loading.** The host's own transition and its save load are
-refused until every peer is live ([gates around a transition](../engine/networking.md#gates-around-a-transition)).
-A peer's `PEER_LEVEL_REQUEST` is refused the same way (`xrr_level_any_peer_in_flight`), and the
-requester gets a screen message naming the peer it waits for.
+**Nothing moves while a peer is still loading.** A peer is in flight while it is connected, has a
+character in PeerDb and has not sent `PEER_LIVE` (`xrr_level_any_peer_in_flight`); a peer on the
+faction screen never blocks. While one is, the host refuses its own transition and its own save load
+(the two gates are in [gates around a transition](../engine/networking.md#gates-around-a-transition)),
+and a peer's `PEER_LEVEL_REQUEST` (`xrr_level_handle_peer_request`) is refused too: the requester gets
+`PEER_SCREEN_MSG` kind 2 with the waiting nickname, and `OnPeerScreenMsg` shows
+`st_xrr_transition_waiting` in the peer's own locale.
+
+A refused host transition or save load also queues a "waiting" [join notice](#join-notices) on the
+host; a refused peer request answers only the requester. The state clears on `PEER_LIVE` or when GNS
+times the peer out.
+
+On the other machines a transition shows a fade and `level.disable_input()` from `xrr_patch_common`'s
+`OnTransitionPending`, with a 15 s real-time backstop and `OnTransitionCancel` on a refusal.
 
 ### Routes
 
@@ -283,12 +461,17 @@ every host load:
 1. It arms the host menu block (`xrr_arm_host_menu_block`). See below.
 2. It reads PeerDb from the save's sidecar.
 3. For each peer: a peer in the sidecar gets a `DETACH` `LOAD_LEVEL`, at its saved position if that was
-   on the loaded level, else at the host's. A peer not in the sidecar gets `SESSION_RESET`, unless it
+   on the loaded level, else at the save's actor position. A peer not in the sidecar gets `SESSION_RESET`, unless it
    is still on the faction screen, which is kept.
 4. It clears every peer's ready and world flags: each gets a fresh cut once the save is loaded.
 5. After the host's own a-life load, `xrr_level_flush_save_load_notify` sends each peer's
-   `WORLD_CREATE`. It waits until then because the bundle's ids must come from the loaded world's
-   generator.
+   `WORLD_CREATE` and actor snapshot. It waits until then because the bundle's ids must come from the
+   loaded world's generator. The host's actor does not exist yet; `xrr_get_actor_pstor`
+   (`xrr_core.script`) falls back to the loaded save's `game_object[0].pstor_all`, and the other
+   collectors read the registry and PeerDb.
+
+A peer's "Load Last Save" (`handle_peer_load_last_save_request`, `net/xrr_net_rpc.cpp`) arms the menu
+block, runs `main_menu off`, then `load_last_save`.
 
 With no peers connected it still reloads PeerDb from the sidecar. Otherwise the next joiner would be
 routed by the discarded world's records.
@@ -304,22 +487,60 @@ crash and keeps the frozen state. The test: in a session, let the host die, then
 
 ## Saves
 
-**The host owns saves.** A peer makes no saves of its own:
-- F5, F9 and "Load Last Save" on a peer go to the host as `PEER_QUICKSAVE_REQUEST` (from
-  `CCC_ALifeSave`, `console_commands.cpp`) and `PEER_LOAD_LAST_SAVE_REQUEST`.
-- The host accepts them only when its `xrr_allow_peer_save_load` is on and its cooldown has passed
-  (`check_peer_save_load_allowed`, `net/xrr_net_rpc.cpp`).
-- After a save, `HOST_GAME_SAVED` shows the native "Game saved" message on every peer.
+**The host owns saves.** A peer makes no saves of its own, and never loads the host's
+([Decisions](#decisions-that-stand)).
+
+**A peer's save is a request, gated twice.** A peer's F5 or save-dialog save first runs the peer's own
+`on_before_save_input` chain (`level_input`, `ui_main_menu`). Whatever reaches `CCC_ALifeSave::Execute`
+(`console_commands.cpp`) on a peer (those, F6, or a mod's `exec_console_cmd("save …")`, which runs no
+chain) sends `PEER_QUICKSAVE_REQUEST` (`u64` requester) and returns. The host (`handle_peer_quicksave_request`,
+`net/xrr_net_rpc.cpp`):
+1. `check_peer_save_load_allowed`: its `xrr_allow_peer_save_load`, then a 3 s cooldown shared by every
+   peer's saves and loads (`PEER_SAVE_LOAD_COOLDOWN_MS`, `net/xrr_net_manager.cpp`);
+2. `OnPeerQuicksaveRequest` (`xrr_net_server.script`) fires the host's own `on_before_save_input`. A
+   veto logs `PEER_QUICKSAVE_REQUEST refused by host save gate` and sends the requester the script
+   event `xrr:save_refused`, shown as `st_xrr_save_refused_by_host`. Otherwise it writes the next
+   `quicksave_N`; a peer's save name is ignored.
+
+After a save, `HOST_GAME_SAVED` shows the native "Game saved" message on every peer.
+
+**A peer's load goes to the host or nowhere.** F9 is caught by the `on_before_load_input` handler in
+`xrr_callbacks.script`, which vetoes and sends `SendPeerLoadLastSaveRequest()`; the menu's "Last save"
+and an argument-less `load_last_save` (`CCC_LoadLastSave`) send the same `PEER_LOAD_LAST_SAVE_REQUEST`. A peer's
+`load <name>` (`CCC_ALifeLoadFrom`) is refused ("Load blocked").
+
+**The peer's smart terrains keep only geometry.** `xrr_patch_client.script` replaces
+`se_smart_terrain:update` on a peer with one that keeps `dist_to_actor` and
+`smart_terrain.nearest_to_actor_smart`, which save gates such as YACS' `is_within_friendly_base` read,
+and drops respawn, registration and `smart_terrain_on_update`.
 
 **A peer's autosave is a transport artifact.** The engine writes one at each cross-level ChangeLevel,
-and the next reload reads it. No supported flow loads a peer save standalone, so do not design peer
+and the next reload reads it. That is the one path where a peer save carries state, so every
+peer-side spawn must be `flCanSave = FALSE`, or it comes back from that autosave and duplicates the
+host's re-send ([saving](../engine/alife-objects-ids.md#saving)). No supported flow loads a peer save standalone, so do not design peer
 state around one: "a peer save loaded in single player would misbehave" is no reason to change code.
 
 **Per-player state lives in the host's PeerDb.** `XrrPeerDb` (`player/xrr_peer_db.*`) holds each
 player's record: faction, money, position, vitals, inventory with ids, equipment, quickslots,
-relations, PDA statistics, pstor and m_data keys. The host writes it beside each save as a versioned
-`.xrr_peers` sidecar. Engine-local actor state that has no PeerDb field survives a cross-level reload,
-never a disconnect.
+relations, PDA statistics, pstor and m_data keys. Engine-local actor state that has no PeerDb field
+survives a cross-level reload, never a disconnect.
+
+**PeerDb reaches disk only in the sidecar, at a host save.** `xrr_on_alife_save`
+(`mirror/xrr_mirror_registry.cpp`) snapshots every avatar's relations, stamps `last_seen` on connected
+records, then `XrrPeerDb::save` writes `<save>.xrr_peers` (versioned; an older version loads and
+migrates at the next save):
+- only records with `has_character`, plus the host's car seat as a trailer;
+- health floored at 0.01: a live 0 keeps a rejoin dead, but a saved 0 would make `load_last_save`
+  restore a dead peer into a reload loop;
+- with nothing to write, it deletes a same-name sidecar, so a stale one cannot resurrect another
+  session's peers. A peer's ChangeLevel autosave runs the same path with an empty PeerDb, so it writes
+  none.
+
+**A host transition keeps the live PeerDb.** `XrrHostTransition::begin` arms `m_peerdb_keep_live`
+(only with peers), and `xrr_level_on_alife_load` (`net/xrr_net_level_change.cpp`) then skips the
+sidecar reload, so the flushes of departing peers that land after the autosave survive. A save load
+disarms it and always reloads. A peer's leave closes with linger (`XrrLink::close_session`,
+`net/xrr_link.cpp`), so its final flush is not discarded.
 
 **Avatars never enter a save.** `CSE_ALifeCreatureActor::can_save()` defers to `flCanSave` instead of
 vanilla's hard `true` (engine edit, `src/xrServerEntities/xrServer_Objects_ALife_Monsters.h`), so the
@@ -339,11 +560,52 @@ before the device, the menu or the Lua VM exist. The Options → xrRazom pages
 - Anything that persists is ordered against `execUserScript`, not against gameplay. A `cfg_save` before
   `user.ltx` loads writes every other console variable at its compiled default, and wipes the player's
   video, sound and control settings.
-- A setting that governs the session is read where the host decides: `xrr_allow_peer_save_load`,
-  `xrr_max_players` and `xrr_skip_mod_check` are checked on the host, against the host's value.
 
-Rationale: [xrr_host_authored_settings.md](../designs/session/xrr_host_authored_settings.md) (the
-taxonomy) and [xrr_settings_migration_from_mcm.md](../designs/session/xrr_settings_migration_from_mcm.md).
+There are 21 of them: `xrr_player_name` (`CCC_XrrPlayerName`), 15 `CCC_XrrMask` bits and five `CCC_Integer`,
+registered in `CCC_RegisterCommands`; defaults are the initialisers in `core/xrr_settings.cpp`. The
+`XrrNetManager` constructor seeds the nickname from `xrr_player_name` and calls
+`xrr_settings_apply_all()`, because a fresh install has no `user.ltx` line to replay.
+
+**Each setting's owner decides its page.** The `xrrazom` page has one sub-page per class
+(`modxml_xrr_options.script` `build_page`):
+
+| Class | Who decides | Peer UI | Where |
+|---|---|---|---|
+| Local preference | each player | editable | `xrr_player` (name, marks, names, players' HP, net health, tag duration, chat, chat sound) |
+| Host-only | the host machine | — | `xrr_hosting` (host session, Steam, LAN port, max players) |
+| Session rule | the host | locked, shown | `xrr_session` (friendly fire, rescue, rescue medkit, peer save/load, sync teleport, teleport radius, party fast travel, gather radius) |
+| World-affecting mod setting | the host, by declaration | locked, shown | [the MCM overlay](#the-mcm-overlay) |
+| Identity | the player, host-validated | editable | [`xrr_player_name`](#the-nickname-is-the-identity) |
+
+`xrr_skip_mod_check` has no row: it is console only. `tag_duration` sits on the player page although it
+travels in the message: it is the placer's own value.
+
+**A session rule is read where it is evaluated.**
+- Host-evaluated, so the peer's copy is never read: `xrr_allow_peer_save_load`
+  (`check_peer_save_load_allowed`), `xrr_max_players` (the `HELLO` check and
+  `xrr_gear_reserve_floor`, `sync/xrr_possession.cpp`), `xrr_skip_mod_check`, and `xrr_friendly_fire`.
+  The host sits on every PvP path: `xrr_handle_peer_actor_hit` returns on the host's
+  `!xrr_friendly_fire()`, and `xrr_relay_npc_hit_to_peer` runs on the host only
+  (`net/xrr_rpc_npc_hit.cpp`).
+- Carried per event, the initiator's value in the message: `xrr_teleport_radius`
+  (`sync/xrr_teleport_sync.cpp`) and `xrr_tag_duration` (`sync/xrr_tag_sync.cpp`). `xrr_sync_teleport`
+  is the initiator's local gate (`xrr_patch_teleport`, `xrr_patch_fasttravel`, `xrr_patch_nta`).
+- Read on every machine, so overlaid: `xrr_rescue`, `xrr_rescue_medkit` (`session_rule`,
+  `sync/xrr_wounded.cpp`), `xrr_party_fast_travel`, `xrr_gather_radius` (`xrr_group_action.script`).
+  A peer reads the host's value from the overlay map at `options/xrrazom/xrr_session/<id>`, with its own
+  cvar as the fallback.
+
+**On a connected peer the session page is locked** (`lock_session_panel`, note
+`ui_xrr_session_host_owned`). The four overlaid rows show the host's value through their `curr`
+functors; `rescue_medkit` is enabled only while `rescue` is ticked (`install_medkit_row_dependency`,
+reading the captured `_Check`). The peer's join screen persists show marks, names and players' HP
+(`exec_console_cmd` + `cfg_save`, `xrr_ui_peer_faction.script`).
+
+**The settings moved off MCM once.** Unless `axr_options.ltx` `[xrrazom] settings_migrated` is set,
+`migrate_from_mcm` reads the old `[mcm] xrrazom/<id>` keys at dxml gather and executes each as a
+console command; `persist_migration` runs `cfg_save` at `main_menu_on_init` (only if something moved)
+and writes the marker. The old keys stay as the rollback path. The keybind group `kb_grp_xrrazom` is
+injected into `ui\ui_keybinding.xml` (`inject_keybinds`); no whole-file copy ships.
 
 ### The MCM overlay
 
@@ -351,26 +613,55 @@ taxonomy) and [xrr_settings_migration_from_mcm.md](../designs/session/xrr_settin
 state, and with hundreds of mods any two machines can disagree invisibly. So:
 1. **Host:** `xrr_mcm_authority.script` declares prefixes `"host"` or `"local"`, by longest prefix on
    whole path components (`declare("drx_da", "host")`, then `declare("drx_da/debug_mode", "local")`).
-   An undeclared key stays local. Keybinds and options that run a console command are never authored.
-2. **Host → peer:** `MCM_AUTHORITY` (`sync/xrr_mcm_sync.*`): a snapshot right after `HELLO` is
-   accepted, then deltas and removes. It is a join-flow message, so the snapshot dispatches at the
-   menu, before the join's Lua VM exists.
-3. **Peer:** the overlay map lives in C++. `modxml_xrr_mcm_authority.script` wraps the
-   `axr_main.config` instance's `r_value` / `w_value` at dxml gather, above the per-instance read cache.
-   A read of an authored key answers with the host's value; a write to one is dropped. So mods that
-   read their settings at module load already see the host's values.
+   An undeclared key stays local. The seed list is in that file (about twenty mod prefixes, each with
+   its `"local"` exclusions); a mod patch adds its own with `xrr_mcm_authority.declare` or
+   `_G.XrrMcmDeclare` (`xrr_patch_zcp.script` declares `SMR`).
+   `collect` walks `ui_mcm.options` (built with `ui_mcm.init_opt_base()` when empty), so a never-opened
+   key still gets its default; it skips `key_bind` and any option with `cmd`, pushes through
+   `XrrMcm():AuthoritySet*`, removes keys no longer authored and flushes. It runs from `apply()` at
+   every `on_game_start`, on the host in solo too, so the map is ready before anyone joins; then again
+   per options Apply (`mcm_option_change`) and, debounced 250 ms on `actor_on_update`, after a late
+   `declare`.
+2. **Host → peer:** `MCM_AUTHORITY` (`sync/xrr_mcm_sync.*`, dispatched in `net/xrr_rpc_world.cpp`), a
+   sub-action byte over full string paths and three value tags. The snapshot goes right after `HELLO`
+   is accepted, even when empty; deltas and removes follow. It is a join-flow message, so the snapshot
+   dispatches at the menu, before the join's Lua VM exists. A flush clears its pending sets even with
+   no one to send to: a later joiner gets the snapshot.
+3. **Peer:** the overlay map lives in C++ (`XrrMcmSync` statics). A snapshot replaces the map whole
+   (a truncated one keeps the old map), a delta upserts, a remove erases.
+   `modxml_xrr_mcm_authority.script` wraps the `axr_main.config` instance's `r_value` / `w_value` at
+   dxml gather, above the per-instance read cache. While connected, a read of an authored key answers
+   with the host's value and a write to one is dropped. Section `mcm` keys map as they are; section
+   `options` keys map to `options/<key>`. So mods that read their settings at module load already see
+   the host's values, and a locked MCM panel renders them for free.
+4. **Peer, after a delta or remove:** `notify` calls `_G.OnMcmAuthorityDelta(csv)`
+   (`xrr_net_client.script`) only with a level and `is_game_loaded()`, the join gate, because a delta
+   can land mid-Phase-A. It sends `mcm_option_change` and `on_option_change`; it never runs functors,
+   since an arrival is not an Apply. `XrrMcmSync::reset` clears the map at `end_session` without firing change callbacks.
+
+A key only one side has is harmless: one in the snapshot the peer's tree lacks sits inert, and a
+peer-only key is local. On a peer, `dph_mcm_save_storage`'s save-load writes to authored keys die at
+the write gate. C++ readers coerce across tags (`XrrMcm():OverlayTag/Bool/Number/String`).
+
+**The `options/` channel carries vanilla options and xrRazom's overlaid session rules.**
+`xrr_travel_settings_authority.script` pushes `ui_options` `gameplay/fast_travel/*` and
+`gameplay/backpack_travel/*` as `options/<path>`, which a peer reads through the store wrap, and
+`push_session_rules` pushes `options/xrrazom/xrr_session/{gather_radius, party_fast_travel, rescue,
+rescue_medkit}` from the cvars, which a peer reads with `XrrMcm():Overlay*` (`ui_options.get` cannot
+reach an appended page, see [ui-dxml-fonts.md](../engine/ui-dxml-fonts.md#the-options-store)). The
+host re-collects on every `on_option_change`, debounced 250 ms; C++ drops unchanged values. Its
+`apply()` runs right after `xrr_mcm_authority.apply()` and locks the travel panels on a peer. So "never
+authored" for `cmd` options holds for the MCM walk only: xrRazom's own cvar-backed rules are pushed
+explicitly, and the peer never writes them to its cvar.
 
 Traps:
 - The overlay never calls `exec_console_cmd`. `cfg_save` runs on every options Apply and at clean exit,
   so a written value would persist into the peer's own `user.ltx`.
 - Deltas go out with `send_rpc_all_incl_joining`: the ready filter would drop exactly the mid-join peer
-  they are for. The peer fires mod callbacks for a delta only once its world is loaded.
-- A momentary trigger that a mod resets with `ui_mcm.set` must be `"local"`. Authored, the reset dies at
-  the peer's write gate and the trigger fires forever (`drx_da/delete_dynamic_anomalies`).
+  they are for.
+- A momentary trigger must be `"local"` ([Decisions](#decisions-that-stand)).
 - The host's setters compare before marking dirty. `on_game_start` re-collects the whole authored set
   on every level load, and the compare keeps unchanged values off the wire.
-
-Design: [xrr_mcm_host_authority.md](../designs/session/xrr_mcm_host_authority.md).
 
 ### The read-only lock
 
@@ -379,11 +670,17 @@ Design: [xrr_mcm_host_authority.md](../designs/session/xrr_mcm_host_authority.md
 1. it injects a notice entry at the top of the panel;
 2. it strips the panel's presets for that render, since a preset click fills `opt_temp` for the whole
    panel;
-3. it disables every control in the panel's registries (`_Track`, `_Check`, `_List`, `_Input`,
-   `_Radio`). A disabled control never fills `opt_temp`, so Apply and Default do nothing.
+3. it disables the panel's sliders (`_Track`) and the checkboxes it captured. A disabled control never
+   fills `opt_temp`, so it cannot change on Apply or Default.
 
-MCM's `Register_Check` keeps no handle on its checkbox and never fills `_Check`, so the lock captures
-each checkbox from the `Register` call it makes.
+Neither `UIOptions` nor `UI_MCM` keeps a handle on a checkbox, so `capture_checks` (installed on both)
+stores each one from the `Register` call `Register_Check` makes. Other control kinds are not
+disabled (see [Known gaps](#known-gaps)).
+
+The MCM panel locks when any of its options is authored (`xrr_mcm_authority`'s `should_lock`, note
+`ui_xrr_mcm_host_owned`), so a mixed panel greys its local keys too; their values stay the peer's.
+Several installs chain on `UIOptions` (session page, difficulty, travel); chaining is safe only while
+the panels they claim are disjoint.
 
 ### Difficulty
 
@@ -413,26 +710,130 @@ charged once, on the host. The clock rules underneath are in
 The actor's pstor (`save_var(db.actor, …)`) and m_data are two script-storage channels. Each key is
 either the host's or the player's.
 
-**Host → peer is an allowlist** (`sync/xrr_pstor_essentials.*`). The host's value replicates only for:
-- task-id keys and their `_fetch` / `_fetch_count` derivatives, which merge field by field instead of
-  overwriting;
+Both directions ride `PEER_PSTOR` (`jf=1`), by sub-action (`XrrPeerPstorSub`, `net/xrr_net_rpc.h`):
+`DELTA` (0x00) and `MDATA` (0x02) peer → host, `RESTORE` (0x01) and `SNAPSHOT_END` (0x04) host → peer;
+0x03 is unused. C++ applies them; there is
+no Lua handler.
+
+### The host's pstor keys
+
+**Host → peer is an allowlist** (`is_essential`, `sync/xrr_pstor_essentials.cpp`). The host's value
+replicates only for:
+- task-id keys and their `_fetch` / `_fetch_count` derivatives (`TASK_KEY_SUFFIXES`), which merge field
+  by field instead of overwriting;
 - keys ending in `_target_id`;
-- audited story literals;
-- the `drx_sl_*` (storyline cursor) and `drx_df_*_relations` (faction matrix) families.
+- six story literals (`ESSENTIAL_LITERALS`): `task_target_anomaly`, `task_target_anomaly_level`,
+  `task_target_anomaly_analyzed`, `warfare_escort_task_smart`, `base_defense_level`,
+  `zat_b30_days_cnt`;
+- the `drx_sl_*` (storyline cursor) and `drx_df_*_relations` (faction matrix) families
+  (`ESSENTIAL_FAMILIES`). Both are base Anomaly and compiled in. `drx_sl_task_giver_<npc_id>` carries
+  an id in its key, which is safe: it names a host NPC in the shared id space.
 
-The allowlist must answer the same on both machines; its one input is the task ltx, which `HELLO`
-checks.
+The allowlist must answer the same on both machines. Its one input is the task database,
+`misc\task\task_manager.ltx` and its `#include`d `tm_*.ltx`, loaded once into a private `CInifile`
+(`ensure_ready`); its crc is the `HELLO` task-ltx check. A missing file logs
+`classifier ready: task ltx MISSING`, and no key is then a task key.
 
-**Every other pstor key is the player's.** A peer's own values stand. The peer reports changed keys
-every 5 s (`sync/xrr_peer_pstor.cpp`), and flushes on a clean leave and at a transition start. The host
-keeps them in PeerDb (`PEER_PSTOR`, with key, value, count and total caps) and restores them in the
-actor snapshot.
+**The host's keys arrive at join, and task keys again with each task update.** `XrrJoinSync::actor_pstor`
+(`sync/xrr_join_sync.cpp`) sends the essentials, minus peer-local task keys, in the actor snapshot. Set
+`xrr_pstor_dump_dropped 1` to log the names the filter dropped: the first check when a quest breaks on a
+peer. Mid-session, `TASK_UPDATE` carries a task's whole family from the host's live pstor
+(`write_task_pstor_family`, `net/xrr_rpc_pda.cpp`), applied before `OnPlayerTask`. That is the only
+mid-session host → peer pstor path; other essentials reach a peer at join only.
+
+**One function applies a host value** (`xrr_pstor_apply_host_value`, `sync/xrr_peer_pstor.cpp`), from
+the snapshot and from the task rider. Under a task-id key a table merges: host fields overwrite,
+peer-only fields survive, and a field the previous host delivery had but this one lacks is removed (the
+peer keeps the last delivery per key, `s_host_baseline`). Scalars replace.
+
+### The peer's own pstor
+
+**Every other pstor key is the player's.** A peer's own values stand. Every 5 s the peer diffs every
+capturable key of `xrr_get_actor_pstor()` against what it last sent and reports changes and deletions
+as `DELTA` (`snapshot_capturable`, `report`):
+- every non-essential key, whole; function, userdata and thread values are skipped;
+- of a task-id table, only the peer's own fields (those absent from `s_host_baseline`);
+- not a task key whose task is gone from `task_manager`'s `task_info`, so the next diff deletes it on the
+  host.
+
+It also flushes at session end (`XrrNetManager::send_final_peer_reports`) and at every dispatched
+`LOAD_LEVEL`, which then disarms it. Caps: key 64 B, value 4 KB, 256 keys, bucket 64 KB
+(`sync/xrr_peer_pstor.h`). The host enforces them; the peer mirrors them at capture, where an over-cap
+key keeps its previous baseline instead of reading as a delete.
+
+**The restore re-arms the reporter.** The host stores the bucket in PeerDb and sends it as `RESTORE` in
+the actor snapshot, always ending with a count-0 terminator, even for an empty bucket. The reporter
+stays disarmed until that terminator lands, and only keys that applied enter its baseline. Over a
+peer's own task key the restore adds only the fields the host's value lacks (`apply_own_overlay`). On a
+cross-level ChangeLevel the peer keeps its live pstor and the restore only seeds the baseline
+(`own_pstor_kept()`).
+
+### The peer's m_data
 
 **m_data keys are the player's only if the manifest lists them.** `xrr_peer_mdata.script`'s `manifest`
-names the top-level m_data keys that belong to the peer. PeerDb keeps them per key, `WORLD_CREATE`
-carries them as one blob, and `save_state` / `load_state` fire around them at session boundaries. A
-key absent from the manifest stays empty on the peer every session. Never list a key that another channel replicates
-live: the blob applies last and would overwrite it.
+names the top-level keys that belong to the peer. A mod's patch adds one at `on_game_start` with
+`xrr_peer_mdata.register(key, subs)`; with a sub-key list the key travels as only those subs and the
+apply merges them into the live table, so the half the peer rebuilds locally survives
+(`xrr_patch_experience_framework.script`). The engine reads manifest and sub-filter in one call when
+the channel arms, so they cannot drift within a session. How to add a key:
+[modding_guide.md §5.2](modding_guide.md#52-mod-data-in-m_data-add-it-to-the-manifest).
+
+A key not in the manifest is lost at every fresh boot (join, same-level rebuild, save load); a
+cross-level ChangeLevel keeps it, from the peer's own autosave. Never list a key that another channel
+replicates: one value on two channels has two writers. Example: `sleep` and `drink` rode both the
+manifest and `PEER_CONDITION`, and a crash-rejoin restored the staler copy; they are now
+`PEER_CONDITION` only.
+
+**Peer → host: a sweep every 5 s.** `xrr_peer_mdata_tick` (`sync/xrr_peer_mdata.cpp`, from
+`XrrNetManager::run_frame_polls`) reads `alife_storage_manager.get_state()` once, encodes every
+manifest key straight off the live table into a scratch writer and byte-compares it with the cache of
+what the host holds. It sends only changes and deletes as `MDATA` per-key deltas (`len 0` = delete).
+It never fires `save_state`. Per key:
+- `nil` → delete;
+- a sub-filtered key with none of its subs present → skipped, cache untouched: a mod that has not
+  filled its half yet must not erase the host's copy;
+- a cached key the manifest no longer names → deleted, so the host converges on the manifest. A sweep
+  with an empty manifest is refused with an error line, since it would delete every key.
+
+Caps are mirrored before the cache commits: value 32 KB (`XRR_PEER_MDATA_VALUE_MAX`), plus the pstor
+bucket's count, total and key caps. An over-cap key is logged once and keeps its old cache bytes, so
+the host keeps its last good copy. The chunker never splits an entry, so a big key travels as one large
+reliable message.
+
+**Values are encoded in C++.** `pstor_write_mdata_value` (`sync/xrr_pstor_serialize.cpp`) is
+`pstor_write_value` plus one case: a userdata whose luabind class name is `CTime` is written as
+`{ __xrr_ctime = utils_data.CTime_to_table(ct) }`; any other userdata is skipped. Lua keeps only the
+decoder (`_G.xrr_mdata_decode`, which the item and world m_data channels use too). Values encode at
+depth 7; the Lua decoder's 8 counts the enclosing table. A new channel that carries nested Lua tables
+reuses `pstor_write_value` / `pstor_read_value` rather than a new encoder.
+
+**Host: stored per key, never read.** `xrr_peer_mdata_handle` stores through the reader the pstor
+bucket uses (`xrr_pstor_store_delta_entries`) into `PeerPlayerData::mdata`, and stamps `mdata_at`
+with the host's game time when an a-life is up. The sidecar writes the map per key, then `mdata_at`.
+
+**Host → peer: one blob in `WORLD_CREATE`.** `xrr_level_send_world_create` always writes `u32 len`, the
+blob assembled from the map (`xrr_peer_mdata_assemble`) and `u64 mdata_at`, ahead of the gear block.
+An empty map is `len 0`; a cross-level transition passes no record, so it is always 0 B. A length over
+`XRR_PEER_MDATA_BLOB_MAX` marks the reader bad and skips the gear bundle behind it
+(`handle_world_create`).
+
+**Peer: apply at world create, arm at world ready.**
+1. `XrrPendingRestore::apply_mdata` (`player/xrr_pending_restore.cpp`) → `xrr_peer_mdata_apply`
+   overlays the manifest keys onto the live m_data and fires `load_state`, with no `save_state` first
+   (no actor exists yet). It seeds the sweep's cache from the delivered blob, not from a re-encode, so
+   the first sweep deletes a key a mod nil'd while the channel was down. An empty blob still counts as
+   applied; a failed apply never arms, so the host keeps its copy.
+2. At world ready (`XrrNetManager::tick_peer_world_entry`: game live, no world sync pending)
+   `xrr_peer_mdata_fire_if_ready` fires the `save_state` prime once and arms the sweep.
+3. At every `LOAD_LEVEL` and at session end, `xrr_peer_mdata_send` fires the prime, then sweeps; the
+   level change then disarms and clears the cache. A skipped session-end boundary is an error line.
+
+**Which keys are exact.** A mod that keeps its live table in m_data and mutates it (alias class, e.g.
+`haru_skills`' `skills_levels`) is exact to 5 s plus the round trip; the world-ready prime is what
+makes the alias. A mod that builds the value inside `save_state` (copy class: Experience Framework's
+`traits_savedata`, `item_radio`'s `RF_freq`, `gameplay_disguise`'s `disguise_state`) is fresh only at
+boundaries. The remedy is a per-mod patch that aliases the live source, not the mechanism. At a host
+save the sidecar is at most that stale.
 
 **The `xrr_local_` prefix does nothing for the actor pstor.** A host key outside the allowlist never
 goes down, whatever its name, and a peer's own `xrr_local_` key goes into PeerDb like any other (the
@@ -445,10 +846,8 @@ Example: community goodwill restored through `RELATION_SYNC` against a 0 `tb_rel
 as +250, "reputation earned", and spawns a reward package. `tb_relations` is deliberately not in the
 manifest; do not "fix" it by persisting it.
 
-Nested Lua tables cross the wire through `pstor_write_value` / `pstor_read_value`
-(`sync/xrr_pstor_serialize.*`), depth-capped. Reuse it rather than writing a new table encoder. Design:
-[xrr_actor_pstor_ownership.md](../designs/session/xrr_actor_pstor_ownership.md).
-`docs/gamma/PEER_PERSISTENCE.md` predates this model; only its per-mod classifications still hold.
+[PEER_PERSISTENCE.md](../gamma/PEER_PERSISTENCE.md) predates this model; its per-mod classifications
+need re-checking.
 
 ## C++ and Lua
 
@@ -480,7 +879,8 @@ Each of these is easy to break from a module that does not own it:
 - **The dispatch gate is `_G.GameLoaded` ↔ `XrrNet():SetGameLoaded(true)`,** flipped in `xrr_callbacks`'
   `actor_on_first_update` after the actor binder's first update.
 - **Info-portion deltas relay any to any.** Engine hooks in `inventory_owner_info.cpp` send them; the
-  host re-relays to everyone but the originator (`route_any_to_any`). A remote one applies inside
+  host re-relays to everyone but the originator (`route_any_to_any`), joining peers included. A remote
+  one applies inside
   `InfoPortionApplyScope` (`net/xrr_rpc_join.cpp`), so it does not echo. Names that
   `xrr::infofilter::is_local` matches (fed by `BlockInfoPortion`) never leave the machine.
 - **Host ids, always.** No id translation exists anywhere; a refused claim leaves an object absent.
@@ -494,17 +894,36 @@ left out.
 
 | Line | Machine | Proves |
 |---|---|---|
+| `menu: 12 methods installed on ui_main_menu.main_menu` / `menu: injected btn_multiplayer into …` | both | The menu patch is in (the install line once per Lua VM) |
+| `config fingerprint: … (N files in manifest)` | both, at startup | Compare the file counts of two installs |
 | `HELLO accepted: peer_id=… nick=…` / `HELLO rejected: …` | host | The handshake verdict and which check failed |
-| `cfg-diff: DIFFERS …` | both | The files behind a config mismatch |
+| `cfg-diff: DIFFERS …` / `cfg-diff vs <side>: N differ, …` | both | The files behind a config mismatch, and the summary |
+| `mcm authority: collected N keys (M skipped key_bind/cmd)` | host | The authored set at each level load |
 | `mcm authority: snapshot N keys → peer …` | host | The overlay went out before `OnPlayerConnected` |
+| `mcm overlay: <key> → host` / `mcm overlay: write to host-owned <key> dropped` | peer | A read answered by the host (once per key per VM) / a write gated |
+| `mcm overlay: cleared (session end), N keys` | peer | The overlay is gone with the session |
 | `PEER_CHARACTER_SELECT: nick=… faction=… money=… items=N -> LOAD_LEVEL` | host | A new character was built |
 | `Sent WORLD_CREATE + actor snapshot to peer …` | host | The stream's tail left; when a bundle rode it, the next line lists the equipment |
 | `LOAD_LEVEL \| target=… kind=…` | peer | The move arrived, and its kind |
 | `LOAD_LEVEL \| same-level reload — disconnect + fresh rejoin` (or `save load (cross-level)`) | peer | The fresh-rejoin branch ran |
 | `LOAD_LEVEL \| cross-level transition — load-screen hold armed` | peer | The ChangeLevel branch ran |
 | `LOAD_LEVEL \| ChangeLevel not issued — transition gates rolled back` | peer | A refused ChangeLevel |
+| `deferring LOAD_LEVEL (boot in flight)` / `replaying deferred LOAD_LEVEL #i of n held … superseded entries dropped` | peer | A move arrived mid-boot, and which one ran |
+| `await cut: a newer LOAD_LEVEL is … — load aborted, returning to the main menu` | peer | A superseded boot gave way |
+| `SyncJoinActorPstor: N essentials (M dropped by ownership filter) …` | host | The host's pstor keys in the snapshot |
+| `[PeerMData] load: applied N keys (B), stored S s of game time ago` | peer | The m_data blob applied at world create |
+| `actor-state hold: replayed N before first update` | peer | The held actor state ran |
+| `[PeerMData] sweep armed: N manifest keys, M host-held` | peer | The m_data sweep runs |
+| `[PeerMData] sweep(<reason>): N keys, M deleted (B): <names>` | peer | A boundary sweep, with the keys it sent |
+| `![xrRazom][PeerMData] save skipped (session end): not armed` | peer | The final m_data report was lost |
+| `[PeerPstor] task '…' merged: N host fields, M own kept` | peer | A task key merged rather than overwritten |
+| `hold shroud ON — input locked, god RT set, sound muted` / `hold shroud OFF (<reason>)` | peer | The load-screen hold's shroud, and what released it |
+| `PEER_LEVEL_REQUEST suppressed — load-screen hold active` | peer | A changer touch dropped during the hold |
+| `CLIENT_READY from '…' on level '…' but host is on '…' — redirect #N` / `— NOT redirecting …` | host | A wrong-level landing redirected, or not |
+| `actor spawned on fake_start with pending join to '…' — override failed, sending CLIENT_READY for redirect` | peer | The relocation failed; the redirect will heal it |
 | `on_host_save_load: detach LOAD_LEVEL sent to '…'` / `SESSION_RESET (no data) sent to '…'` | host | How each peer was treated at a host load |
-| `… blocked — waiting for '…' to finish loading` | host | The loading-peer barrier held |
+| `transition blocked` / `save load blocked` / `PEER_LEVEL_REQUEST: transition blocked — waiting for '…' to finish loading` | host | The loading-peer barrier held, and which gate |
+| `PEER_QUICKSAVE_REQUEST refused by host save gate` | host | The host's own save chain vetoed a peer's save |
 | `[possess] gear ids re-taken at disconnect` / `after load` | host | Gear ids stayed reserved |
 | `[idspace] lease grant: id N already taken locally — dropped` | peer | A lease id collided; about the lease |
 | `[idspace] gear restore: id=… sec=… taken locally — minting identity-less` | peer | The one caller still allowed to mint without the host's id |
@@ -514,18 +933,183 @@ The last two lines are easy to confuse; check which one a count counts.
 An empty `armor=` in the host's equipment capture is not a strip bug when the player keeps the armour
 in the ruck: `Take` auto-slots an item, and the restore's un-slot step undoes that on purpose.
 
+## Decisions that stand
+
+**Connect and identity**
+- **The config manifest hashes the bytes each file had when it was opened, not the DLTX winners.** A
+  winner CRC is the residue a file still owns: `DIFFERS` named identical bystanders, and `!key`
+  deletes and files that win no key were invisible. Byte CRCs cover deletes, includes and empty
+  sections, and match what 7-Zip shows. No remote size or path rides the wire: each side's log line
+  carries its own.
+- **A comment- or whitespace-only edit that reads as `DIFFERS` is accepted.** It can only show beside a
+  real difference, since the diff prints only when the merged fingerprint already differs. Line
+  endings, the one class that can hit every file at once, are kept out of the hash.
+- **The nickname is the identity key, not a label.** Keying PeerDb by netid was rejected: a sidecar
+  format change, and a LAN netid belongs to an install, not a player. So a mid-session change goes only
+  through the host-validated rename (a raw one would orphan the record at the next `HELLO`), a rename
+  may not take an offline record that `HELLO` would reuse, and old saves are not rewritten.
+
+**Main menu**
+- **Never ship a whole-file copy of a vanilla- or mod-shipped file; patch through a seam** (dxml
+  injection, script callback, class assignment). xrRazom is the top MO2 priority, so a copy always
+  discards another mod's: GAMMA UI's menu skin, MCM's own fixes.
+- **The menu's network pump is C++** (`CMainMenu::OnFrame` → `xrr_menu_tick`), not a Lua `Update` wrap:
+  a Lua wrap stops whenever a sub-dialog hides the menu. The polls stay in Lua because they drive
+  Lua-owned message boxes.
+- **No connect button in the in-game menu lists;** connecting is a main-menu action.
+
+**Join**
+- **The peer never waits at the main menu, only on the loading screen.** A menu wait looks broken, and
+  a slow GAMMA host save load takes long. A new wait for host data is a loading event that returns
+  "not yet" while the pump keeps drawing.
+- **A peer does not load the host's save.** It receives the host's registry as filtered rows
+  ([world_sync_overview.md](world_sync_overview.md#the-model)) and its own state from PeerDb. A shipped
+  save would carry the host's actor and inventory, the host's pstor and every player's m_data, and every
+  squad, all to be stripped on arrival, and per-player Lua data would arrive opt-out instead of through
+  the allowlist and the manifest.
+- **Actor state rides the world-create stream, not Phase A.** Phase A follows `CLIENT_READY`, sent from
+  the actor's `net_Spawn`, so it loses the race to the first update by a round trip. Rejected: holding
+  the first update until `JOIN_PRE_COMPLETE` (seconds on every entry), a second copy in Phase A (two
+  sources of truth), the group ahead of `LOAD_LEVEL` (it applied into the world being discarded), and
+  booting on the bundle instead of the DETACH (it serialises the two loads). The replay waits for the
+  gate flip because `give_info` needs `db.actor`.
+- **No engine pause during the load-screen hold.** The release needs a running engine (the pump runs
+  from `CActor::UpdateCL`, mirror spawns need live frames), and a running world hands the player a
+  caught-up world at the prompt. The player is simply not an agent until then. Game time advancing
+during the hold is no leak: the peer's clock is the host's. The shroud is derived
+  from `pending_world_sync` every tick, not a latch of its own, and mutes by master volume, since
+  `pause_emitters` would let emitters started during the hold play.
+- **A host move waits for a loading peer by refusal, with no queue, timeout or override.** A replay
+  seconds later would run a world change the host may no longer want; repeating the action is the
+  retry, and a state that never clears is a bug to fix. A peer on the faction screen does not block:
+  that would hold the host hostage to a player browsing loadouts. Three redirects is the bound past
+  which a loop is a bug report.
+
+**Saves**
+- **A peer's save is delegated in `CCC_ALifeSave`, after the whole Lua veto chain.**
+  `axr_main.make_callback` calls every handler with no early-out on `flags.ret`, so a handler inside
+  the chain cannot see its verdict and would overrule every save-gating mod; no Lua binding sends the
+  request for the same reason. Both machines gate. "Every player must pass" was rejected: an N-way
+  request with timeouts for a hole that barely exists. MCM-driven save gates stay per machine.
+- **The peer's smart terrains keep actor-local geometry and drop only simulation.**
+  `smart_terrain_on_update` and `actor_on_interaction("smarts")` stay unraised; they wake mod
+  simulation and encyclopedia side effects.
+- **Peer durability is world durability.** A sidecar fresher than its save would restore peer state
+  from a future the world rolled back past, so it is written only at save creation. Not to be
+  re-proposed without new evidence: a session seam at `CLevel::net_Stop` for exact exit fidelity, a
+  sidecar rewrite at a transition or after `HOST_GAME_SAVED`. Alt-F4 fidelity is a non-goal.
+
+**Host-authored rules**
+- **All of xrRazom's settings are console variables in `user.ltx`;** none is in `axr_options.ltx`. A
+  value lives where C++ reads it, and MCM stays optional. They moved off MCM by migration, not reset,
+  because players set the name and the hosting values deliberately.
+- **A received value is never written to the peer's store,** `user.ltx` or `axr_options.ltx`. The peer
+  reads the overlay with its own cvar as the fallback.
+- **A page is an authority class and a lock boundary.** Pages are appended, never inserted, and
+  `init_opt_coder` is never re-run. A locked panel is greyed and explained, not hidden.
+- **Classify a setting by where it is evaluated before giving it a wire push.** Host-evaluated and
+  event-carried settings need at most the lock; only a per-machine read needs the overlay.
+- **An undeclared MCM key stays local.** Locking a local preference by mistake is an active wrong; an
+  undeclared divergent world key is the status quo and costs one `declare` line once triage finds it.
+  Authoring the whole `[mcm]` section was rejected for its reach.
+- **The overlay wraps the store instance, not `ui_mcm.get` / `set`.** `On_Accept` writes `w_value`
+  directly, mods read `r_value`, and the read cache sits under them all; one instance wrap covers every
+  reader and writer, works without MCM, and keeps host values out of the peer's store by construction.
+  The peer needs no key list: the received map is its authored set.
+- **The MCM snapshot goes at `HELLO` accept, into C++,** not in a Phase-A message: mods read their
+  settings at module load, before Phase A.
+- **A delta fires change callbacks, never functors.** A mod whose effect lives only in its functor keeps
+  its local behaviour until it next reads. Locks are per panel.
+- **A momentary MCM trigger must be `"local"`.** Authored, the mod's reset through `ui_mcm.set` dies at
+  the peer's write gate and the trigger fires forever (`drx_da/delete_dynamic_anomalies`,
+  `extra_level_transitions/delete_level_transitions`).
+- **`key_bind` and `cmd`-backed MCM options are never authored:** they are per machine, and an overlay
+  would split a `cmd` option from the cvar the engine reads.
+
+**Actor pstor and m_data**
+- **Host → peer pstor is an allowlist.** A too-tight allowlist breaks a quest visibly and one pattern
+  fixes it; a denylist clobbers peer state silently, and over 577 mods it is unbounded. No Lua extension
+  table: base-game sync must not depend on a deployed script or sit outside the handshake. A new case
+  is one `ESSENTIAL_FAMILIES` line.
+- **The pstor capture is a periodic C++ diff,** not a `save_var` wrap or a `__newindex` proxy: mods write
+  `st.pstor[k]` directly, and LuaJIT 5.1 has no `__pairs`, so a proxy breaks every mod that iterates.
+  Task keys merge, because the host re-rolls a task's params mid-task, and capture only the peer's own
+  fields, or stale host fields would resurrect at rejoin. The peer's keys get their own PeerDb bucket,
+  not a bigger `PEER_VAR`.
+- **The m_data channel never fires `save_state` on a timer.** One registry fire measured 51–70 ms on an
+  early GAMMA save (3–10 ms on vanilla); a mature save was never measured. So the sweep reads live
+  tables, and `save_state` fires only at world ready, `LOAD_LEVEL` and session end, on the real m_data
+  (some mods ignore the argument and read `get_state()`). Every key is swept every 5 s: a one-key
+  rotation made staleness manifest × 5 s and lost a spent skill point at a save. No dirty tracking: LuaJIT
+  has no write hook, and the encode walk is the fingerprint.
+- **No `save_state` before the world-create `load_state`:** no actor exists, and `make_callback` does
+  not `pcall`, so one raise aborts the chain. Accepted: a non-manifest mod whose `load_state` assigns
+  straight through reads nil where it read its default. `on_before_load_state` / `on_after_load_state`
+  are not fired: they are version migrations, and the latter re-creates a-life objects.
+- **Never list a key in the manifest that another channel replicates live.** Nor a world or spawn table
+  (`tb_*`, `slht_reward_table`, `disguise_previous_relation`), a key a consumer reads at first update
+  before the apply (`bolts`, `npe`, `disguise_can_communicate`, `drx_da_opened_articles`), or an
+  id-bearing key (`lastHelmetId`, `item_uses_data`, `carried_mags`). `bolt_slot` would loop bolt
+  duplication.
+- **m_data travels as per-key deltas in its own map.** Whole-blob sends cost the whole manifest per
+  change; prefixing m_data keys into the pstor bucket was rejected because the two restore at different
+  points under different caps. The store time rides beside the blob, never as a key in it, and an
+  empty map is `len 0`. CTime is matched by luabind class name: bound classes share one metatable. Do
+  not make the chunker split an entry; GNS reliable carries 512 KB.
+- **The arena deposit bridge stays a special case.** The peer writes `PEER_VAR "arena_deposit"` (a csv
+  of item ids) and the host keeps it in `xrr_local_arena_deposit` (`xrr_patch_common.script`). Folding
+  it into the pstor channel is dropped.
+
 ## Known gaps
 
+**Not built**
 - **Character select is a first cut.** Items all go to the ruck (no armour or weapon auto-equip),
   condition is 1.0 where vanilla's new-game equipment rolls 75–85 %, `profile_name` is not set, and
   warfare still rides `SHOW_START`'s config write.
+- **World-mode flags never reach a peer.** `game_mode_flags` carries only story mode and warfare, on
+  `SHOW_START` only; `enable_campfire_mode` and the other `Is*Mode()` flags read the peer's own state
+  ([issue 100](https://github.com/Riabkov/xray-monolith-xrRazom/issues/100)).
+- **The session page is only half host-synced.** Under the lock, rescue, rescue medkit, party fast
+  travel and gather radius show the host's value; friendly fire, peer save/load, sync teleport and
+  teleport radius show the peer's own cvar, and the peer's own sync teleport and teleport radius still
+  govern its teleport requests. The intent is a page synced whole.
+- **Lists, inputs and radios stay clickable on a locked panel** (MCM, difficulty, travel, session);
+  sliders and checkboxes are disabled. A value holds where a gate sits behind the control: the
+  difficulty setters, the overlay's write gate.
+- **An `xrr_rewrites\*.ltx` file is folded into the config fingerprint but is not in the manifest,**
+  so a rewrite-only difference rejects with "every loaded config file is byte-identical … please
+  report this".
+- **Host-side save and load denials are silent on the peer.** A refusal on the setting or the cooldown,
+  or while the host is dead, logs on the host only, and the 3 s cooldown is spent before the host's own save chain runs, so a
+  host-refused save also drops a quick retry.
+- **The load side runs no veto chain.** The peer's `on_before_load_input` handler delegates whatever
+  another handler decided, and the host's `load_last_save` runs no load chain.
+- **Four whole-file overrides still ship,** each replacing a GAMMA mod's copy: `ea_prefetcher.script`,
+  `tasks_stash.script`, `tasks_pump_station_defense.script` and `configs/text/{eng,rus,ukr}/st_items_money.xml`
+  (a dxml edit would skip `ukr`).
+
+**Accepted limits**
+- **A refused scripted `change_level_now` is lost,** not replayed.
+- **A task-ltx or world mismatch names no file;** those checks log two crcs.
+- **Id-bearing m_data keys are excluded from the manifest, not remapped.**
+- **Copy-class m_data keys lose a peer crash's changes** since the last boundary (`traits_savedata`,
+  `last_ctime`, `RF_freq`, `disguise_state`).
+- **A key a mod nils across a cross-level transition stays in the host's map** until the next fresh
+  rejoin: the transition's empty blob seeds an empty cache, so the first sweep cannot delete it.
+- **A manifest mod whose `load_state` registers after `on_game_start`** has its default written back
+  by the world-ready prime.
+- **The host never prunes finished tasks' own fields before `RESTORE`;** they restore briefly and the
+  peer's first diff deletes them.
+- **A mod with its own `ini_file_ex("axr_options.ltx")` bypasses the overlay.**
+- **A stalled host keeps a peer on the load image, shrouded:** the load-screen hold has no timeout.
+  Its release restores input, `AF_GODMODE_RT` and volume unconditionally, over anything a third party
+  set.
+- **A save from before a rename restores the old-name record;** the renamed peer joins that world as a
+  new character.
 - **A peer that submits its character seconds before a host save load is kicked.** It has
   `has_character` set but is in no sidecar yet.
-- **The boot hold's open cases** (its abort path, a snapshot into a world that then ChangeLevels,
-  `load_state` without harvest, the unrun gates) are in
-  [xrr_actor_state_before_first_update.md §7](../designs/session/xrr_actor_state_before_first_update.md#7-residuals-and-follow-ups).
-- **A locked difficulty check or list control still toggles visually on a peer.** Nothing persists:
-  its functor goes through the gated setters. Accepted.
+
+**Defects and risks**
 - **`register_player_dummy` is not idempotent** on rejoin or respawn.
 - **A peer's `sr_teleport` cross-level route may not be caught as a group level change.** Vanilla
   `ui_sr_teleport` moves the actor with `set_actor_position`, which does not reliably reach the
@@ -538,5 +1122,3 @@ in the ruck: `Take` auto-slots an item, and the restore's un-slot step undoes th
 - **The writer that stomps a queued `NET_Packet`'s count was never found.** `NET_Event::import` drops
   such a packet and logs it ([networking.md](../engine/networking.md#containers-packets-and-init-traps));
   that line is the hook if it recurs.
-- **The config diff's own gaps** (comment-only differences, the unrun gates) are in
-  [xrr_config_manifest_exact.md](../designs/architecture/xrr_config_manifest_exact.md#not-covered).
