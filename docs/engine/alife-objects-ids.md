@@ -77,7 +77,17 @@ lifetimes.
 
 **Vanilla: reserving a taken id is a CTD.** `PerformIDgen(id)` on an id that is not in its block's free
 list hits an `R_ASSERT` in `tfGetFromBlock`. Probe first: xrRazom adds the const probe
-`xrServer::xrr_id_is_free` (`CID_Generator::bIsFree`) for this.
+`xrServer::xrr_id_is_free` (`CID_Generator::bIsFree`) for this. The generator gains only const probes
+(`bIsFree`, `uBlockCount`, `uBlockSize`, `uBlockUsedCount`, `uUsedCount`, `uUsedBlockTop`, exposed on
+`xrServer` as `xrr_id_*`);
+`xrr::idspace::log_high_water` (`core/xrr_id_space.cpp`) logs the occupancy at each host session start.
+
+**xrRazom: a spawn at a requested id.** `CALifeSimulatorBase::spawn_item(…, u16 xrr_requested_id = 0xffff)`
+(`alife_simulator_base.cpp`) sets `abstract->ID = PerformIDgen(xrr_requested_id)`: `0xffff` is the vanilla
+fresh mint, any other value reserves exactly that id, which the caller has probed. Every peer spawn at a
+host id uses it, e.g. `xrr_spawn_item_with_snapshot` (`sync/xrr_item_snapshot.cpp`),
+`MirrorRegistry::create_mirror_cse` and the peer grenade (`mirror/xrr_mirror_spawn.cpp`), the world-object
+spawn (`sync/xrr_world_objects.cpp`) and the gear restore (`player/xrr_pending_restore.cpp`).
 
 **Vanilla: online ↔ offline keeps the id.** `CALifeSwitchManager::remove_online` destroys the server
 entity and immediately re-reserves the same id. Only a real release (`entity_Destroy` → `vfFreeID`)
@@ -92,7 +102,7 @@ items, and takes them from a pool the host leases to it:
   `PerformIDgen` falls through to the vanilla mint.
 - When the pool is dry, the peer logs `lease pool DRY` and mints locally.
 
-Design: [xrr_shared_id_space.md](../designs/ids/xrr_shared_id_space.md).
+The lease itself: [item_sync.md](../guides/item_sync.md#the-lease).
 
 **xrRazom: the host reserves the wire sentinels.** The generator can mint up to `0xFFFE`, so
 `host_reserve_wire_sentinels` reserves `XRR_PARENT_HOST_ACTOR` (`0xFFFD`) and `XRR_ITEM_DEST_SELF` /
@@ -418,7 +428,7 @@ make the window hard to avoid:
 - `dwPrecacheFrame` is still 0 while the world builds. `Device.PreCache(60)` is armed only afterwards,
   in `game_sv_single.cpp` and `Level_network_start_client.cpp`.
 
-xrRazom therefore gates world-seed onlining on a post-precache settle counter
+xrRazom therefore holds a peer's non-item creation rows until a post-precache settle counter runs out
 (`XRR_SEED_SETTLE_FRAMES`, `sync/xrr_world_seed.cpp`).
 
 ## World teardown and load

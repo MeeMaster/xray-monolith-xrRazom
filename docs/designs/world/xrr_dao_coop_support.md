@@ -3,7 +3,8 @@
 Target mod: `234- Dynamic Anomalies Overhaul - Demonized` (`drx_da_main.script`, 3541 lines,
 plus `drx_da_main_artefacts*.script`). GAMMA-only.
 
-Split out of `xrr_dyn_anomaly_seed_migration.md` on 2026-08-10. That doc keeps the engine-side
+Split out of the dyn-anomaly seed migration design on 2026-08-10 (now
+[anomaly zones](../../guides/world_sync_objects.md#anomaly-zones)). That doc kept the engine-side
 story — vanilla dynamic anomalies becoming world-seed cargo (stage 1), and the
 host-authoritative `ZONE_STATE` channel that replaced the on/off boolean. This doc keeps
 everything DAO-specific: what the engine work already covers, what it does not, and the
@@ -36,7 +37,7 @@ detection/notify features work on the peer off live objects. No interference wit
 
 Commits and memory cite the old numbering. Mapping, for archaeology:
 
-| Old (`xrr_dyn_anomaly_seed_migration.md`) | Here |
+| Old (dyn-anomaly seed migration) | Here |
 | --- | --- |
 | §6 mechanism table + §13.1 corrected table | §2 (merged; §13.1's verdicts win) |
 | §13.2 (#1 re-scored) | §3 |
@@ -511,8 +512,8 @@ spawned nothing — benign here: a per-machine flag, the class the pstor and m_d
 sorts by key ([session_lifecycle.md](../../guides/session_lifecycle.md#actor-pstor-and-m_data)).
 
 Seed and channel health from this run (GAMMA seed census, join-bulk re-run, zero CRC
-mismatches) is recorded in `xrr_dyn_anomaly_seed_migration.md` §5 and §12.11, where it closes
-that doc's own open verifications.
+mismatches) closed the migration's own open verifications; the result is
+[anomaly zones](../../guides/world_sync_objects.md#anomaly-zones).
 
 ### 9b. Verification run — items 1–4 deployed
 

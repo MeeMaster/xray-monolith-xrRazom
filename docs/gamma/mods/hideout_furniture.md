@@ -3,7 +3,7 @@
 Investigated 2026-08-08 against GAMMA host `D:\Anomaly` + GAMMA peer `D:\Games\Anomaly GAMMA Peer`,
 engine build @ `b517ff171`. Method and verdict vocabulary: `../INVESTIGATION_GUIDE.md`.
 
-Inventory + root causes only. Fix design lives in `docs/designs/world/xrr_runtime_world_seed.md`.
+Inventory + root causes only. How it works now: `docs/guides/peer_world_actions.md#hideout-furniture`.
 
 > **Log provenance.** Line citations below are into the CTD run's logs. The host's survives as
 > `D:\Anomaly\appdata\logs\xray_riabk_2026-08-08_HOST_hideout-furniture-ctd.log` (recovered from

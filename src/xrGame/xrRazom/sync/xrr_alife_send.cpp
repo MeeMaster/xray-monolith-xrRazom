@@ -253,7 +253,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         && !obj->TestServerFlag(CSE_ALifeObject::flCanSave))
         obj->SetServerFlag(CSE_ALifeObject::flCanSave, TRUE);
 
-    // Zone state can arrive before its object: the join bulk races the seed's world-create apply.
+    // Zone state can arrive before its object: a creation row or the peer's own switch-online may not have spawned it yet.
     if (!mgr->is_host())
     {
         XrrZoneStateSync::apply_pending(obj);

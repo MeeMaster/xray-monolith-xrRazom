@@ -295,7 +295,8 @@ void CALifeSimulatorBase::release(CSE_Abstract* abstract, bool alife_query)
 
 	// xrRazom: release seam. Every machine forgets the id's task shadow and rows;
 	// a host in a session voices the release to peers (ENTITY_RELEASED for a
-	// creature).
+	// creature, STATIC_RELEASED for a spawn-id object, a fixture, an offline
+	// parentless non-creature or a held squad).
 	xrr_on_alife_entity_release(abstract);
 
 	if (!object->children.empty())

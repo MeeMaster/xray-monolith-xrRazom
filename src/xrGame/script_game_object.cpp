@@ -1033,7 +1033,8 @@ void CScriptGameObject::SetCondition(float val)
 
 	// xrRazom: Lua-driven discrete condition write (workshop repair, field
 	// repair, utils_item.degrade). Read back post-write since ChangeCondition
-	// may clamp. Bridge filters to actor-owned items.
+	// may clamp. The bridge decides who voices it; a discrete write also covers companion and
+	// NPC-ruck items.
 	xrr_on_item_condition_set(object().ID(), inventory_item->GetCondition(), true /*discrete write*/);
 }
 

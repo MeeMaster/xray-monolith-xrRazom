@@ -776,8 +776,8 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
 
     mgr->reset_level_state();
 
-    // Spots and the seeded-id set outlive a transition but not a save load: they
-    // are keyed on the discarded world's ids and timeline.
+    // Spots, queued creation rows, squad rows and the se_object send state outlive a transition but
+    // not a save load: they are keyed on the discarded world's ids and timeline.
     XrrPdaSync::on_world_reload();
     xrr_world_seed_clear();
 

@@ -9,7 +9,7 @@ Where a design doc already describes one part in detail, this guide gives the ru
 
 | Design | What it holds |
 |---|---|
-| [xrr_host_authoritative_restrictors.md](../designs/world/xrr_host_authoritative_restrictors.md) | Restrictor logic evaluated on the host for every player |
+| [xrr_host_authoritative_restrictors.md](../designs/world/xrr_host_authoritative_restrictors.md) | Proposed: host-authoritative physics-object logic, the remainder of the restrictor work (built model: [restrictors and doors](world_sync_objects.md#restrictors-and-doors)) |
 
 Engine and vanilla facts this guide relies on are in [docs/engine/](../engine/); it links to them
 instead of repeating them. Lua paths are under `xrRazom/gamedata/scripts/`, C++ paths under
@@ -615,7 +615,7 @@ The fix is not to evaluate it on the peer, never to filter its effects by name. 
 filter also fails on `on_game_timer` beats: the restrictor parks at the timer section, looks settled,
 and the timer fires later in live play. Restrictors now follow this rule: the host evaluates them
 for every player and replicates each section switch
-([xrr_host_authoritative_restrictors.md](../designs/world/xrr_host_authoritative_restrictors.md)).
+([restrictors and doors](world_sync_objects.md#restrictors-and-doors)).
 
 ## PDA news
 

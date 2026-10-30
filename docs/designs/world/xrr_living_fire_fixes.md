@@ -382,7 +382,7 @@ Consequences today:
 Precedent that the seed path carries zones: vanilla dynamic anomalies
 (`bind_anomaly_field.script:176-193`) and DAO (`drx_da_main.script:1224-1243`) use the
 same create + `set_anom_zone_data` without touching flags, pass the predicate, and ride
-the join walk and the online delta (`xrr_dyn_anomaly_seed_migration.md`).
+the join walk and the online delta (`docs/guides/world_sync_objects.md#anomaly-zones`).
 
 Scope: the only way a parentless runtime non-item loses `flCanSave` outside xrRazom is
 this recipe — vanilla `ui_debug_launcher` / `ui_debug_main`, GAMMA's Massive Text Overhaul
@@ -394,7 +394,7 @@ works on the zone classes `utils_stpk` dispatches (`:287-298`).
 The test is load-bearing on the peer. `xrr_is_static_world_seed_se` is also the peer's
 "host-owned" test (`xrr_entity_release.cpp:90`) and the world-object release filter
 (`xrr_world_objects.cpp:160`); `flCanSave` cleared is how xrRazom marks its own
-peer-side mints (`xrr_static_world_seed.md:135-136`). Parentless, flag-cleared,
+peer-side mints (`docs/engine/alife-objects-ids.md`, Saving). Parentless, flag-cleared,
 not excluded by class:
 
 | Mint | Class |
@@ -447,7 +447,7 @@ online on its level (`CSE_ALifeSpaceRestrictor::can_switch_offline` is hard fals
    Skip the insert at `:178` and `:234` when `flCanSave` is clear. A restrictor never
    re-onlines within one world build, so an unrecorded zone is announced exactly once;
    a duplicate announce is a `present` no-op on the peer (`:406-413`).
-   This also keeps `xrr_seed_transition_skip.md` §2 true for what it covers: the skip
+   This also keeps the transition rule (`docs/guides/world_sync_overview.md#a-join-end-to-end`) true for what it covers: the skip
    stays correct because both sides drop the zone and the mod re-spawns it (the mod's own
    comment, `tasks_the_living_fire.script:332`: "Anomalies despawn on reloading the game").
    Amend that doc's "saveable by construction" sentence.

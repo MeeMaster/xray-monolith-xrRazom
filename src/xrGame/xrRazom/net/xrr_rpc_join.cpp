@@ -1024,8 +1024,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     // Before the grant mints: it must not hand the peer an id its gear holds.
     xrr_reserve_recorded_gear_ids(snetid);
 
-    // Before the join drain, so its mints draw the pool. A re-grant would free
-    // the ids the peer holds.
+    // A peer whose WORLD_CREATE carried no lease gets one here; a re-grant would
+    // free the ids it holds.
     if (xrr::idspace::host_has_lease(snetid))
         Msg("[xrRazom][idspace] lease: peer %llu already holds its LOAD_LEVEL lease — "
             "CLIENT_READY grant skipped", snetid);

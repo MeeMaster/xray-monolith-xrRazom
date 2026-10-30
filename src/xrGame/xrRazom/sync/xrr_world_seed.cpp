@@ -55,8 +55,9 @@ bool xrr_is_world_fixture_se(CSE_Abstract* se)
 }
 
 // Destroy debris (GenSpawnReplace) and live split copies (SpawnCopy) carry a
-// source_id until a save load clears it. The host decides only at that save whether
-// a piece is kept, so a piece never saved yet matches whichever way it will go.
+// source_id until the next save clears it (ClientSave → CSE_PHSkeleton::load). The host
+// decides only at that save whether a piece is kept, so a piece never saved yet matches
+// whichever way it will go.
 bool xrr_is_break_spawn_debris(CSE_Abstract* se)
 {
     CSE_PHSkeleton* phs = smart_cast<CSE_PHSkeleton*>(se);

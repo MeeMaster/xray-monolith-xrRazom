@@ -380,8 +380,7 @@ void xrr_apply_container_put(XrrIntentContKind kind, u16 local_cont_id,
     u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
     {
-        // A duplicate PUT must not reach arm 2: the promote would find the lease
-        // consumed and fresh-mint an identity-less copy.
+        // A duplicate PUT finds the item already in the container: refresh its props, nothing else.
         if (snap.item_id != u16(-1))
             if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
                 if (held->ID_Parent == local_cont_id

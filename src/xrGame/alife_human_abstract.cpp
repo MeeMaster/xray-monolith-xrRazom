@@ -79,11 +79,9 @@ void CSE_ALifeHumanAbstract::on_unregister()
 void CSE_ALifeHumanAbstract::spawn_supplies()
 {
 	specific_character();
-	// Peer-side stalker NPCs are host mirrors; their inventory is delivered via
-	// ALIFE_NPC_INVENTORY sync, not the character profile. Skipping the default
-	// PDA + supplies spawn means there is no default loadout to strip/reconcile.
-	// The actor takes CSE_ALifeCreatureActor::spawn_supplies (not this), so it
-	// keeps its PDA + starting gear (then reconciled from the LOAD_LEVEL bundle).
+	// xrRazom: a peer's stalkers are the host's and arrive with their inventory in their
+	// rows. The actor takes CSE_ALifeCreatureActor::spawn_supplies instead, so it keeps
+	// its PDA; its gear comes from the WORLD_CREATE bundle.
 	if (xrr_is_peer_session())
 		return;
 	inherited1::spawn_supplies();

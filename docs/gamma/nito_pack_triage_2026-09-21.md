@@ -775,8 +775,8 @@ the symptom "a minor, non-blocking visual desync". Only the host reaches their
 But §3.3 means this is not closing a safety hole — the create gate already refuses
 the peer mint. And deriving the debris locally is *not* the answer either: it is a
 saved, onlined alife entity, so local derivation means each machine minting its own
-id for the same object — the class `docs/peer_local_minting_audit_2026-09-13.md`
-exists to eliminate. The choice is host-owned or nothing.
+id for the same object — the class the shared id model
+(`docs/guides/world_sync_objects.md#the-claim`) exists to eliminate. The choice is host-owned or nothing.
 
 Given our own "minor, non-blocking" verdict, **the 10-line null option is the
 right one**: make `model_dropper_mcm.spawn_object` a no-op returning `true` on a

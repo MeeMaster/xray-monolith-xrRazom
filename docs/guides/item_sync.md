@@ -832,15 +832,13 @@ authors in [modding_guide.md](modding_guide.md) §5.6. The host side (`sync/xrr_
 
 ### Container contents across the offline switch
 
-The peer does not save its container children: their `flCanSave` is off, so the host's world stays
-the source. Vanilla's offline switch releases unsaved children, which would delete them on the peer.
-Two engine guards keep them:
+Vanilla's offline switch releases a child that `!can_save()`. A peer holds the host's items with the
+host's flags, so such a child is a host item, and releasing it would delete it on the peer. Two engine
+guards keep them:
 - `CSE_ALifeInventoryBox::add_offline` (`alife_dynamic_object.cpp`) skips the release under
   `xrr_is_peer_session()`;
 - the trader and NPC version (`alife_trader_abstract.cpp`) skips it for a remote-authored entity or a
   corpse (`xrr_is_remote_authored_or_corpse_se`).
-
-The design is [xrr_peer_container_content_authority.md](../designs/peer-authority/xrr_peer_container_content_authority.md).
 
 ### Corpse loot
 

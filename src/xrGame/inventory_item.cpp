@@ -151,10 +151,9 @@ void CInventoryItem::ChangeCondition(float fDeltaCondition)
 	m_fCondition += fDeltaCondition;
 	clamp(m_fCondition, 0.f, 1.f);
 
-	// xrRazom: per-shot / per-hit condition path. Hot — fires from Hit()
-	// + WeaponFire at 20-30Hz in firefights. xrr_on_item_condition_set
-	// has a per-item baseline rate-cap (1% threshold) and an actor-owned
-	// filter, so wire traffic stays bounded and NPC items are skipped.
+	// xrRazom: per-shot / per-hit wear, hot (20-30 Hz in a firefight). The bridge caps it at 1 %
+	// per item and voices only own, free-standing and box/corpse items; NPC and companion wear
+	// stays theirs.
 	xrr_on_item_condition_set(object().ID(), m_fCondition, false /*per-shot wear*/);
 }
 

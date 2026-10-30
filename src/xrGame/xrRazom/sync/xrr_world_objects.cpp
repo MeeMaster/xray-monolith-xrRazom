@@ -284,8 +284,8 @@ void xrr_on_world_object_destroy(u16 object_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
-    // Before the level-unload guard and the channel filter: the seed must forget
-    // this id on every destroy path, or a recycled id inherits the suppression.
+    // Before the level-unload guard and the channel filter: the se_object send state must
+    // forget this id on every destroy path, or a stale crc suppresses a recycled id's first mutation.
     xrr_world_seed_forget(object_id);
 
     // Level unload: no removes for the departing level's ids mid-transition.

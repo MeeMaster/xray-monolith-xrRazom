@@ -44,8 +44,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_architecture_direction.md](designs/architecture/xrr_architecture_direction.md) | in-progress | ADR-001: lifecycle contract, NetManager shrink, test seam, message-slot table |
 | [xrr_container_sync_split.md](designs/architecture/xrr_container_sync_split.md) | implemented | Split xrr_container_sync.cpp into sync plus xrr_container_intent, wire-identical |
 | [xrr_gns_lane_separation.md](designs/architecture/xrr_gns_lane_separation.md) | proposed | Split the single reliable FIFO into GNS lanes for QoS tiering, gated on a trigger condition |
-| [xrr_world_connect_spawn.md](designs/architecture/xrr_world_connect_spawn.md) | implemented | Direction: the peer's world is the host's object registry sent as vanilla connect-spawn rows (filtered, measured), retiring the join reconcilers. How it works now: [guides/world_sync_overview.md](guides/world_sync_overview.md) |
-| [xrr_world_connect_spawn_plan.md](designs/architecture/xrr_world_connect_spawn_plan.md) | implemented | Stage-by-stage record of the connect-spawn refactor (PR 97, protocol 130 → 141): each stage's check against the code, reviews, as-built deviations and in-game sessions. Squads took the narrow fix; the per-entry item-state park and G1 stay deferred |
 | [xrr_manager_cleanup_plan.md](designs/architecture/xrr_manager_cleanup_plan.md) | implemented | Move host transition, Lua bind table and other non-member code out of XrrNetManager (P1-P7) |
 | [xrr_manager_separation_plan.md](designs/architecture/xrr_manager_separation_plan.md) ⚠ | implemented | Separate XrrNetManager into a link type, a lifecycle sequencer and refiled domain senders |
 | [xrr_script_event_channel.md](designs/architecture/xrr_script_event_channel.md) | implemented | Named mod-facing script event channel between players, replacing SendPeerScreenMsg |
@@ -72,31 +70,15 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
-| [xrr_shared_id_space.md](designs/ids/xrr_shared_id_space.md) | implemented | Peer adopts host alife ids: leased id pool, kill the id-matching layer and mirror_map |
-| [xrr_static_id_table.md](designs/ids/xrr_static_id_table.md) | superseded | The host decided which statics the peer builds and at which ids (spawn_id→id table). The peer now builds from the host's rows ([guides/world_sync_objects.md](guides/world_sync_objects.md)), and the table is deleted; the `spawn_supplies` guards remain |
-
-## designs/peer-authority/
-
-| Doc | Status | What it is |
-|---|---|---|
-| [xrr_live_npc_item_facts.md](designs/peer-authority/xrr_live_npc_item_facts.md) | implemented | Live-NPC inventories ride the item-fact channel instead of snapshots |
-| [xrr_peer_container_content_authority.md](designs/peer-authority/xrr_peer_container_content_authority.md) | implemented | Seed every container's contents to peers at join and keep them across the a-life offline cycle |
-| [xrr_peer_item_fact_authority.md](designs/peer-authority/xrr_peer_item_fact_authority.md) | implemented | Make the peer follow every host item fact (remove, move, corpse online) so ids are perfect |
 
 ## designs/world/
 
 | Doc | Status | What it is |
 |---|---|---|
 | [xrr_dao_coop_support.md](designs/world/xrr_dao_coop_support.md) | implemented | Co-op support for Dynamic Anomalies Overhaul: release guard, take callback, host-only lifecycle |
-| [xrr_dyn_anomaly_seed_migration.md](designs/world/xrr_dyn_anomaly_seed_migration.md) | implemented | Dynamic anomalies become world-seed cargo, then host-authoritative ZONE_STATE channel |
 | [xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
-| [xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | implemented | Restrictor logic runs host-authoritatively so a peer cannot burn spawn triggers |
+| [xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; fix the Noah oscillator first. The built restrictor model: [guides/world_sync_objects.md](guides/world_sync_objects.md#restrictors-and-doors) |
 | [xrr_living_fire_fixes.md](designs/world/xrr_living_fire_fixes.md) | proposed | New Tasks' Living Fire: peer-shot crash patch, plus four gaps — info under the identity swap, peer hits on invulnerable stalkers, non-saved runtime zones, runtime explosives |
-| [xrr_peer_emission_schedule_mirror.md](designs/world/xrr_peer_emission_schedule_mirror.md) | implemented | Replicate the host's pre-blowout emission schedule so peers hear the crow countdown |
-| [xrr_runtime_world_seed.md](designs/world/xrr_runtime_world_seed.md) | implemented | Runtime world seed voice plus se_object rider for script-created world fixtures |
-| [xrr_se_object_mutation.md](designs/world/xrr_se_object_mutation.md) | implemented | Runtime se_object mutation voice: host broadcasts se_save_var changes to peers |
-| [xrr_seed_transition_skip.md](designs/world/xrr_seed_transition_skip.md) | implemented | Skip the world-seed re-send on cross-level transitions, send only on fresh world builds |
-| [xrr_static_world_seed.md](designs/world/xrr_static_world_seed.md) | implemented | Host-authoritative JOIN_WORLD_SEED replicating script-created static fixtures to peers |
 
 ## audits/
 
@@ -107,7 +89,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [gamma_session_triage_2026-10-04.md](audits/gamma_session_triage_2026-10-04.md) | reference | Two-run GAMMA session triage: peer drop-callback export, role flip on session loss, join item-move drops, emission statics, settlement vs PeerDb reload |
 | [gamma_session_triage_2026-10-13.md](audits/gamma_session_triage_2026-10-13.md) | in-progress | GAMMA session (host + pes, 17 joins): peer -dbg info leak, Haruka scavenging rolled with the host's skill, PeerDb drift, duplicate NPC snapshots on save-load joins; per-commit in-game verdicts |
 | [modded_exes_gamedata_audit.md](audits/modded_exes_gamedata_audit.md) ⚠ | reference | Audit of the modded-exes gamedata bundle: hidden dependencies and unused tools |
-| [peer_local_minting_audit_2026-09-13.md](audits/peer_local_minting_audit_2026-09-13.md) | reference | Inventory of every place a peer creates an entity without a host-issued identity |
 | [single_game_type_guard_audit_2026-10-12.md](audits/single_game_type_guard_audit_2026-10-12.md) | reference | Every IsGameTypeSingle / eGameIDSingle site classified: why the game type stays "single" and which MP branches xrRazom already reimplements |
 | [upstream_contribution_candidates_2026-10-12.md](audits/upstream_contribution_candidates_2026-10-12.md) | reference | Our engine edits that fix vanilla and upstream still lacks, ranked; plus ungated edits that change single-player |
 | [upstream_delta_2026-08-27.md](audits/upstream_delta_2026-08-27.md) | superseded | Verdict on which upstream modded-exes fixes to cherry-pick; policy replaced by full merges ([mt/upstream/00_plan.md](mt/upstream/00_plan.md)), analysis still used as its watch list |
@@ -167,8 +148,8 @@ When a doc's state changes, update its row here. The document's own header is no
 | [quest_task_sync.md](guides/quest_task_sync.md) | reference | Quests and tasks in co-op: the host-owned journal, offer → accept → completion, what a peer never runs, task text, the task pstor rider and multifetch lists, targets and shadows, local tasks, the silent restore, team progress, rewards (relayed calls, fetch pay, party gather), dialog actions the host runs (DRX), info portions, PDA news (share by origin), achievements, the Bar arena, decisions, known gaps |
 | [session_lifecycle.md](guides/session_lifecycle.md) | reference | A session from the main menu to quit: the connect UI, the HELLO checks and the nickname identity, join and character select, the boot hold and the load-screen hold, join notices, the `LOAD_LEVEL` branches, the loading-peer barrier and the host's save load, saves and the PeerDb sidecar, host-authored settings (console variables, the MCM/options overlay, the read-only lock, difficulty, the clock), actor pstor and the m_data sweep, decisions, known gaps |
 | [vehicle_sync.md](guides/vehicle_sync.md) | reference | Cars, passengers and car guns: seating and the host echo, the driver's machine simulates and the rest replay, damage levels and the explode edge, the 10 Hz gun stream, join, level-change carry, the seat sidecar, teardown, known gaps |
-| [world_sync_overview.md](guides/world_sync_overview.md) | reference | How the host's world reaches a peer: the model (the peer holds the host's registry), shared rules, the join end to end, message map; links into the two guides below |
-| [world_sync_objects.md](guides/world_sync_objects.md) | reference | Non-creatures: the cut, the peer build, creation rows, releases, the id claim, item facts, boxes and traders, helis, stashes, debris, known gaps |
+| [world_sync_overview.md](guides/world_sync_overview.md) | reference | How the host's world reaches a peer: the model (the peer holds the host's registry), shared rules, the join end to end, when a cut is made, world-wide state (the emission schedule), message map, code map, decisions (why rows, why not the host's save, why the whole registry, the id model) and known gaps; links into the two guides below |
+| [world_sync_objects.md](guides/world_sync_objects.md) | reference | Non-creatures: the cut, the peer build, creation rows, fixture se data (SE_MUTATE), releases, the id claim, outside the rows (debris, split copies, car wrecks), item facts, boxes, corpses and traders, helis, stashes, restrictors and doors, anomaly zones, what the peer saves, decisions and known gaps |
 | [world_sync_creatures.md](guides/world_sync_creatures.md) | reference | Creatures: online/offline edges as rows, the release as the invalidation edge, peer create and refresh, the claim, before the online, the online drain, passivity gates, MirrorRegistry and the predicates, records, squads (rows, engine facts, SQUAD_REGISTRY spots and beacons), decisions, known gaps |
 | [xrr_sync_reference.md](guides/xrr_sync_reference.md) | reference | Wire tables and layouts moved out of header comments: transfers, release-gate ownership, item intents |
 

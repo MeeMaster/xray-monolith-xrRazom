@@ -13,15 +13,15 @@ namespace idspace
 
     // Host-leased ID pool
 
-    // The initial grant alone must cover a join drain: a refill requested
-    // during it rides the same reliable FIFO and lands only after the drain.
+    // The first grant must cover a world entry's own mints: a refill asked for
+    // meanwhile rides the reliable lane behind the join bulk.
     constexpr u32 LEASE_INITIAL = 512;
 
     // Frees netid's previous lease first; count is clamped to the generator's
     // free capacity.
     void host_grant_lease(u64 netid, u32 count);
 
-    // Returned for LOAD_LEVEL to carry instead of sent: the grant must reach the
+    // Returned for WORLD_CREATE's head to carry instead of sent: the grant must reach the
     // peer before its world goes live, which no separately sent RPC guarantees.
     u32 host_mint_lease_inline(u64 netid, u32 count, xr_vector<u16>& out_ids);
 

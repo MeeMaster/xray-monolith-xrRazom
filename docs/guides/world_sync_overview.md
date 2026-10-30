@@ -5,14 +5,11 @@ peer keeps them current. It gives the model and the shared rules; the detail is 
 
 | Guide | Sections |
 |---|---|
-| [world_sync_objects.md](world_sync_objects.md): everything that is not a creature (statics, items, boxes, traders, world objects, anomalies, helis, stashes and beds) | [the cut](world_sync_objects.md#the-cut) · [the refresh](world_sync_objects.md#the-refresh) · [the stream](world_sync_objects.md#the-stream) · [the peer build](world_sync_objects.md#the-peer-build) · [creation rows](world_sync_objects.md#runtime-creations-creation-rows) · [releases](world_sync_objects.md#releases) · [the claim](world_sync_objects.md#the-claim) · [outside the rows](world_sync_objects.md#outside-the-rows) · [item facts](world_sync_objects.md#item-facts) · [boxes, corpses and traders](world_sync_objects.md#boxes-corpses-and-traders) · [special classes](world_sync_objects.md#classes-with-their-own-rules) · [what the peer saves](world_sync_objects.md#what-the-peer-saves) · [logs](world_sync_objects.md#log-lines-that-prove-it) · [known gaps](world_sync_objects.md#known-gaps) |
+| [world_sync_objects.md](world_sync_objects.md): everything that is not a creature (statics, items, boxes, traders, world objects, anomalies, helis, stashes and beds) | [the cut](world_sync_objects.md#the-cut) · [the refresh](world_sync_objects.md#the-refresh) · [the stream](world_sync_objects.md#the-stream) · [the peer build](world_sync_objects.md#the-peer-build) · [creation rows](world_sync_objects.md#runtime-creations-creation-rows) · [fixture se data](world_sync_objects.md#fixture-se-data-se_mutate) · [releases](world_sync_objects.md#releases) · [the claim](world_sync_objects.md#the-claim) · [outside the rows](world_sync_objects.md#outside-the-rows) · [item facts](world_sync_objects.md#item-facts) · [boxes, corpses and traders](world_sync_objects.md#boxes-corpses-and-traders) · [special classes](world_sync_objects.md#classes-with-their-own-rules) (helis, stashes, restrictors and doors, anomaly zones) · [what the peer saves](world_sync_objects.md#what-the-peer-saves) · [decisions](world_sync_objects.md#decisions-that-stand) · [logs](world_sync_objects.md#log-lines-that-prove-it) · [known gaps](world_sync_objects.md#known-gaps) |
 | [world_sync_creatures.md](world_sync_creatures.md): NPCs, monsters, corpses, squads, and the creatures that are not rows (the live layer, once a mirror exists: [npc_mirror_sync.md](npc_mirror_sync.md)) | [the edges](world_sync_creatures.md#the-edges) · [host](world_sync_creatures.md#host) · [peer](world_sync_creatures.md#peer) · [the online drain](world_sync_creatures.md#the-online-drain) · [what keeps a mirror passive](world_sync_creatures.md#what-keeps-a-mirror-passive) · [live state](world_sync_creatures.md#live-state) · [MirrorRegistry](world_sync_creatures.md#mirrorregistry) · [records, not rows](world_sync_creatures.md#records-not-rows) · [squads](world_sync_creatures.md#squads) · [logs](world_sync_creatures.md#log-lines-that-prove-it) · [known gaps](world_sync_creatures.md#known-gaps) |
 
-The measurements and the design decisions are in
-[xrr_world_connect_spawn.md](../designs/architecture/xrr_world_connect_spawn.md). The stage-by-stage
-record of how the design was built and tested is in
-[xrr_world_connect_spawn_plan.md](../designs/architecture/xrr_world_connect_spawn_plan.md). This guide
-describes only how the system works now.
+State that is not an object (the emission schedule) is in [world-wide state](#world-wide-state); the
+reasons behind the model are in [decisions that stand](#decisions-that-stand).
 
 Paths are relative to `src/xrGame/xrRazom/` unless stated otherwise.
 
@@ -65,7 +62,7 @@ peer's lease pool, adopts it, and refuses when the id holds the peer's own actor
 or an avatar. A refusal leaves the object absent. A duplicate at a fresh id is never the fallback. The steps and the
 callers are in [the claim](world_sync_objects.md#the-claim).
 The peer mints ids only for its own actor's items, from its lease
-([xrr_shared_id_space.md](../designs/ids/xrr_shared_id_space.md)).
+([item_sync.md](item_sync.md#the-lease)).
 
 **A row is a save row.** Each row is `u16 len + Spawn_Write(TRUE)` and `u16 len + UPDATE_Write`, the
 format `CALifeObjectRegistry::save` writes. Children follow their parent, by the save walk's rules.
@@ -105,13 +102,16 @@ cross-level `LOAD_LEVEL` drops undispatched messages that preceded it. The World
 **One ordered stream.** All reliable traffic goes on one GNS lane, so the order in which messages are
 sent is the order in which they are applied. Several mechanisms rely on that. The row chunks precede
 `WORLD_CREATE`, so seeing `WORLD_CREATE` means the cut arrived. The creation rows of a restock precede
-the trader's `CONTAINER_READY` reply. A creature's row precedes every item fact about its inventory.
+the trader's `CONTAINER_READY` reply. A creature's row precedes every item fact about its inventory. The
+host releases an id before it re-mints it, so a peer that meets another entity at a mirror's id treats it
+as a missed release, tears it down and logs `mirror stale teardown` (`mirror/xrr_mirror_spawn.cpp`).
 
 **The host decides what is the host's.** On the peer, `host_owns` (`sync/xrr_entity_release.cpp`)
 counts as host-owned anything parented to something other than the peer's actor, and a parentless
-object only if a channel voiced it there: a row-built non-item, a world-seed fixture, a mirror, a
-corpse, a squad or an avatar. The peer's own Lua release of a host-owned object is refused. A host-dropped
-ground item is deliberately not covered, so a peer script may still release it.
+object only if a channel voiced it there: a row-built non-item (`xrr_world_rows_peer_owns`), a
+script-created world fixture (`xrr_is_static_world_seed_se`), a host creature or corpse, a squad or an
+avatar. The peer's own Lua release of a host-owned object is refused. Ground items are not covered (the
+reason is in the [objects guide's decisions](world_sync_objects.md#decisions-that-stand)).
 
 **Solo play and a host without peers are unchanged.** Every engine edit is a bridge call
 (`core/xrr_engine_bridge.h`), and each one returns at once without a peer session.
@@ -133,9 +133,11 @@ ground item is deliberately not covered, so a peer script may still release it.
 5. **Peer → host: `CLIENT_READY`.**
 6. **Host: the join bulk** (`handle_client_ready`, `net/xrr_rpc_join.cpp`):
    - the id lease;
-   - `sync_join_all`, which marks the peer ready, then Phase A (tasks, world m_data, markers),
-     `JOIN_PRE_COMPLETE`, and Phase B (time, weather, emission, squads, map marks, interactables, zone
-     states, the player items, vehicles, artefact paths, destroyed objects…);
+   - `sync_join_all` (`XrrPlayerManager::sync_join_all`), which marks the peer ready, then Phase A
+     (tasks, world m_data, markers), `JOIN_PRE_COMPLETE`, and Phase B in this order: difficulty, time,
+     weather, emission, stash spots, squads, map marks, roster, map focus, interactables, zone states,
+     torrid zones, player items, vehicles, artefact paths, destroyed objects, telekinesis, achievements,
+     routes, encyclopedia;
    - `xrr_proxy_emit_join_sync_to`: every creature the host has online, as rows (`ALIFE_ONLINE_BULK`),
      then every online squad (kind 2), plus the kind-0 records (crows, avatars, the host actor). See
      [the join bulk](world_sync_creatures.md#host) and, on the peer,
@@ -151,23 +153,74 @@ ground item is deliberately not covered, so a peer script may still release it.
 
 | Boot | Cut? | Where the host cuts |
 |---|---|---|
-| A first join, or another peer joining mid-session | yes | `xrr_level_send_world_create`, from `PEER_CHARACTER_SELECT` |
+| A first join, or another peer joining mid-session | yes | `xrr_level_send_world_create`, from `PEER_CHARACTER_SELECT`, or from `OnPlayerConnected` (`SendLoadLevel`) for a returning peer |
 | The host loads a save (DETACH) | yes | after the host's own a-life load, so the cut is the save just loaded |
 | A same-level ChangeLevel on the host | yes | before the host's own save and reload |
 | A cross-level transition, a `CLIENT_READY` redirect, the peer's own level changer | no | the peer reloads its own autosave, which holds the host's registry |
 
 The no-cut boots work because the peer saves the host's non-creature registry. World facts that arrive
-while it reloads are kept (see Reach). Creatures come back through the next join bulk.
+while it reloads are kept (see Reach). Creatures come back through the next join bulk. The `with_seed`
+argument of `xrr_level_send_load_level` / `xrr_level_send_world_create` (`net/xrr_net_level_change.h`)
+decides the cut: a join passes `true`, the transition loop `same_level`, the `CLIENT_READY` redirect
+`false`, and a host save load cuts only at its destination's `WORLD_CREATE`.
+
+## World-wide state
+
+The world clock (`TIME_SYNC`) and weather are in [peer_world_actions.md](peer_world_actions.md#the-world-clock).
+The emission schedule is mirrored here: on a peer, vanilla's own fields hold the host's numbers, so every
+reader (vanilla, modded, future) sees them. Code: `xrRazom/gamedata/scripts/xrr_patch_weather.script`.
+
+**Wire** (`XrrEmissionWire`, `core/xrr_emission_wire.h`): `bool is_psy, bool active`, the `inited_time`
+anchor (year … second), `u32 delta` (game seconds), the `last_*_time` anchor. A short message leaves the
+tail zero, read as "no phase, no schedule". `EMISSION` (`xrr_world_send_emission_psy`,
+`net/xrr_rpc_world.cpp`) goes Ready. `EMISSION_SYNC_WITH` is the joiner's copy with a leading `u64` netid,
+sent in Phase B after `time_sync` (`XrrJoinSync::emission`, `sync/xrr_join_sync.cpp`), because its anchor is
+measured against the host's clock.
+
+**Host** (`apply_host`):
+- `start` / `end_surge` (surge) and `start` / `finish` (psi storm) send the edge. `active` is read as
+  `mgr.started and mgr.inited_time`, not from the call site, because those functions skip themselves on
+  invalid levels.
+- The schedule rides the same message. `update()` (vanilla `main_loop`, 1 Hz) is wrapped: after it runs,
+  `sched_host_push` sends when `_delta` or the anchor changed since the last send. That one check covers
+  every writer: `new_surge_time` (from `end_surge` and `skip_surge`), the `time_forwarded` correction inside
+  `update()`, and any mod.
+- The join collector `xrr_collect_emission_state` returns 28 numbers, surge then psi; the schedule half is
+  sent even at rest.
+
+**Peer** (`apply_peer`):
+- `_delta` and `last_surge_time` / `last_psi_storm_time` are the host's. `xrr_apply_emission` with an
+  anchor year above 0 sets them and marks that manager seeded; year 0 means no schedule. `active` starts the
+  manager (`start(true, true)`) if it is not started and sets `inited_time`. `active = false` is not an end:
+  the peer's own timer runs `finish` / `end_surge`, so the afterglow plays.
+- The `update()` wrapper (`sched_peer_tick`) does nothing until the manager is seeded, then saves `_delta`
+  and the anchor, runs the original and puts both back. `new_surge_time` / `new_psi_storm_time` do nothing
+  while connected. `start` runs only when forced by the host's `EMISSION`, and `kill_objects_at_pos` is held
+  (`hold_npc_sweep`): NPC deaths are the host's.
+- `peer_init_emission_managers` (on `on_game_load`) creates and initializes both managers at world entry,
+  surge first (psi's `initialize()` reads `surge_manager.SurgeManager.ini`). A peer's m_data holds no
+  manager state, so without it both stay nil until the first `main_loop` tick, and
+  `level_weathers.WeatherManager:change_period` indexes nil if the hour turns on the first actor update.
+  Test: `tools/xrr_test/tests/peer_emission_managers.lua`.
+
+This makes Preblowout Murder's crows (its `surge_manager.script` override), `dynamic_news_manager`'s
+`ReportNextEmission`, psi storm's surge deconfliction and `WeatherManager:change_period`'s pre-blowout
+period read the host's schedule on a peer.
 
 ## Message map
 
 | Message | Reach | Carries | Details |
 |---|---|---|---|
 | `WORLD_ROWS` | join flow | The cut: `BEGIN` (codec), `CHUNK`s, `END` (sizes and crcs) | [the stream](world_sync_objects.md#the-stream) |
-| `WORLD_CREATE` | join flow | The id lease and the host clock; follows the cut | [inside new_game](world_sync_objects.md#inside-new_game) |
-| `WORLD_FIXTURE` | World | `DELTA`: creation rows. `SE_MUTATE`: a fixture's `se_object` changes | [creation rows](world_sync_objects.md#runtime-creations-creation-rows) |
+| `WORLD_CREATE` | join flow | Follows the cut, when there is one: the first id lease, the host clock and time factor, and the peer's own record (faction, health, m_data and its timestamp, the PeerDb gear) | [inside new_game](world_sync_objects.md#inside-new_game) |
+| `WORLD_FIXTURE` | World | `DELTA`: creation rows. `SE_MUTATE`: a fixture's `se_object` changes | [creation rows](world_sync_objects.md#runtime-creations-creation-rows), [fixture se data](world_sync_objects.md#fixture-se-data-se_mutate) |
 | `STATIC_RELEASED` | World | A non-creature release, by id + section; also a squad the host sent an entry for | [releases](world_sync_objects.md#releases), [squads](world_sync_creatures.md#squads) |
-| `ITEM_SPAWN` | World | What creation rows don't carry: player inventories, unsaved items, items the registry never holds (the NPC bolt, an item spawned into a monster) | [outside the rows](world_sync_objects.md#outside-the-rows) |
+| `ITEM_SPAWN` | World | What creation rows don't carry: player inventories, unsaved items, items the registry never holds (the NPC bolt, an item spawned into a monster), an item a creature ejects onto the ground | [outside the rows](world_sync_objects.md#outside-the-rows) |
+| `LOGIC_SECTION` | World | A door's or replicated restrictor's active `xr_logic` section | [restrictors and doors](world_sync_objects.md#restrictors-and-doors) |
+| `RESTRICTOR_EFFECT` | the audience, or every ready peer (world sounds); the joiner (replay) | A restrictor condlist effect, run on the peer's copy; sub-action first | [restrictors and doors](world_sync_objects.md#restrictors-and-doors) |
+| `ZONE_STATE` | Ready | A zone's whole engine state, per transition and in the join bulk | [anomaly zones](world_sync_objects.md#anomaly-zones) |
+| `ANOMALY_ZONES_SYNC` | World | The anomaly-field layers, after an emission and on each host arrival | [anomaly zones](world_sync_objects.md#anomaly-zones) |
+| `EMISSION` / `EMISSION_SYNC_WITH` | Ready / to the joiner | An emission's edge and the schedule | [world-wide state](#world-wide-state) |
 | `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE` | World (`ITEM_STATE`: Ready when its root is a creature or player) | Parent changes, removals with a cause, field changes | [item facts](world_sync_objects.md#item-facts) |
 | `WORLD_OBJECT_SPAWN` / `_REMOVE` | World | Break debris and unsaved world objects | [outside the rows](world_sync_objects.md#outside-the-rows) |
 | `CONTAINER_OPEN` → `CONTAINER_READY` | to the requester | The reply to opening a box, corpse or trader: flags, money, trade profile; never items | [boxes, corpses and traders](world_sync_objects.md#boxes-corpses-and-traders) |
@@ -184,6 +237,8 @@ while it reloads are kept (see Reach). Creatures come back through the next join
 |---|---|---|
 | `sync/xrr_world_rows.*` | The cut: root filter, refresh, row writer, transport, the peer assembler and `xrr_peer_build_rows` | [the cut](world_sync_objects.md#the-cut), [the peer build](world_sync_objects.md#the-peer-build) |
 | `sync/xrr_creation_rows.*` | Runtime creations: the host record point and drain, the peer park and apply | [creation rows](world_sync_objects.md#runtime-creations-creation-rows) |
+| `sync/xrr_world_seed.*` | `WORLD_FIXTURE` dispatch, `SE_MUTATE`, the deferred blobs, the peer settle counter, the fixture and debris predicates | [fixture se data](world_sync_objects.md#fixture-se-data-se_mutate) |
+| `sync/xrr_zone_state_sync.*` | `ZONE_STATE` on both sides | [anomaly zones](world_sync_objects.md#anomaly-zones) |
 | `sync/xrr_host_row.*` | One row on the wire: read, create, read-in-place, the claim wrapper | [the claim](world_sync_objects.md#the-claim) |
 | `sync/xrr_mirror_map.cpp` | `xrr_claim_host_id`, `xrr_adopt_host_id` | [the claim](world_sync_objects.md#the-claim) |
 | `sync/xrr_entity_release.*` | Online-safe release, squatter eviction, the destroy-window checks, `host_owns` | [the claim](world_sync_objects.md#the-claim), [the online drain](world_sync_creatures.md#the-online-drain) |
@@ -193,7 +248,7 @@ while it reloads are kept (see Reach). Creatures come back through the next join
 | `sync/xrr_item_facts_*` | Item facts (move, remove, state) on both sides | [item facts](world_sync_objects.md#item-facts) |
 | `sync/xrr_container_sync.*` | `CONTAINER_OPEN` / `CONTAINER_READY` | [boxes, corpses and traders](world_sync_objects.md#boxes-corpses-and-traders) |
 | `sync/xrr_squad_rows.*` | Squad rows: the host's dirty set and flush, the peer's create, refresh, link and parked rows | [squads](world_sync_creatures.md#squads) |
-| `sync/xrr_squad_sync.*` | `SQUAD_REGISTRY` and the member index | [squads](world_sync_creatures.md#squads) |
+| `sync/xrr_squad_sync.*` | `SQUAD_REGISTRY`: squad spots, beacons, task anchors | [squads](world_sync_creatures.md#squads) |
 | `player/xrr_peer_proxy.cpp` | The join emit (`xrr_proxy_emit_join_sync_to`) | [host](world_sync_creatures.md#host) |
 
 The engine seams are `alife_surge_manager.cpp` (the build), `alife_simulator_base2.cpp` (the creation
@@ -210,5 +265,88 @@ online gates), `alife_online_offline_group.cpp` (the squad edges and the peer's 
   `xrr_goto <id>` (it puts the actor 2 m from an object) on both machines to force edges, and read the
   logs instead of trusting what is on screen.
 - Dev console vars: `xrr_rows_codec` (0 = `rtc`, the default; 1 = `rtc9`) and `xrr_rows_drop_chunk`
-  (skip one chunk of the next cut, to test the abort). Both persist in `user.ltx`: a stale value there
-  changes every later cut.
+  (skip one chunk of the next cut, to test the abort; it resets to −1 after one use). Both persist in
+  `user.ltx`: a stale codec there changes every later cut, and a stale drop costs the next session's
+  first cut.
+
+## Decisions that stand
+
+- **Host-authoritative, never a parallel simulation.** Peer mints would diverge in ids, in random rolls
+  (`math.random` per smart terrain in GAMMA's radiation areas) and in writes after a create
+  (`utils_stpk.set_anom_zone_data`).
+- **A peer cannot rebuild the host's world from all.spawn and trust the ids.** An all.spawn build is not
+  deterministic: `CSE_ALifeObject::spawn_supplies` rolls each `[spawn]` item with `randF(1.f) < p` at
+  `p == 1`, and `randF` can return 1.0 ([alife-objects-ids.md](../engine/alife-objects-ids.md#create-spawn-register)),
+  so about one build in 300 skips a child and shifts every later id by one; `[spawn_loadout]` picks vary the
+  count too. A host save that carries a skip misaligns every session on it (a trader one id off, so the
+  talk request hit a PDA). An intermediate design sent only the host's decisions (which statics exist, at
+  which ids) for the peer to build from its own all.spawn; the cut sends the rows themselves. The `randF`
+  engine fix stays declined: it changes solo behaviour, and a peer build no longer rolls.
+- **A complete substitute, not an overlay or a recreate.** The peer builds no static from all.spawn
+  (`xrr_peer_build_begin` keeps only creature spawn points). An overlay would send a little less for an
+  aged world but keeps the build-alignment machinery whose premise, "both builds come out the same",
+  failed.
+- **Ids are right when an object registers, never renumbered after.** An a-life id is held by the registry
+  key, parent links, the story and smart-terrain registries and the spawn registry's index. Rows register at
+  the host's id (`PerformIDgen(id)` in pass 1).
+- **Identity or nothing, no translation map.** An earlier model minted fresh peer ids and recorded host ↔
+  local pairs; every per-domain send then needed a translation, and a fallback mint at a taken id became a
+  permanent mapped object. Adoption makes the wire id the local id. Creatures adopt host ids too; recycling
+  is guarded by the stream's order (above), not by a second key.
+- **No partition of the id space; the host leases individual ids.** A mature save has allocated across the
+  whole range: on two long campaigns every one of the 256 blocks held a live id and none was empty, so no
+  range or band can be reserved for the peer. Details: [item_sync.md](item_sync.md#the-lease).
+- **A peer does not load the host's save; it gets the host's registry, filtered on the host, so nothing
+  arrives to be discarded.** A shipped save would carry what the peer has to strip: the host's actor and
+  inventory, the `.scoc` (per-player Lua), the a-life registry chunk (info portions, relations, tasks and
+  stats, which keep their own channels), every squad and creature (held only while the host has them
+  online), and every player's m_data. Per-player Lua data would then arrive opt-out, instead of through the
+  allowlist and the manifest. The cut leaves all of that out at the source: `filter_root` drops the actor,
+  creatures, squads and debris, and the stream has no `.scoc`, no registry chunk and no m_data beyond each
+  row's se sidecar. The short form is in [session_lifecycle.md](session_lifecycle.md#decisions-that-stand).
+- **The seam is `new_game` plus rows, not the buffer load.** `CALifeStorageManager::load(buffer)` fails four
+  ways: the stream has no actor, while every `on_register` dereferences `graph().level()`; an actor added
+  mid-load is skipped by the `on_register` loop and its registry entry cleared; the spawn file must exist on
+  disk and the registry chunk is mandatory; and `xrr_on_alife_ids_restored(…, true)` would read a stale
+  `<name>.xrr_peers`.
+- **The whole registry on every level, not a level-scoped cut.** Mods scan the registry globally and look
+  up story ids across levels (`treasure_manager`'s caches, the `lc_*` cross-level tables), PDA stash spots
+  sit on other levels, and id-keyed queues assume the object eventually exists. A partial registry is a new
+  divergence class, and a per-level cut turns one join cost into a top-up at every transition.
+- **No re-cut on a cross-level transition, and the transition is no repair channel.** The peer's own
+  autosave already holds the host's registry with the host's flags. An object a peer loses to a failed
+  delivery stays lost until the next cut (a rejoin or a host save load).
+- **No host-side strip of off-level `client_data`.** The engine drops it on the peer at `on_register` by the
+  same `keep_saved_data_anyway()` rule the host's own load applies; a host strip would save 13–20 KB and add
+  a second rule.
+- **No per-object pstor sidecar.** Statics have no persisted pstor in Anomaly:
+  `CALifeStorageManager_before_save` (`alife_storage_manager.script`) copies `db.storage[id].pstor` only for
+  actors, stalkers, monsters and traders. So `client_data` without pstor is exactly what the host's own load
+  produces.
+- **The peer world-init mutes stay.** A row-built peer still has fresh m_data, its own actor and no
+  `.scoc`, so first-run mods still see a new game; their results already arrive as host rows, and running
+  them again would duplicate content (`xrr_patch_peer_world_init.script`). Three first-run mods are not
+  muted yet: `TB_Remove_Bugged_Stashes`, Fair Fast Travel (`fft_restrictors_spawned`) and the release half
+  of ZCP's `item_removal_done`.
+- **Creatures follow the vanilla client rule,** holding an object only while the server has it online (see
+  [the model](#the-model)).
+- **`rtc` by default, never PPMd.** `rtc` (LZO1X-1) compresses a 6 MB cut in about 15 ms against about
+  500 ms for `rtc9`, for about 17 % more bytes. xrCore's PPMd is the 32-bit variant and corrupts its own heap
+  on x64.
+- **The cut is checked up front, never paced.** An outbox cannot help: `WORLD_CREATE` and every
+  `send_rpc_to` would overtake it, and no host tick runs during a DETACH load.
+- **Mirror vanilla's emission fields, don't intercept the mods that read them.** One dirty check per host
+  tick and one save-and-restore around the peer's `update()` cover every writer; a list of send hooks
+  reopens the gap with the next mod that pokes `_delta`. Rejected: `WORLD_MDATA` (the managers write their
+  m_data only in `save_state`, and `load_state` nils it), `TIME_SYNC` (C++-authored from engine hooks with
+  no Lua; two senders for one message type), a new `EMISSION_SCHEDULE` slot (same domain, cadence and
+  recipients as `EMISSION`), a peer-computed schedule (the next emission is a random draw the host already
+  made). The peer's tick waits for a received schedule, so a schedule from its own save cannot latch a
+  mod's stages first.
+
+## Known gaps
+
+- **An out-of-tick `end_surge` or psi `finish` on the peer** (`stop_surge` on a level change) writes the
+  schedule anchor directly; the next join bulk re-seeds it.
+- **Each install's own emission options** (`freq`, `emission_state`) still decide whether a peer runs the
+  emission at all: `start` honours the peer's option.

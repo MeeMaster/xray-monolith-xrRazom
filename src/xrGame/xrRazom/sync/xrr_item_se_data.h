@@ -25,7 +25,8 @@ xr_vector<u8> xrr_capture_item_se_blob(u16 item_id, bool for_cut = false);
 // drift hashes alike. An unparseable blob falls back to a whole-blob crc.
 u32 xrr_se_blob_shape_crc(const xr_vector<u8>& blob);
 
-// A seed applied at world-create can land before se_object exists; it polls this.
+// Polled by everything that stores remote se data outside a live world: the build's
+// deferred riders, queued SE_MUTATEs, the mint on look.
 bool xrr_se_data_ready();
 
 // Host: whether a capture would carry the declared m_data set. CLIENT_READY

@@ -291,8 +291,7 @@ void CSE_ALifeInventoryBox::add_offline(const xr_vector<ALife::_OBJECT_ID>& save
 		inventory_item->base()->ID = object->alife().server().PerformIDgen(item_id);
 
 		// xrRazom: flCanSave is save policy, not a lifetime verdict. On a peer every
-		// box child is host-mirrored, so releasing here emptied the box on every
-		// a-life offline. Same fix as alife_trader_abstract.cpp:269.
+		// box child is the host's item, so it is kept.
 		if (!child->can_save() && !xrr_is_peer_session())
 		{
 			object->alife().release(child);

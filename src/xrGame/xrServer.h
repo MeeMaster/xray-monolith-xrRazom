@@ -22,7 +22,7 @@
 
 class CSE_Abstract;
 
-// xrRazom (shared ID space, Wave 1): pop one host-leased ID on a connected
+// xrRazom: pop one host-leased ID on a connected
 // peer; 0xffff outside a peer session / pool dry. Defined in
 // xrRazom/core/xrr_id_space.cpp; also declared in xrr_engine_bridge.h — a
 // bare declaration here keeps this core header free of xrRazom includes.

@@ -146,7 +146,8 @@ static bool is_thrown_grenade_detonating(CSE_Abstract* se)
 
 // Holder classification
 
-// Snapshots only seed a live NPC's inventory; every change after that is a fact.
+// Every holder class takes facts: a live NPC's inventory reaches a peer with its rows,
+// and every change after that is a fact.
 static bool holder_takes_item_facts(const XrrHolder& h)
 {
     return h.cls != XrrHolderClass::None;
