@@ -1,14 +1,14 @@
 # docs/
 
-Design records, audits, guides and mod-support notes for xrRazom. Folders say what a document *is*; the status column below says where it stands. Statuses were checked against the tree and git history on 2026-09-29, not copied from the documents' own headers, which are often stale. **†** marks a status not confirmed in-game or not fully verified. **⚠** marks a doc whose content has drifted from the tree.
+Guides, engine reference, unbuilt designs and mod-support notes for xrRazom. Folders say what a document *is*; the status column below says where it stands. Every implemented design and audit was folded into a guide or engine doc and checked against the tree in the 2026-10 docs cleanup; `designs/` holds only work not yet built. **†** marks a status not confirmed in-game or not fully verified. **⚠** marks a doc whose content has drifted from the tree.
 
 | Folder | What lives there |
 |---|---|
-| `designs/<area>/` | Feature and refactor designs, grouped by area: `architecture`, `avatar`, `features`, `ids`, `peer-authority`, `session`, `world` |
-| `audits/` | Dated audits, triage and analyses |
+| `designs/<area>/` | Designs not yet built (proposed or partly built), grouped by area: `architecture`, `features`, `ids`, `world` |
 | `journeys/` | Post-mortem narratives of how a hard problem was worked out |
 | `handoffs/` | One-shot task prompts written for another agent |
-| `guides/` | Living how-to and reference for hosting, modding and the Lua API |
+| `guides/` | How each co-op subsystem works (mechanism, decisions that stand, known gaps), plus hosting, modding and the Lua API |
+| `plans/` | Cross-cutting worklists: suspected code defects and doc follow-ups |
 | `engine/` | Engine and vanilla behaviour, with xrRazom's additions, by subject; every fact names the code it describes |
 | `mt/` | The multithreading track: standing decisions and the upstream MT merge record; how the MT engine behaves is in `engine/` |
 | `perf/` | Performance plans, audits and captures |
@@ -30,9 +30,12 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
+| [designs/world/xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; Noah oscillator first |
 | [designs/world/xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [guides/hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
+| [plans/code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects from the docs cleanup, to revalidate and fix |
+| [plans/docs_structure_followups.md](plans/docs_structure_followups.md) | in-progress | Doc fixes and additions handed on to the structure step |
 
 ## designs/architecture/
 
@@ -210,7 +213,7 @@ Holding area for docs still being written; file each into its folder once it set
 | Doc | Status | What it is |
 |---|---|---|
 | [code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects found by the docs cleanup, held for a later revalidate-and-fix pass |
-| [docs_cleanup_scope.md](plans/docs_cleanup_scope.md) | in-progress | Scope for emptying `audits/` and reducing `designs/` to unbuilt designs: per-doc verdicts, target docs, work packages and phases |
+| [docs_structure_followups.md](plans/docs_structure_followups.md) | in-progress | Doc fixes and additions the docs cleanup handed on to the structure step, grouped by target doc; CLAUDE.md wording and open questions for the user |
 
 ## archive/perf-legacy/
 

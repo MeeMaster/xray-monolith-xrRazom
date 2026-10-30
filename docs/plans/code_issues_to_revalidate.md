@@ -1,9 +1,11 @@
 # Code issues to revalidate
 
-Suspected code defects the docs cleanup ([docs_cleanup_scope.md](docs_cleanup_scope.md)) turned
-up. The cleanup changes no behaviour; each row here is re-checked against the tree and fixed, or
-withdrawn, in its own later work. Wrong comments are not listed here: the cleanup fixes them in the
-same commit as the docs.
+Suspected code defects the 2026-10 docs cleanup turned up. The cleanup changed no behaviour; each
+row is re-checked against the tree and fixed, or withdrawn, in its own later work. "Found by" names
+the cleanup package, one letter per area (V vehicles, S session, Q quests, U UI, A world actions,
+I items, P players, N NPC mirrors, W1/W2 world sync, M modding, E engine, G GAMMA, T MT, C code
+architecture). Doc fixes the cleanup left open are in
+[docs_structure_followups.md](docs_structure_followups.md).
 
 | Issue | Where | Status | Found by |
 |---|---|---|---|
