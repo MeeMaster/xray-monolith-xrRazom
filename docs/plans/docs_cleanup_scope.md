@@ -237,9 +237,9 @@ at the same time; then the second package gets it.
 | I | `guides/item_sync.md` | track B, wave 6, stable item ids, lease, item mdata, parts, modular scope, anim props, container mutate, take seam, stash reads, corpse open, bolt pickup, money transfer, item-fact triage |
 | A | `guides/peer_world_actions.md` | use intent, monster use, workshop forwarding |
 | P | `guides/player_sync.md` | avatar pivot, literal zero, vitals, goodwill, rep/rank, wounded rescue, rescue ×3, loot gesture, PR 26 review |
-| Q | `guides/quest_task_sync.md` | task guards, task setup state, reward relay, news policy |
-| U | `guides/coop_ui.md` | map marks, PAW pins, locale gaps |
-| S | `guides/session_lifecycle.md` | pstor ownership + stage 0 + diff, state before first update, save gate, host-authored settings, MCM authority, settings migration, main menu, join barrier, load hold, rename, config manifest, peer mdata sweep, host-save considerations |
+| Q | `guides/quest_task_sync.md` — **done** | task guards, task setup state, reward relay, news policy |
+| U | `guides/coop_ui.md` — **done** | map marks, PAW pins, locale gaps |
+| S | `guides/session_lifecycle.md` — **done** | pstor ownership + stage 0 + diff, state before first update, save gate, host-authored settings, MCM authority, settings migration, main menu, join barrier, load hold, rename, config manifest, peer mdata sweep, host-save considerations |
 | V | `guides/vehicle_sync.md` (new) — **done, pilot** | vehicle sync, passengers, mounted gun |
 | C | `guides/code_architecture.md` (new) | ADR (done steps), manager cleanup, separation, step 2, container split, manager state, datapack, world items, step-2 handoff |
 | M | `guides/modding_guide.md` + `lua_api.md` | script event channel, modding-book advice |
@@ -330,7 +330,30 @@ What the pilot showed, and what changes for the remaining packages:
 - **Cost.** Checking ~1,000 design lines took one agent about 320k tokens and 19 minutes. The review
   took about 230k tokens and 7 minutes. The full run is roughly 10M tokens.
 
-## 6. Open questions
+## 6. Handed to later packages
+
+Wave 1 (S, Q, U) ran as three parallel sessions in one checkout, each writing only its own target
+docs, ledgers and code comments and proposing its README, link and memory edits in a
+`closeout_<pkg>.md`; the governing session applied those and committed each package. Stale claims they
+found in docs other packages own; each package reads its rows before phase 1:
+
+| Package | Doc | Stale claim → what the code does | Found by |
+|---|---|---|---|
+| G | `gamma/SUPPORT_STATUS.md` | Vehicles "no co-op support" (rows near "Darkasleif", "Vehicles in Darkscape") → built, see `guides/vehicle_sync.md`; the car mods still need triage | V |
+| G | `gamma/SUPPORT_STATUS.md` | No PAW entry → PAW is switched off in co-op (`guides/coop_ui.md`) | U |
+| G | `gamma/SUPPORT_STATUS.md` | YACS row: save gate "uncommitted/untested" → shipped and tested; world-mode flags are issue 100 | S |
+| G | `gamma/INVESTIGATION_RESULTS.md` | PAW REVIEW row → moot: `switch_off_in_session` unregisters all PAW callbacks | Q |
+| G | `gamma/PEER_PERSISTENCE.md` body | Pstor replicates wholesale; `xrr_local_` stripped from both paths; arena bridge location; PER_PLAYER counts → allowlist down, a peer's `xrr_local_` keys go to PeerDb (`session_lifecycle.md`) | S |
+| M | `guides/lua_api.md`, PeerVar paragraph | "`xrr_local_` never crosses the wire", "saved every few seconds" → keys reach the host every 5 s and disk only at a host save | S |
+| M | `guides/modding_guide.md` §5.2 | "this blob applies last" → the m_data blob applies first, at world create | S |
+| E | `engine/lua-script-env.md`, luabind rules | Missing the format-string half of the `xr_ToUTF8` chain: `RPC_UpdateTaskName` passes the translated title to `snprintf` as the format (Discord on), vanilla | Q |
+| E | `engine/networking.md`, actor-state hold | Leaves `INFO_PORTION_DISABLE` implicit; doesn't say peers without a character are exempt from the loading-peer barrier | S |
+| W1 | `world_sync_objects.md` | Confirm creation rows (`xrr_on_alife_object_added` → `xrr_creation_rows_host_tick`) have no level filter (off-level gap) | U |
+| W1 | `designs/world/xrr_host_authoritative_restrictors.md` | If it says the restrictor news scope keys on `relayed_restrictor()`: `patch_pick_news` keys on `storage_of(npc).xrr_local == false` | Q |
+| W1 | `designs/architecture/xrr_world_connect_spawn.md` decision 2 | Keep the long "why not load the host's save" in `world_sync_overview.md`, pointing at `session_lifecycle.md`'s short decision | S |
+| W1 | `designs/architecture/xrr_world_connect_spawn_plan.md` | Still links the deleted host-save audit and join-barrier design; HISTORY, deleted by W1 | S |
+
+## 7. Open questions
 
 1. **Delete vs archive.** Default: delete; git keeps the old text. Does `archive/` (4 docs +
    `perf-legacy/`) go in this pass too?
