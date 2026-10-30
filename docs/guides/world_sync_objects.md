@@ -211,7 +211,7 @@ ungated `xrr_create_direct`.
   | items whose root is an offline creature | that creature's next online edge carries them |
   | roots the cut filters, redundant roots | another channel, or nothing, carries them |
   | a top whose parent chain breaks (`parent gone`) | it has nowhere to land |
-  | an unsaved top or root | the cut never gave a peer that root, so its contents have nowhere to land |
+  | an unsaved top or root, except a zone or a creature root | the cut never gave a peer that root, so its contents have nowhere to land |
   | withheld sections (`xrr_item_withheld_from_peers`: transient anywhere, or cform-less on the ground) | nothing to show |
   | a spawn already announced elsewhere (`xrr_world_item_route`) | its own channel carried it |
 
@@ -307,8 +307,10 @@ every frame):
 
 ## Releases
 
-Each release has one voice. The peer handles each by id **and section**, so a stale message can
-never release a successor that the host minted at a recycled id.
+Each release has one voice, with one overlap: an online release of a row-carried `CSE_PHSkeleton` root
+(a placed lamp or prop) sends both `WORLD_OBJECT_REMOVE` and `STATIC_RELEASED`. The peer handles each by id
+**and section**, so the second finds nothing, and a stale message can never release a successor that the
+host minted at a recycled id.
 
 | What the host releases | Message | Sent from |
 |---|---|---|
@@ -346,7 +348,10 @@ unguarded (`bind_light_furniture`) would crash in that frame. In a session `CGam
 2. If the id is taken: a local occupant with a server entity is released through
    `xrr_release_squatter` (`sync/xrr_entity_release.cpp`), which **refuses** for this peer's own actor or
    items, a mirror or corpse, or an avatar, and counts an occupant already being released as freed. A
-   lease-pool id is withdrawn from the pool.
+   lease-pool id with no server entity is withdrawn from the pool (`xrr::idspace::peer_pool_withdraw`):
+   erased, and `FreeID`-ed only when the pool belongs to this world's generator. A pool from a previous
+   world is forgotten, not freed: its reservation died with the old generator, and a `FreeID` on the
+   rebuilt one would overrun its free lists.
 3. `xrr_adopt_host_id(id)`. It also destroys an orphan client object at the id
    (`xrr_destroy_client_object`): an online release frees the id but only queues the old object's
    `GE_DESTROY`, and a left-over object would be read as the adopted class. If the id is still not free
@@ -884,11 +889,18 @@ path exists but has not been seen in-game.
 
 **Fixtures, releases and ownership**
 - **A peer's write to a fixture's se data** stays local until the host's next mutation replaces it.
+- **`dynamic_items_by_level`'s fallback is inert on a peer** because `unlocalizer_xrr_game_setup.ltx`
+  promotes `world_itm_info` to a module field that `xrr_patch_game_setup.script` reads. If a pack renumbers
+  the level graph, patch it there.
 - **A peer mod that releases ground items** releases host items on the peer, which are then gone there:
   only `release_item_manager` is switched off.
 - † **A `level_changer` a peer's Lua creates** goes through the ungated `xrr_create_direct`: a peer-local
   object no channel announces. No base-game caller exists.
 - **A peer squatter eviction erases a parked stash spot,** because the forget runs before the host gate.
+- **Evicting a host-named occupant is not flagged as an id-space break.** `xrr_release_squatter` refuses only
+  this peer's own actor and items, host creatures and avatars; it evicts a world static or an item parented
+  to a mirror or avatar with the same `id collision, releasing the local squatter` line as a genuine
+  peer-local mint.
 - **`CONTAINER_READY` is still listed in `is_world_family`,** although it goes only to the requester. This
   is a harmless leftover.
 
@@ -908,6 +920,9 @@ path exists but has not been seen in-game.
 - **A door's `LOGIC_SECTION` parked while the door is offline on the peer** is lost at a cross-level
   transition.
 - **Zone layers carry no section crc,** and the peer's queue keys on the id for 120 s.
+- **Runtime `ZONE_STATE` leaves no log line** on the host send (`xrr_on_zone_state_switch`) or the peer's
+  online apply (`XrrZoneStateSync::handle`); only the queued and on-spawn applies and a section crc
+  mismatch log.
 - **The host keeps a visual for a disabled toxic anomaly** after enable → disable (host-side vanilla render
   path, seen once, cosmetic).
 

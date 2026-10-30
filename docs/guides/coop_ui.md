@@ -318,9 +318,21 @@ seen. At a re-join, `emit_join_bulk` (`sync/xrr_squad_sync.cpp`) catches the pee
 3. It sends every upsert, move and remove newer than the remembered tick.
 
 So a level transition keeps the peer's registry and sends only newer changes. A true disconnect erases
-the remembered tick and forces a full bulk. Warfare squads are drawn with the viewer's own warfare
-display options, which are not synced. Relation checks use the (squad, actor) argument order, because
-`community_relation` is directional.
+the remembered tick and forces a full bulk.
+
+The peer redraws the marks at most every 500 ms (`XrrSquadSync::render`, `RENDER_INTERVAL_MS`). A spot
+anchors on the commander's mirror if one is present, else on a beacon (`ensure_beacon`). It hints the
+translated faction name and is not serialized. There is no spot when the squad's game vertex is invalid
+or its commander carries a role spot (`XrrPdaSync::role_spot_on_srv`). Otherwise the first rule that
+applies decides:
+1. A warfare squad goes through `warfare_visible`, with the viewer's own warfare display options (fog,
+   fog distance, hide-unfriendly), which are not synced. With fog off it shows on every level, unless
+   hide-unfriendly is set and the faction is not a friend. Its
+   relation checks use the (squad, actor) argument order, because `community_relation` is directional.
+2. If Lua defines `xrr_squad_pda_shows`, it decides per faction, once per pass, same level only.
+3. Else vanilla's `show()` tiers, read from the PDA slot's section: `device_pda_2` shows the viewer's
+   own community, `device_pda_3` every faction that is not an enemy (`factions_enemy_of(my_comm, fac)`),
+   same level only.
 
 **Stash marks** come from `sync/xrr_pda_stash.cpp` ([beds and stashes](world_sync_objects.md#classes-with-their-own-rules)).
 "Already applied" means the spot is on the map: `apply_add` checks
@@ -481,6 +493,11 @@ These are the project owner's decisions. Do not reverse them unprompted.
   A visible player-versus-NPC distinction is proposed, not built
   ([party_hud_player_distinction_options.md](../designs/features/party_hud_player_distinction_options.md)).
 - **Squad marks:** the hint is the plain faction name; the rich `get_warfare_info` hint is deferred.
+  The PDA-3 tier uses the static community relation, where vanilla `sim_squad_scripted:show()` uses
+  `get_squad_relation()` (members' goodwill, else faction goodwill), so after goodwill changes a peer sees
+  a different set from the host.
+- **Lua object spots:** `map_remove_all_object_spots` has no hook, unlike `map_add_object_spot` and
+  `map_remove_object_spot` (`level_script.cpp`), so a host removal through it never reaches peers.
 - **Stash marks:** when the host loads an older save on another level where a stash was never given,
   the peer's autosave can still carry its spot. The join bulk reconciles additions, not removals, so the
   mark stays until a rejoin. Untested.

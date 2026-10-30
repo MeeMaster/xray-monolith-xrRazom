@@ -163,6 +163,12 @@ that buffer are in [NPC refresh and interpolation](../engine/actor-avatar-npc.md
   write to a mirror that `UpdateCL` drives is drawn for one frame and then snaps back to the
   interpolated pose: a visible twitch.
 
+**The torch.** `ITEM_STATE`'s `INV_F_ATTACHED` owns the torch's attach; the stream's torch bit only
+switches the light, and only while the mirror is alive. `MirrorRegistry::apply_npc_torch`
+(`mirror/xrr_mirror_torch.cpp`) finds the first `device_torch` in the mirror's own inventory, caches
+its id and state, and re-checks the cache (same id, still on this stalker, same state) before acting.
+`on_mirror_died` puts the light out (`put_out_npc_torch`).
+
 **Stalker gait.** On a mirror, position comes from the wire while the walk cycle runs on its own, so
 two mirror-only patches keep the legs steady:
 - `CAI_Stalker::UpdateCL` holds the moving gait through a stop shorter than 150 ms
@@ -899,6 +905,9 @@ The stream is quiet by design. What there is:
 - Warnings: `PEER_HELI_HIT: no proxy for peer …`, `PEER_HELI_HIT: proxy … not online — hit dropped`,
   `NPC_EDGE_BATCH: … exceeds remaining bytes`, `PEER_NPC_HIT: no proxy for peer … (pre-CLIENT_READY?)`,
   `hit scale '<key>' dropped: 4 consumers already declared`.
+- `mirror weapon NOT minted for NPC <id> (<section>) — empty-handed until the host's item lands`
+  (`MirrorRegistry::spawn_weapon_entity`): an NPC mirror never gets a local weapon; only an avatar's
+  bolt is minted locally.
 - `[xrRazom] script health write on <id> refused: …` (at most once a second): a mod wrote a mirror's
   or avatar's health.
 - `[xrRazom][common] INSTALL FAILED: _G.<name> missing`: the before-hit identity swap found no functor.
@@ -994,6 +1003,14 @@ timeout.
     effect from `HitEntity` was rejected: the peer can derive it from the hit it already receives.
 - **A peer never feels the psy-dog aura.** `CPsyDogAura` runs from `CPsyDog::Think`, which a mirror
   never reaches, and on the host it tests only the host's own actor.
+- **A corpse may show a lit torch** †. Setup puts the light out only if the torch is already in the
+  corpse's inventory. A torch that lands later spawns with its own on state, and the alive-only torch
+  apply never switches it off.
+- **Script-set monster melee and aura are host-only.** `set_monster_melee_strike` and
+  `set_monster_aura_params` have no xrRazom hook, so a mirror plays its generic melee and default aura.
+  No GAMMA mod calls either today.
+- **`npc_dont_drop_weapons_on_death` is not mirrored.** The death planner that reads it never runs on
+  a mirror, so a peer's corpse may still show the weapon in hand †.
 - **Locomotion is tuned for the near band only.** Mid and far bands are untuned.
 - **Foot-skate remains.** Position is wire-driven and the walk cycle runs open-loop. A possible polish
   is scaling the legs' blend rate by wire speed over config speed.
@@ -1039,6 +1056,12 @@ timeout.
   a flat amount is approximated. A player-owned veto is not carried. A host consumer that issues a
   second avatar-drafted hit inside the relayed `Hit()` reads the same factor again; none is known.
 - **A mirror helicopter shows no health bar.** It would need a health float in `HELI_STATE`.
+- **`momo_multihit_fix` may zero relayed hits** †. It zeroes a `fire_wound` hit whose victim already
+  holds the current `hit_id`, which only `bullet_on_impact` stamps, and a relayed hit raises none. So
+  consecutive relayed single-bullet hits on one victim, with no host bullet impact between them, may be
+  zeroed after the first. The check skips buckshot, but it reads the `buck_shot` of whichever bullet
+  impacted last, so a stale value can switch it on or off. Whether the host's replayed avatar shots
+  raise `bullet_on_impact` decides it.
 
 **Hit perks (PBA).**
 - The rolls are those of the peer's last hit on that victim, not necessarily the lethal one.
@@ -1050,6 +1073,8 @@ timeout.
 - Claw's Lucifer proc plays PBA's gibs, not momopate's.
 - Gibs and kill sounds play only on the killer's machine.
 - A shotgun relays one hit per pellet, each with its own factor.
+- The `af_moh` krovosos-meat invisibility works for the host player only. Its `on_enemy_eval` callback
+  tests `enemy:id() == AC_ID` on the machine that ate it, and enemy evaluation runs only on the host.
 - A Thistle bleed kill is credited as `change_health` credits it on the host, as in single player.
 - `host_bleed` judges invulnerability with Lua `relation(avatar)`, while the C++ relayed-hit rule uses
   `is_relation_enemy`. They may not be the same predicate.

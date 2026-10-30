@@ -25,7 +25,7 @@ into the spawn first and finished after it comes online.
 - [Possession on the host](#possession-on-the-host) — the transfer, the avatar's real inventory,
   death settlement
 - [What an item carries](#what-an-item-carries) — `XrrItemSnapshot`, which items ride the channels,
-  bake then apply, ammo, scopes, the attached flag, se data and m_data riders, parts
+  runtime explosives, bake then apply, ammo, scopes, the attached flag, se data and m_data riders, parts
 - [The peer's own inventory](#the-peers-own-inventory) — reports, PeerDb, restore
 - [Peer actions on items](#peer-actions-on-items) — the intent ops, routing, takes, drops, gifts,
   money, container-held writes, how a peer applies host moves
@@ -54,6 +54,22 @@ for a refill when its pool falls to half. All three hand-out paths go through `h
 
 Lease and possession mints stop `HOST_ID_RESERVE` (1024) ids short of the generator's end, so vanilla
 mints keep a reserve (`host_free_id_count`, `host_mint_possession_id`, `core/xrr_id_space.cpp`).
+
+**The first lease rides the `WORLD_CREATE` head** (`xrr_level_send_world_create`); `ID_LEASE_GRANT`
+carries refills and the `CLIENT_READY` fallback. The peer stashes the head's lease (`peer_stash_lease`)
+and applies it from `peer_prepare_world_ids`, after the world-generation bump and before its first fresh
+mint.
+
+**A grant is reserved on receipt** (`peer_apply_lease_grant`): each id goes through `PerformIDgen`, and
+an id already taken locally is dropped with `lease grant: id … already taken locally — dropped`. A pool
+stamped with an older world generation is discarded first, without freeing its ids.
+
+**One refill in flight.** `xrr_lease_draw` asks when the pool is below `REFILL_AT` (`LEASE_INITIAL / 2`)
+and no refill is in flight: `ID_LEASE_REFILL` with wanted = `LEASE_INITIAL` minus the pool. Any applied
+grant clears the latch. The host (`xrr_handle_id_lease_refill`) takes the peer's identity from the sending
+connection, never from the payload's netid (a mismatch is logged, `using the sender`). `host_refill_lease`
+clamps the count to `LEASE_INITIAL`, and `host_mint_into_lease` caps it at the host's free ids (`short
+grant`).
 
 A lease is freed when its peer disconnects and when the session ends. The host never revokes an id
 from the peer's pool: `ID_LEASE_GRANT` carries a count and ids, with no revoke.
@@ -251,6 +267,28 @@ has its own field order (`XrrPeerDb::save`). A new snapshot field goes into each
 `anim_item` survives only as a draw test for the avatar's hands (`avatar_can_hold`,
 `player/xrr_player_sync.cpp`; see [player_sync.md](player_sync.md)).
 
+### Runtime explosives
+
+**Membership is by origin.** A parentless explosive rides the world channel only when it was minted at
+runtime (`m_tSpawnID == -1`, `xrr_item_rides_world_channel`, `sync/xrr_item_facts_host.cpp`). A saveable
+mint becomes a creation row; an unsaved one goes as `ITEM_SPAWN` at its online edge
+(`xrr_on_world_item_online`, unless rows carry its root). So a player-dropped runtime explosive
+(`explo_metalcan_powder`) rides too.
+
+**A peer never explodes one itself.** `CScriptGameObject::explode` returns on a peer for a
+`CExplosiveItem` (`xrr_is_explosive_item`); grenades and cars are not covered by that gate.
+
+**The host's explosion replays on the peer.** `CExplosive::OnEvent(GE_GRENADE_EXPLODE)` on the host sends
+`EXPLOSIVE_EXPLODE` (`xrr_on_explosive_exploded`, `sync/xrr_destroyable_sync.cpp`), for a
+`CExplosiveItem` or a `CCar`. The peer (`xrr_handle_explosive_explode`) replays at once when the object
+resolves. Otherwise it parks a `PendingExplosion`, fingerprinted by section, if the server entity is
+online or a runtime mint; an offline all.spawn barrel is dropped silently. `xrr_tick_pending_explosions`
+drains the queue through `xrr_drain_deferred` for up to 600 frames (`dropped after N frames`; a section
+change logs `now […], not […] — dropped`). `replay_explosion` sets `s_peer_explosion_in_progress` (a car
+runs `CCar::xrr_explode` first) and calls `xrr_force_explode_object`, which runs
+`GE_GRENADE_EXPLODE` synchronously; while the flag is set `CExplosive::Explode` deals no frag hits and no
+blast wave, because the damage is the host's. `JOIN_DESTROYED_OBJECTS` replays cars the same way.
+
 ### Bake, then apply
 
 An item built from a snapshot is finished in two steps (`xrr_spawn_item_with_snapshot`,
@@ -436,8 +474,8 @@ Every `se_save_var` write in a session reaches the other machines through one se
 1. `xrr_patch_se_store.script` wraps `_G.se_save_var` (numeric ids only) and calls
    `XrrWorld():MarkSeObjectDirty(id)`.
 2. `xrr_mark_se_object_dirty` (`sync/xrr_world_seed.cpp`) drops it during a remote apply and outside a
-   session. An item goes to `xrr_enqueue_parts_resync`; a world fixture on the host goes to the fixture
-   channel.
+   session. An item goes to `xrr_enqueue_parts_resync`; a world fixture on the host goes to the
+   [fixture channel](world_sync_objects.md#fixture-se-data-se_mutate).
 3. `xrr_enqueue_parts_resync` (`net/xrr_item_intent_send.cpp`) coalesces writes 100 ms and records
    whether the peer chain window was open (`in_window`).
 4. `xrr_tick_pending_parts_resync` sends it. The host broadcasts `ITEM_STATE(SE_DATA)` for an item it
@@ -765,6 +803,20 @@ a-life graph.
 - **Peer-local cleanup that would delete host items is off.** `release_item_manager.clear()` (the aged
   ground-item cleaner, a 5 s timer) is gated on a peer (`xrr_patch_client.script`): the host's own
   releases reach peers as `ITEM_REMOVE`.
+
+**Deferred props.** A moved item's client-only fields wait for its holder's client object
+(`xrr_defer_child_props`, `sync/xrr_container_sync.cpp`):
+- a holder with a queued online (`MirrorRegistry::awaiting_online`) defers for
+  `HOLDER_ONLINE_PROPS_DEADLINE_MS` (120 s), and the holder's container refresh runs on apply;
+- a live holder takes the default defer (2 s);
+- otherwise the props are baked into the item's server entity when it is offline, the se data is applied,
+  and every pending entry for the item is dropped: the item may predate this fact, and an older deferral would replay
+  pre-fact state when the holder came back online. A distance-offline holder has no client object coming.
+
+On a peer, `xrr_defer_item_props` keeps one entry per item, with the later deadline, and writes the se blob
+into the server entity first. `xrr_tick_pending_item_props` drops an entry whose server entity is gone
+silently, one whose live object now wears another section with `DROPPED … recycled id`, and one past its
+deadline with no live object with `EXPIRED`.
 
 ## Bolts
 
@@ -1112,6 +1164,11 @@ Ids:
 - **A gear record can sit on a saved entity**: the after-load re-take logs it as taken and skips it each
   load (up to 8 lines), and nothing removes the record.
 - **The census samples only at session start**, so the id budget during a long session is not logged.
+- **A peer mint before the first grant logs nothing**: `xrr_lease_draw` returns no id silently and the
+  caller mints a fresh local id. Only a dry pool after a grant logs `lease pool DRY`.
+- **A refill the host ignores strands the latch.** `host_refill_lease` drops a request from a peer with no
+  lease record (`… with no lease record — ignored`), and the peer's in-flight latch stays set until its
+  next world entry, so it asks no more and its pool can run dry.
 - Older-sidecar residuals: a pre-v13 sidecar's re-take order is arbitrary; an inventory report after the
   materialise can leave bolts at old ids; a dry-pool local mint on an offline peer's mark is refused at
   `ADD`.
@@ -1133,6 +1190,11 @@ Possession:
   materialised inventory.
 
 Item data:
+- **Only `CWeaponMagazined::ReloadMagazine` reports a peer's reload.** `CWeaponSSRS::ReloadMagazine` (no
+  `inherited` call) and every `AddCartridge` override (`CWeaponShotgun`, `CWeaponAutomaticShotgun`,
+  `CWeaponRG6`, `CWeaponSSRS`, `CWeaponStatMgun`) bypass `xrr_on_weapon_reload`, so a shotgun's or
+  launcher's reload reaches the host only with a later report; whether `store_inventory` corrects the count
+  is unverified.
 - **A gifted or looted weapon may record an empty launcher.** The recipient's `ADD` captures the
   launcher before `apply_to` refills it, so its PeerDb record can say 0 rounds.
 - **`remaining_uses == 0` cannot be stated** in a snapshot: `apply_to` treats zero as "not set".

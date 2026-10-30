@@ -429,6 +429,14 @@ and a peer's `PEER_LEVEL_REQUEST` (`xrr_level_handle_peer_request`) is refused t
 `PEER_SCREEN_MSG` kind 2 with the waiting nickname, and `OnPeerScreenMsg` shows
 `st_xrr_transition_waiting` in the peer's own locale.
 
+**`PEER_LIVE` is sent at the peer's first live tick.** `send_peer_live_if_settled` runs in
+`XrrNetManager::update`'s `game_live` block once per `set_game_loaded(true)`, when the gear restore has
+settled or the actor is dead. It does not wait for `JOIN_PRE_COMPLETE`, nor for the load-screen hold to
+release. On the host it can even land before `CLIENT_READY`, which `dispatch_typed` defers during the
+post-transition settle. That order is harmless: the host's handler needs no join state (`mark_live`,
+music, `fire_peer_new_character`). One edge: a `PEER_LIVE` that beats the avatar spawn leaves
+`fresh_character` set, and starter items wait for the next world entry †.
+
 A refused host transition or save load also queues a "waiting" [join notice](#join-notices) on the
 host; a refused peer request answers only the requester. The state clears on `PEER_LIVE` or when GNS
 times the peer out.
@@ -758,8 +766,9 @@ as `DELTA` (`snapshot_capturable`, `report`):
 
 It also flushes at session end (`XrrNetManager::send_final_peer_reports`) and at every dispatched
 `LOAD_LEVEL`, which then disarms it. Caps: key 64 B, value 4 KB, 256 keys, bucket 64 KB
-(`sync/xrr_peer_pstor.h`). The host enforces them; the peer mirrors them at capture, where an over-cap
-key keeps its previous baseline instead of reading as a delete.
+(`sync/xrr_peer_pstor.h`). The host enforces them all. The peer applies the key, value and count caps
+at capture, but only an over-cap value keeps its previous baseline; the gaps are under
+[known gaps](#known-gaps).
 
 **The restore re-arms the reporter.** The host stores the bucket in PeerDb and sends it as `RESTORE` in
 the actor snapshot, always ending with a count-0 terminator, even for an empty bucket. The reporter
@@ -1111,6 +1120,17 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 
 **Defects and risks**
 - **`register_player_dummy` is not idempotent** on rejoin or respawn.
+- **A replayed `LOAD_LEVEL` is followed by an early `PEER_LIVE`** †. `replay_deferred_load_level` and
+  `send_peer_live_if_settled` run in the same `game_live` tick of `XrrNetManager::update`. The replayed
+  boot lowers `m_game_loaded` and clears the pending restore, and the send checks neither. So the peer
+  reports live for the world it is leaving, and the host's in-flight barrier opens mid-boot. One way in:
+  the host answers `CLIENT_READY` with a redirecting `LOAD_LEVEL`, which reaches a peer still mid-boot
+  and is held. Traced in code, never seen.
+- **The peer's pstor caps leak** †. A key past the 256-key cap gets no baseline carry in
+  `snapshot_capturable`, so `report` sends a delete for a key the host held, and `lua_next` order decides
+  which keys fall out. A name over 64 B is never sent and never deleted, since no baseline can hold it.
+  The peer does not apply the 64 KB bucket cap. A key the host drops as "over bucket cap" sits in the
+  peer's baseline as sent, so the peer does not retry it until the value changes.
 - **A peer's `sr_teleport` cross-level route may not be caught as a group level change.** Vanilla
   `ui_sr_teleport` moves the actor with `set_actor_position`, which does not reliably reach the
   `change_level` interception that sends `PEER_LEVEL_REQUEST`. Unverified: `xrr_patch_common` now

@@ -95,35 +95,31 @@ This single fact explains the observed split, because
 `xrr_is_world_object_se` ([`xrr_world_objects.cpp`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp)) requires the
 `CSE_PHSkeleton` mixin.
 
-## 4. Coverage on 2026-08-08 — per instrument, per channel
+## 4. Coverage now — world rows
 
-The two-channel model below is retired (see the header); kept for the root causes in §5.
+The two channels this investigation found (the join-only world seed and the lossy `WORLD_OBJECT_SPAWN`)
+are retired. Every furniture class (lamp `CSE_ALifeObjectHangingLamp`, prop `CSE_ALifeObjectPhysic`,
+crate `CSE_ALifeInventoryBox`) is a saveable, parentless runtime mint, so the cut and the creation rows
+carry it alike ([world_sync_objects.md](../../guides/world_sync_objects.md)); the `CSE_PHSkeleton` split
+of §3 no longer decides anything. A row is `Spawn_Write(TRUE)` + `UPDATE_Write` + the `se_object` blob
+(`write_row_entry`, `sync/xrr_world_rows.cpp`). `create_object` finishes its state-packet rewrites and
+`hf_obj_manager.set_data` inside one Lua call, and the creation drain (`xrr_creation_rows_host_tick`)
+writes the row later, so the row sees the finished entity.
 
-Two xrRazom channels could carry a parentless world entity:
+| Instrument | Join (cut) | Placement (creation row) | Later changes |
+| --- | --- | --- | --- |
+| I1 entity | ✅ row, all three classes | ✅ row, all three classes; a peer places through the `hf:place` verb | pickup: `STATIC_RELEASED` (an online lamp or prop also gets `WORLD_OBJECT_REMOVE`) |
+| I2 CSE state | ✅ in the row (`STATE_Write`) | ✅ in the row, light data included | none needed: HF writes it only at creation. An unfrozen prop's pose rides `PHYS_STATE_BULK`; the radial freeze toggle is local |
+| I3 `se_object` | ✅ cut sidecar, applied before `on_register` | ✅ the row's se blob, stored before the record goes online | ✅ `SE_MUTATE`: lamp `is_on`, fuel, links. A peer's own write is not voiced |
+| I4 callbacks | host-local | host-local; `hf_on_furniture_place` is not fired for a peer's placement | — |
 
-| | **World seed** `JOIN_WORLD_SEED` | **World objects** `WORLD_OBJECT_SPAWN` |
-| --- | --- | --- |
-| When | join only | runtime + join (`JOIN_OBJECTS_AUTH`) |
-| Admits | runtime-mint (`m_tSpawnID == -1`) + `flCanSave`, not item/creature/heli/group/sleepbag | `CSE_PHSkeleton` mixin, not item/creature/heli/sleepbag |
-| Carries | `Spawn_Write(TRUE)` + `UPDATE_Write` — **full CSE state** | section + visual + pos + quat + lvid + gvid |
-| Peer applies | `F_entity_Create` + `Spawn_Read` + `UPDATE_Read`, registered **offline**, a-life onlines by proximity | `alife->spawn_item` + `add_online`, `flCanSave` cleared (mirror) |
+Crate contents ride the row's subtree, then item facts. The linked boxes (workbench, stove, harvester)
+are separate rows created by host verbs ([peer_world_actions.md](../../guides/peer_world_actions.md#linked-stashes)).
 
-Filters: `xrr_is_static_world_seed_se` ([`xrr_world_seed.cpp`](../../../src/xrGame/xrRazom/sync/xrr_world_seed.cpp)),
-`xrr_is_world_object_se` ([`xrr_world_objects.cpp`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp)).
-
-Resulting per-instrument coverage:
-
-| Instrument | Join | Runtime |
-| --- | --- | --- |
-| I1 entity identity | ✅ seed (all furniture — lamps, props, **and crates**) | ⚠️ world-objects, **PHSkeleton only** — crates excluded |
-| I2 CSE state packet | ✅ seed carries it verbatim | ❌ **not carried** — section+visual only |
-| I3 `se_object` mdata | ❌ **not replicated at all** | ❌ **not replicated at all** |
-| I4 callbacks | n/a — host-local | n/a |
-
-`JOIN_ACTOR_PSTOR` is the *actor's* pstor, not `se_object[id]`. A generic `se_object[id]`
-carrier does exist — [`xrr_item_se_data.h`](../../../src/xrGame/xrRazom/sync/xrr_item_se_data.h)
-— but it is wired only to **items** (`XrrItemSnapshot`, `PLAYER_INVENTORY`, PeerDb sidecar), never
-to world entities.
+**S1** is closed by the row's se blob (and `CGameObject::shedule_Update` skips a binder whose server
+entity is lost). **S2 no longer holds**: the lamp's light data rides the row. **S3 no longer holds**: a
+crate is a creation row the moment the host places it. **S4** is the `hf:place` verb. Read from code, not
+re-run in-game †.
 
 ## 5. Observed symptoms → root causes
 
@@ -246,7 +242,7 @@ rediscover it. (User decision, 2026-08-08.)
    `bind_hf_base:is_pickupable` guards correctly (`if not data then return true end`);
    `bind_hf_base:set_frozen` (`:118`) does **not**. Others unchecked.
 5. Whether `S_INVBOX` furniture should route through the container channel (which already owns
-   inventory-box *contents*) or the seed. → plan doc.
+   inventory-box *contents*) or the seed. Settled: world rows carry it (§4).
 6. **A peer's pickup of an artifact harvester gives its artifacts to the host's player** (§8). Read
    from code, not observed in-game.
 

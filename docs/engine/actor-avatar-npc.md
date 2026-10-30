@@ -245,6 +245,13 @@ registry. Under the identity swap `db.actor` is the avatar. Without the forward,
 before-hit listener would write a given info portion into the avatar's registry, so the host's actor
 would never have it; a test would read the avatar's empty registry.
 
+Two narrower shapes do not work:
+- Binding the avatar's registry to id 0 still runs `CActor::OnReceiveInfo` (`actor_communication.cpp`) on
+  the avatar. That raises `eInventoryInfo` on the avatar, whose binder (`bind_avatar`, `xrr_core.script`)
+  registers none, so the host's `actor_on_info_callback` listeners miss the give.
+- Forwarding `TransferInfo` alone leaves `HasInfo` reading the avatar's own registry, so `has_info` under
+  the swap reads empty.
+
 ### Local-view landmines in `CActor` code
 
 **xrRazom: `CActor` methods that read local-view globals misbehave on the avatar.** `g_player_hud`,

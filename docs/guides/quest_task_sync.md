@@ -358,7 +358,8 @@ assault task's enemy spot.
 target that moves outside the host's online radius (about 825 m) changes neither the stage nor the
 target id, so nothing else would re-send it. The `check_task` wrap therefore re-broadcasts when the
 target has moved more than 50 m, at most every 5 s
-(`check_task target DRIFT`). A squad target is skipped: peers follow it through the squad registry.
+(`check_task target DRIFT`). A squad target is skipped: peers follow it through the
+[squad registry](world_sync_creatures.md#squad_registry-map-spots-beacons-offline-squads).
 
 ## Local tasks
 
@@ -444,7 +445,9 @@ The fix for a non-unique section is an id plus a section fingerprint, not a retu
    leaves `forced_status` unconsumed.
 2. The vanilla `on_complete` then prices and removes the items as in solo.
 3. After the replay, `ConsumePartyItems` takes any remainder from the peers. Each removal by id is an
-   `ITEM_REMOVE(CONSUME)`, so PeerDb drops the record at once (`ArmQuestConsume`).
+   `ITEM_REMOVE(CONSUME)`, so PeerDb drops the record at once (`ArmQuestConsume`). It never splits a
+   stack: the last instance is taken whole, where vanilla would give change. A split needs a host
+   state fact aimed at the peer's own hands, which `xrr_apply_item_state` refuses.
 
 - `start_gather` asks only for the shortfall over the host's own count (`get_personal_item_count`)
   and returns false when nothing moved, so a task with nothing to gather never waits. A wait record
@@ -903,6 +906,9 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
 - A peer cannot run the delivery turn-in line (its precondition wants the host id), and a
   peer-accepted delivery still spawns its package in the host's inventory, as vanilla does.
 - A peer's copies of quest items are not removed when the task is cancelled or fails.
+- Turn-in: the consume window (`CONSUME_WINDOW_MS`) is 2 s wide; items only PeerDb holds, with no host
+  entity, are unreachable (`SHORT by …` in the log); the peer gets no "item removed" news; the dialog
+  `relocate_item_*` and `xr_effects.remove_item` callers were never audited.
 - Two fate tasks at once share the `broken_pda` section: a cross-match can skip a search, never fail
   it. The scanner's `use_place` drops the facing angle: its channel carries no rotation.
 
@@ -912,6 +918,9 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   when a peer did the task. `_G.xrr_cf_task_owner[tid]` already names the requester for the faction
   change and is still set when the payment runs; routing the fee by it is the fix.
 - If frar finds no fetch item, nobody is paid.
+- `REWARD_CAPTURE` ignores the original's target and branch: `give_item` and `give_items`, which vanilla
+  puts on the NPC, land on the peer's actor, and `give_letter` relays even when vanilla returned early
+  (section missing, note already unlocked). Read in code, examples not re-run.
 
 **PDA news**
 - Undecided origins default to local: `game_relations.send_news` (ceasefire), `xr_eat_medkit.broadcast`,

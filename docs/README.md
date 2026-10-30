@@ -7,7 +7,7 @@ Guides, engine reference, unbuilt designs and mod-support notes for xrRazom. Fol
 | `designs/<area>/` | Designs not yet built (proposed or partly built), grouped by area: `architecture`, `features`, `ids`, `world` |
 | `journeys/` | Post-mortem narratives of how a hard problem was worked out |
 | `guides/` | How each co-op subsystem works (mechanism, decisions that stand, known gaps), plus hosting, modding and the Lua API |
-| `plans/` | Cross-cutting worklists: suspected code defects and doc follow-ups |
+| `plans/` | Cross-cutting worklists: the suspected code defects to revalidate |
 | `engine/` | Engine and vanilla behaviour, with xrRazom's additions, by subject; every fact names the code it describes |
 | `mt/` | The multithreading track: standing decisions and the upstream MT merge record; how the MT engine behaves is in `engine/` |
 | `perf/` | Performance plans, audits and captures |
@@ -33,7 +33,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [guides/hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
 | [plans/code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects from the docs cleanup, to revalidate and fix |
-| [plans/docs_structure_followups.md](plans/docs_structure_followups.md) | in-progress | Doc fixes and additions handed on to the structure step |
 
 ## designs/architecture/
 
@@ -72,7 +71,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_mirror_story_identity.md](journeys/xrr_mirror_story_identity.md) | reference | Why a peer mirror lost its story id: the task shadow NPC claimed it first, and the fix |
 | [xrr_se_mutation_analog_drift.md](journeys/xrr_se_mutation_analog_drift.md) | reference | Triage of se_object mutation flooding from drifting lamp fuel, fixed by a shape-crc gate |
 | [xrr_sequencer_input_receiver_lifetime.md](journeys/xrr_sequencer_input_receiver_lifetime.md) | reference | Root cause of CUISequencer dangling input receiver crash after level change, and its fix |
-| [xrr_wounded_rescue_impl_results.md](journeys/xrr_wounded_rescue_impl_results.md) | reference | End-of-day implementation results and polish backlog for the wounded/rescue feature |
 
 ## engine/
 
@@ -156,7 +154,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [dynamic_reload_speeds.md](gamma/mods/dynamic_reload_speeds.md) | reference | Investigation of Dynamic Reload Speeds mod: verdict no patch needed |
-| [hideout_furniture.md](gamma/mods/hideout_furniture.md) ⚠ | implemented | Root-cause inventory of Hideout Furniture and satellite mods crashing co-op; the artifact harvester's ephemeral box |
+| [hideout_furniture.md](gamma/mods/hideout_furniture.md) | implemented | Root-cause inventory of Hideout Furniture and satellite mods crashing co-op; the artifact harvester's ephemeral box |
 | [dark_signal_footsteps.md](gamma/mods/dark_signal_footsteps.md) | reference | Dark Signal Amplified Footsteps Extended silences the engine's actor steps; the scripted layer is ported onto avatars |
 | [gamma_economy.md](gamma/mods/gamma_economy.md) | reference | G.A.M.M.A. Economy quarters Lua-sourced rank gains; which co-op credit goes through Lua and which through the engine setters |
 | [useful_idiots.md](gamma/mods/useful_idiots.md) | reference | Useful Idiots replaces base-script functions from `illish/patches/*.lua`; finding the live body with `debug.getinfo`; why NPCs ignored a peer's gunfire (literal-0 `is_danger`) and the patch |
@@ -194,4 +192,3 @@ Cross-cutting worklists.
 | Doc | Status | What it is |
 |---|---|---|
 | [code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects found by the docs cleanup, held for a later revalidate-and-fix pass |
-| [docs_structure_followups.md](plans/docs_structure_followups.md) | in-progress | Doc fixes and additions the docs cleanup handed on to the structure step, grouped by target doc; open questions for the user |

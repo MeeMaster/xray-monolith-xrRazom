@@ -116,7 +116,10 @@ returns through `net_Queue`, so `net_Spawn`, `net_Destroy` and `OnEvent` stay on
 The real-time queue ticks every frame. Its members register with `Register(obj, TRUE)`: `CActor`
 (`Actor_Network.cpp`), so every peer avatar as well, and `CTorridZone`. NPCs, weapons, zones and every
 other `CObject` are in the deferred queue, so their `shedule_Update` and the Lua it calls run on the
-worker.
+worker. One chain that does: `CAI_Stalker::shedule_Update` / `CAI_Trader::shedule_Update` →
+`CInventory::Update` (`Inventory.cpp`) → `_G.CActor_OnChangedSlot` → the `actor_on_changed_slot` callback
+(repo-root `callbacks_gameobject.script`). Despite the names it fires for every inventory owner; the
+actor's own call comes from `CActor::UpdateCL`, on the main thread.
 
 **Vanilla: the deferred queue runs one bounded batch per frame.** `CSheduler::ProcessStep` takes due
 items off the heap under `ItemsLock`, up to `scheduler_batch_size` (256). It runs them outside the lock
@@ -306,7 +309,10 @@ registered variables through `get_console_cmd` / `exec_console_cmd`, so a player
 middle of a session.
 
 **xrRazom: nothing forces a threading variable off, or compares one, in a session.** No xrRazom code
-reads or writes `g_mt_config`, `psDeviceFlags` or an `mt_*` variable; co-op runs the MT defaults (the
+reads or writes `g_mt_config`, an `mt_*` variable or a threading bit of `psDeviceFlags` (`mtSound`,
+`mtPhysics`, `mtNetwork`, `mtParticles`); the perf probe reads `rsConstantFPS` / `rsStatistic`
+(`xrr_probe_frame`) and a session forces `psDeviceFlags2` `rsAlwaysActive` (`xrr_force_always_active`).
+Co-op runs the MT defaults (the
 decision is in [decisions.md](../mt/decisions.md)). The only session-aware part of the threading is the
 bones pass's peer bubble.
 

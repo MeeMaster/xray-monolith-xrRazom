@@ -238,6 +238,13 @@ queue later in the frame, so `Level().Objects.net_Find(id)` is still null when t
 that brings something online and then needs its object has to defer to a per-tick drain that waits for
 `net_Find` (xrRazom's shape: `XrrDeferred` + `xrr_drain_deferred`, `sync/xrr_item_facts.h`).
 
+**Vanilla: `CLevel::PostponedSpawn` cannot say whether an id's spawn is pending.** It scans only
+`prefetch_events` and `spawn_events->queue` (`Level.cpp`, under `SPAWN_ANTIFREEZE`). An `M_SPAWN` first
+waits in `game_events`; `CLevel::ProcessGameEvents` either spawns it at once (`cl_Process_Spawn`) or moves
+it to `prefetch_events`; the prefetch thread (`CLevel::ProcessPrefetchEvents`) swaps that batch into
+`saved_prefetch_events` while it loads the models, then moves it to `spawn_events`. A spawn in
+`game_events` or in the swapped-out batch is invisible to it.
+
 **Vanilla: the CSE is read once, at `net_Spawn`.** Whatever the object takes from its server entity, it
 takes then. Writing the CSE afterwards changes nothing in the live object, and the live object cannot be
 written before it exists. So seed the CSE before the object comes online:
@@ -393,6 +400,13 @@ Consequences:
   item in its slot for `ffGetTheBestWeapon` to read. Use `DropItem` (as the orphan path in
   `xrr_destroy_client_object` does).
 
+**xrRazom: a queued destroy does not unregister a re-issued id.** `CObjectList::net_Unregister`
+(`xrEngine/xr_object_list.cpp`) clears `map_NETID[id]` only while the slot still holds the dying object.
+An id adopted at an explicit value (`PerformIDgen(id)`, the host-id adoption) while the old object's
+destroy is still queued therefore stays visible to `net_Find`. In vanilla the guard changes nothing:
+`tfGetID` hands out the least recently freed block first, so a freed id does not come back within the
+destroy window.
+
 **Vanilla: `! ERROR on rejecting: entity not found` is a reject for an id whose CSE is already gone**
 (`xrServer::Process_event_reject`, reached from `GE_OWNERSHIP_REJECT`, `GE_TRADE_SELL` and
 `GE_LAUNCH_ROCKET`): logged and ignored, nothing changes. It is vanilla code. An online release does not
@@ -478,7 +492,7 @@ reconciliation onlines and then offlines entities inside the shared bubble. So o
 call: the host sends `ENTITY_OFFLINE` to every connection, without waiting for that connection to be
 ready (the creature may have arrived with the join bulk).
 
-Squads: [the engine facts squads rest on](../guides/world_sync_creatures.md#the-engine-facts-squads-rest-on).
+Squads: [the engine facts squads rest on](#the-engine-facts-squads-rest-on).
 
 **Vanilla: zones never switch offline.** `CSE_ALifeSpaceRestrictor::can_switch_offline`
 (`xrServer_Objects_ALife.cpp`) returns false, and `CSE_ALifeCustomZone` / anomalous zones, smart zones
@@ -508,6 +522,43 @@ make the window hard to avoid:
 
 xrRazom therefore holds a peer's non-item creation rows until a post-precache settle counter runs out
 (`XRR_SEED_SETTLE_FRAMES`, `sync/xrr_world_seed.cpp`).
+
+### The engine facts squads rest on
+
+How xrRazom builds on them: [world_sync_creatures.md](../guides/world_sync_creatures.md).
+
+- **Vanilla: `register_member` switches** (`alife_online_offline_group.cpp`): an offline member of an
+  online squad is switched online, and an online member of an offline squad switches the whole squad
+  online. It dereferences the member with no null check. xrRazom: it returns at once in a peer world
+  (`xrr_peer_world()`); a peer's membership comes from the host's squad rows.
+- **Vanilla: a read squad holds null members.** `CSE_ALifeOnlineOfflineGroup::STATE_Read`
+  (`xrServerEntities/xrServer_Objects_ALife_Monsters.cpp`) inserts every listed member with a null
+  pointer; the destructor loops `unregister_member`, which dereferences the pointer unchecked.
+- **Vanilla: `m_group_id` is never serialized.** It is set only in the `CSE_ALifeMonsterAbstract`
+  constructor and by `register_member` / `unregister_member`; Lua's `group_id` is read-only. A member's
+  `on_unregister` and `se:kill()` call `groups().object(m_group_id).unregister_member(ID)`
+  (`alife_monster_abstract.cpp`, and `CSE_ALifeMonsterAbstract::kill` in
+  `xrServerEntities/xrServer_Objects_ALife_Monsters.cpp`), so a dangling `m_group_id` dereferences `end()`.
+  xrRazom also writes it in `xrr_peer_link_members` / `xrr_peer_unlink_members` (same file as
+  `register_member`, called from `sync/xrr_squad_rows.cpp`).
+- **Vanilla: a new squad is outside the graph.** `on_before_register` sets `m_tGraphID = -1` and clears
+  `flUsedAI_Locations`; `graph().add` with an invalid vertex and a live level registry adds nothing
+  (`alife_graph_registry.cpp`), and with no level it parks the object until `setup_current_level`.
+  Initially only `register_member`'s first member puts a squad into the graph; `switch_offline` adds it
+  again later.
+- **Vanilla: every squad is scheduled.** `register_object` passes every object to `scheduled().add`
+  (`alife_simulator_base2.cpp`), which keeps the schedulable ones whose `need_update()` is true; a squad's
+  always is. A squad's `update()` copies the commander's position while `m_bOnline`; the brain and the
+  member-position copy run only when `bfActive()` (`!m_bOnline` and not empty).
+- **Vanilla: an online member's death unregisters it through `GE_DIE`** → `CALifeSimulatorBase::on_death`
+  → `notify_on_member_death` (`alife_simulator_base2.cpp`); an offline `se:kill()` unregisters it in
+  `CSE_ALifeMonsterAbstract::kill`. xrRazom's `NPC_DIED` calls `Die()` directly, which sends no `GE_DIE`;
+  the host's `unregister_member` reaches the peer as a squad refresh.
+- **Vanilla: a squad never goes through `add_online`.** `CSE_ALifeOnlineOfflineGroup::switch_online`
+  onlines each member with `alife().add_online(member)`. xrRazom: it and `switch_offline` return at once
+  in a peer world.
+- **Vanilla: releasing an offline object that is not in the level registry** hits a Debug-only `THROW2`
+  in `CSSafeMapIterator::remove` (`safe_map_iterator_inline.h`); Release builds are silent.
 
 ## World teardown and load
 

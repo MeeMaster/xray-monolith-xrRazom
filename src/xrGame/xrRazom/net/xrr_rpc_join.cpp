@@ -844,7 +844,7 @@ static void fire_peer_new_character(lua_State* L, XrrNetManager* mgr, u64 netid)
     if (!pd || !pd->fresh_character) return;
 
     const u32 avatar_id = mgr->dummies().host_id(netid);
-    if (!avatar_id) return;   // the flag waits for a PEER_LIVE with an avatar
+    if (!avatar_id) return;   // the flag waits for the next world entry's PEER_LIVE
     pd->fresh_character = false;
 
     lua_pushnumber(L, avatar_id);
@@ -1107,7 +1107,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     Msg("[xrRazom] HOST: sent JOIN_BULK_COMPLETE to peer %llu", snetid);
 }
 
-// Ends Phase A; opens the peer's first-update gate.
+// Ends Phase A and marks the join complete; it is itself held behind the peer's first update.
 static void handle_join_pre_complete(lua_State* L, XrrReader& /*rd*/)
 {
     auto* mgr = XrrNetManager::get();

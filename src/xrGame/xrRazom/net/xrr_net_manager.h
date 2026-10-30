@@ -91,7 +91,7 @@ public:
 
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
 
-    // Once per world entry, when the gear restore settled or the actor is dead;
+    // Once per set_game_loaded(true), when the gear restore settled or the actor is dead;
     // the host's transition barrier waits on it. On the manager: it writes
     // m_live_sent, which has no public setter.
     void send_peer_live_if_settled();

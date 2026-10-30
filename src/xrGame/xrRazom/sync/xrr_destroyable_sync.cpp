@@ -194,8 +194,8 @@ void xrr_handle_explosive_explode(XrrReader& rd)
         return;
     }
 
-    // Online with no CObject is a copy being born; every peer copy of a host item is a
-    // spawn_item mint. An offline all.spawn CSE is a distant barrel: dropped silently.
+    // Online with no CObject is a copy being born; a runtime explosive keeps spawn id -1
+    // (rows carry the host's). An offline all.spawn CSE is a distant barrel: dropped silently.
     CSE_Abstract*    se = xrr_server_entity(object_id);
     CSE_ALifeObject* ao = se ? smart_cast<CSE_ALifeObject*>(se) : nullptr;
     if (!ao || !(ao->m_bOnline || ao->m_tSpawnID == ALife::_SPAWN_ID(-1))) return;

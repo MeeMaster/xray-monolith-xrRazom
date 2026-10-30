@@ -215,8 +215,13 @@ The live mirror's AI cut (`shedule_Update`, the binder gate) and the other engin
 [actor-avatar-npc.md](../engine/actor-avatar-npc.md#mirror-npcs).
 
 **Lua, peer-only** (`xrr_patch_client.script`):
-- `se_smart_terrain:register_npc` is a no-op: a host NPC must not take a job on the peer's copy of the
-  smart terrain.
+- `se_smart_terrain:register_npc` and `try_respawn` are no-ops: a host NPC must not take a job on the
+  peer's copy of the smart terrain, and the peer spawns no squads.
+- `se_smart_terrain:update` is replaced (`apply`): it keeps only `dist_to_actor` and
+  `smart_terrain.nearest_to_actor_smart`, which condlists and mods read, and sets `self.disabled = true`
+  every tick. It skips `cse_alife_smart_zone.update`, the debug map spot (`show`), `update_jobs`, `check_smart_faction`, the 12000 s campfire sweep
+  (`bind_campfire.turn_off_campfires_by_smart_name`), and the `actor_on_interaction("smarts")` and
+  `smart_terrain_on_update` callbacks.
 - `xr_motivator` and `bind_monster` `net_spawn` clear the mirror's vertex bookmarks
   (`db.offline_objects[id]`, `db.spawned_vertex_by_id[id]`). Otherwise `net_spawn` would snap the
   mirror to where it last went offline on the peer, over the position the host onlined it at.
@@ -442,31 +447,11 @@ differ. An offline peer squad keeps the position it had when it went offline.
 
 ### The engine facts squads rest on
 
-Vanilla, verified in the tree:
-- `register_member` (`alife_online_offline_group.cpp`) switches: an offline member of an online squad is
-  switched online, and an online member of an offline squad switches the whole squad online. It
-  dereferences the member with no null check.
-- `CSE_ALifeOnlineOfflineGroup::STATE_Read` (`xrServerEntities/xrServer_Objects_ALife_Monsters.cpp`) inserts
-  every listed member with a null pointer; the destructor loops `unregister_member`, which dereferences the
-  pointer unchecked.
-- `m_group_id` is set only in the `CSE_ALifeMonsterAbstract` constructor and by `register_member` /
-  `unregister_member`, and never serialized; Lua's `group_id` is read-only. A member's `on_unregister` and
-  `se:kill()` call `groups().object(m_group_id).unregister_member(ID)` (`alife_monster_abstract.cpp`, and
-  `CSE_ALifeMonsterAbstract::kill` in `xrServerEntities/xrServer_Objects_ALife_Monsters.cpp`), so a
-  dangling `m_group_id` dereferences `end()`.
-- `on_before_register` sets `m_tGraphID = -1` and clears `flUsedAI_Locations`; `graph().add` with an invalid
-  vertex and a live level registry adds nothing (`alife_graph_registry.cpp`), and with no level it parks the
-  object until `setup_current_level`. Only `register_member`'s first member puts a squad into the graph.
-- `register_object` schedules every object (`alife_simulator_base2.cpp`). A squad's `update()` copies the
-  commander's position while `m_bOnline`; the brain and the member-position copy run only when
-  `bfActive()` (`!m_bOnline` and not empty).
-- A member's death unregisters it only through `GE_DIE` → `CALifeSimulatorBase::on_death` →
-  `notify_on_member_death` (`alife_simulator_base2.cpp`). xrRazom's `NPC_DIED` calls `Die()` directly; the
-  host's `unregister_member` reaches the peer as a squad refresh.
-- A squad never goes through `add_online`: `switch_online` onlines each member with
-  `alife().add_online(member)`.
-- Releasing an offline object that is not in the level registry hits a Debug-only `THROW2` in
-  `CSSafeMapIterator::remove` (`safe_map_iterator_inline.h`); Release builds are silent.
+The vanilla facts (membership switching, null members after a read, `m_group_id`, the graph, scheduling,
+death, `add_online`) are in
+[alife-objects-ids.md](../engine/alife-objects-ids.md#the-engine-facts-squads-rest-on). The one that
+shapes the peer: a member's death unregisters it through `GE_DIE`, but xrRazom's `NPC_DIED` calls `Die()`
+directly and sends none, so the host's `unregister_member` reaches the peer as a squad refresh.
 
 ### SQUAD_REGISTRY: map spots, beacons, offline squads
 
@@ -612,6 +597,15 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
   inventory until its next online.
 - **Children of items are released and re-registered on every refresh.** Rare and harmless.
 - **Creature rows carry no attach tail,** so a torch lit before a join may stay off for the joiner.
+- **`CSE_ALifeMonsterBase::on_spawn` is ungated on the peer** (`alife_monster_base.cpp`): it rolls the
+  monster's inventory item and calls `spawn_item`. Its callers are `CALifeSimulatorBase::spawn_item` and
+  two of the `create` overloads; the row and record paths and the gated Lua creates never reach it, but
+  `xrr_create_direct` and the chain window are untraced.
+- **The peer's psy phantoms are local and unverified in-game** †. Mirrors skip `shedule_Update`, so
+  `monster_on_update` never fires; a peer time event, `xrr_peer_phantoms` (`xrr_patch_client.script`),
+  spawns phantoms through `phantom_manager.spawn_dynamic_phantom` every 5 s around mirrors within 30 m
+  whose section has `can_spawn_phantom`, while two or fewer are live.
+- **A `mirror weapon arm timeout` burst after a load stall** is unexplained.
 - **One reliable lane carries everything.** On a slow link a large join bulk delays the messages behind
   it. Not measured.
 - **A dense join is one heavy dispatch frame:** `apply_creature_rows` registers every row of the bulk at

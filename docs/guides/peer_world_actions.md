@@ -470,6 +470,12 @@ reconcile) runs on peers.
 - **Some refusal messages are hard-coded English**: the stash, workbench and stove-syncing messages in
   `xrr_patch_client.script` `actor_on_stash_remove`, `xrr_patch_hideout_furniture.script`
   `peer_pickup` and `xrr_patch_hf_expansion.script` `peer_use_cook`.
+- **"Use matches" from the inventory is broken on every machine** †. Vanilla `bind_campfire` registers
+  its own `actor_on_item_use` before `xrr_patch_activatables` `apply` runs (registration order inferred
+  from `axr_main`'s file order), and that function calls the patched `campfire_go_on` with the match as
+  `obj`. The patched body no longer discharges the match. On a peer it lights the fire locally only and
+  sends `SendInteract` with the match's id, so the host's `OnPlayerInteracted` finds no campfire and
+  nothing lights there.
 - **Quick Release still runs its own poll** instead of `xrr_use_intent.request`.
 - **A modded bed section** (`placeable_section`) needs adding to `is_bed_section`.
 - **Guide travel without Fair Fast Travel** is not covered by the time hooks.

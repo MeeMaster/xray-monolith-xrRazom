@@ -207,6 +207,28 @@ This makes Preblowout Murder's crows (its `surge_manager.script` override), `dyn
 `ReportNextEmission`, psi storm's surge deconfliction and `WeatherManager:change_period`'s pre-blowout
 period read the host's schedule on a peer.
 
+### Level music
+
+A peer plays the host's level music track, from the host's position in it. Vanilla `CLevelSoundManager`
+(`level_sounds.cpp`) picks tracks from the level's `game.ltx` `music_tracks` by game time; its `Update` may
+run on a worker (`seqParallel`), so the shared fields sit behind `m_HostMusicLock`.
+
+**Wire:** `LEVEL_MUSIC` = `str file, u32 elapsed_ms` (`sync/xrr_level_music_sync.cpp`).
+
+**Host:** `PublishPlaying` records each track start with a process-wide serial, and `Update` keeps the
+elapsed time while a session is active. `xrr_level_music_host_tick` (from `XrrNetManager::run_host_broadcasts`)
+sends to all once per serial. `xrr_level_music_send_current` answers a peer's `PEER_LIVE`
+(`net/xrr_rpc_join.cpp`), so a join, rejoin or peer level load starts mid-track.
+
+**Peer:** while `xrr_is_peer_session()`, `Update` runs no picker of its own; it plays only what
+`xrr_handle_level_music` queued (`QueueHostTrack` → `PlayHostTrack`: find the file in this level's tracks,
+stop the current one, `Play(offset)`). Between host tracks the peer is silent.
+
+Most drops are silent: a message before the peer's `PEER_LIVE` or with no level; a resend of the track
+already playing; an offset past the track's length; nothing playing on the host when `PEER_LIVE` arrives
+(the peer waits for the next track). Only a track missing from the peer's level music logs
+(`! [xrRazom][music] host track ... is not in this level's music`).
+
 ## Message map
 
 | Message | Reach | Carries | Details |
@@ -221,6 +243,7 @@ period read the host's schedule on a peer.
 | `ZONE_STATE` | Ready | A zone's whole engine state, per transition and in the join bulk | [anomaly zones](world_sync_objects.md#anomaly-zones) |
 | `ANOMALY_ZONES_SYNC` | World | The anomaly-field layers, after an emission and on each host arrival | [anomaly zones](world_sync_objects.md#anomaly-zones) |
 | `EMISSION` / `EMISSION_SYNC_WITH` | Ready / to the joiner | An emission's edge and the schedule | [world-wide state](#world-wide-state) |
+| `LEVEL_MUSIC` | every peer (`send_rpc_all`); the sender of `PEER_LIVE` | The host's music track and its position | [level music](#level-music) |
 | `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE` | World (`ITEM_STATE`: Ready when its root is a creature or player) | Parent changes, removals with a cause, field changes | [item facts](world_sync_objects.md#item-facts) |
 | `WORLD_OBJECT_SPAWN` / `_REMOVE` | World | Break debris and unsaved world objects | [outside the rows](world_sync_objects.md#outside-the-rows) |
 | `CONTAINER_OPEN` → `CONTAINER_READY` | to the requester | The reply to opening a box, corpse or trader: flags, money, trade profile; never items | [boxes, corpses and traders](world_sync_objects.md#boxes-corpses-and-traders) |
@@ -326,8 +349,13 @@ online gates), `alife_online_offline_group.cpp` (the squad edges and the peer's 
 - **The peer world-init mutes stay.** A row-built peer still has fresh m_data, its own actor and no
   `.scoc`, so first-run mods still see a new game; their results already arrive as host rows, and running
   them again would duplicate content (`xrr_patch_peer_world_init.script`). Three first-run mods are not
-  muted yet: `TB_Remove_Bugged_Stashes`, Fair Fast Travel (`fft_restrictors_spawned`) and the release half
-  of ZCP's `item_removal_done`.
+  muted: `TB_Remove_Bugged_Stashes` (an empty file in the G.A.M.M.A. profile), Fair Fast Travel
+  (`fft_restrictors_spawned`, an info portion) and the release half of ZCP's `item_removal_done`. ZCP's
+  `bar_medic_remove_stuff` and `darkscape_remove_physics_objects` (`game_setup.actor_on_first_update`)
+  also run unmuted on every peer world entry: each sweeps every id for all.spawn objects the host already
+  released, so on a row-built peer it should find nothing †. GAMMA Snipers Remover's periodic `actor_on_update`
+  sweep (`grok_sniper_remover`) is unmuted too; the peer release gate (B4) refuses its releases of host
+  NPCs.
 - **Creatures follow the vanilla client rule,** holding an object only while the server has it online (see
   [the model](#the-model)).
 - **`rtc` by default, never PPMd.** `rtc` (LZO1X-1) compresses a 6 MB cut in about 15 ms against about

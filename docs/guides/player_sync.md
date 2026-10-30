@@ -174,7 +174,8 @@ returns in `PLAYER_STATE`. `apply_player_state` keeps streamed health above zero
 `apply_player_state` builds a vanilla net-update snapshot and hands it to `CActorMP::process_packet`
 and `postprocess_packet`, which xrRazom made protected for this. It then does the three things
 vanilla's `M_CL_UPDATE` handler does, because the RPC path bypasses that handler (its call sites in
-`Level_network_messages.cpp` are gated on `OnClient()`, which is false on every xrRazom machine):
+`Level_network_messages.cpp` are gated on `OnClient()`, which is false on every xrRazom machine;
+[the game type stays single](../engine/networking.md#the-game-type-stays-single)):
 1. **`Level().UpdateDeltaUpd`.** It is the only writer of `lvInterpSteps`. Without it the interpolation
    window is zero, and every correction is a near-snap (stutter and teleports at 100 ms ping).
 2. **A pinned window.** Adaptive interpolation (`net_cl_interpolation 0`) measures one process-wide
@@ -1047,6 +1048,14 @@ Behaviour:
   reconcile by id.
 - **Night vision is not restored** after a gear restore: the lights mask has no night-vision bit.
 - **The first launcher shot after a fresh equip can be a dud** (the asynchronous rocket attach).
+- **The avatar dies silently.** `CActor::Load` builds its death sounds from the object name, so the
+  avatar asks for `sounds\xrr_avatar\die0..3`, which xrRazom does not ship (four `Can't find sound`
+  lines per load). It should play the actor's; the name comes from `cName()`, not a config key, so the
+  ltx cannot redirect it.
+- **PeerDb may drift from the peer's real inventory** †. `XrrPeerDb::store_inventory` replaces the
+  record, while `on_item_add` / `on_item_remove` patch it in between without a log, and a save bakes in
+  whatever drift there is. No item loss is proven. To settle it, log section and id on add and remove,
+  and the id-level diff in `store_inventory`.
 - **Literal player ids:** `fighting_with_actor_npcs` is written only for `AC_ID`; for an avatar the host
   raises `npc_on_fighting_actor` but never writes the table, so `is_enemy_fighting_actor` and
   `sim_squad_scripted`'s empty-table test miss NPCs fighting a peer. `xr_combat_ignore.is_enemy` and
@@ -1079,8 +1088,8 @@ Behaviour:
   are host-delegated and blind to the peer's a-life.
 - **Peer-side Lua can still write its own community matrix** mid-session; the host's deltas re-assert
   it only on its next change. If drift shows, mute the peer-side writers in `xrr_patch_client.script`.
-- **Wounded polish is not built:** transition clips, a heartbeat or vignette, a world marker over downed
-  players, MCM sliders for the tunables.
+- **Wounded polish is not built:** transition clips, a heartbeat or vignette, the rescuer's progress
+  echoed on the downed player's screen, a world marker over downed players, MCM sliders for the tunables.
 - **Loot kneel:** a tall box whose origin is at floor level still kneels. Whether Momopate's Loot
   Stabilizer and Immersive Skinning keep `self.loot` shrinking synchronously and `IsShown()` final when
   `UIMutantLoot.Loot` returns is unverified.

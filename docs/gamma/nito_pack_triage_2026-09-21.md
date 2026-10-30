@@ -36,7 +36,8 @@ Verified independently, not taken from their `VALIDATION.md`:
 - **Zero install-time `XrrIsHosted()` bugs across 18 packages.** They read
   `HOOK_SURFACE.md`'s session-gating contract and gate at call time, with one
   install gate correctly on `XrrWillHost()`.
-- **No wire slots minted.** 15 uses of `xrr_script_event.send` — the sanctioned
+- **No wire slots minted.** 15 uses of `xrr_script_event.send` in the pack's own
+  scripts (6 files) — the sanctioned
   mod relay — and no new `XrrMsgType` rows.
 - API surface used is narrow (7 facade methods) and, with one exception (§4.5),
   each exists on the facade they call it on.

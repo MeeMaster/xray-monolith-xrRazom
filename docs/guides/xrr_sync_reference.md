@@ -45,17 +45,41 @@ strands the entity permanently.
 
 ## ITEM_INTENT wire layout
 
-Peer-originated per-item report, read by `xrr_handle_inv_item_op`
-(`net/xrr_rpc_player_sync.cpp`). The op byte is first; each op's body follows.
-`XrrItemIntentOp` in `net/xrr_net_rpc.h` is the full op list.
+The op byte (`XrrItemIntentOp`, `net/xrr_net_rpc.h`) is first and picks the reader in
+`dispatch_typed` (`net/xrr_net_rpc.cpp`). Every op goes peer → host except `GIVE`, which the host
+also sends to the recipient. Most writers send through `send_up_or_fanout`, which would fan out from the
+host, but the readers act only on the host and a peer drops the rest (`retired direction, dropped`). "container reader" is `xrr_handle_container_intent`
+(`net/xrr_rpc_npc_trade.cpp`); `kind` is the container kind byte.
 
 ```
-u8  op          // XrrItemIntentOp
-u32 item_id     // the SHARED id
-ADD:    XrrItemSnapshot + u8 slot + u8 place
-REMOVE: u8 reason (XrrInvRemoveReason)
-MUTATE: u16 field_mask + per-bit fields in InvFieldMask order
+u8  op                  // XrrItemIntentOp
+ADD (0):          u32 item_id, XrrItemSnapshot, u8 slot, u8 place
+REMOVE (1):       u32 item_id, u8 reason (XrrInvRemoveReason)
+MUTATE (2):       u32 item_id, u16 field_mask, per-bit fields in InvFieldMask order
+TAKE_GROUND (3):  str section, vec3 pos, u32 shared_id
+DROP (4):         vec3 pos, u32 lvid, u16 gvid, u32 shared_id, XrrItemSnapshot
+TAKE (5):         u8 kind, u32 cont, u16 n, {u16 id, str section} x n
+PUT (6):          u8 kind, u32 cont, XrrItemSnapshot
+DETACH_ADDON (7): u8 kind, u32 cont, u8 addon (0 scope, 1 silencer, 2 launcher), matcher snapshot
+UNLOAD (8):       u8 kind, u32 cont, matcher snapshot   // kind 2 = ground: cont is the weapon's own id
+BUY (9), SELL (10): u32 npc, XrrItemSnapshot
+GIVE (11):        u64 sender (0 = host), u64 target, str nick (empty = quiet grant), XrrItemSnapshot
+DISASSEMBLE (12): u8 kind, u32 cont, u16 item, str section, str tool
+CONTAINER_MUTATE (13): u8 kind, u32 cont, u16 item, u16 field_mask, fields
 ```
+
+| Op | Reader |
+| --- | --- |
+| ADD, REMOVE, MUTATE | `xrr_handle_inv_item_op` (`net/xrr_rpc_player_sync.cpp`) |
+| TAKE_GROUND | `xrr_handle_player_item_pickup` |
+| DROP | `xrr_handle_player_item_drop` |
+| TAKE, PUT, DETACH_ADDON, UNLOAD, DISASSEMBLE, CONTAINER_MUTATE | container reader (`CONTAINER_MUTATE` accepts uses, condition and `SE_DATA` only) |
+| BUY, SELL | `xrr_handle_trader_intent` |
+| GIVE | `handle_peer_give_item` on the host; the recipient spawns it with `xrr_spawn_gift_into_actor` |
+
+`GIVE` reaches the recipient from the host's relay in `handle_peer_give_item`, from the host-as-giver
+path in `xrr_item_intent_give`, and from `xrr_item_intent_gift_section` (item id 0xFFFF: the recipient
+spawns its own copy).
 
 The field order for `MUTATE` has exactly one definition,
 `xrr_read_inv_fields` / `xrr_write_inv_fields`, shared with `ITEM_STATE` going

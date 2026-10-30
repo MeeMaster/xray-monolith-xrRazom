@@ -123,6 +123,9 @@ peer's own actor/UI side:
    kill mirrors today only because the same loop then needs `se_npc.group_id` to
    resolve to a squad (`surge_manager.script:1337-1340`,
    `psi_storm_manager.script:509-511`), and a mirror's `group_id` is 65535 (§4).
+   *No longer current:* with squad rows a mirror in a squad the peer holds carries
+   the host squad id (`xrr_peer_link_members`), and the peer no longer runs either
+   sweep while connected (`hold_npc_sweep`, `xrr_patch_weather.script`).
 
 ## 3. Fix
 
@@ -243,6 +246,9 @@ more usefully, an **ordering constraint**:
   `sim:object(65535)` is nil. Give mirrors a resolvable squad while their story id
   is still nil and the peer's own surge sweep becomes able to kill or zombify
   story NPCs' mirrors locally — a desync that the host will not agree with.
+  *No longer current:* squad rows did give mirrors a resolvable squad, and the
+  peer's sweep is now held instead (`hold_npc_sweep`), so this ordering hazard is
+  gone; see [world_sync_creatures.md](../guides/world_sync_creatures.md).
 
 - **The surge sweep is one instance of a class.** Anything a peer runs that asks
   a mirror about its squad takes the no-squad branch today, and some of it is

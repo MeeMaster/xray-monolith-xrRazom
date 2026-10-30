@@ -100,7 +100,8 @@ The rest reaches peers through general mechanisms:
 - **The fire ring.** `nta_utils.spawn_at_position` with `is_anomaly` clears `flCanSave`; the cut and
   creation rows keep unsaved zones anyway ([the cut](../../guides/world_sync_objects.md#what-goes-in)).
   A peer in the host's fire is burned by its own copy: zone damage is local.
-- **The explosions** ride the general runtime-explosive path.
+- **The explosions** ride the general
+  [runtime-explosive path](../../guides/item_sync.md#runtime-explosives).
 - **The hover pose, PDA news and weather FX** are the general script-animation-at-spawn, PDA news and
   weather FX mechanisms.
 

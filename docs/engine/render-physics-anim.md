@@ -113,6 +113,14 @@ attachments, parented to their bone with `script_attachment::SetParentBone`, not
 full-body gesture or a torso overlay), `CHudItem::renderable_Render` skips the owner's in-hand world
 model unless it is a strapped weapon. Render only: the item stays in the hand.
 
+**Vanilla (MT engine): a Lua shader swap is not deferred past the draw.** Draw-list items hold a raw
+`ShaderElement*` from capture to draw (`R_dsgraph::DSGraphItem::pSE`, `Layers/xrRender/r__dsgraph_types.h`).
+`CModelPool::Delete` defers a model while `g_bRendering`, and the pool's own shader reset in
+`CModelPool::DeleteInternal` sits behind that (unordered) test. Lua `set_shader` / `reset_shader`, on a game
+object or a script attachment, reach `dxRender_Visual::SetShaderTexture` / `ResetShaderTexture`, which
+replace the shader at once, mid-render included: upstream row U31 in
+[known_defects.md](../mt/upstream/known_defects.md).
+
 ## Torso animation
 
 **Vanilla: the actor's unzoomed weapon hold plays the `aim_1..3` clips.** `STorsoWpn::Create`
