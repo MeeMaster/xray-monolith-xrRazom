@@ -833,6 +833,10 @@ These ride `SendQuestAccept` pseudo-ids. The NPC comes from the peer's talk lock
 - **Defence.** `xrr_patch_common.script` wraps `xr_combat_ignore.action_process_enemy.enemy_callback`.
   With peers and an avatar enemy, it raises `npc_on_fighting_actor` once per NPC per fight
   (`fighting_players`, cleared on a false result, at death and at unregister).
+  `xr_conditions.is_enemy_fighting_actor` also reads `fighting_players`, so an ignore-combat companion
+  (`beh_companion.ltx` `combat_ignore_cond`) still engages whoever fights a peer.
+  `fighting_with_actor_npcs` stays the host actor's alone: fast travel, sleep and combat music read
+  it as "the host is in combat".
 - **Goodwill †.** A companion is forced to ally toward an avatar only while that peer is disguised
   (`disg_eval_proxy`, `sync/xrr_disguise_sync.cpp`). Whether a companion stays friendly to an
   undisguised peer of a hostile faction is untested.

@@ -313,11 +313,22 @@ local function patch_combat_ignore_proxy_bypass()
     end
 
     -- npc_on_fighting_actor fires only for ene_id == AC_ID; raised for an avatar
-    -- too, so companions turn on whoever fights any player.
+    -- too, so companions turn on whoever fights any player. The set stays out of
+    -- fighting_with_actor_npcs: fast travel, sleep and combat music read that one as
+    -- "the host's actor is in combat".
     local process = xr_combat_ignore.action_process_enemy
     if process and process.enemy_callback then
-        -- Cleared at death and release, so a recycled id raises the callback anew.
+        -- NPC id -> the avatar id it fights. Cleared at death and release, so a recycled
+        -- id raises the callback anew.
         local fighting_players = {}
+        -- beh_companion's combat_ignore_cond: an ignore-combat companion still fights
+        -- whoever fights a player. The avatar test drops an entry whose peer has left.
+        local orig_fighting_actor = xr_conditions.is_enemy_fighting_actor
+        xr_conditions.is_enemy_fighting_actor = function(enemy, npc)
+            if orig_fighting_actor(enemy, npc) then return true end
+            local avatar_id = XrrPeerCount > 0 and enemy:alive() and fighting_players[enemy:id()]
+            return avatar_id and XrrPlayers():IsPlayerDummy(avatar_id) or false
+        end
         RegisterScriptCallback("npc_on_death_callback", function(victim)
             fighting_players[victim:id()] = nil
         end)
@@ -329,8 +340,8 @@ local function patch_combat_ignore_proxy_bypass()
             local result = orig_enemy_callback(self, npc, enemy)
             if XrrPeerCount > 0 and enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
                 local id = npc:id()
-                if result and not fighting_players[id] then
-                    fighting_players[id] = true
+                if result and fighting_players[id] ~= enemy:id() then
+                    fighting_players[id] = enemy:id()
                     SendScriptCallback("npc_on_fighting_actor", npc)
                 elseif not result then
                     fighting_players[id] = nil

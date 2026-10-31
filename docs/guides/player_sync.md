@@ -1056,9 +1056,11 @@ Behaviour:
   record, while `on_item_add` / `on_item_remove` patch it in between without a log, and a save bakes in
   whatever drift there is. No item loss is proven. To settle it, log section and id on add and remove,
   and the id-level diff in `store_inventory`.
-- **Literal player ids:** `fighting_with_actor_npcs` is written only for `AC_ID`; for an avatar the host
-  raises `npc_on_fighting_actor` but never writes the table, so `is_enemy_fighting_actor` and
-  `sim_squad_scripted`'s empty-table test miss NPCs fighting a peer. `xr_combat_ignore.is_enemy` and
+- **Literal player ids:** `fighting_with_actor_npcs` is written only for `AC_ID`, on purpose: its
+  empty-table readers (fast travel, sleep, combat music) mean "the host is in combat". An avatar's fights
+  go to `xrr_patch_common`'s `fighting_players`, which `npc_on_fighting_actor` and
+  `is_enemy_fighting_actor` see; the companion stealth test inside `xr_combat_ignore.is_enemy` and
+  `sim_squad_scripted`'s `can_help_actor` still miss NPCs fighting a peer. `xr_combat_ignore.is_enemy` and
   `ignore_enemy_by_overrides` still give avatars a hand-rolled answer (`relation >= 2`) instead of the
   mod body. The "any player" sites (tasks, bounty credit, companion assist, heli flags) are not fixed.
 - **Vitals:** a host save and load after a peer died returns that peer alive at 1 % (the sidecar's 0.01
