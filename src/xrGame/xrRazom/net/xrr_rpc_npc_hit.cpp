@@ -244,7 +244,8 @@ void xrr_handle_peer_actor_hit(XrrReader& rd)
 }
 
 // The CBaseMonster::HitEntity effects that only run on the monster's machine.
-static void xrr_apply_monster_hit_fx(CActor* actor, float power, const Fvector& hit_dir)
+static void xrr_apply_monster_hit_fx(CActor* actor, const CObject* monster, float power,
+                                     const Fvector& hit_dir)
 {
     if (CurrentGameUI())
     {
@@ -265,7 +266,8 @@ static void xrr_apply_monster_hit_fx(CActor* actor, float power, const Fvector& 
     }
 
     CEffectorCam* ce = actor->Cameras().GetCamEffector((ECamEffectorType)effBigMonsterHit);
-    if (!ce)
+    const shared_str& monster_sect = monster->cNameSect();
+    if (!ce && pSettings->line_exist(monster_sect, "actor_hit_effect"))
     {
         Fvector cam_pos, cam_dir, cam_norm;
         actor->cam_Active()->Get(cam_pos, cam_dir, cam_norm);
@@ -292,7 +294,7 @@ static void xrr_apply_monster_hit_fx(CActor* actor, float power, const Fvector& 
         else                                          id = 0;
 
         string64 sect_name;
-        xr_sprintf(sect_name, "effector_monster_hit_%d", id);
+        xr_sprintf(sect_name, "%s_%d", pSettings->r_string(monster_sect, "actor_hit_effect"), id);
         AddEffector(actor, effBigMonsterHit, sect_name, power);
     }
 
@@ -322,13 +324,14 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
     SHit hit = wire.to_shit(attacker);
     ea->Hit(&hit);
 
-    // Vanilla raises these only from a monster's melee (CBaseMonster::HitEntity).
-    const ALife::EHitType ht = static_cast<ALife::EHitType>(wire.hit_type);
-    if ((ht == ALife::eHitTypeWound || ht == ALife::eHitTypeStrike)
+    // Vanilla raises these only from CBaseMonster::HitEntity with draw_hit_marks, and
+    // every such call is a Wound with the monster as its own weapon.
+    if (static_cast<ALife::EHitType>(wire.hit_type) == ALife::eHitTypeWound
+        && wire.weapon == attacker_id
         && smart_cast<CBaseMonster*>(attacker))
     {
         CActor* a = smart_cast<CActor*>(ea);
-        if (a) xrr_apply_monster_hit_fx(a, wire.power, wire.dir);
+        if (a) xrr_apply_monster_hit_fx(a, attacker, wire.power, wire.dir);
     }
 }
 

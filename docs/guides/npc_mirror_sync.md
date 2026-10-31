@@ -321,11 +321,12 @@ listener (GBO's `set_health_ex`, a bleeding mod) from changing a mirror's health
   attacker is the mirror, corpse or avatar at that id (`MirrorRegistry::resolve_obj`) or, if none
   resolves, the actor itself: the damage applies, with no cascade. The host player's own hit (friendly
   fire) also arrives as id 0, since the host actor's id is 0.
-  - For a Wound or Strike hit from a `CBaseMonster` attacker, `xrr_apply_monster_hit_fx` adds the
-    monster hit feedback:
+  - For a Wound hit from a `CBaseMonster` attacker that is its own weapon, `xrr_apply_monster_hit_fx`
+    adds the monster hit feedback. That is exactly vanilla's `CBaseMonster::HitEntity` with hit marks on;
+    the burer's gravi (`Strike`, marks off) gets none:
     - the `monster_claws` HUD marks;
-    - an `effector_monster_hit_<0..7>` camera effector chosen by angle, skipped while
-      `effBigMonsterHit` runs;
+    - an `<actor_hit_effect>_<0..7>` camera effector from the mirror's section, chosen by angle,
+      skipped while `effBigMonsterHit` runs;
     - `lock_accel_from_monster_hit(power)`.
 
 How damage lands on the peer's actor (owner-applied health) is in [health and vitals](player_sync.md#health-and-vitals).
