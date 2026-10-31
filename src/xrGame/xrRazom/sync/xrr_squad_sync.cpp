@@ -733,11 +733,22 @@ namespace
         return present;
     }
 
+    constexpr u32 PDA_RULE_ERROR_LOG_MS = 30000;
+
     bool lua_pda_rule_shows(lua_State* L, pcstr fac)
     {
+        // A rule that throws fails once per faction every render pass.
+        static u32 s_last_error_log_ms = 0;
+        const bool log_error = s_last_error_log_ms == 0
+                            || Device.dwTimeGlobal - s_last_error_log_ms >= PDA_RULE_ERROR_LOG_MS;
+
         lua_getglobal(L, PDA_RULE_FN);
         lua_pushstring(L, fac);
-        if (!xrr_lua_pcall(L, 1, 1, PDA_RULE_FN)) return false;
+        if (!xrr_lua_pcall(L, 1, 1, log_error ? PDA_RULE_FN : nullptr))
+        {
+            if (log_error) s_last_error_log_ms = Device.dwTimeGlobal;
+            return false;
+        }
         const bool shows = lua_toboolean(L, -1) != 0;
         lua_pop(L, 1);
         return shows;
