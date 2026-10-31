@@ -23,14 +23,9 @@
 #include "PhysicObject.h"
 #include "../../xrServerEntities/PHSynchronize.h"
 #include "../../xrphysics/PhysicsShell.h"
-#include "../../xrphysics/PHObject.h"
-#include "../../xrphysics/ExtendedGeom.h"
 #include "../../xrphysics/IPhysicsShellHolder.h"
 #include "../../xrphysics/PHCharacter.h"
 #include "../../xrphysics/PhysicsCommon.h"
-#include "../../3rd party/ode/include/ode/objects.h"
-#include "../../3rd party/ode/include/ode/mass.h"
-#include "PHMovementControl.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife.h"
@@ -269,10 +264,6 @@ static constexpr float DELAY_SLEW      = 0.1f;
 // A longer gap is a prop resting under the dead band, not its send cadence.
 static constexpr u32   INTERVAL_SAMPLE_MAX_MS = 150;
 
-// Props whose ODE auto-disable the proxy contact callback already cleared.
-// Erase wherever an id's identity can change, or a reused id skips the clear.
-static xr_set<u16> g_proxy_autodisable_off;
-
 void xrr_kin_push(KinObjectState& s, u32 stamp, bool settled,
                   const Fvector& pos, const Fquaternion& quat)
 {
@@ -378,7 +369,6 @@ void XrrPhysBroadcast::apply_kinematic_interp(u32 dt_ms)
         if (!obj || !is_physics_prop(obj))
         {
             m_body_disabled.erase(id);
-            g_proxy_autodisable_off.erase(id);
             it = m_kin_snapshots.erase(it);
             continue;
         }
@@ -483,7 +473,6 @@ void XrrPhysBroadcast::on_object_destroyed(u16 id)
     // Ids recycle: a stale kinematic entry would misflag the id's next object.
     m_kin_snapshots.erase(id);
     m_body_disabled.erase(id);
-    g_proxy_autodisable_off.erase(id);
 }
 
 void XrrPhysBroadcast::reset()
@@ -494,7 +483,6 @@ void XrrPhysBroadcast::reset()
     m_body_disabled.clear();
     m_pending_explosions.clear();
     xrr_host_clock().reset();
-    g_proxy_autodisable_off.clear();
     s_tick_eligible.clear();
     s_tick_to_erase.clear();
     s_tick_players.clear();
@@ -504,65 +492,6 @@ void XrrPhysBroadcast::reset()
     m_housekeep_accum = 0;
     m_scan_accum = 0;
     m_cursor = 0;
-}
-
-// CPHDisablingFull sleeps a low-motion body; contacts keep firing but it stops
-// integrating until woken here.
-static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
-                                  SGameMtl*, SGameMtl*)
-{
-    if (!xrr_session_active()) return;
-    dxGeomUserData* other_gd = bo1
-        ? PHRetrieveGeomUserData(c.geom.g2)
-        : PHRetrieveGeomUserData(c.geom.g1);
-    if (!other_gd || !other_gd->ph_ref_object) return;
-    CObject* other = Level().Objects.net_Find(other_gd->ph_ref_object->ObjectID());
-    if (!other) return;
-
-    // Corpses too: this callback replaces the engine's default auto-wake.
-    const u16  oid     = static_cast<u16>(other->ID());
-    const bool is_prop = is_physics_prop(other);
-    bool is_corpse = false;
-    if (!is_prop)
-    {
-        XrrNetManager* cmgr = XrrNetManager::get();
-        is_corpse = cmgr && cmgr->corpse_broadcast().is_tracked(oid);
-    }
-    if (!is_prop && !is_corpse) return;
-
-    dGeomID our_geom   = bo1 ? c.geom.g1 : c.geom.g2;
-    dGeomID other_geom = bo1 ? c.geom.g2 : c.geom.g1;
-    dBodyID our_body   = dGeomGetBody(our_geom);
-    dBodyID other_body = dGeomGetBody(other_geom);
-    if (!our_body || !other_body) return;
-
-    // Wakes all three engine disable layers. Corpses keep auto-disable: they
-    // must re-sleep after the push to emit a SETTLED frame.
-    if (is_prop && g_proxy_autodisable_off.find(oid) == g_proxy_autodisable_off.end())
-    {
-        dBodySetAutoDisableFlag(other_body, 0);
-        g_proxy_autodisable_off.insert(oid);
-    }
-    CPhysicsShell* shell = nullptr;
-    if (CGameObject* go = smart_cast<CGameObject*>(other))
-    {
-        if (CPhysicsShellHolder* psh = go->cast_physics_shell_holder())
-            shell = psh->PPhysicsShell();
-    }
-    if (shell)
-        shell->Enable();
-    if (CPHObject* obj = other_gd->ph_object)
-    {
-        if (!obj->is_active())
-            obj->activate();
-    }
-    if (!dBodyIsEnabled(other_body))
-        dBodyEnable(other_body);
-}
-
-void xrr_install_proxy_contact_logger(CPHMovementControl* mc)
-{
-    if (mc) mc->SetOjectContactCallback(&proxy_contact_log_cb);
 }
 
 bool xrr_is_peer_kinematic_prop(u16 id)

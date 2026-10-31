@@ -3,7 +3,6 @@
 
 struct XrrReader;
 class  XrrNetManager;
-class  CPHMovementControl;
 
 struct PhysSyncEntry
 {
@@ -108,10 +107,6 @@ void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
                          const Fvector& dir, float impulse, u16 bone_id);
 void xrr_mark_phys_explosion(const Fvector& center, float radius);
 void xrr_physics_sync_reset();
-
-// Not a logger: the contact callback wakes a sleeping prop or corpse body so
-// post-sleep contacts integrate.
-void xrr_install_proxy_contact_logger(CPHMovementControl* mc);
 
 // A copy moved by replayed transforms (a host prop on a peer, a car another machine
 // drives): its contacts are not a crash, and its damage is the authority's to deal.
