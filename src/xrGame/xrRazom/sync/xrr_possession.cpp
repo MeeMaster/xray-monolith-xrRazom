@@ -9,7 +9,6 @@
 #include "xrr_entity_release.h"
 #include "xrr_item_facts.h"
 #include "xrr_item_facts_host.h"
-#include "xrr_item_facts_peer.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_id_space.h"
 #include "../core/xrr_settings.h"
@@ -42,8 +41,6 @@
 #include "xrServer_Objects_ALife.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrServer_Objects_ALife_Monsters.h"
-#include <cmath>
-#include <cstdlib>
 
 void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
                             const XrrItemSnapshot& snap)
@@ -617,129 +614,6 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
         to_self  ? " (self)"  : "",
         copy_online ? "" : " [from CSE]");
     return XrrMoveResult::Applied;
-}
-
-// Spike: peer-side console exercise of xrr_move_item's detach-to-world arm.
-
-namespace
-{
-    constexpr float SPIKE_RADIUS = 15.f;
-
-    Fvector spike_ground_pos(CObject* actor)
-    {
-        Fvector fwd = actor->XFORM().k;
-        fwd.y = 0.f;
-        if (fwd.magnitude() < EPS_S) fwd.set(0.f, 0.f, 1.f);
-        fwd.normalize();
-        Fvector pos = actor->Position();
-        pos.mad(fwd, 1.f);
-        return pos;
-    }
-
-    u16 spike_pick_item(CObject* mirror)
-    {
-        CInventoryOwner* io = smart_cast<CInventoryOwner*>(mirror);
-        if (!io) return u16(-1);
-
-        if (CInventoryItem* active = io->inventory().ActiveItem())
-            return static_cast<u16>(active->object().ID());
-        for (CInventoryItem* it : io->inventory().m_all)
-        {
-            if (it)
-                return static_cast<u16>(it->object().ID());
-        }
-        return u16(-1);
-    }
-
-    const char* spike_verdict(XrrMoveResult r)
-    {
-        switch (r)
-        {
-        case XrrMoveResult::Applied:  return "MOVED";
-        case XrrMoveResult::NoOp:     return "no-op (already there)";
-        case XrrMoveResult::InFlight: return "in flight (ask again next frame)";
-        default:                      return "refused (see the line above)";
-        }
-    }
-}
-
-void xrr_spike_move(const char* args)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active())
-    {
-        Msg("![xrRazom][possess] spike_move: no active session");
-        return;
-    }
-    if (mgr->is_host())
-    {
-        Msg("![xrRazom][possess] spike_move: PEER-only — xrr_move_item is the peer-side verb "
-            "(the host has xrr_transfer_item)");
-        return;
-    }
-    if (!g_pGameLevel)
-    {
-        Msg("![xrRazom][possess] spike_move: no level");
-        return;
-    }
-    CObject* actor = Level().CurrentEntity();
-    if (!actor)
-    {
-        Msg("![xrRazom][possess] spike_move: no local actor");
-        return;
-    }
-
-    const Fvector ground = spike_ground_pos(actor);
-
-    const int want_host = (args && *args) ? std::atoi(args) : 0;
-    if (want_host > 0 && want_host <= 0xFFFF)
-    {
-        Msg("[xrRazom][possess] spike_move: host id %d -> ground (%.2f %.2f %.2f)",
-            want_host, ground.x, ground.y, ground.z);
-        const XrrMoveResult r = xrr_move_item(static_cast<u32>(want_host), 0xFFFFu, &ground);
-        // Posing a world move is the fact handler's job, not the verb's.
-        if (r == XrrMoveResult::Applied)
-            xrr_queue_world_item_fixup(static_cast<u16>(want_host), ground, Fvector{0.f, 0.f, 0.f});
-        Msg("[xrRazom][possess] spike_move: %s", spike_verdict(r));
-        return;
-    }
-
-    u16   best_mirror = u16(-1);
-    u16   best_item   = u16(-1);
-    float best_d2     = SPIKE_RADIUS * SPIKE_RADIUS;
-    const u32 n = Level().Objects.o_count();
-    for (u32 i = 0; i < n; ++i)
-    {
-        CObject* m = Level().Objects.o_get_by_iterator(i);
-        if (!m || m->getDestroy() || !xrr_is_remote_authored(m)) continue;
-        const float d2 = m->Position().distance_to_sqr(actor->Position());
-        if (d2 > best_d2) continue;
-        const u16 item = spike_pick_item(m);
-        if (item == u16(-1)) continue;
-        best_d2     = d2;
-        best_mirror = m->ID();
-        best_item   = item;
-    }
-
-    if (best_item == u16(-1))
-    {
-        Msg("![xrRazom][possess] spike_move: no mirror within %.0f m is holding a movable item "
-            "(stand next to one, or pass a host id explicitly)", SPIKE_RADIUS);
-        return;
-    }
-
-    // Host ids are our ids, except for an item whose adoption fell back.
-    const u32 arg_id = best_item;
-
-    Msg("[xrRazom][possess] spike_move: mirror local=%u at %.1f m holds local item %u "
-        "(host %u) -> ground (%.2f %.2f %.2f)",
-        best_mirror, std::sqrt(best_d2), best_item, arg_id, ground.x, ground.y, ground.z);
-
-    const XrrMoveResult r = xrr_move_item(arg_id, 0xFFFFu, &ground);
-    if (r == XrrMoveResult::Applied)
-        xrr_queue_world_item_fixup(static_cast<u16>(arg_id), ground, Fvector{0.f, 0.f, 0.f});
-    Msg("[xrRazom][possess] spike_move: %s — now look at the ground on the NEXT frame",
-        spike_verdict(r));
 }
 
 namespace

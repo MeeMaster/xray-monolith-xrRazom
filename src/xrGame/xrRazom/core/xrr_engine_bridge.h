@@ -194,9 +194,6 @@ extern int g_xrr_rows_drop_chunk;
 
 extern int g_xrr_pstor_dump_dropped;
 
-// Dev-only.
-void xrr_spike_move(const char* args);
-
 // "xrr_net_sim <lag_ms> [loss_pct] [reorder_pct] [reorder_ms]"; empty prints, "off" clears.
 void xrr_net_sim_cmd(const char* args);
 

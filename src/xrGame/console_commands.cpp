@@ -2728,17 +2728,6 @@ public:
     }
 };
 
-// xrRazom: thin registration only — the body lives in
-// xrRazom/sync/xrr_possession.cpp behind the xrr_spike_move bridge declaration,
-// so this engine file sees no xrRazom internals. bEmptyArgsHandled because the
-// argument-less form is the useful one (item ids are unreadable in-game).
-class CCC_XrrSpikeMove : public IConsole_Command
-{
-public:
-	CCC_XrrSpikeMove(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
-	virtual void Execute(LPCSTR args) { xrr_spike_move(args); }
-};
-
 // xrRazom: wounded/rescue solo test gate + forced enter/exit — body in
 // xrRazom/sync/xrr_wounded.cpp behind the bridge declaration.
 class CCC_XrrWoundedDebug : public IConsole_Command
@@ -2968,11 +2957,6 @@ void CCC_RegisterCommands()
 	// xrRazom: GNS fake-network simulator for local latency testing (lag is
 	// per direction: "xrr_net_sim 50 2" ≈ a 100 ms-ping peer with 2% loss).
 	CMD1(CCC_XrrNetSim, "xrr_net_sim");
-
-	// xrRazom: debug command — peer-side re-parent verb, to the ground.
-	// See xrr_spike_move in xrRazom/core/xrr_engine_bridge.h. Self-gating (one
-	// log line and no work outside a peer session), so this is inert in vanilla.
-	CMD1(CCC_XrrSpikeMove, "xrr_spike_move");
 
 	// xrRazom: wounded/rescue solo debug.
 	CMD1(CCC_XrrWoundedDebug, "xrr_wounded_debug");

@@ -116,18 +116,3 @@ Buying and selling are `ITEM_INTENT` ops (`XRR_INTENT_BUY` / `XRR_INTENT_SELL`);
 the host's resulting transfer goes out as an ordinary `ITEM_MOVE` from the
 ownership seam. Looking for a `TRADE_*` row in `xrr_msg_table.h` finds nothing
 because there is nothing to find.
-
----
-
-## xrr_spike_move console command
-
-Peer-side exercise of `xrr_move_item`'s detach-to-world arm
-(`sync/xrr_possession.cpp`):
-
-| form | target |
-| --- | --- |
-| `xrr_spike_move` | the nearest mirror's first movable item |
-| `xrr_spike_move <host_id>` | exactly this host id |
-
-What it proves is not the success line but whether the item is STILL THERE on
-the next frame — that is what the destroy exemption buys.
