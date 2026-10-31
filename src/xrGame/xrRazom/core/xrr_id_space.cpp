@@ -141,8 +141,11 @@ namespace
     u32 s_peer_pool_granted_total = 0;   // across the current world-entry
     u32 s_peer_starved_mints = 0;        // fresh mints that ran with a dry pool
     bool s_peer_refill_in_flight = false;
+    u32  s_peer_refill_asked_frame = 0;
 
     constexpr u32 REFILL_AT = xrr::idspace::LEASE_INITIAL / 2;
+    // The host answers nothing when it holds no lease record or has no free ids.
+    constexpr u32 REFILL_RETRY_FRAMES = 1200;
 
     bool s_world_ids_prepared = false;
     bool s_lease_from_queue   = false;   // this boot's lease came from the await step
@@ -548,9 +551,12 @@ u16 xrr_lease_draw()
     const u16 id = s_peer_pool.back();
     s_peer_pool.pop_back();
 
-    if (!s_peer_refill_in_flight && s_peer_pool.size() < REFILL_AT && mgr)
+    const bool refill_unanswered = s_peer_refill_in_flight
+        && Device.dwFrame - s_peer_refill_asked_frame > REFILL_RETRY_FRAMES;
+    if ((!s_peer_refill_in_flight || refill_unanswered) && s_peer_pool.size() < REFILL_AT && mgr)
     {
         s_peer_refill_in_flight = true;
+        s_peer_refill_asked_frame = Device.dwFrame;
         const u16 wanted = static_cast<u16>(xrr::idspace::LEASE_INITIAL - s_peer_pool.size());
         XrrWriter w;
         w.w_u64(mgr->get_my_snetid());

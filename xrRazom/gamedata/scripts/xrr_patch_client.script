@@ -149,9 +149,6 @@ function apply()
                 ui_item.get_sec_name("itm_sleepbag"), "ui_pda2_actor_sleep_location", "")
             return { id = XRR_SLEEPBAG_STUB_ID }
         end
-        if sec and string.match(sec, "level_changer") then
-            return alife():xrr_create_direct(sec, pos, lid, gid, id, state)
-        end
         -- Gated: only the local actor may be a parent; a host object's contents arrive as rows.
         if id then
             return alife():create(sec, pos, lid, gid, id, state)

@@ -690,6 +690,14 @@ void CLevel::ProcessSpawnEvents()
                     if (spawn_antifreeze_debug) Msg("![ProcessSpawnEvents] object absent or offline, do not spawn, section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
                     continue;
                 }
+                // xrRazom: a peer evicts a squatter at a host id while its spawn waits here,
+                // and the host's CSE of another section takes the id.
+                if (xrr_peer_world() && obj->s_name != section)
+                {
+                    Msg("![xrRazom] stale spawn of [%s] at id %u skipped: the id is now [%s]",
+                        section.c_str(), u32(obj_id), obj->s_name.c_str());
+                    continue;
+                }
             }
         }        
 

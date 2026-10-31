@@ -182,7 +182,7 @@ XRR_MSG( WORLD_FIXTURE,           0, "W_FIXTURE"     )  // creation rows (DELTA)
 // would be dropped with the old world.
 XRR_MSG( ALIFE_TELEPORT,          1, "AL_TELEPORT"   )  // a world fixture's teleport_object: peer→host request, host→all apply; id, section, gvid, lvid, pos
 XRR_MSG( PEER_STASH_DEPLOY,       0, "PEER_STASH"    )  // backpack/tent/sleepbag; the host mints + marks
-XRR_MSG( DESPAWN_REQUEST,         0, "DESPAWN_REQ"   )
+XRR_MSG( DESPAWN_REQUEST,         0, "DESPAWN_REQ"   )  // u16 id, section: the host refuses an id whose section differs
 XRR_MSG( WORLD_USE_INTENT,        0, "WORLD_USE"     )  // never relayed: the world half of a named use-verb
 XRR_MSG( MUTANT_LOOT,             0, "MUT_LOOT"      )  // REQUEST/STATE/CLOSE/LOOTED: the host locks and stores; the first looter rolls
 XRR_MSG( ITEM_SPAWN,              0, "ITEM_SPAWN"    )  // what creation rows don't carry: player items, a drop to the ground, unsaved items

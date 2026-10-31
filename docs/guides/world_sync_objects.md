@@ -184,8 +184,7 @@ The build keeps two peer-side sets:
 asks `xrr_client_alife_create_blocked` (`mirror/xrr_mirror_registry.cpp`). On a peer it returns nil
 except for a create parented to the peer's own actor (`id_parent == 0`) and inside the peer-chain
 window ([item_sync.md](item_sync.md#container-held-writes-the-chain-window)). It logs three blocked
-creates a frame by name, then a count. Its `_G.alife_create` shim sends `level_changer` sections to the
-ungated `xrr_create_direct`.
+creates a frame by name, then a count.
 
 ## Runtime creations: creation rows
 
@@ -358,7 +357,10 @@ unguarded (`bind_light_furniture`) would crash in that frame. In a session `CGam
    (mid-destroy): **Wait**.
 4. Only then, when `spawns_online`: **Wait** while `xrr_client_slots_clear` is false, that is while
    `net_Find(id)` resolves, `Level().PostponedSpawn(id)` holds the id, or any child of the CSE still has a
-   live client object. Tested before the adopt, an orphan would keep this false for good.
+   live client object. Tested before the adopt, an orphan would keep this false for good. The test
+   cannot see a spawn the prefetch thread has swapped out, so it can answer clear while the squatter's
+   `M_SPAWN` is still queued; `CLevel::ProcessSpawnEvents` then skips that packet in a peer world because
+   its section is not the adopted CSE's (`stale spawn of […] skipped`) †.
 5. **Claimed.**
 
 A release on the peer is synchronous on the server side: `CLevel::Send` runs the local server inline
@@ -946,8 +948,6 @@ path exists but has not been seen in-game.
   the level graph, patch it there.
 - **A peer mod that releases ground items** releases host items on the peer, which are then gone there:
   only `release_item_manager` is switched off.
-- † **A `level_changer` a peer's Lua creates** goes through the ungated `xrr_create_direct`: a peer-local
-  object no channel announces. No base-game caller exists.
 - **A peer squatter eviction erases a parked stash spot,** because the forget runs before the host gate.
 - **Evicting a host-named occupant is not flagged as an id-space break.** `xrr_release_squatter` refuses only
   this peer's own actor and items, host creatures and avatars; it evicts a world static or an item parented

@@ -437,7 +437,7 @@ end
 -- NPC deaths are the host's and replicate: a peer sweep would judge mirrors by its own wave.
 local function hold_npc_sweep(class, orig)
     function class:kill_objects_at_pos(...)
-        if XrrIsConnected() then return end
+        if XrrIsClient() then return end   -- also holds in the orphaned frames after a host drop
         return orig(self, ...)
     end
 end

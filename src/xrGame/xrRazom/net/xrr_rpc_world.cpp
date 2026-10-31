@@ -23,6 +23,8 @@
 #include "../sync/xrr_zone_state_sync.h"
 #include "../sync/xrr_mcm_sync.h"
 #include "../sync/xrr_level_music_sync.h"
+#include "../sync/xrr_entity_release.h"
+#include "xrServer_Objects_ALife.h"
 #include "../player/xrr_player_manager.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -475,14 +477,34 @@ static void handle_emission(lua_State* L, XrrReader& rd)
 void xrr_world_request_entity_despawn(XrrNetManager* mgr, u16 se_id)
 {
     if (mgr->is_host()) return;
+    const CSE_Abstract* se = xrr_server_entity(se_id);
+    if (!se)
+    {
+        Msg("![xrRazom] despawn request for id %u not sent: no server entity here", u32(se_id));
+        return;
+    }
     XrrWriter w;
-    w.w_u32(se_id);
+    w.w_u16(se_id);
+    w.w_str(se->s_name.c_str());
     mgr->send_to_host_reliable(XrrMsgType::DESPAWN_REQUEST, w.buf);
 }
 
+// The section fingerprints the id: a stale one must not release the id's successor.
 static void handle_despawn_request(lua_State* L, XrrReader& rd)
 {
-    u32 server_id = rd.r_u32();
+    const u16 server_id = rd.r_u16();
+    char section[256];
+    xrr_copy_strview(section, rd.r_str());
+    if (!rd.good()) return;
+
+    const CSE_Abstract* se = xrr_server_entity(server_id);
+    if (!se) return;
+    if (xr_strcmp(se->s_name.c_str(), section) != 0)
+    {
+        Msg("![xrRazom] despawn request refused: id %u is [%s], the peer asked for [%s]",
+            u32(server_id), se->s_name.c_str(), section);
+        return;
+    }
     lua_pushnumber(L, server_id);
     xrr_lua_call_safe(L, "OnEntityDespawnRequest", 1);
 }

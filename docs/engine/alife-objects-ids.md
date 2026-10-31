@@ -243,7 +243,10 @@ that brings something online and then needs its object has to defer to a per-tic
 waits in `game_events`; `CLevel::ProcessGameEvents` either spawns it at once (`cl_Process_Spawn`) or moves
 it to `prefetch_events`; the prefetch thread (`CLevel::ProcessPrefetchEvents`) swaps that batch into
 `saved_prefetch_events` while it loads the models, then moves it to `spawn_events`. A spawn in
-`game_events` or in the swapped-out batch is invisible to it.
+`game_events` or in the swapped-out batch is invisible to it. `CLevel::ProcessSpawnEvents` then skips a
+queued packet only when its CSE is absent or offline, never when the section differs, so a stale
+`M_SPAWN` for a recycled id would spawn the old section over the new CSE. xrRazom skips such a packet in a
+peer world (`stale spawn of […] skipped`) †.
 
 **Vanilla: the CSE is read once, at `net_Spawn`.** Whatever the object takes from its server entity, it
 takes then. Writing the CSE afterwards changes nothing in the live object, and the live object cannot be

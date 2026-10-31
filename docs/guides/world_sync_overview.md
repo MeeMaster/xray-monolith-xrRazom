@@ -196,7 +196,8 @@ measured against the host's clock.
 - The `update()` wrapper (`sched_peer_tick`) does nothing until the manager is seeded, then saves `_delta`
   and the anchor, runs the original and puts both back. `new_surge_time` / `new_psi_storm_time` do nothing
   while connected. `start` runs only when forced by the host's `EMISSION`, and `kill_objects_at_pos` is held
-  (`hold_npc_sweep`): NPC deaths are the host's.
+  (`hold_npc_sweep`, on `XrrIsClient()` so the orphaned frames after a host drop hold too): NPC deaths are
+  the host's.
 - `peer_init_emission_managers` (on `on_game_load`) creates and initializes both managers at world entry,
   surge first (psi's `initialize()` reads `surge_manager.SurgeManager.ini`). A peer's m_data holds no
   manager state, so without it both stay nil until the first `main_loop` tick, and

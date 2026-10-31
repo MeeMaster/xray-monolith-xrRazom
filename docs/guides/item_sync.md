@@ -66,7 +66,8 @@ stamped with an older world generation is discarded first, without freeing its i
 
 **One refill in flight.** `xrr_lease_draw` asks when the pool is below `REFILL_AT` (`LEASE_INITIAL / 2`)
 and no refill is in flight: `ID_LEASE_REFILL` with wanted = `LEASE_INITIAL` minus the pool. Any applied
-grant clears the latch. The host (`xrr_handle_id_lease_refill`) takes the peer's identity from the sending
+grant clears the latch. The host answers nothing when it holds no lease record for the peer or has no free
+ids, so a refill unanswered after `REFILL_RETRY_FRAMES` (1200 frames) is asked again †. The host (`xrr_handle_id_lease_refill`) takes the peer's identity from the sending
 connection, never from the payload's netid (a mismatch is logged, `using the sender`). `host_refill_lease`
 clamps the count to `LEASE_INITIAL`, and `host_mint_into_lease` caps it at the host's free ids (`short
 grant`).
@@ -748,7 +749,9 @@ condition. On a peer these writes would stay local. So:
      `xrr_core.script` → `XrrAlife():RequestEntityDespawn`), except for a creature or a squad, which
      stay refused. The forward bypasses the C++ release gate (`xrr_peer_release_blocked`). The host's
      `OnEntityDespawnRequest` (`xrr_net_server.script`) refuses id 0 or 65535, a missing entity, a
-     creature and a player avatar, then releases;
+     creature and a player avatar, then releases. Before it, `handle_despawn_request`
+     (`net/xrr_rpc_world.cpp`) refuses an id whose section differs from the one the peer read off its own
+     CSE: a stale id must not release the id's successor †;
    - a write to a container-held item is forwarded (`xrr_peer_container_mutate_parent`).
 3. **The forward is a report, not a request:** `CONTAINER_MUTATE` (`xrr_send_container_mutate`,
    `sync/xrr_container_intent.cpp`) with condition, remaining uses or se data. The peer's
@@ -1168,9 +1171,6 @@ Ids:
 - **The census samples only at session start**, so the id budget during a long session is not logged.
 - **A peer mint before the first grant logs nothing**: `xrr_lease_draw` returns no id silently and the
   caller mints a fresh local id. Only a dry pool after a grant logs `lease pool DRY`.
-- **A refill the host ignores strands the latch.** `host_refill_lease` drops a request from a peer with no
-  lease record (`… with no lease record — ignored`), and the peer's in-flight latch stays set until its
-  next world entry, so it asks no more and its pool can run dry.
 - Older-sidecar residuals: a pre-v13 sidecar's re-take order is arbitrary; an inventory report after the
   materialise can leave bolts at old ids; a dry-pool local mint on an offline peer's mark is refused at
   `ADD`.
