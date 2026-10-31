@@ -1665,6 +1665,11 @@ xrr_patch_encyclopedia.mute_during_apply(my_mod, "announce_unlock")
 
 `xrr_patch_encyclopedia_messages_restored.script` is the shipped example.
 
+**Your mod adds a recipe book.** Only notes are shared. Map the book to a note in
+`[encyclopedia_interactivity__notes]` (`recipe_my_book = encyclopedia__notes_recipe_my_book`),
+or reading it stays with the player who read it. Registering the note in a category
+is optional. `mod_encyclopedia_interactivity_xrr_powered_exos.ltx` is the shipped example.
+
 **Your handheld item in another player's hands.** Other players see what you
 hold through your avatar: a drawn detector, PDA, glowstick or hand flashlight
 is shown as its model on the avatar's hand. Vanilla's `attach_position_offset`

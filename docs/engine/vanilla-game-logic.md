@@ -131,6 +131,13 @@ functions. It decides whether an unlock happened with `is_unlocked_note` / `is_u
 not with the wrapped function's return. A mod wrapper further out (Voiced Actor Refined) can throw
 after the vanilla unlock has landed, which loses the return value.
 
+**Vanilla: a `"notes"` interaction unlocks only what `[encyclopedia_interactivity__notes]` maps.**
+A recipe book with no row unlocks nothing, and the funnel never sees it; GAMMA's
+`workshop_autoinject.script` falls back to its own `known_recipe` table for such books.
+`unlock_note` does not require the note to be registered in a category. xrRazom maps Powered Exos'
+books to unregistered notes, and `xrr_collect_encyclopedia` walks the interactivity rows too
+([powered_exos.md](../gamma/mods/powered_exos.md)).
+
 ## Relations and goodwill
 
 ### How attitude is computed

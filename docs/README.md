@@ -165,6 +165,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [zcp.md](gamma/mods/zcp.md) | implemented | ZCP `smr_loot` peer crash on opening a box; host-generated container loot and how box-open listeners are contained |
 | [3dss.md](gamma/mods/3dss.md) | implemented † | 3DSS canted-sight and magnifier state registered to travel with the weapon; the magnifier half untested; shader swaps from NPC slot changes and an unpinned peer reticle-pass CTD |
 | [immersive_sleep.md](gamma/mods/immersive_sleep.md) | implemented | Immersive Sleep / G.A.M.M.A. Sleep Balance tiredness veto made party-wide through peer vars |
+| [powered_exos.md](gamma/mods/powered_exos.md) | implemented | Powered Exos recipe books unlocked only `workshop_autoinject`'s local `known_recipe`; an interactivity row routes them through the shared encyclopedia |
 | [quick_action_wheel.md](gamma/mods/quick_action_wheel.md) | implemented | Quick Action Wheel layout carried in the peer m_data blob; id-bearing entries validated at the first update |
 | [warfare.md](gamma/mods/warfare.md) | in-progress | Warfare A-Life overhaul on a peer: its second simulation suppressed; warfare state replication still absent |
 | [fair_autocomplete_tasks.md](gamma/mods/fair_autocomplete_tasks.md) | implemented † | Fair Autocomplete Tasks' `task_callback` lost to our file-scope capture; fixed, untested (the mod is disabled) |
