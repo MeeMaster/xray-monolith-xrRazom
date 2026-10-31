@@ -757,8 +757,9 @@ the op in a `pcall`, and restores all three.
 **Peer wrappers** (`install_peer_orders`, once, flag `axr_companions._xrr_orders_forwarded`).
 - Every setter becomes a tagged forwarder (`set|<name>`).
 - The five `set_companion_squad_*_mode` forward `squad|…`.
-- `get_companion_<kind>_mode(nil)` reads the first roster companion. `cycle_companions_<kind>_mode`
-  computes the next state from it, shows the message locally, and forwards `cycle` with `ALL`.
+- `get_companion_<kind>_mode(nil)` reads the first roster companion, or with none the state this peer
+  last cycled to. `cycle_companions_<kind>_mode` computes the next state from it, shows the message
+  locally, and forwards `cycle` with `ALL`.
 - `move_to_point` forwards `move|lvid` from the camera ray, but only when Useful Idiots is not loaded.
 - `companion_add_waypoints` and `companion_remove_waypoints` forward.
 - `utils_obj.execute_script_on_squad` is wrapped: a tagged forwarder is called once with the original
@@ -1092,7 +1093,6 @@ timeout.
 - **The snapshot's clear-all does not strip flags** already applied to a mirror that stays online
   across it, for example over a same-level save load.
 - **A refused companion take gets no feedback** and no correction back to the peer.
-- **With no companion mirror online**, a peer's cycle forwards stale local state. This is harmless.
 - **Two peers recruiting at once can both pass the cap.**
 - **Useful Idiots.**
   - A peer's `GLOBAL_STATE` display does not follow the host's global orders.

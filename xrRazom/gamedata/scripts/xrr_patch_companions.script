@@ -495,12 +495,15 @@ local function install_peer_orders()
         end
 
         -- The "all companions" mode: the peer's _current_states never moves, so
-        -- it is read off the first companion's replicated infos instead.
+        -- it is read off the first companion's replicated infos instead, and with
+        -- no companion off the last state this peer cycled to.
         local get_name = "get_companion_" .. kind .. "_mode"
         local orig_get = axr_companions[get_name]
+        local cycled
         local get_mode = function(npc)
             if npc then return orig_get(npc) end
             local first = peer_roster()[1]
+            if not first and cycled then return cycled end
             return orig_get(first)
         end
         axr_companions[get_name] = get_mode
@@ -508,6 +511,7 @@ local function install_peer_orders()
         local states = CYCLE_STATES[kind]
         axr_companions["cycle_companions_" .. kind .. "_mode"] = function(force_mode, no_msg)
             local state = force_mode or (get_mode() % #states) + 1
+            cycled = state
             if not no_msg then
                 actor_menu.set_msg(1, game.translate_string("st_" .. states[state]), 8)
             end
