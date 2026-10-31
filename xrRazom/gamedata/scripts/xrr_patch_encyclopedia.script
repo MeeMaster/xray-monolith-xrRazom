@@ -114,32 +114,42 @@ end
 
 -- No Lua caller: the engine calls this to build the join bulk. The unlocked
 -- tables are module locals with no enumerator, hence the walk over the ltx.
+-- Interactivity rows can name a note no category registers (Powered Exos recipes).
 function xrr_collect_encyclopedia()
-    local out = {}
+    local out, seen = {}, {}
     local enc = ui_pda_encyclopedia_tab
     if not enc then return out end
 
-    local ini = ini_file("plugins\\encyclopedia.ltx")
-    if not (ini and ini:section_exist("encyclopedia")) then return out end
+    local function collect(section)
+        if section and section ~= "" and not seen[section] and is_unlocked(section) then
+            seen[section] = true
+            out[#out + 1] = section
+        end
+    end
 
-    local cat_count = ini:line_count("encyclopedia") or 0
-    for i = 0, cat_count - 1 do
-        local _, cat = ini:r_line("encyclopedia", i, "", "")
-        if cat and cat ~= "" and ini:section_exist(cat) then
-            local n = ini:line_count(cat) or 0
-            for j = 0, n - 1 do
-                local _, section = ini:r_line(cat, j, "", "")
-                if section and section ~= "" then
-                    local unlocked
-                    if is_note(section) then
-                        unlocked = enc.is_unlocked_note(section)
-                    else
-                        unlocked = enc.is_unlocked_article(section)
-                    end
-                    if unlocked then
-                        out[#out + 1] = section
-                    end
+    local ini = ini_file("plugins\\encyclopedia.ltx")
+    if ini and ini:section_exist("encyclopedia") then
+        local cat_count = ini:line_count("encyclopedia") or 0
+        for i = 0, cat_count - 1 do
+            local _, cat = ini:r_line("encyclopedia", i, "", "")
+            if cat and cat ~= "" and ini:section_exist(cat) then
+                local n = ini:line_count(cat) or 0
+                for j = 0, n - 1 do
+                    local _, section = ini:r_line(cat, j, "", "")
+                    collect(section)
                 end
+            end
+        end
+    end
+
+    local inter = ini_file("plugins\\encyclopedia_interactivity.ltx")
+    local notes = "encyclopedia_interactivity__notes"
+    if inter and inter:section_exist(notes) then
+        local n = inter:line_count(notes) or 0
+        for i = 0, n - 1 do
+            local _, _, value = inter:r_line(notes, i, "", "")
+            for _, section in ipairs(str_explode(value or "", ",")) do
+                collect(section)
             end
         end
     end
