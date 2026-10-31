@@ -121,8 +121,10 @@ own lines.
 
 ## Known gaps
 
-- **Artefact movement drifts.** The host moves artefacts by script and the item channels do not
-  re-send the position. Cosmetic; it corrects on pickup.
+- **Artefact movement drifts.** The host kicks off-path artefacts by script (`move_artefact`:
+  `apply_force` + `set_const_force`); nothing drives the peer's body, and `ARTIFACT_POS` only corrects
+  errors above 10 cm, by a push or, above 50 cm, a teleport. Cosmetic. Design:
+  [xrr_host_driven_motion.md](../../designs/world/xrr_host_driven_motion.md).
 - **Rare peer-only anomaly visuals** with players co-located: seen once, not separable from the logs.
 - **Flash vs a monster with the peer adjacent:** whether the peer ever runs DAO's monster hit for a
   mirror has been seen host-side only; the `[srm]` refusal holds either way. †
