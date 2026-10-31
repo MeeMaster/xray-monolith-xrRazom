@@ -695,7 +695,8 @@ The giver marks the item (`xrr_mark_send_to_peer_transfer`), so its own drop sea
 `REMOVE TRANSFERRED` instead of a drop.
 
 When the host is the giver (`xrr_item_intent_give`, `net/xrr_item_intent_send.cpp`), it transfers the
-item to the recipient's avatar and sends `GIVE`.
+item to the recipient's avatar and sends `GIVE`. When the recipient has no avatar or the transfer is
+refused, the gift is refused and the host keeps the item, as on the peer-giver path †.
 
 **Section-only gifts** are the host handing a peer a fresh item, as a use-intent pickup does:
 `XrrPlayers():SendGiftSection(netid, section, condition)` → `xrr_item_intent_gift_section`. It sends
@@ -903,7 +904,8 @@ XP, FDDA body search, Ironman).
    (`xrr_net_client.script`). It sets `_G.xrr_looting_for_peer`, so a wrapper can tell the looter is a
    peer, runs `create_release_item` through the module field (so wrappers fire), then
    `item_money.actor_on_loot_money`. The reply waits a server tick
-   (`xrr_schedule_deferred_box_send`), so the created items are in the inventory.
+   (`xrr_schedule_deferred_box_send`), so the created items are in the inventory. A dead player's
+   avatar (`xrr_is_player_dummy`) skips the Lua call: its body holds the player's real gear.
 
 **Each machine's per-player riders fire at its own first open.** Vanilla's `death_dropped` flag is set
 inside `create_release_item` on the machine that runs it. The peer runs its own vanilla branch at its
@@ -1185,9 +1187,7 @@ Possession:
 - **A mid-play bolt `ADD` never promotes**; only an inventory report does.
 - **`xrr_move_item`'s server-entity-to-world arm** writes position, node and game vertex but not the
   angle.
-- **A host-as-giver transfer that fails** releases the host's copy, and the recipient spawns one at the
-  released id, racing that id's `ITEM_REMOVE`. Reachable only when the recipient's avatar has no
-  materialised inventory.
+- **A refused host-as-giver gift gives the host no feedback** beyond a log line.
 
 Item data:
 - **Only `CWeaponMagazined::ReloadMagazine` reports a peer's reload.** `CWeaponSSRS::ReloadMagazine` (no
@@ -1211,10 +1211,9 @@ Item data:
   re-attach fails `CanAttach` until the host's fact lands.
 
 Actions and loot:
-- **Corpse loot can run on a dead avatar.** A peer opening a dead player's body sends `CONTAINER_OPEN`
-  with kind corpse, and the host runs `xrr_ensure_corpse_loot` on the avatar; neither side checks for
-  an avatar, so vanilla's release pass (`keep_item`, the weapon drop condition) runs over the avatar's
-  real gear. No harm has been seen in-game.
+- **A live NPC's weapon (a companion's inventory) has no unload or addon-detach channel.** On a peer
+  `xrr_route_weapon_unload` and `xrr_route_container_addon_detach` refuse both with a log line and no
+  feedback to the player; `weapon_addon_attach` is not routed at all †.
 - **After a peer opens a corpse first, the host gets no XP or faction unlock** from its own later open.
 - **Agroprom's quest case** (`main_story_1_quest_case`): the bloodsucker squad never spawns when a peer
   takes it; no adapter on the take seam covers it.

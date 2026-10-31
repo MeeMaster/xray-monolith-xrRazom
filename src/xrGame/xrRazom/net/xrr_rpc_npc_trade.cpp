@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -74,8 +75,12 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
 
     if (kind == static_cast<u8>(XrrSnapKind::Corpse))
     {
-        lua_pushnumber(L, id);
-        xrr_lua_call_safe(L, "xrr_ensure_corpse_loot", 1);
+        // A dead player's body holds their real gear, not an NPC's death drop.
+        if (!xrr_is_player_dummy(id))
+        {
+            lua_pushnumber(L, id);
+            xrr_lua_call_safe(L, "xrr_ensure_corpse_loot", 1);
+        }
         // alife():create() items need a server tick to reach the inventory.
         xrr_schedule_deferred_box_send(sender, id, /*kind=*/1);
         return;

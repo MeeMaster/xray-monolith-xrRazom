@@ -59,8 +59,8 @@ enum XrrItemRemoveReason : u8
 {
     XRR_ITEM_REMOVE_DESTROY = 0,  // entity genuinely destroyed → peer releases its copy
     XRR_ITEM_REMOVE_RETIRE  = 2,  // dropper's local copy is a phantom (drop id not preserved)
-    // A quest turn-in consumed an avatar-held item: DESTROY to the receiver. The host
-    // drops it from the avatar's PeerDb record at the emit; no owner echo will come.
+    // A quest turn-in consumed an avatar-held item: DESTROY to the receiver, and no
+    // owner echo will come.
     XRR_ITEM_REMOVE_CONSUME = 3,
 };
 

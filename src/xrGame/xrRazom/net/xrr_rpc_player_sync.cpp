@@ -10,6 +10,7 @@
 #include "../player/xrr_peer_avatar.h"
 #include "../player/xrr_player_sync.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_id_space.h"
 #include "../sync/xrr_item_facts_host.h"
 #include "../sync/xrr_item_facts.h"
 #include "../sync/xrr_tag_sync.h"
@@ -466,6 +467,17 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
         xrr_restate_item_to_sender(item_id, snap.section.c_str(), static_cast<u32>(sender), "drop");
         return;
     }
+    // A host destroy (turn-in consume) drops the PeerDb row and frees the id
+    // before the paired REMOVE: an id the sender neither leases nor reports was destroyed.
+    const xr_string       nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
+    const PeerPlayerData* pd   = nick.empty() ? nullptr : mgr->peer_db().find(nick.c_str());
+    const bool leased = netid && xrr::idspace::host_lease_owner_of(item_id) == netid;
+    if (!leased && !(pd && pd->inventory.count(item_id)))
+    {
+        Msg("![xrRazom][possess] drop: %s(%u) is neither leased to nor reported by the dropper — "
+            "not re-created", snap.section.c_str(), item_id);
+        return;
+    }
     CSE_Abstract* se = xrr_promote_leased_id(item_id, snap, pos, lvid, gvid);
     if (!se) return;
 
@@ -648,7 +660,7 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
         {
             // The sender is excluded from the creation fact: it predicted the
             // item, and the echo would carry a snapshot older than its MUTATEs.
-            if (xrr_avatar_holds_item(avatar_id, item_id))
+            if (xrr_avatar_holds_item(avatar_id, item_id, snap.section.c_str()))
                 snap.apply_se_data_to_cse(item_id);
             else if (!xrr_section_is_bolt(snap.section.c_str())
                      && xrr_promote_peer_item_into_avatar(sender_netid, avatar_id, item_id, snap))
@@ -661,9 +673,16 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
         const u8 reason = rd.good() ? rd.r_u8() : u8(XRR_INV_RM_TRANSFERRED);
         if (item_id != u16(-1))
         {
+            // REMOVE carries no section; the sender's own ADD recorded one. A copy:
+            // the release below erases that row.
+            xr_string section;
+            if (const PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+                if (const auto row = pd->inventory.find(pid); row != pd->inventory.end())
+                    section = row->second.section;
+
             // A no-op is expected when a preceding intent already re-homed the
             // entity, but only this line tells it from a stale id.
-            if (!xrr_destroy_avatar_item(avatar_id, item_id, reason)
+            if (!xrr_destroy_avatar_item(avatar_id, item_id, reason, section.c_str())
                 && avatar_id != u16(-1)
                 && xrr_log_budget(s_inv_remove_noop_lines, 40))
             {

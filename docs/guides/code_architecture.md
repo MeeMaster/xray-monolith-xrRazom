@@ -461,10 +461,6 @@ with a second world entry, because a slip in reset code stays silent until re-en
 - **`XrrRpcDispatcher::m_mutex` looks vestigial.** `enqueue` is called only from `pull_inbound_messages`
   and the only `queue_size()` caller is a log line in `XrrNetManager::set_game_loaded`, both on the main
   thread.
-- **The deferred item-props queue is never cleared.** `s_pending_props` (`sync/xrr_container_sync.cpp`) is
-  cleared by neither `xrr_clear_synced_containers` nor `xrr_item_facts_clear`, so an entry can outlive a
-  session by up to its 120 s deadline. Two drops guard the apply: a missing CSE and a section mismatch
-  (`xrr_tick_pending_item_props`).
 - `mirrors()` is a public mutable sub-object. `xrr_physics_sync_reset` and `xrr_corpse_sync_reset` reach
   through the singleton to reset objects the manager owns.
 

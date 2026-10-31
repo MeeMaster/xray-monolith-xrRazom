@@ -618,14 +618,18 @@ bool xrr_route_weapon_unload(CGameObject* wpn)
     if (!xrr_is_host_owned_entity(id)) return false;   // host, solo, own inventory
 
     // Only a box or corpse has an unload channel; a live NPC's weapon is refused.
-    if (xrr_container_kind(parent) != XRR_CONT_NONE)
+    const bool routed = xrr_container_kind(parent) != XRR_CONT_NONE;
+    if (routed)
         xrr_send_container_unload(u16(parent->ID()), id);
 
     static u32 s_last_ms = 0;
     if (Device.dwTimeGlobal - s_last_ms >= 1000)
     {
         s_last_ms = Device.dwTimeGlobal;
-        Msg("[xrRazom][route] UNLOAD intent: weapon=%u (script thunk)", id);
+        if (routed)
+            Msg("[xrRazom][route] UNLOAD intent: weapon=%u (script thunk)", id);
+        else
+            Msg("[xrRazom][route] UNLOAD refused: weapon=%u held by live %u", id, u32(parent->ID()));
     }
     return true;
 }
@@ -634,9 +638,16 @@ bool xrr_route_container_addon_detach(CWeaponMagazined* wpn, pcstr addon_section
 {
     if (!wpn || !addon_section) return false;
     CObject* parent = wpn->H_Parent();
-    if (!parent || xrr_container_kind(parent) == XRR_CONT_NONE) return false;
+    if (!parent) return false;
     const u16 id = u16(wpn->ID());
     if (!xrr_is_host_owned_entity(id)) return false;   // host, solo, own inventory
+
+    // A live holder has no detach channel: refused, like unload.
+    if (xrr_container_kind(parent) == XRR_CONT_NONE)
+    {
+        Msg("[xrRazom][route] DETACH_ADDON refused: weapon=%u held by live %u", id, u32(parent->ID()));
+        return true;
+    }
 
     // The same tests CanDetach makes, so a refused detach is refused here, not
     // sent. Is*Attached also says yes to a permanent addon; the status check does not.

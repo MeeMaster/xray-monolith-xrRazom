@@ -225,6 +225,15 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
         }
     }
 
+    // A drop callback released the item before this hook ran (vanilla money on take),
+    // even inside a transfer window. The drop's reject had already cleared its parent,
+    // so the release hook sent no REMOVE.
+    if (xrr_server_entity_lost(&item->object()))
+    {
+        send_inv_item_remove(mgr, peer_item_id, XRR_INV_RM_DEPLETED);
+        return;
+    }
+
     // Moves to another owner: the channel that moved it already carries the move.
     if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id))
     {
@@ -241,14 +250,6 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     if (xrr_verb_is_moving_own_item(obj_id))
     {
         send_inv_item_remove(mgr, peer_item_id, XRR_INV_RM_TRANSFERRED);
-        return;
-    }
-
-    // A drop callback released the item before this hook ran. The drop's reject had
-    // already cleared its parent, so the release hook sent no REMOVE.
-    if (xrr_server_entity_lost(&item->object()))
-    {
-        send_inv_item_remove(mgr, peer_item_id, XRR_INV_RM_DEPLETED);
         return;
     }
 
@@ -790,11 +791,6 @@ void xrr_item_intent_give(XrrNetManager* mgr, u64 target_netid, u16 item_id)
     w.w_str(mgr->get_nickname());
     snap.write(w);
 
-    xrr_mark_send_to_peer_transfer(item_id);
-
-    // Send before any local teardown: a destroy's REMOVE reaching the host first
-    // would destroy the entity the gift is meant to move.
-    bool moved = false;
     if (mgr->is_host())
     {
         if (target_netid == 0 || target_netid == mgr->get_my_snetid())
@@ -803,37 +799,25 @@ void xrr_item_intent_give(XrrNetManager* mgr, u64 target_netid, u16 item_id)
             return;
         }
 
-        // The transfer's ownership seam sends ITEM_MOVE ahead of the gift relay
-        // on the same lane, so the recipient adopts rather than spawns.
+        // Only a completed transfer completes the gift, as on the peer-giver path.
+        // The ownership seam sends ITEM_MOVE ahead of GIVE on the same lane.
         const u32 avatar_h = mgr->dummies().host_id(target_netid);
-        if (avatar_h != 0)
-            moved = xrr_transfer_item(item_id, static_cast<u16>(avatar_h),
-                                      nullptr, &snap);
-        if (!moved)
+        if (!avatar_h || !xrr_transfer_item(item_id, static_cast<u16>(avatar_h), nullptr, &snap))
+        {
             Msg("![xrRazom][send-to] gift %s(%u) -> avatar of %llu could not be transferred "
-                "— destroying our copy, recipient spawns its own",
-                snap.section.c_str(), item_id, target_netid);
-
+                "— refused, kept", snap.section.c_str(), item_id, target_netid);
+            return;
+        }
         mgr->send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, w.buf);
     }
     else
     {
+        xrr_mark_send_to_peer_transfer(item_id);
         mgr->send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
     }
 
-    // A peer never destroys here: it applies the returning ITEM_MOVE, and a
-    // click-time destroy would orphan later facts about that id.
-    if (mgr->is_host() && !moved)
-    {
-        if (const CALifeSimulator* alife_const = ai().get_alife())
-        {
-            if (alife_const->objects().object(item_id, true))
-                xrr_release_entity(item_id);
-        }
-    }
-
-    Msg("[xrRazom][send-to] sent target=%llu sec=%s item=%u moved=%d",
-        target_netid, snap.section.c_str(), item_id, moved ? 1 : 0);
+    Msg("[xrRazom][send-to] sent target=%llu sec=%s item=%u",
+        target_netid, snap.section.c_str(), item_id);
 }
 
 // The snapshot's item_id stays 0xFFFF, so the recipient spawns a fresh copy.

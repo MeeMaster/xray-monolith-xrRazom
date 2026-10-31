@@ -841,8 +841,9 @@ a deadline safe against id reuse.
   `pending item props EXPIRED` at the deadline and `pending item props DROPPED` when another section now
   wears the id.
 
-The deadline stays because `s_pending_props` has no session or level clear, so an entry that never
-resolves would otherwise persist; the fingerprint drop fires only once the id resolves.
+`xrr_clear_synced_containers` empties the queue at session end and on a level change. Within a level
+the deadline stays: an entry that never resolves would otherwise persist, and the fingerprint drop
+fires only once the id resolves.
 
 The queues that still drop one-shot state at a short wall-clock deadline are listed in
 [xrr_deferred_queue_deadlines.md](../designs/ids/xrr_deferred_queue_deadlines.md).

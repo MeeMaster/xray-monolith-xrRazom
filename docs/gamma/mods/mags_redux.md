@@ -339,10 +339,12 @@ A mod author following that table lands on the manifest and gets a third of this
 ## 9. Open review findings
 
 Deferred findings against `xrr_patch_mags_redux.script` and its C++ seams, most important first.
-Items 1, 2 and 5 are confirmed in the current code; 3, 4 and 6 are unconfirmed or untested.
+Item 1 is fixed in code but not run; 2 and 5 are confirmed in the current code; 3, 4 and 6 are
+unconfirmed or untested.
 
-1. **`s_mdata_hold_since` is never reset after the hold ceiling** (`xrr_item_se_data.cpp`
-   `xrr_item_mdata_ready` resets it only on `ready`).
+1. **`s_mdata_hold_since` was not reset after the hold ceiling.** It now stays latched while the
+   prime stays pending (a reset there would re-hold the replayed `CLIENT_READY`) and is reset by
+   `xrr_item_mdata_hold_reset` at session end and on a level change †.
 2. **Dot Marks is folded into `xrr_patch_mags_redux.script`**, against the one-patch-per-mod rule.
    It wants its own file.
 3. A ground eject with `retain_round` left peers at ammo 0 while the host had 1. Possibly closed:

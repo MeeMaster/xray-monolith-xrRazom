@@ -303,6 +303,13 @@ bool xrr_item_mdata_ready()
     return true;
 }
 
+// Not reset at the ceiling: a replayed CLIENT_READY re-asks in the same frame and
+// would start a fresh hold, deferring the join forever.
+void xrr_item_mdata_hold_reset()
+{
+    s_mdata_hold_since = 0;
+}
+
 static bool se_object_has_parts(lua_State* L, u16 id)
 {
     const int base = lua_gettop(L);

@@ -434,6 +434,7 @@ void xrr_clear_synced_containers()
     s_deferred_box_sends.clear();
     s_deferred_trader_ready.clear();
     s_pending_refresh.clear();
+    s_pending_props.clear();
     s_open_partner = u16(-1);
 }
 

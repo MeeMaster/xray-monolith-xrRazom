@@ -446,11 +446,11 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     bool                    dest_live = false;
     if (!to_world)
     {
-        dst       = Level().Objects.net_Find(dest_local);
-        dest_live = dst && !dst->getDestroy();
+        dst       = xrr_live_object(dest_local);
+        dest_live = dst != nullptr;
         dst_dyn   = smart_cast<CSE_ALifeDynamicObject*>(xrr_server_entity(dest_local));
 
-        if (!dest_live && dst_dyn && dst_dyn->m_bOnline && !dst)
+        if (!dest_live && dst_dyn && dst_dyn->m_bOnline)
         {
             static u32 s_dest_inflight_lines = 0;
             if (xrr_log_budget(s_dest_inflight_lines))
@@ -1297,10 +1297,10 @@ bool xrr_avatar_holds_item(u16 avatar_id, u16 item_id, pcstr section)
     return true;
 }
 
-bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason)
+bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason, pcstr section)
 {
+    if (!xrr_avatar_holds_item(avatar_id, item_id, section)) return false;
     CInventoryItem* itm = avatar_held_item(avatar_id, item_id);
-    if (!itm) return false;   // already re-homed by another channel, or never ours
 
     // The release detaches through the CLIENT parent (CActor::OnEvent reads
     // H_Parent()), which a pickup in the same drain has not set yet.

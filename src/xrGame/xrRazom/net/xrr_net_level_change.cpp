@@ -18,6 +18,7 @@
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_item_facts.h"
+#include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_world_rows.h"
@@ -151,6 +152,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_destroyed_clear();
     xrr_artifact_sync_clear();
     xrr_item_facts_clear("level transition");   // no entity release
+    xrr_item_mdata_hold_reset();
     xrr_world_objects_reset_maps();
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();

@@ -115,8 +115,9 @@ void xrr_queue_avatar_materialize(u64 netid, u16 avatar_id);
 // Self-expiring; true while a materialized inventory's client objects are queued.
 bool xrr_avatar_gear_pending(u16 avatar_id);
 
-// false when `avatar_id` no longer holds it; `reason` is telemetry only.
-bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason);
+// false when `avatar_id` no longer holds it, or holds another `section` there;
+// `reason` is telemetry only.
+bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason, pcstr section = nullptr);
 
 // Addressed by the avatar: Process_event_destroy clears ID_Parent before the
 // release hook runs, so the hook cannot find the owning peer.

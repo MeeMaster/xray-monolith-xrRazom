@@ -1518,6 +1518,7 @@ void XrrNetManager::reset_session_modules()
     xrr_clear_synced_containers();
     xrr_clear_pending_npc_lock();
     xrr_item_facts_clear("session end");
+    xrr_item_mdata_hold_reset();
     xrr_world_objects_clear();
     xrr_artifact_sync_clear();
     xrr_npc_lock_clear();

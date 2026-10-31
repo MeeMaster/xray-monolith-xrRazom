@@ -496,11 +496,10 @@ static void state_held_item_removal(u16 item_id, u16 parent_id)
     for (auto it = s_pending_creations.begin(); it != s_pending_creations.end(); ++it)
         if (it->id == item_id) { s_pending_creations.erase(it); return; }
 
-    const u8 cause = removal_cause_for(parent_id);
-    // The peer cannot report a CONSUME back, so the host drops its record here.
-    if (cause == XRR_ITEM_REMOVE_CONSUME)
-        xrr_forget_avatar_item_by_avatar(parent_id, item_id);
-    broadcast_item_remove(item_id, cause);
+    // Dropped here, not on the peer's echo: a DROP already in flight from that peer
+    // re-creates an id its record still lists.
+    xrr_forget_avatar_item_by_avatar(parent_id, item_id);
+    broadcast_item_remove(item_id, removal_cause_for(parent_id));
 }
 
 // Host-side seams
