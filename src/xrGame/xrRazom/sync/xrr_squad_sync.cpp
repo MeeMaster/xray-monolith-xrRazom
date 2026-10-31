@@ -522,6 +522,7 @@ namespace
         u16     anchor_id = u16(-1);    // local object id the spot sits on
         u16     beacon_id = u16(-1);    // materialized beacon (may be parked)
         u32     task_ref_ms = 0;        // last anchor_for_host_id hit (task riding the anchor)
+        xr_vector<u16> members;
     };
 
     std::unordered_map<u32, PeerSquad> s_reg;              // squad_srv → registry entry
@@ -596,6 +597,31 @@ namespace
         return xrr_is_npc_mirror(o) && xrr_peer_world_live(o->cast_entity());
     }
 
+    // Vanilla sim_squad_scripted:get_squad_relation() == "enemy", against this machine's
+    // actor. Mirror → actor personal goodwill is replicated; a mirror's rank and reputation
+    // are its own roll, so the online-member term can still differ from the host's.
+    bool squad_enemy_of_actor(const PeerSquad& e, pcstr fac, CActor* actor)
+    {
+        float goodwill = 0.f;
+        u32   online   = 0;
+        for (u16 id : e.members)
+        {
+            CObject* o = Level().Objects.net_Find(id);
+            CInventoryOwner* member = xrr_is_npc_mirror(o) ? smart_cast<CInventoryOwner*>(o) : nullptr;
+            if (!member) continue;
+            goodwill += static_cast<float>(RELATION_REGISTRY().GetAttitude<CInventoryOwner*>(member, actor));
+            ++online;
+        }
+        if (online)
+            return goodwill / online <= FACTION_ENEMIES_THRESHOLD;
+
+        CHARACTER_COMMUNITY squad_comm;
+        squad_comm.set(fac);
+        const int relation = RELATION_REGISTRY().GetCommunityGoodwill(squad_comm.index(), actor->ID())
+                           + RELATION_REGISTRY().GetCommunityRelation(squad_comm.index(), actor->Community());
+        return relation <= FACTION_ENEMIES_THRESHOLD;
+    }
+
     u16 ensure_beacon(PeerSquad& e)
     {
         if (e.beacon_id != u16(-1))
@@ -647,6 +673,7 @@ namespace
         e.gvid     = s.gvid;
         e.pos      = s.pos;
         e.warfare  = s.warfare;
+        e.members  = std::move(s.members);
         update_beacon_position(e);
     }
 
@@ -817,7 +844,7 @@ namespace
                 {
                     const bool same_comm = std::strcmp(my_comm, fac) == 0;
                     show = (tier == 2 && same_comm) ||
-                           (tier == 3 && !factions_enemy_of(my_comm, fac));
+                           (tier == 3 && !squad_enemy_of_actor(e, fac, actor));
                 }
                 if (show)
                     target = spot_for_faction(fac);

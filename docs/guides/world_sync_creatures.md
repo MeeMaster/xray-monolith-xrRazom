@@ -626,10 +626,7 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
   offline peer squad hits the Debug-only `THROW2` above. A mod spot anchored on a squad id (Milspec, warfare
   `show()`) now finds a real record at a frozen offline position: a stale spot is possible, unverified.
 - **Registry:** squads `classify_squad` skips (monster and zombied squads, communities outside its faction
-  list) get no spot and no `IsTrackedSquad`. The UPSERT still carries the member list and a member-crc
-  change still forces an UPSERT, though no peer reads it. The PDA-3 rule on a peer is the static community
-  relation, actor → squad faction (`factions_enemy_of`), where vanilla's `get_squad_relation()` adds the
-  members' personal goodwill and the actor's faction goodwill, so after goodwill changes a peer sees a
-  different set than solo.
+  list) get no spot and no `IsTrackedSquad`. The UPSERT's member list feeds the PDA-3 relation
+  ([squad marks](coop_ui.md)).
 - **`PLAYER_STATE: no avatar`** lines while the join bulk applies are noise: the host's avatar spawns a
   few seconds after the peer's world is ready.

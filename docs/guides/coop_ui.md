@@ -331,8 +331,10 @@ applies decides:
    relation checks use the (squad, actor) argument order, because `community_relation` is directional.
 2. If Lua defines `xrr_squad_pda_shows`, it decides per faction, once per pass, same level only.
 3. Else vanilla's `show()` tiers, read from the PDA slot's section: `device_pda_2` shows the viewer's
-   own community, `device_pda_3` every faction that is not an enemy (`factions_enemy_of(my_comm, fac)`),
-   same level only.
+   own community, `device_pda_3` every squad that is not an enemy, same level only. "Enemy" is vanilla's
+   `get_squad_relation()` (`squad_enemy_of_actor`): the online member mirrors' average attitude toward
+   this machine's actor, else the squad faction's goodwill toward the actor plus squad → actor
+   community relation. The UPSERT's member list is what finds the members.
 
 **Stash marks** come from `sync/xrr_pda_stash.cpp` ([beds and stashes](world_sync_objects.md#classes-with-their-own-rules)).
 "Already applied" means the spot is on the map: `apply_add` checks
@@ -493,9 +495,9 @@ These are the project owner's decisions. Do not reverse them unprompted.
   A visible player-versus-NPC distinction is proposed, not built
   ([party_hud_player_distinction_options.md](../designs/features/party_hud_player_distinction_options.md)).
 - **Squad marks:** the hint is the plain faction name; the rich `get_warfare_info` hint is deferred.
-  The PDA-3 tier uses the static community relation, where vanilla `sim_squad_scripted:show()` uses
-  `get_squad_relation()` (members' goodwill, else faction goodwill), so after goodwill changes a peer sees
-  a different set from the host.
+  The PDA-3 tier's faction comes from the first member's community, vanilla's from the squad's
+  `player_id`; they differ only for a mixed squad. A member's attitude includes its rank and reputation,
+  which a template-profile mirror rolls on its own.
 - **Lua object spots:** `map_remove_all_object_spots` has no hook, unlike `map_add_object_spot` and
   `map_remove_object_spot` (`level_script.cpp`), so a host removal through it never reaches peers.
 - **Stash marks:** when the host loads an older save on another level where a stash was never given,
