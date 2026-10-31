@@ -111,6 +111,9 @@ void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->is_session_active() || !g_pGameLevel) return;
 
+    // Ahead of the hits on the same reliable channel: a player in the air still hears it.
+    xrr_broadcast_monster_ability_effect(gigant_id, ME_STOMP_FX, 0.f, 0.f, 0.f, 0.f);
+
     for (const u32 proxy_id : mgr->dummies().host_ids())
     {
         CObject* avatar = Level().Objects.net_Find(static_cast<u16>(proxy_id));
@@ -441,10 +444,19 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         break;
     }
 
+    case ME_STOMP_FX:
+    {
+        XrrNetManager* mgr = XrrNetManager::get();
+        CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
+        if (CPseudoGigant* gigant = src ? smart_cast<CPseudoGigant*>(src) : nullptr)
+            gigant->play_stomp_fx();
+        break;
+    }
+
     case ME_STOMP_HIT:
     {
-        // The whole stomp, damage included, run as vanilla's player block on the
-        // local mirror so the jump test runs where the jump happens.
+        // Vanilla's player block of the stomp, damage included, run on the local
+        // mirror so the jump test runs where the jump happens.
         CActor* actor = Actor();
         float hv = fx.param1;
         clamp(hv, 0.f, 1.f);
@@ -453,10 +465,6 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
         if (CPseudoGigant* gigant = src ? smart_cast<CPseudoGigant*>(src) : nullptr)
         {
-            // Ahead of the jump test, as vanilla: a player in the air still hears it.
-            Fvector snd_pos = gigant->Position();
-            snd_pos.y += 0.1f;
-            gigant->xrr_threaten_hit_sound().play_at_pos(gigant, snd_pos);
             gigant->stomp_player(actor, hv);
             break;
         }

@@ -998,7 +998,7 @@ next frame's `SelectAnimation` overwrites the clip. Replay the com instead, as a
   telekinesis, poltergeist flame, attack on the run, …).
 - One-shot effects on the peer's actor ride `MONSTER_ABILITY_EFFECT` with an `effect_type` sub-action
   (`MonsterEffectType`, `core/xrr_engine_bridge.h`): gravi prepare start and end, hit, and wave (`ME_GRAVI_WAVE` goes to every peer); psy start and
-  end; vampire start and end; stomp hit; poltergeist flame, death and detect; the controller's psy
+  end; vampire start and end; stomp FX (`ME_STOMP_FX`, to every peer) and hit; poltergeist flame, death and detect; the controller's psy
   shock replayed on the victim peer (`ME_CONTROL_HIT`, from `CController::control_hit`, with
   `xrr_control_hit_effector` / `xrr_control_hit_sound`); and its power hit (`ME_CONTROL_POWER_HIT`,
   param1 = the stamina hit).

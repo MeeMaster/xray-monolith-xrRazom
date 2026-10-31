@@ -509,13 +509,13 @@ sounds, durations) from the mirror's own section, not from the wire.
 - **Targeted** (`xrr_send_monster_ability_effect`, to the peer whose avatar is the target): gravi
   prepare, hit and end; psy start and end; vampire start and end; stomp hit; poltergeist detect;
   control hit and power hit.
-- **To every peer** (`xrr_broadcast_monster_ability_effect`): the gravi wave, poltergeist flame and
-  poltergeist death, which everyone should see.
+- **To every peer** (`xrr_broadcast_monster_ability_effect`): the gravi wave, the stomp's sound, grass
+  and dust, poltergeist flame and poltergeist death, which everyone should see.
 
-Damage never rides an effect. The host's attack hits the avatar, and the hit reaches the peer as
-`NPC_HIT_PEER`. On the peer, `xrr_handle_npc_hit_peer` (`net/xrr_rpc_npc_hit.cpp`) adds the monster
-hit feedback (claw marks, a camera effector, a movement lock) for a Wound or Strike hit whose attacker
-is a monster mirror ([the host's hits on a peer](#the-hosts-hits-on-a-peer)).
+Damage never rides an effect, except the stomp's. The host's attack hits the avatar, and the hit reaches
+the peer as `NPC_HIT_PEER`. On the peer, `xrr_handle_npc_hit_peer` (`net/xrr_rpc_npc_hit.cpp`) adds the
+monster hit feedback (claw marks, a camera effector, a movement lock) for a monster's melee
+([the host's hits on a peer](#the-hosts-hits-on-a-peer)).
 
 ### Attacking a peer's avatar
 
@@ -531,8 +531,10 @@ Vanilla monster abilities target `Actor()`. On the host each one also considers 
   `create_flame` broadcasts every flame. On a peer, `CPoltergeist::shedule_Update` skips
   `update_schedule`, so a mirror never makes flames of its own.
 - **Pseudogiant stomp:** `on_threaten_execute` skips avatars in its own blast loop, then calls
-  `xrr_on_pseudogiant_stomp`, which sends the stomp hit to every avatar in range and to the stomp's
-  target. The peer runs the player's stomp block locally (`stomp_player` on the mirror).
+  `xrr_on_pseudogiant_stomp`. That broadcasts `ME_STOMP_FX`, on which every peer plays the mirror's
+  `play_stomp_fx` (sound, grass benders, dust), then sends the stomp hit to every avatar in range and to
+  the stomp's target. The peer runs the player's stomp block locally (`stomp_player` on the mirror).
+  The FX goes first on the same reliable channel, so a player in the air still hears the stomp.
 
 The peer's timed particles and effectors are dropped at level teardown
 (`xrr_cleanup_monster_ability_effects`).
@@ -997,16 +999,8 @@ timeout.
   its NPC never sends its begin edge. Its end edge still arrives, and the peer ignores it.
 - **A heli hit on a peer is judged on the host.** The tracers the peer sees come from its mirror and
   follow the streamed target, so they can miss where the host's shot hit, or the reverse.
-- **The monster hit feedback is broader than vanilla's.**
-  - Vanilla draws it only in `CBaseMonster::HitEntity`. The peer draws it for any Wound or Strike hit
-    from a monster mirror, so the burer's gravi (the one Strike `HitEntity` call, with marks off) shows
-    it too.
-  - The effector is `effector_monster_hit` rather than the monster's `actor_hit_effect`; every base and
-    GAMMA monster uses that one anyway.
-  - Planned rule: draw it only for a `Wound` hit from a monster mirror whose weapon is the attacker,
-    with the section from the mirror's `actor_hit_effect`. The change belongs in
-    `xrr_handle_npc_hit_peer`, and the peer derives it without a wire change. Sending a "draw claws"
-    effect from `HitEntity` was rejected: the peer can derive it from the hit it already receives.
+- **The stomp's prop impulse is the host's alone.** `ME_STOMP_FX` carries the sound, grass and dust;
+  the impulse on nearby physics props runs only in the host's `on_threaten_execute`.
 - **A peer never feels the psy-dog aura.** `CPsyDogAura` runs from `CPsyDog::Think`, which a mirror
   never reaches, and on the host it tests only the host's own actor.
 - **A corpse may show a lit torch** †. Setup puts the light out only if the torch is already in the

@@ -51,9 +51,9 @@ public:
 	void stomp_player(CActor* pA, float hit_value);
 	// Jump, or fall when pseudogiant_dodge_stomp_while_falling is on; read per machine.
 	static bool actor_dodges_stomp(const CActor* pA);
-	// xrRazom: the impact sound plays for everyone, player or not, so it sits
-	// outside stomp_player; the peer plays it off its mirror.
-	ref_sound& xrr_threaten_hit_sound() { return m_sound_threaten_hit; }
+	// The stomp's sound, grass benders and dust. xrRazom: a peer plays them off
+	// its mirror (ME_STOMP_FX), which never runs on_threaten_execute.
+	void play_stomp_fx();
 
 public:
 	CPseudoGigant();

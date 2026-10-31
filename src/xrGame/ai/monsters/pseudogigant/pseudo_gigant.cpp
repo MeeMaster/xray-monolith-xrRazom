@@ -290,6 +290,22 @@ void CPseudoGigant::on_activate_control(ControlCom::EControlType type)
 	}
 }
 
+void CPseudoGigant::play_stomp_fx()
+{
+	// играть звук
+	Fvector pos;
+	pos.set(Position());
+	pos.y += 0.1f;
+	m_sound_threaten_hit.play_at_pos(this, pos);
+
+	// Interactive Grass FX
+	extern Fvector4 ps_ssfx_grass_interactive;
+	g_pGamePersistent->GrassBendersAddExplosion(ID(), pos, Fvector().set(0, -99, 0), 1.33f, 5.0f, ps_ssfx_grass_interactive.w, 20);
+
+	// играть партиклы
+	PlayParticles(m_kick_particles, pos, Direction());
+}
+
 void CPseudoGigant::on_threaten_execute()
 {
 	// разбросить объекты
@@ -363,18 +379,7 @@ void CPseudoGigant::on_threaten_execute()
 		obj->m_pPhysicsShell->applyImpulse(dir, 20 * obj->m_pPhysicsShell->getMass());
 	}
 
-	// играть звук
-	Fvector pos;
-	pos.set(Position());
-	pos.y += 0.1f;
-	m_sound_threaten_hit.play_at_pos(this, pos);
-
-	// Interactive Grass FX
-	extern Fvector4 ps_ssfx_grass_interactive;
-	g_pGamePersistent->GrassBendersAddExplosion(ID(), pos, Fvector().set(0, -99, 0), 1.33f, 5.0f, ps_ssfx_grass_interactive.w, 20);
-
-	// играть партиклы
-	PlayParticles(m_kick_particles, pos, Direction());
+	play_stomp_fx();
 
 	// xrRazom: every peer avatar in range — and the one this stomp targets,
 	// wherever it stands — runs stomp_player on its own machine.

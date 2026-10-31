@@ -523,6 +523,7 @@ enum MonsterEffectType : u8
     ME_CONTROL_HIT       = 0x0E,  // controller melee psy-shock
     ME_CONTROL_POWER_HIT = 0x0F,  // param1=stamina_hit
     ME_GRAVI_WAVE        = 0x10,  // broadcast to every peer, whoever the target is
+    ME_STOMP_FX          = 0x11,  // broadcast; sound, grass and dust only
 };
 
 // To the peer owning proxy_host_id; source_host_id is the monster.
