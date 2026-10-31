@@ -109,8 +109,11 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (af->H_Parent()) continue;          // picked up — still tracked
         if (!af->CanBeInvisible()) continue;
 
-        const Fvector& p = af->Position();
+        // Off-path: nothing drives the peer's copy, so the prop channel replays it.
         const u16 vertex = af->GetPatrolVertexId();
+        if (vertex == u16(-1)) continue;
+
+        const Fvector& p = af->Position();
 
         // Vertex too: the peer runs its own FollowByPath and must hear a re-bind
         // even before the artefact has moved.

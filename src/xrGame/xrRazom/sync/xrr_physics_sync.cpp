@@ -90,8 +90,13 @@ static bool is_physics_prop(CObject* obj)
     CGameObject* go = smart_cast<CGameObject*>(obj);
     if (!go) return false;
     if (smart_cast<CEntity*>(obj)) return false;
-    // Artefacts have their own sync channel.
-    if (smart_cast<CArtefact*>(obj)) return false;
+    // A path artefact keeps ARTIFACT_POS. The host alone decides: a peer may not have
+    // the path yet, so it takes any host entry for a parentless artefact.
+    if (CArtefact* af = smart_cast<CArtefact*>(obj))
+    {
+        if (af->H_Parent()) return false;
+        if (xrr_is_host() && af->GetPatrolVertexId() != u16(-1)) return false;
+    }
     CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
     if (!psh || !psh->PPhysicsShell()) return false;
     // A held grenade's shell activates only on the thrown m_fake_missile.
@@ -819,6 +824,11 @@ void xrr_handle_phys_state_bulk(XrrReader& rd)
 
         CPHSynchronize* sync = psh->PHGetSyncItem(0);
         if (!sync) continue;
+
+        // Vanilla's path force would push the frozen copy.
+        if (CArtefact* af = smart_cast<CArtefact*>(obj))
+            if (af->GetPatrolVertexId() != u16(-1))
+                af->FollowByPath("NULL", 0, Fvector().set(0.f, 0.f, 0.f));
 
         XrrNetManager* mgr = XrrNetManager::get();
         if (!mgr) continue;

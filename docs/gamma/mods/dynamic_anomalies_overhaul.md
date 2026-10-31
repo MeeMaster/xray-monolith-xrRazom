@@ -23,6 +23,11 @@
   `time_active` / `time_cooldown` per machine and runs on the peer too, but its `enable_anomaly` /
   `disable_anomaly` reach `CCustomZone::SwitchZoneState`, which returns on a peer. The host's switch
   arrives as `ZONE_STATE`, one RTT plus DAO's 5-per-tick queue slice behind.
+- **Its moving artefacts are replayed, not corrected.** `move_artefact` kicks each artefact by
+  script (`apply_force` + `set_const_force`) on the host only, and `spawn_artefact_on_smart` never calls
+  `FollowByPath`, so the artefacts have no patrol path. That puts them on the prop channel: frozen on
+  the peer and replayed from the host's pose stream, with the slow-motion cadence keeping the kicks
+  smooth ([loose bodies in motion](../../guides/world_sync_objects.md#loose-bodies-in-motion-props-and-artefacts)).
 
 ## Our patch
 
@@ -101,6 +106,31 @@ local. Mechanism: `XrrMcm()` in [lua_api.md](../../guides/lua_api.md).
 DAO's `printf` is gated on its MCM `debug_mode` (a local key): turn it on for a run that needs DAO's
 own lines.
 
+**Where DAO puts things.** A level's fields go around the smarts listed under `[available_smarts]` in
+the mod's `configs/hazardous_anomalies/regions/<level>.ltx`, each kept at `spawn_percent`. They are
+built by `drx_da_update_dynamic_anomalies` on the first visit to a level and on the first visit after
+each emission; then every smart with a field rolls `max_artefacts_per_zone` times at the MCM
+`artefacts_spawn_chance` (≤ 25 %, doubled underground and on small levels). A save can therefore hold a
+level with no DAO field at all (`<level> has no smarts with anomalies, dont spawn artefacts`).
+
+**Console commands** (host, game started with `-dbg`). `run_string` is the only Lua entry point; it
+lowercases its argument and builds the chunk in a 256-byte buffer (`CScriptThread::CScriptThread`), so
+a command over ~190 characters is cut off and fails as `function arguments expected near '<eof>'`.
+Globals carry state between commands. `g_god 1` first: the jumps land inside a field.
+
+| Command | Does |
+|---|---|
+| `run_string drx_da_main.drx_da_update_dynamic_anomalies(true)` | rebuilds this level's fields, then rolls their artefacts |
+| `run_string drx_da_main_artefacts_movement.refresh_artefacts()` | re-rolls artefacts only, on existing fields |
+| `run_string for k in pairs(drx_da_main.updated_anomaly_levels[level.name()].anomalies_by_smart) do printf("dao smart %s",k) end` | lists the smarts with a field |
+| `run_string db.actor:set_actor_position(SIMBOARD.smarts_by_names["<smart>"].position)` | jumps to a smart |
+| `run_string m=drx_da_main_artefacts_movement.artefact_ids_to_way.t L=level.name() n=0` | arms the artefact jumper below |
+| `run_string n=n+1 c=0 for i,t in pairs(m) do s=alife_object(i) if s and t.level_name==L then c=c+1 if c==n then db.actor:set_actor_position(s.position) end end end printf("dao %s/%s",n,c)` | jumps to the next moving DAO artefact on this level, logs `dao <n>/<total>` |
+
+`artefact_ids_to_way` holds exactly the artefacts `move_artefact` kicks, the off-path ones the prop
+channel replays. The jumper reads the server object's position, so it lands near the artefact, not on
+it.
+
 ## Decisions
 
 - **Ownership, not class, decides a peer-side release**, and the gate wraps the Lua-facing doors, not
@@ -121,10 +151,6 @@ own lines.
 
 ## Known gaps
 
-- **Artefact movement drifts.** The host kicks off-path artefacts by script (`move_artefact`:
-  `apply_force` + `set_const_force`); nothing drives the peer's body, and `ARTIFACT_POS` only corrects
-  errors above 10 cm, by a push or, above 50 cm, a teleport. Cosmetic. Design:
-  [xrr_host_driven_motion.md](../../designs/world/xrr_host_driven_motion.md).
 - **Rare peer-only anomaly visuals** with players co-located: seen once, not separable from the logs.
 - **Flash vs a monster with the peer adjacent:** whether the peer ever runs DAO's monster hit for a
   mirror has been seen host-side only; the `[srm]` refusal holds either way. †

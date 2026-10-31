@@ -523,11 +523,13 @@ streamed. Two channels do it; cars have a third ([vehicle_sync.md](vehicle_sync.
 
 | Body | Host sender | Peer receiver |
 |---|---|---|
-| Physics prop, loose item | `XrrPhysBroadcast::on_host_tick` (`PHYS_STATE_BULK`) | `xrr_handle_phys_state_bulk` → the kinematic ring (`xrr_kin_push`), played by `apply_kinematic_interp` |
-| Artefact | `xrr_artifact_pos_host_tick` (`ARTIFACT_POS`, `sync/xrr_artifact_sync.cpp`) | `xrr_handle_artifact_pos`: the peer simulates it and is corrected |
+| Physics prop, loose item, off-path artefact | `XrrPhysBroadcast::on_host_tick` (`PHYS_STATE_BULK`) | `xrr_handle_phys_state_bulk` → the kinematic ring (`xrr_kin_push`), played by `apply_kinematic_interp` |
+| Path artefact | `xrr_artifact_pos_host_tick` (`ARTIFACT_POS`, `sync/xrr_artifact_sync.cpp`) | `xrr_handle_artifact_pos`: the peer simulates it and is corrected |
 
 **What is a prop** (`is_physics_prop`, `sync/xrr_physics_sync.cpp`): a game object with an active
-physics shell and a sync item, not a creature, not an artefact, not a door.
+physics shell and a sync item, not a creature, not a door. An artefact counts only parentless, and on
+the host only without a patrol path (`GetPatrolVertexId() == u16(-1)`); a peer takes any host entry for
+a parentless artefact, because the host alone decides the split.
 
 **The prop channel.** The host discovers a prop once it sits 10 cm from its CSE position, or 30 cm from
 where it last settled, within 50 m of a player; an impulse, an explosion or a telekinesis grab marks it
@@ -541,16 +543,18 @@ at once. While tracked, its sender rule is the shared motion gate (`XrrMotionGat
 - settled: a world item sends three settled poses and retires (re-tracked when displaced 30 cm); any
   other prop sends a settled keep-alive every 500 ms near a character, 3 s otherwise.
 
-Settled entries carry `FLAG_SETTLED` and never teach the ring a cadence. The ring learns only gaps of at
+A slowly moving body costs one entry per 100 ms per peer (19–31 B inside a batch; a car's
+`VEHICLE_STATE` is ~30 B); a resting one costs only its keep-alive. Settled entries carry
+`FLAG_SETTLED` and never teach the ring a cadence. The ring learns only gaps of at
 most 150 ms (`INTERVAL_SAMPLE_MAX_MS`); the gate's 100 ms keeps an active body inside that. On the peer
-the prop is frozen and replayed a learned delay behind the host clock.
+the prop is frozen and replayed a learned delay behind the host clock. A replayed artefact has its patrol
+path cleared there (`FollowByPath("NULL", …)`), so vanilla's path force never pushes the frozen copy.
 
-**The artefact channel.** The host sends position and patrol vertex at 5 Hz once the artefact moved
-5 cm (keep-alive 2 s), only for detector artefacts (`CanBeInvisible`); the peer re-binds the vertex,
-ignores an error under 10 cm, nudges up to 50 cm and teleports beyond. A path artefact runs vanilla's
-path-follow (`SArtefactDetectorsSupport::UpdateOnFrame`) on both machines toward the same vertex, so the
-correction stays small; an artefact without a path has nothing driving the peer's copy. Reveal, detector
-beeps and visibility ride `xrr_artifact_sync` too.
+**The artefact channel.** A path artefact runs vanilla's path-follow (`SArtefactDetectorsSupport::
+UpdateOnFrame`) on both machines toward the same vertex. The host sends position and vertex at 5 Hz once
+it moved 5 cm (keep-alive 2 s), only for detector artefacts (`CanBeInvisible`); the peer re-binds the
+vertex, ignores an error under 10 cm, nudges up to 50 cm and teleports beyond. Reveal, detector beeps and
+visibility stay on `xrr_artifact_sync` for both kinds.
 
 ## Boxes, corpses and traders
 
@@ -847,6 +851,13 @@ The world-wide ones (why rows, why not the host's save, why the whole registry) 
   relay downs before it kills. Its codes live in Lua, because the engine never branches on the effect.
   Effectors stay broadcast: in the base game every effector paired with a condlist effect is info- or
   timer-fired. New Storylines needed its own gated effects (`xrr_patch_new_storylines.script`).
+- **Off-path artefacts ride the prop channel, not a smoother `ARTIFACT_POS` correction.** Nothing drives
+  the peer's copy of an artefact without a path, so a correction fights a free body; replay is what props
+  and cars already do. Every parentless off-path artefact (dropped, thrown, non-detector) is therefore a
+  world item like any other dropped `CInventoryItem`.
+- **The host decides the artefact split.** A replicated path waits on the peer until its artefact is
+  online, so a peer testing the path itself would disagree for a while, and `apply_kinematic_interp`
+  drops any entry that fails `is_physics_prop`, leaving the artefact with no pose channel at all.
 - **One sender rule for the kinematic ring** (`XrrMotionGate`), shared by cars and props: displacement
   above the peer's re-apply epsilon over a trailing 3 s window. See
   [vehicle_sync.md](vehicle_sync.md#decisions-that-stand) for why not velocity or the instant reading.
@@ -968,15 +979,19 @@ path exists but has not been seen in-game.
   path, seen once, cosmetic).
 
 **Loose bodies in motion**
-- † **The motion gate on props** has not been run in-game (cars: verified with hovering cars).
+- † **Not run in-game:** a prop pushed slowly by script or by an avatar, a dropped or thrown off-path
+  artefact (verified: hovering cars, DAO's moving artefacts), and whether a resting scene's `PHYS` and
+  `VEHICLE_STATE` rates match the rates before the motion gate.
 - **A body that starts moving slowly** is picked up only once it drifts 10 cm from its CSE position: a
   one-time step, not a recurring one.
 - **A pure bob slower than ~3 cm/s peak** settles at its turnarounds and steps when it wakes.
 - **The distance bands count host emit ticks,** one per frame below 60 FPS, so at a low host frame rate
   the far band's gaps stretch past 150 ms and step like the very-far band.
-- **An artefact without a patrol path** (DAO's, a dropped or thrown one) is only corrected, never
-  replayed: script kicks on the host reach the peer as 10–50 cm pushes or teleports. Design:
-  [xrr_host_driven_motion.md](../designs/world/xrr_host_driven_motion.md) section 4.
+- † **A host artefact that gains a patrol path while tracked as a prop** stays on the prop channel until it
+  settles and retires (the classification is cached per object), while `ARTIFACT_POS` starts for it too.
+- † **A peer copy that still holds a patrol path the host's artefact lost** (a third player's copy after
+  a pickup and drop) follows that path while the host's body rests: no channel carries a resting
+  off-path artefact until it is displaced on the host. `ARTIFACT_POS` used to correct it.
 
 **Restrictors**
 - **Physics-object logic** (`ph_door`, `ph_idle`, `ph_button`) still runs on both machines (the open design
