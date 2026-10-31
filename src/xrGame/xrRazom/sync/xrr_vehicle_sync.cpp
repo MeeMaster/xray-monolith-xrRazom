@@ -43,13 +43,11 @@ static constexpr size_t STATE_STAMP_OFFSET = 1 + 2;  // type byte, car id
 static constexpr u32   SEND_PERIOD_MS = 33;
 static constexpr u32   KEEPALIVE_MS   = 500;
 static constexpr u32   HOUSEKEEP_MS   = 100;
-static constexpr u32   SETTLE_MS      = 3000;
 static constexpr u8    FINAL_EMITS    = 3;
 static constexpr u32   STALE_MS       = 1000;
 static constexpr u32   PENDING_MS     = 10000;
 static constexpr float POS_DELTA_SQ   = 0.03f * 0.03f;
 static constexpr float QUAT_DOT_MIN   = 0.9998f;
-static constexpr float CREEP_SQ       = 0.10f * 0.10f;
 static constexpr float MAX_SPEED      = 60.f;
 static constexpr float STEER_EPS      = 0.005f;  // rad
 static constexpr int   RPM_STEP       = 6;       // of 255: a smaller drift waits for the pose stream
@@ -117,10 +115,7 @@ struct VehicleNet
     u32         last_sent_ms{ 0 };
     Fvector     last_sent_pos{ 0.f, 0.f, 0.f };
     Fquaternion last_sent_q{ 0.f, 0.f, 0.f, 1.f };
-    bool        has_hk{ false };
-    Fvector     last_hk_pos{ 0.f, 0.f, 0.f };
-    Fquaternion last_hk_q{ 0.f, 0.f, 0.f, 1.f };
-    u32         last_moved_ms{ 0 };
+    XrrMotionGate motion;
     u8          final_emits{ FINAL_EMITS };
 
     // Damage. Host: a level reached since the last send. Peer: healths that came before the car.
@@ -484,7 +479,7 @@ static void release(CCar* car, VehicleNet& n, const Fvector& vel)
 // stream the car until it settles.
 static void host_take_over(CCar* car, VehicleNet& n)
 {
-    n.last_moved_ms = Device.dwTimeGlobal;
+    n.motion.last_moved_ms = Device.dwTimeGlobal;
     if (!n.kinematic) return;
 
     Fvector vel{ 0.f, 0.f, 0.f };
@@ -659,8 +654,9 @@ static void send_state(XrrNetManager* mgr, u16 car_id, u8 flags,
     else           mgr->send_rpc_all_unreliable(XrrMsgType::VEHICLE_STATE, w.buf);
 }
 
-// Occupied: ~30 Hz while it moves, a settled keep-alive otherwise. Empty (host only):
-// streamed while it moved within SETTLE_MS, then a few final poses, then silent.
+// While the gate is active: ~30 Hz past the dead band, an unsettled sample per
+// SLOW_PERIOD_MS under it. Then occupied: a settled keep-alive; empty (host only):
+// a few final poses, then silent.
 static void stream(XrrNetManager* mgr, CCar* car, VehicleNet& n, bool occupied, bool housekeep)
 {
     const u32 now = Device.dwTimeGlobal;
@@ -669,34 +665,26 @@ static void stream(XrrNetManager* mgr, CCar* car, VehicleNet& n, bool occupied, 
     Fquaternion q;
     q.set(xf);
 
-    // A car its driver just left is still rolling.
-    if (occupied)
-        n.last_moved_ms = now;
-    // At 10 Hz, not per frame: a slow roll never crosses the per-frame threshold.
-    else if (housekeep)
-    {
-        if (n.has_hk && (moved(n.last_hk_pos, n.last_hk_q, pos, q)
-                         || (n.has_sent && n.last_sent_pos.distance_to_sqr(pos) > CREEP_SQ)))
-            n.last_moved_ms = now;
-        n.last_hk_pos = pos;
-        n.last_hk_q   = q;
-        n.has_hk      = true;
-    }
+    if (housekeep)
+        n.motion.housekeep(now, pos, q);
 
-    const u8   flags  = authority_flags(car, occupied);
-    const u8   rpm    = rpm_byte(car);
-    const u8   gear   = car->xrr_gear();
-    const bool active = occupied || now - n.last_moved_ms <= SETTLE_MS;
-    const bool moving = n.has_sent && moved(n.last_sent_pos, n.last_sent_q, pos, q);
-    const u32  since  = now - n.last_sent_ms;
+    const u8   flags     = authority_flags(car, occupied);
+    const u8   rpm       = rpm_byte(car);
+    const u8   gear      = car->xrr_gear();
+    const bool in_motion = n.motion.active(now);
+    const bool moving    = n.has_sent && moved(n.last_sent_pos, n.last_sent_q, pos, q);
+    const u32  since     = now - n.last_sent_ms;
 
     bool due = false;
-    if (active)
+    if (occupied || in_motion)
     {
         // A car revving in place streams at the moving rate.
         const bool engine_changed = gear != n.sent_gear || _abs(int(rpm) - int(n.sent_rpm)) >= RPM_STEP;
-        due = !n.has_sent || since >= (moving || engine_changed ? SEND_PERIOD_MS : KEEPALIVE_MS);
-        if (moving) n.final_emits = 0;
+        const u32 period = moving || engine_changed ? SEND_PERIOD_MS
+                         : in_motion                ? XrrMotionGate::SLOW_PERIOD_MS
+                                                    : KEEPALIVE_MS;
+        due = !n.has_sent || since >= period;
+        if (moving || in_motion) n.final_emits = 0;
     }
     else if (n.final_emits < FINAL_EMITS && since >= KEEPALIVE_MS)
     {
@@ -706,7 +694,7 @@ static void stream(XrrNetManager* mgr, CCar* car, VehicleNet& n, bool occupied, 
     if (!due && flags == n.sent_flags) return;
 
     u8 wire = flags;
-    if (!moving)                               wire |= VF_SETTLED;
+    if (!moving && !in_motion)                 wire |= VF_SETTLED;
     if ((flags ^ n.sent_flags) & VF_EDGE_BITS) wire |= VF_EDGE;
     send_state(mgr, car->ID(), wire, pos, q, rpm, gear);
 
@@ -964,7 +952,7 @@ void xrr_vehicle_on_car_spawned(CCar* car)
     {
         // A car brought online here may stand elsewhere, or less damaged, on a peer that
         // already had it. Its RestoreEffect ran before this, so no level marked it.
-        n.last_moved_ms = Device.dwTimeGlobal;
+        n.motion.last_moved_ms = Device.dwTimeGlobal;
         n.final_emits   = 0;
         n.damage_dirty  = true;
     }

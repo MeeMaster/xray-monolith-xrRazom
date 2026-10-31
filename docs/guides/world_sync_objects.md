@@ -516,6 +516,42 @@ the pose into its CSE, and a pinned item skips the 0.15 m anti-sink lift.
 `PHYS_IMPULSE` stays Ready (`send_rpc_all`, `sync/xrr_physics_sync.cpp`): it is transient, and replayed
 late it would undo the row's pose.
 
+## Loose bodies in motion: props and artefacts
+
+A row and its facts place an object; a body the host's physics moves afterwards needs its pose
+streamed. Two channels do it; cars have a third ([vehicle_sync.md](vehicle_sync.md#the-motion-stream)).
+
+| Body | Host sender | Peer receiver |
+|---|---|---|
+| Physics prop, loose item | `XrrPhysBroadcast::on_host_tick` (`PHYS_STATE_BULK`) | `xrr_handle_phys_state_bulk` → the kinematic ring (`xrr_kin_push`), played by `apply_kinematic_interp` |
+| Artefact | `xrr_artifact_pos_host_tick` (`ARTIFACT_POS`, `sync/xrr_artifact_sync.cpp`) | `xrr_handle_artifact_pos`: the peer simulates it and is corrected |
+
+**What is a prop** (`is_physics_prop`, `sync/xrr_physics_sync.cpp`): a game object with an active
+physics shell and a sync item, not a creature, not an artefact, not a door.
+
+**The prop channel.** The host discovers a prop once it sits 10 cm from its CSE position, or 30 cm from
+where it last settled, within 50 m of a player; an impulse, an explosion or a telekinesis grab marks it
+at once. While tracked, its sender rule is the shared motion gate (`XrrMotionGate`,
+`sync/xrr_physics_sync.h`), the same one cars use:
+- at 10 Hz the gate checks whether the pose moved more than the peer's re-apply epsilon (2 mm, ~0.7°);
+  the prop is *active* while that happened within the last 3 s;
+- active: an entry once 3 cm or a 0.9998 quaternion dot has accrued, at the distance band's rate
+  (every tick within 10 m, ~20 Hz to 25 m, ~7.5 Hz to 50 m, ~3 Hz beyond); under that, an entry every
+  100 ms (`SLOW_PERIOD_MS`), so slow script motion keeps a cadence the ring learns;
+- settled: a world item sends three settled poses and retires (re-tracked when displaced 30 cm); any
+  other prop sends a settled keep-alive every 500 ms near a character, 3 s otherwise.
+
+Settled entries carry `FLAG_SETTLED` and never teach the ring a cadence. The ring learns only gaps of at
+most 150 ms (`INTERVAL_SAMPLE_MAX_MS`); the gate's 100 ms keeps an active body inside that. On the peer
+the prop is frozen and replayed a learned delay behind the host clock.
+
+**The artefact channel.** The host sends position and patrol vertex at 5 Hz once the artefact moved
+5 cm (keep-alive 2 s), only for detector artefacts (`CanBeInvisible`); the peer re-binds the vertex,
+ignores an error under 10 cm, nudges up to 50 cm and teleports beyond. A path artefact runs vanilla's
+path-follow (`SArtefactDetectorsSupport::UpdateOnFrame`) on both machines toward the same vertex, so the
+correction stays small; an artefact without a path has nothing driving the peer's copy. Reveal, detector
+beeps and visibility ride `xrr_artifact_sync` too.
+
 ## Boxes, corpses and traders
 
 The peer already holds every item through rows and facts. What it asks the host for is *preparation*:
@@ -811,6 +847,11 @@ The world-wide ones (why rows, why not the host's save, why the whole registry) 
   relay downs before it kills. Its codes live in Lua, because the engine never branches on the effect.
   Effectors stay broadcast: in the base game every effector paired with a condlist effect is info- or
   timer-fired. New Storylines needed its own gated effects (`xrr_patch_new_storylines.script`).
+- **One sender rule for the kinematic ring** (`XrrMotionGate`), shared by cars and props: displacement
+  above the peer's re-apply epsilon over a trailing 3 s window. See
+  [vehicle_sync.md](vehicle_sync.md#decisions-that-stand) for why not velocity or the instant reading.
+- **The very-far prop band (~3 Hz, beyond 50 m) steps.** Its 333 ms gaps are past what the ring learns,
+  fast or slow; accepted as level of detail.
 - **Ground items are not host-owned on the peer** (`host_owns`, `sync/xrr_entity_release.cpp`, which
   counts only non-items in `s_row_owned`). The peer keeps no id set for them, and one would be a new
   id-keyed registry with the recycled-id hazard for little gain. The one destructive ground sweep,
@@ -925,6 +966,17 @@ path exists but has not been seen in-game.
   mismatch log.
 - **The host keeps a visual for a disabled toxic anomaly** after enable → disable (host-side vanilla render
   path, seen once, cosmetic).
+
+**Loose bodies in motion**
+- † **The motion gate on props** has not been run in-game (cars: verified with hovering cars).
+- **A body that starts moving slowly** is picked up only once it drifts 10 cm from its CSE position: a
+  one-time step, not a recurring one.
+- **A pure bob slower than ~3 cm/s peak** settles at its turnarounds and steps when it wakes.
+- **The distance bands count host emit ticks,** one per frame below 60 FPS, so at a low host frame rate
+  the far band's gaps stretch past 150 ms and step like the very-far band.
+- **An artefact without a patrol path** (DAO's, a dropped or thrown one) is only corrected, never
+  replayed: script kicks on the host reach the peer as 10–50 cm pushes or teleports. Design:
+  [xrr_host_driven_motion.md](../designs/world/xrr_host_driven_motion.md) section 4.
 
 **Restrictors**
 - **Physics-object logic** (`ph_door`, `ph_idle`, `ph_button`) still runs on both machines (the open design

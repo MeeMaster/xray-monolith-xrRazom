@@ -1,6 +1,7 @@
 # Host-driven slow motion on a peer
 
-**Status:** proposed. Nothing built. Covers the three channels that carry a host physics body's pose
+**Status:** in-progress. Sections 1–3 (the sender gate) are built, their mechanism is in the guides
+listed at the end; section 4 (off-path artefacts) is not built. Covers the three channels that carry a host physics body's pose
 to a peer: undriven cars (`VEHICLE_STATE`), physics props (`PHYS` batch) and artefacts
 (`ARTIFACT_POS`).
 

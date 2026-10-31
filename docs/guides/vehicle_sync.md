@@ -275,11 +275,16 @@ hit's push stays local on the driving machine only.
 the host only; the host sends to all peers.
 
 **Rate** (`stream`). "Driven" means the driver seat is held; a car carrying only passengers streams
-by the undriven rule, without steer bits.
-- Driven: every 33 ms while moving (> 3 cm, or the rotation turned past a 0.9998 quaternion dot)
-  or while the gear changes or the rpm moves ≥ 6/255; otherwise a settled keep-alive every 500 ms.
-- Undriven (host only): streamed while it moved within the last 3 s (checked at 10 Hz, plus 10 cm
-  of creep since the last send), then three settled poses 500 ms apart, then silent.
+by the undriven rule, without steer bits. Every car asks the shared motion gate (`XrrMotionGate`,
+`sync/xrr_physics_sync.h`, also used by props): at 10 Hz it checks whether the pose moved more than
+the peer's re-apply epsilon (2 mm, ~0.7°) since the previous check; the car is *in motion* while
+that happened within the last 3 s.
+- Fast: every 33 ms once 3 cm or a 0.9998 quaternion dot has accrued since the last send, or while
+  the gear changes or the rpm moves ≥ 6/255.
+- In motion but under that: an unsettled pose every 100 ms (`SLOW_PERIOD_MS`), so a slow crawl or a
+  scripted hover keeps a cadence the ring can learn (at most 150 ms, `INTERVAL_SAMPLE_MAX_MS`).
+- Out of motion, driven: a settled keep-alive every 500 ms.
+- Out of motion, undriven (host only): three settled poses 500 ms apart, then silent.
 - An engine or lights change goes out at once as an edge.
 
 **Who streams:** the host, for its own driven car and every undriven car (`!Engaged()`), only with active peers
@@ -542,6 +547,12 @@ failed driver-seat reattach of a standing actor has no fallback.
 - **Wheels on a frozen copy steer, then roll:** one combined rate tilts the axle off the steer axis
   for good.
 - **No velocities on the wire:** speed comes from the ring, as for props.
+- **Motion is housekeep displacement, not velocity, over a trailing 3 s window.** A velocity floor
+  would keep a body jittering awake in place streaming forever; keying the cadence to the instant
+  would stop and restart the stream at every turnaround of a bob, each restart a gap the ring has not
+  learned. A pure bob slower than ~3 cm/s peak still settles at its turnarounds (accepted).
+- **An occupied car out of motion keeps the 500 ms settled keep-alive**, not the 100 ms cadence: a
+  parked car with a seated player costs what it did.
 - **Health is the host's; the fuse runs on the host only; peers apply levels with `HitEffect`, never
   `RestoreEffect`,** which replays every level's particles. Zero health is never applied from
   `VEHICLE_DAMAGE`. A car's death rides `EXPLOSIVE_EXPLODE`, not `DESTROYABLE_DESTROY`, whose

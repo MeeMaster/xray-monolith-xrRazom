@@ -54,7 +54,6 @@ static constexpr float SETTLED_DISPLACED_SQ = 0.30f * 0.30f;  // 30 cm from sett
 static constexpr float SCAN_RANGE           = 50.f;
 static constexpr float CULL_RANGE_SQ        = 100.f * 100.f;
 static constexpr u32   GRACE_MS             = 3000;
-static constexpr u32   SETTLE_MS            = 3000;
 static constexpr float LINVEL_ZERO_SQ       = 0.001f;
 static constexpr float ANGVEL_ZERO_SQ       = 0.001f;
 
@@ -243,9 +242,9 @@ void XrrPhysBroadcast::mark_interesting(u16 object_id)
 
     PhysSyncEntry e{};
     e.last_sent_frame  = 0;
-    e.last_changed_ms  = Device.dwTimeGlobal;
+    e.last_sent_ms     = 0;
+    e.motion.last_moved_ms = Device.dwTimeGlobal;
     e.last_sent_pos.set(0.f, 0.f, 0.f);
-    e.last_scan_pos.set(0.f, 0.f, 0.f);
     e.last_sent_qx = e.last_sent_qy = e.last_sent_qz = 0.f;
     e.last_sent_qw = 1.f;
     e.grace_expire  = 0;
@@ -261,8 +260,25 @@ static constexpr float DELAY_MIN_MS    = 30.f;
 static constexpr float DELAY_MAX_MS    = 250.f;
 // Delay change per ms elapsed: a band change re-times playback at <=10% speed skew.
 static constexpr float DELAY_SLEW      = 0.1f;
-// A longer gap is a prop resting under the dead band, not its send cadence.
+// A longer gap is a body resting under the dead band, not its send cadence. The
+// senders' side of this: while XrrMotionGate::active, consecutive unsettled samples
+// are at most this far apart (bar the very-far prop band, played as level of detail).
 static constexpr u32   INTERVAL_SAMPLE_MAX_MS = 150;
+static_assert(XrrMotionGate::SLOW_PERIOD_MS < INTERVAL_SAMPLE_MAX_MS, "slow cadence must stay learnable");
+
+void XrrMotionGate::housekeep(u32 now, const Fvector& pos, const Fquaternion& q)
+{
+    if (has_hk)
+    {
+        float dot = hk_q.x * q.x + hk_q.y * q.y + hk_q.z * q.z + hk_q.w * q.w;
+        if (dot < 0.f) dot = -dot;
+        if (hk_pos.distance_to_sqr(pos) > KIN_NOOP_POS_EPS_SQ || dot < KIN_NOOP_QUAT_DOT)
+            last_moved_ms = now;
+    }
+    hk_pos = pos;
+    hk_q   = q;
+    has_hk = true;
+}
 
 void xrr_kin_push(KinObjectState& s, u32 stamp, bool settled,
                   const Fvector& pos, const Fquaternion& quat)
@@ -640,22 +656,16 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             entry.grace_expire = 0;
         }
 
-        // At 10 Hz, not broadcast rate: slow motion sampled per frame never crosses POS_DELTA_SQ.
         if (do_housekeep)
         {
-            float scan_d_sq = entry.last_scan_pos.distance_to_sqr(st.position);
-            entry.last_scan_pos = st.position;
-            if (scan_d_sq > POS_DELTA_SQ)
-                entry.last_changed_ms = now;
-
-            if (!tele_grabbed && now - entry.last_changed_ms > SETTLE_MS)
+            entry.motion.housekeep(now, st.position, st.quaternion);
+            if (!tele_grabbed && !entry.motion.active(now))
                 m_settled[id] = obj->Position();  // record but keep in m_tracked for keep-alive
         }
 
         // Settled props stay tracked: the peer's copy may still be displaced and
         // needs a keep-alive to converge against.
-        const bool is_settled = !tele_grabbed
-            && now - entry.last_changed_ms > SETTLE_MS;
+        const bool is_settled = !tele_grabbed && !entry.motion.active(now);
 
         const u32 skip = phys_skip_for_dist_sq(d_sq);
         if (skip > 1 && entry.last_sent_frame != 0
@@ -699,7 +709,8 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                        + entry.last_sent_qw * st.quaternion.w;
             if (qdot < 0.f) qdot = -qdot;
 
-            if (pos_d_sq < POS_DELTA_SQ && qdot > QUAT_DOT_THRESHOLD)
+            if (pos_d_sq < POS_DELTA_SQ && qdot > QUAT_DOT_THRESHOLD
+                && !entry.motion.slow_due(now, now - entry.last_sent_ms))
                 continue;
 
             // Moving again: the next settle restarts the keep-alive / retire cycle.
@@ -759,6 +770,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             ++e.entry->settled_emit_count;
 
         e.entry->last_sent_frame = m_tick;
+        e.entry->last_sent_ms    = now;
         e.entry->last_sent_pos   = e.st.position;
         e.entry->last_sent_qx    = e.st.quaternion.x;
         e.entry->last_sent_qy    = e.st.quaternion.y;

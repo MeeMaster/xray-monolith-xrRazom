@@ -4,14 +4,42 @@
 struct XrrReader;
 class  XrrNetManager;
 
+// Below this, skip the re-apply: re-teleporting a settled prop to the same pose
+// every frame slides a rider standing on it.
+static constexpr float KIN_NOOP_POS_EPS_SQ = 0.002f * 0.002f;  // 2 mm
+static constexpr float KIN_NOOP_QUAT_DOT   = 0.99998f;         // ~0.7 deg
+
+// The sender rule of the kinematic ring, shared by the car stream and the prop
+// broadcast. Active = moved more than the peer would apply within SETTLE_MS: a
+// trailing window, so a bob's turnaround does not stop and restart the stream.
+struct XrrMotionGate
+{
+    static constexpr u32 SETTLE_MS      = 3000;
+    static constexpr u32 SLOW_PERIOD_MS = 100;   // under INTERVAL_SAMPLE_MAX_MS
+
+    u32         last_moved_ms{ 0 };
+    Fvector     hk_pos{ 0.f, 0.f, 0.f };
+    Fquaternion hk_q{ 0.f, 0.f, 0.f, 1.f };
+    bool        has_hk{ false };
+
+    // At 10 Hz, not per frame: slow motion never crosses a per-frame threshold.
+    void housekeep(u32 now, const Fvector& pos, const Fquaternion& q);
+    bool active(u32 now) const { return now - last_moved_ms <= SETTLE_MS; }
+    // While active, an unsettled sample under the channel's dead band.
+    bool slow_due(u32 now, u32 since_sent_ms) const
+    {
+        return active(now) && since_sent_ms >= SLOW_PERIOD_MS;
+    }
+};
+
 struct PhysSyncEntry
 {
     u32     last_sent_frame;        // host frame counter — drives distance-band skip
-    u32     last_changed_ms;        // Device.dwTimeGlobal — drives SETTLE_MS
+    u32     last_sent_ms;
     u32     last_settled_emit_ms;   // Device.dwTimeGlobal — throttles settled keep-alive
     u8      settled_emit_count;     // actual settled-pose writes (post amort-cap) — items retire after N
+    XrrMotionGate motion;
     Fvector last_sent_pos;
-    Fvector last_scan_pos;
     float   last_sent_qx, last_sent_qy, last_sent_qz, last_sent_qw;
     u32     grace_expire;
 
@@ -45,11 +73,6 @@ struct KinObjectState
     Fquaternion applied_quat{ 0.f, 0.f, 0.f, 1.f };
     bool        has_applied{ false };
 };
-
-// Below this, skip the re-apply: re-teleporting a settled prop to the same pose
-// every frame slides a rider standing on it.
-static constexpr float KIN_NOOP_POS_EPS_SQ = 0.002f * 0.002f;  // 2 mm
-static constexpr float KIN_NOOP_QUAT_DOT   = 0.99998f;         // ~0.7 deg
 
 // Drops a duplicate or reordered stamp. A settled snapshot is a keep-alive, never
 // a send-interval sample.

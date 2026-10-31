@@ -28,7 +28,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
-| [designs/world/xrr_host_driven_motion.md](designs/world/xrr_host_driven_motion.md) | proposed | Slow host-script motion on a peer: one sender rule for cars and props with a slow-motion cadence, off-path artefacts onto the prop channel |
+| [designs/world/xrr_host_driven_motion.md](designs/world/xrr_host_driven_motion.md) | in-progress | Slow host-script motion on a peer: one sender rule for cars and props with a slow-motion cadence (built, verified on hovering cars; mechanism in [guides/vehicle_sync.md](guides/vehicle_sync.md#the-motion-stream) and [guides/world_sync_objects.md](guides/world_sync_objects.md#loose-bodies-in-motion-props-and-artefacts)); off-path artefacts onto the prop channel not built |
 | [designs/world/xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; Noah oscillator first |
 | [designs/world/xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
@@ -61,7 +61,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
-| [xrr_host_driven_motion.md](designs/world/xrr_host_driven_motion.md) | proposed | Slow host-script motion on a peer: one sender rule for cars and props with a slow-motion cadence, off-path artefacts onto the prop channel |
+| [xrr_host_driven_motion.md](designs/world/xrr_host_driven_motion.md) | in-progress | Slow host-script motion on a peer: the sender gate for cars and props is built (mechanism in [guides/world_sync_objects.md](guides/world_sync_objects.md#loose-bodies-in-motion-props-and-artefacts)); off-path artefacts onto the prop channel not built |
 | [xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; fix the Noah oscillator first. The built restrictor model: [guides/world_sync_objects.md](guides/world_sync_objects.md#restrictors-and-doors) |
 
 ## journeys/
