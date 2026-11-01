@@ -81,6 +81,13 @@ void xrr_on_avatar_footstep(CGameObject* avatar, pcstr material, float power)
         funct(avatar->lua_game_object(), material, power, actor->MovingState());
 }
 
+bool xrr_avatar_weapon_in_hands(const CActor* avatar)
+{
+    const auto* a = smart_cast<const CXrrPeerAvatar*>(avatar);
+    return a && !a->xrr_weapon_strapped() &&
+           smart_cast<const CWeapon*>(a->inventory().ActiveItem());
+}
+
 static void raise_avatar_jump(CXrrPeerAvatar* avatar)
 {
     ::luabind::functor<void> funct;

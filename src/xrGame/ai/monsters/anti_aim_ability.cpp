@@ -7,6 +7,8 @@
 #include "control_animation_base.h"
 #include "../../Inventory.h"
 #include "../../Weapon.h"
+#include "../../../xrEngine/CameraBase.h"
+#include "../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 namespace detail
 {
@@ -21,6 +23,7 @@ namespace detail
 anti_aim_ability::anti_aim_ability(CBaseMonster* const object) : m_object(object)
 {
 	m_effector_id = 0;
+	m_xrr_avatar_hit_sent = false;
 	m_max_angle = 0.5f;
 	m_last_activated_tick = 0;
 	m_last_detection_tick = 0;
@@ -163,16 +166,12 @@ void anti_aim_ability::activate()
 	m_object->set_force_anti_aim(false);
 }
 
-void anti_aim_ability::start_camera_effector()
+float anti_aim_ability::add_camera_effector(u32 const effector_id) const
 {
-	VERIFY(!m_effector_id);
-	VERIFY(m_effectors.size());
 	pcstr const effector_name = m_effectors[rand() % m_effectors.size()].c_str();
 
-	m_effector_id = Actor()->Cameras().RequestCamEffectorId();
-
 	CAnimatorCamEffector* cam_eff = xr_new<CAnimatorCamEffector>();
-	cam_eff->SetType((ECamEffectorType)m_effector_id);
+	cam_eff->SetType((ECamEffectorType)effector_id);
 	cam_eff->SetCyclic(false);
 
 	if (pSettings->line_exist(effector_name, "cam_eff_hud_affect"))
@@ -183,10 +182,45 @@ void anti_aim_ability::start_camera_effector()
 	LPCSTR fn = pSettings->r_string(effector_name, "cam_eff_name");
 	cam_eff->Start(fn);
 
-	m_camera_effector_end_tick = Device.dwTimeGlobal + (TTime)(cam_eff->GetAnimatorLength() * 1000);
+	float const length = cam_eff->GetAnimatorLength();
+	Actor()->Cameras().AddCamEffector(cam_eff);
+	return length;
+}
+
+void anti_aim_ability::start_camera_effector()
+{
+	VERIFY(!m_effector_id);
+	VERIFY(m_effectors.size());
+
+	// xrRazom: an avatar's owner plays the effector and the callback on its own actor.
+	CActor* const aimer = target();
+	if (aimer && aimer != Actor())
+	{
+		xrr_send_monster_ability_effect(aimer->ID(), m_object->ID(), ME_ANTI_AIM_HIT, 0.f, 0.f, 0.f, 0.f);
+		m_xrr_avatar_hit_sent = true;
+		m_camera_effector_end_tick = m_animation_end_tick;
+		return;
+	}
+
+	m_effector_id = Actor()->Cameras().RequestCamEffectorId();
+
+	m_camera_effector_end_tick = Device.dwTimeGlobal + (TTime)(add_camera_effector(m_effector_id) * 1000);
 	m_camera_effector_end_tick = _max(m_camera_effector_end_tick, m_animation_end_tick);
 
-	Actor()->Cameras().AddCamEffector(cam_eff);
+	if (m_callback)
+	{
+		m_callback();
+	}
+}
+
+void anti_aim_ability::xrr_hit_local_actor()
+{
+	if (!Actor() || m_effectors.empty())
+		return;
+
+	// Not kept in m_effector_id: nothing deactivates a mirror's ability, and the
+	// non-cyclic effector expires by itself.
+	add_camera_effector(Actor()->Cameras().RequestCamEffectorId());
 
 	if (m_callback)
 	{
@@ -226,6 +260,7 @@ void anti_aim_ability::deactivate()
 	}
 
 	m_effector_id = 0;
+	m_xrr_avatar_hit_sent = false;
 	m_last_detection_tick = Device.dwTimeGlobal;
 	m_last_angle = M_PI;
 	m_detection_level = 0.f;
@@ -235,18 +270,20 @@ float anti_aim_ability::calculate_angle() const
 {
 	float const opposite_angle_return_value = M_PI;
 
-	if (!m_object->EnemyMan.see_enemy_now(Actor()))
+	CActor* const aimer = target(); // xrRazom
+	if (!m_object->EnemyMan.see_enemy_now(aimer))
 	{
 		return opposite_angle_return_value;
 	}
 
-	Fvector const self_dir = Actor()->Cameras().Direction();
+	// xrRazom: an avatar's eye camera is rebuilt from its owner's streamed view angles.
+	Fvector const self_dir = aimer == Actor() ? Actor()->Cameras().Direction() : aimer->cam_FirstEye()->Direction();
 
 	Fvector monster_center;
 	m_object->Center(monster_center);
 	Fvector monster_head = get_head_position(m_object);
 
-	Fvector const actor_head = get_head_position(Actor());
+	Fvector const actor_head = get_head_position(aimer);
 	Fvector const to_monster_center = monster_center - actor_head;
 	Fvector const to_monster_head = monster_head - actor_head;
 	float const max_deviation = angle_between_vectors(to_monster_center, to_monster_head);
@@ -260,14 +297,31 @@ float anti_aim_ability::calculate_angle() const
 
 extern CActor* g_actor;
 
+// xrRazom: the enemy when it is the local actor or a player's avatar, else null.
+CActor* anti_aim_ability::target() const
+{
+	CEntityAlive const* enemy = m_object->EnemyMan.get_enemy();
+	if (enemy == Actor())
+		return Actor();
+
+	if (enemy && xrr_is_player_dummy(enemy->ID()))
+		return const_cast<CActor*>(smart_cast<CActor const*>(enemy));
+
+	return nullptr;
+}
+
 bool anti_aim_ability::check_update_condition() const
 {
 	if (!m_object->g_Alive() || !g_actor || !Actor()->g_Alive())
 		return false;
 
-	CEntityAlive const* enemy = m_object->EnemyMan.get_enemy();
-	if (enemy != Actor())
+	CActor* const aimer = target();
+	if (!aimer)
 		return false;
+
+	// xrRazom
+	if (aimer != Actor())
+		return aimer->g_Alive() && xrr_avatar_weapon_in_hands(aimer);
 
 	if (!smart_cast<CWeapon*>(Actor()->inventory().ActiveItem()))
 		return false;
@@ -304,7 +358,7 @@ void anti_aim_ability::update_schedule()
 		{
 			return;
 		}
-		if (m_effector_id == 0)
+		if (m_effector_id == 0 && !m_xrr_avatar_hit_sent)
 		{
 			start_camera_effector();
 		}

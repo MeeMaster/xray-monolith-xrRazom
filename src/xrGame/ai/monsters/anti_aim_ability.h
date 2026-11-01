@@ -5,6 +5,7 @@
 #include "control_combase.h"
 
 class CBaseMonster;
+class CActor;
 
 class anti_aim_ability : public CControl_ComCustom<>
 {
@@ -32,6 +33,7 @@ private:
 	TTime m_animation_end_tick;
 	TTime m_camera_effector_end_tick;
 	u32 m_effector_id;
+	bool m_xrr_avatar_hit_sent; // xrRazom: the hit went to an avatar's owner, no local effector
 	float m_last_angle;
 	float m_detection_level;
 	//@bool						m_is_activated;
@@ -50,7 +52,12 @@ public:
 	virtual bool check_start_condition();
 	//@	bool						is_active				() const { return m_is_activated; }
 
+	// xrRazom: on a peer's mirror, the hit the host aimed at this peer's avatar.
+	void xrr_hit_local_actor();
+
 private:
+	CActor* target() const; // xrRazom
+	float add_camera_effector(u32 effector_id) const;
 	bool can_detect();
 	void do_deactivate();
 	void activate();

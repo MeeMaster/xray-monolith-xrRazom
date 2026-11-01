@@ -68,6 +68,9 @@ bool xrr_server_entity_lost(const CObject* o);
 class CActor;
 bool xrr_is_remote_actor(const CActor* a);
 
+// A slung weapon stays the avatar's active item, so ActiveItem() alone misreports it.
+bool xrr_avatar_weapon_in_hands(const CActor* avatar);
+
 // Call at the end of CLevel::remove_objects, after every CObject is destroyed:
 // the mirror predicates must keep gating UpdateCL until then.
 void xrr_on_level_objects_removed();
@@ -528,6 +531,7 @@ enum MonsterEffectType : u8
     ME_CONTROL_POWER_HIT = 0x0F,  // param1=stamina_hit
     ME_GRAVI_WAVE        = 0x10,  // broadcast to every peer, whoever the target is
     ME_STOMP_FX          = 0x11,  // broadcast; sound, grass and dust only
+    ME_ANTI_AIM_HIT      = 0x12,  // the mirror's anti-aim effector + callback on the local actor
 };
 
 // To the peer owning proxy_host_id; source_host_id is the monster.

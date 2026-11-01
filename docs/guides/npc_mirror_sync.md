@@ -527,6 +527,15 @@ Vanilla monster abilities target `Actor()`. On the host each one also considers 
   and sets `xrr_vampire_proxy`.
 - **Burer gravi:** the prepare and hit stages send their effects to an avatar enemy; the wave is
   broadcast.
+- **Anti-aim (burer weapon pull, psy dog camera shake):** `anti_aim_ability::target`
+  (`ai/monsters/anti_aim_ability.cpp`) takes an avatar enemy holding an unslung weapon
+  (`xrr_avatar_weapon_in_hands`); its aim is the avatar's `cam_FirstEye()` direction, rebuilt from the
+  streamed view angles. At the hit tick the host sends `ME_ANTI_AIM_HIT` instead of a local effector,
+  and the peer runs the mirror's `xrr_hit_local_actor`: the camera effector and the monster's own
+  callback against its actor. For the burer that is `CBurer::StaminaHit` unchanged, so the peer's own
+  stamina and weapon weight decide the drop, `CBurer_BeforeWeaponDropCallback` still runs, and the
+  drop is an ordinary peer drop. The throw velocity (`SetActivationSpeedOverride`) is peer-local; the
+  host does not receive it (†).
 - **Poltergeist flame:** `update_schedule` targets the nearest avatar in its aura radius;
   `create_flame` broadcasts every flame. On a peer, `CPoltergeist::shedule_Update` skips
   `update_schedule`, so a mirror never makes flames of its own.

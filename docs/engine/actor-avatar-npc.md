@@ -1002,13 +1002,14 @@ next frame's `SelectAnimation` overwrites the clip. Replay the com instead, as a
   (`MonsterEffectType`, `core/xrr_engine_bridge.h`): gravi prepare start and end, hit, and wave (`ME_GRAVI_WAVE` goes to every peer); psy start and
   end; vampire start and end; stomp FX (`ME_STOMP_FX`, to every peer) and hit; poltergeist flame, death and detect; the controller's psy
   shock replayed on the victim peer (`ME_CONTROL_HIT`, from `CController::control_hit`, with
-  `xrr_control_hit_effector` / `xrr_control_hit_sound`); and its power hit (`ME_CONTROL_POWER_HIT`,
-  param1 = the stamina hit).
+  `xrr_control_hit_effector` / `xrr_control_hit_sound`); its power hit (`ME_CONTROL_POWER_HIT`,
+  param1 = the stamina hit); and the anti-aim hit (`ME_ANTI_AIM_HIT`, the mirror's effector and
+  callback, so the burer's weapon pull).
 
 **xrRazom: some monster branches also treat an avatar as a player target.** Beside the identity
 re-gates (`== Actor()` for the local effect, `xrr_is_player_dummy(id)` for the forward), the burer's
 shield tests `xrr_dummy_is_reloading_weapon` (`burer.cpp`, used in `burer_state_attack_shield_inline.h`),
-the dog's `can_use_agressive_jump` (`dog.cpp`) and the poltergeist's `Hit` and telekinesis
+`anti_aim_ability::target` (burer, psy dog) aims with an avatar's eye camera, the dog's `can_use_agressive_jump` (`dog.cpp`) and the poltergeist's `Hit` and telekinesis
 (`poltergeist.cpp`, `poltergeist_telekinesis.cpp`) accept an avatar.
 
 **xrRazom: confirm a control com fires on the host before porting it to a mirror.** For example, in

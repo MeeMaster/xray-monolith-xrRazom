@@ -25,6 +25,7 @@
 #include "ai/monsters/bloodsucker/bloodsucker_vampire_effector.h"
 #include "ai/monsters/ai_monster_utils.h"
 #include "ai/monsters/ai_monster_effector.h"
+#include "ai/monsters/anti_aim_ability.h"
 #include "ParticlesPlayer.h"
 #include "ParticlesObject.h"
 #include "../Include/xrRender/Kinematics.h"
@@ -441,6 +442,18 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
             if (!Actor()->inventory().Action((u16)kDROP, CMD_STOP))
                 Actor()->g_PerformDrop();
         }
+        break;
+    }
+
+    case ME_ANTI_AIM_HIT:
+    {
+        // The mirror's own callback (CBurer::StaminaHit) judges the drop by this
+        // actor's weapon and stamina, and the drop syncs like any other.
+        XrrNetManager* mgr = XrrNetManager::get();
+        CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
+        CBaseMonster* monster = src ? smart_cast<CBaseMonster*>(src) : nullptr;
+        if (anti_aim_ability* anti_aim = monster ? monster->get_anti_aim() : nullptr)
+            anti_aim->xrr_hit_local_actor();
         break;
     }
 
