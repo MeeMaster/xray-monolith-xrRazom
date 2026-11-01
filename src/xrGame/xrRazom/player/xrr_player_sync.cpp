@@ -393,6 +393,7 @@ struct XrrPlayerStateWire
 static void write_player_state(XrrWriter& w, u64 snetid, u16 mask, const XrrPlayerStateWire& s)
 {
     w.w_u64(snetid);
+    w.w_u16(++s_player_sync.state_seq);
     w.w_u16(mask);
 
     if (mask & AI_POS)
@@ -622,30 +623,8 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
 
     if (mgr->is_host())
     {
-        HSteamNetConnection conn = k_HSteamNetConnection_Invalid;
-        for (const auto& peer : mgr->get_player_manager()->peers())
-        {
-            if (peer.netid == to_netid)
-            {
-                conn = peer.conn;
-                break;
-            }
-        }
-
-        if (conn != k_HSteamNetConnection_Invalid)
-        {
-            xr_vector<u8> pkt;
-            pkt.push_back(static_cast<u8>(XrrMsgType::PLAYER_STATE));
-            pkt.insert(pkt.end(), w.buf.begin(), w.buf.end());
-
-            SteamNetworkingSockets()->SendMessageToConnection(
-                conn,
-                pkt.data(), pkt.size(),
-                k_nSteamNetworkingSend_Reliable,
-                nullptr);
-
-            Msg("[xrRazom][player-sync] send_full to peer=%llu", to_netid);
-        }
+        mgr->send_rpc_to(to_netid, XrrMsgType::PLAYER_STATE, w.buf);
+        Msg("[xrRazom][player-sync] send_full to peer=%llu", to_netid);
     }
     else
     {

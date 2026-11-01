@@ -115,7 +115,7 @@ public:
     void flush_npc_shots(class XrrNetManager* mgr);
 
     // Coalesces the tick's MONSTER_CONTROL_EDGE / STALKER_PLANNER_EDGE /
-    // ALIFE_NPC_WEAPON_CHANGE into one NPC_EDGE_BATCH. No gating: callers decide.
+    // ALIFE_NPC_WEAPON_CHANGE into one NPC_EDGE_BATCH. Dropped while there are no peers.
     void queue_edge(XrrMsgType inner, const xr_vector<u8>& payload);
     void flush_edges(class XrrNetManager* mgr);
 

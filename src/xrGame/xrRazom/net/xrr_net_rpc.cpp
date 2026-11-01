@@ -104,10 +104,12 @@ static constexpr u32 xrr_msg_fnv1a(const char* s, u32 h)
     return h;
 }
 
+// jf too: builds differing only in it would drain a message on opposite sides of
+// the peer's first-update gate.
 static constexpr u32 xrr_msg_table_hash()
 {
     u32 h = 2166136261u;
-#define XRR_MSG(name, jf, s) h = xrr_msg_fnv1a(#name, h);
+#define XRR_MSG(name, jf, s) h = xrr_msg_fnv1a((jf) ? #name "+" : #name, h);
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return h;
@@ -1003,6 +1005,30 @@ static bool keeps_wire_order(HSteamNetConnection sender)
     return players->discards_reports(players->netid_by_conn(sender));
 }
 
+// By type: a bare count can't tell a lost join bulk from stale world deltas.
+struct WatermarkDrops
+{
+    u32 by_type[256] = {};
+    u32 total = 0;
+
+    void add(const XrrRawMessage& m)
+    {
+        ++total;
+        if (!m.data.empty()) ++by_type[m.data[0]];
+    }
+
+    void log() const
+    {
+        if (!total) return;
+        char desc[160] = {0};
+        int  pos = 0;
+        for (int t = 0; t < 256 && pos < (int)sizeof(desc) - 32; ++t)
+            if (by_type[t])
+                pos += xr_sprintf(desc + pos, sizeof(desc) - pos, " %s:%u", xrr_msg_type_name((u8)t), by_type[t]);
+        Msg("[xrRazom] inbound queue: dropped %u messages that preceded LOAD_LEVEL on the wire:%s", total, desc);
+    }
+};
+
 void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
 {
     PROF_EVENT("xrr::dispatch_join");
@@ -1014,12 +1040,12 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
         std::swap(m_queue, local);
     }
     std::deque<XrrRawMessage> keep;
-    u32  dropped = 0;
+    WatermarkDrops dropped;
     while (!local.empty())
     {
         auto& msg = local.front();
         if (is_dropped_by_watermark(msg))
-            ++dropped;
+            dropped.add(msg);
         else if (!msg.data.empty() && is_join_flow_candidate(msg.data[0]) && !keeps_wire_order(msg.sender))
         {
             dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
@@ -1030,7 +1056,7 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
                 std::deque<XrrRawMessage> survivors;
                 for (XrrRawMessage& k : keep)
                 {
-                    if (is_dropped_by_watermark(k)) ++dropped;
+                    if (is_dropped_by_watermark(k)) dropped.add(k);
                     else survivors.push_back(std::move(k));
                 }
                 keep.swap(survivors);
@@ -1040,8 +1066,7 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
             keep.push_back(std::move(msg));
         local.pop_front();
     }
-    if (dropped)
-        Msg("[xrRazom] inbound queue: dropped %u messages that preceded LOAD_LEVEL on the wire", dropped);
+    dropped.log();
     if (!keep.empty())
     {
         // Back IN FRONT of whatever arrived meanwhile: they preceded it on the wire.
@@ -1058,6 +1083,24 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
 // Breaks the loop of slow processing → lower FPS → bigger backlog per frame.
 static const u32 DISPATCH_BUDGET_MS = 4;
 
+// write_player_state's leading fields.
+struct PsHead
+{
+    u64 netid;
+    u16 seq;
+    u16 mask;
+};
+
+static PsHead ps_head(const xr_vector<u8>& framed)
+{
+    XrrReader rd(framed.data() + 1, framed.size() - 1);
+    PsHead h;
+    h.netid = rd.r_u64();
+    h.seq   = rd.r_u16();
+    h.mask  = rd.r_u16();
+    return h;
+}
+
 void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 {
     PROF_EVENT("xrr::dispatch");
@@ -1070,11 +1113,11 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
             std::swap(m_queue, local);
         }
         msgs.reserve(local.size());
-        u32 dropped = 0;
+        WatermarkDrops dropped;
         while (!local.empty())
         {
             if (is_dropped_by_watermark(local.front()))
-                ++dropped;
+                dropped.add(local.front());
             else
                 msgs.push_back(std::move(local.front()));
             local.pop_front();
@@ -1088,12 +1131,14 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
             s_filtered_all      = s_drop_all_seq;
             s_filtered_nonworld = s_drop_nonworld_seq;
             const auto it = std::remove_if(m_deferred.begin(), m_deferred.end(),
-                                           is_dropped_by_watermark);
-            dropped += (u32)(m_deferred.end() - it);
+                                           [&dropped](const XrrRawMessage& m) {
+                                               if (!is_dropped_by_watermark(m)) return false;
+                                               dropped.add(m);
+                                               return true;
+                                           });
             m_deferred.erase(it, m_deferred.end());
         }
-        if (dropped)
-            Msg("[xrRazom] inbound queue: dropped %u messages that preceded LOAD_LEVEL on the wire", dropped);
+        dropped.log();
     }
     const size_t backlog_at_start = m_deferred.size();
 
@@ -1149,13 +1194,21 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     static const u8 PS_TYPE = static_cast<u8>(XrrMsgType::PLAYER_STATE);
     static const u8 AI_BULK = static_cast<u8>(XrrMsgType::ALIFE_NPC_STATE_BULK);
 
-    // Coalesce PLAYER_STATE to the last per sender. Function-static, main-thread only:
-    // clear() keeps the bucket array.
-    static std::unordered_map<HSteamNetConnection, size_t> last_ps;
+    // Coalesce PLAYER_STATE to the newest sequence per avatar, not per connection (a host
+    // relays every player's stream over its one connection to a peer) and not by arrival
+    // (a reordered frame can end on an older one). Function-static, main-thread only.
+    static std::unordered_map<u64, size_t> last_ps;
     last_ps.clear();
     for (size_t i = 0; i < msgs.size(); ++i)
-        if (!msgs[i].data.empty() && msgs[i].data[0] == PS_TYPE)
-            last_ps[msgs[i].sender] = i;
+    {
+        if (msgs[i].data.empty() || msgs[i].data[0] != PS_TYPE) continue;
+        const PsHead h = ps_head(msgs[i].data);
+        auto it = last_ps.find(h.netid);
+        if (it == last_ps.end())
+            last_ps.emplace(h.netid, i);
+        else if (static_cast<s16>(static_cast<u16>(h.seq - ps_head(msgs[it->second].data).seq)) > 0)
+            it->second = i;
+    }
 
     // Thin AI_BULK per sender, but not to one: the host's 16 ms tick beats against a
     // 16.7 ms peer frame, so two ticks often share a frame and both are real samples.
@@ -1189,27 +1242,18 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         }
     }
 
-    if (g_xrr_rpc_stats)
-        for (size_t i = 0; i < msgs.size(); ++i)
-        {
-            if (msgs[i].data.empty()) continue;
-            if (msgs[i].data[0] == PS_TYPE)
-            {
-                auto it = last_ps.find(msgs[i].sender);
-                if (it != last_ps.end() && it->second != i)
-                    s_rpc_stats.by_type[PS_TYPE].coalesced++;
-            }
-        }
-
-    // PLAYER_STATE is never deferred.
+    // PLAYER_STATE is never deferred: the newest per avatar runs now, the older ones are
+    // dropped rather than left for the budgeted pass to run after it. The join seed
+    // always runs: its weapon state is sent nowhere else.
     for (size_t i = 0; i < msgs.size(); ++i)
     {
         auto& msg = msgs[i];
-        if (msg.data.empty()) continue;
-        if (msg.data[0] != PS_TYPE) continue;
-        auto it = last_ps.find(msg.sender);
-        if (it != last_ps.end() && it->second != i) continue;
-        dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
+        if (msg.data.empty() || msg.data[0] != PS_TYPE) continue;
+        const PsHead h = ps_head(msg.data);
+        if (last_ps[h.netid] == i || (h.mask & AI_WEAPON_STATE))
+            dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
+        else if (g_xrr_rpc_stats)
+            s_rpc_stats.by_type[PS_TYPE].coalesced++;
         msg.data.clear();
     }
 

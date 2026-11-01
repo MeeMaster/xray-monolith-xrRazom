@@ -489,6 +489,10 @@ void XrrAiBroadcast::flush_npc_shots(XrrNetManager* mgr)
 
 void XrrAiBroadcast::queue_edge(XrrMsgType inner, const xr_vector<u8>& payload)
 {
+    // flush_host_npc_edges sends nothing without peers, and a joiner takes its bulk instead.
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->get_player_manager()->peers().empty()) return;
+
     // Pre-flush, so an entry is never split across two sends.
     if (m_edge_count == 0xFFFF || m_edge_buf.buf.size() + 3 + payload.size() > 32 * 1024)
         flush_edges(XrrNetManager::get());

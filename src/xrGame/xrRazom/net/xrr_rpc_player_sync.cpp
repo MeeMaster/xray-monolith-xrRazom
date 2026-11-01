@@ -106,6 +106,7 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
                                 const xr_vector<u8>& raw)
 {
     u64 sender_netid = rd.r_u64();
+    u16 seq  = rd.r_u16();
     u16 mask = rd.r_u16();
 
     Fvector pos{ 0, 0, 0 };
@@ -165,12 +166,21 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
 
-    // Before the avatar lookup: the avatar may not have spawned yet.
+    CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
+        resolve_dummy_object(mgr, sender_netid, "PLAYER_STATE"));
+    // A stale sample is neither applied nor relayed, bar the join seed's weapon state,
+    // which no later sample carries.
+    if (avatar && !avatar->accept_state_seq(seq))
+    {
+        if ((mask & AI_WEAPON_STATE) && avatar->g_Alive())
+            avatar->apply_weapon_state(weapon_state, weapon_substate);
+        return;
+    }
+
+    // Before the alive test: the wounded tracker also runs before the avatar spawns.
     if (mask & AI_FLAGS)
         xrr_wounded_observe(sender_netid, (mstate & XRR_MSTATE_WOUNDED) != 0);
 
-    CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
-        resolve_dummy_object(mgr, sender_netid, "PLAYER_STATE"));
     if (!avatar || !avatar->g_Alive()) return;
 
     avatar->apply_player_state(mask, pos, body_yaw, torso_yaw, torso_pitch,

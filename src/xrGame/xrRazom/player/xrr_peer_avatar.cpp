@@ -95,6 +95,19 @@ static void raise_avatar_land(CXrrPeerAvatar* avatar, float speed)
         funct(avatar->lua_game_object(), speed);
 }
 
+// Wider than any network reorder; a jump further back is the sender restarting its count.
+static constexpr s16 XRR_STATE_SEQ_REORDER_WINDOW = 64;
+
+bool CXrrPeerAvatar::accept_state_seq(u16 seq)
+{
+    const s16 ahead = static_cast<s16>(static_cast<u16>(seq - m_xrr_state_seq));
+    if (m_xrr_state_seq_known && ahead <= 0 && ahead >= -XRR_STATE_SEQ_REORDER_WINDOW)
+        return false;
+    m_xrr_state_seq       = seq;
+    m_xrr_state_seq_known = true;
+    return true;
+}
+
 void CXrrPeerAvatar::apply_player_state(u16 mask,
                                         const Fvector& pos, float body_yaw,
                                         float torso_yaw, float torso_pitch, float torso_roll,

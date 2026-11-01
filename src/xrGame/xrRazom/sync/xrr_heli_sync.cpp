@@ -3,6 +3,7 @@
 #include "xrr_heli_sync.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_host_clock.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_hit_wire.h"
 #include "../core/xrr_engine_bridge.h"
@@ -44,6 +45,10 @@ static xr_hash_map<u16, HeliSnap> s_snaps;
 static xr_hash_map<u16, u8> s_pending;
 
 static u32 s_emit_accum = 0;
+
+// Host stamp of the newest HELI_STATE accepted; the stream is unreliable and can reorder.
+static u32  s_last_state_ms = 0;
+static bool s_have_state_ms = false;
 
 // Engine bridge
 
@@ -154,6 +159,7 @@ void xrr_heli_host_tick(u32 dt_ms, XrrNetManager* mgr)
     if (!g_pGameLevel || s_helis.empty()) return;
 
     XrrWriter w;
+    w.w_u32(Device.dwTimeGlobal);
     u16 count = 0;
     const size_t count_off = w.buf.size();
     w.w_u16(0);  // placeholder
@@ -188,8 +194,12 @@ void xrr_heli_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
 void xrr_handle_heli_state(XrrReader& rd)
 {
-    const u16 count = rd.r_u16();
+    const u32 host_ms = rd.r_u32();
+    const u16 count   = rd.r_u16();
     if (!rd.good()) return;
+    if (s_have_state_ms && xrr_ms_diff(host_ms, s_last_state_ms) <= 0) return;
+    s_last_state_ms = host_ms;
+    s_have_state_ms = true;
 
     const u32 now = Device.dwTimeGlobal;
     for (u16 i = 0; i < count && rd.good(); ++i)
@@ -281,4 +291,6 @@ void xrr_heli_sync_reset()
     s_snaps.clear();
     s_pending.clear();
     s_emit_accum = 0;
+    s_last_state_ms = 0;
+    s_have_state_ms = false;
 }

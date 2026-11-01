@@ -30,6 +30,7 @@ struct XrrPlayerSyncState
     u32     mstate      { 0 };     // full actor Moving() bitfield
     u8      last_inhand_slot { 0 };// 0 = NO_ACTIVE_SLOT; the weapon slung on holster
     u32     tick_count  { 0 };
+    u16     state_seq   { 0 };     // every PLAYER_STATE sent, the reliable join seed included
     u32     send_accum_ms { 0 };      // keeps a sub-period remainder across ticks
     u32     tick_elapsed_ms { 0 };    // real ms since the previous tick body ran
     bool    baseline_valid{ false };

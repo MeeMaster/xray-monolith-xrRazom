@@ -130,6 +130,12 @@ bool XrrPlayerManager::is_ready(u64 netid) const
     return false;
 }
 
+void XrrPlayerManager::mark_departing(u64 netid)
+{
+    for (PeerInfo& p : m_peers)
+        if (p.netid == netid) p.departing = true;
+}
+
 void XrrPlayerManager::clear_ready(u64 netid)
 {
     auto it = std::find(m_ready_peers.begin(), m_ready_peers.end(), netid);

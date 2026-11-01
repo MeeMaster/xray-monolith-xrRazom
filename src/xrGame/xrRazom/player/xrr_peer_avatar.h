@@ -25,6 +25,10 @@ public:
                             bool have_phys, const Fquaternion& phys_quat,
                             const Fvector& phys_lin_vel, u32 lag_ms);
 
+    // Vanilla process_packet's older-stamp reject, on the sender's PLAYER_STATE sequence:
+    // the buffers carry arrival times, so they cannot order samples themselves.
+    bool accept_state_seq(u16 seq);
+
     void UpdateCL() override;
 
     // CActor::net_Destroy drops m_holder without detaching, leaving the car's Owner() dangling.
@@ -167,6 +171,9 @@ private:
     // Movement word of the last AI_FLAGS slice, as sent. Not mstate_real: local
     // validation and interpolation rewrite that between packets.
     u32 m_xrr_wire_mstate{ 0 };
+
+    u16  m_xrr_state_seq{ 0 };
+    bool m_xrr_state_seq_known{ false };
 
     // 0xFFFF = empty. Until the first PLAYER_EQUIPPED the spawn-time placement stands.
     bool m_xrr_gear_known{ false };

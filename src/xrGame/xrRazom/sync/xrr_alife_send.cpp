@@ -79,7 +79,8 @@ static void send_entity_offline(XrrNetManager* mgr, u32 host_id)
     // Bypasses the is_ready gate: a peer mid-rejoin may already hold this entity
     // from the (equally ungated) join snapshot.
     for (const auto& p : mgr->get_player_manager()->peers())
-        mgr->send_rpc_to_conn(p.conn, XrrMsgType::ENTITY_OFFLINE, w.buf);
+        if (!p.departing)
+            mgr->send_rpc_to_conn(p.conn, XrrMsgType::ENTITY_OFFLINE, w.buf);
 }
 
 // id 0 names each machine's own actor, so the host actor travels as
