@@ -29,7 +29,7 @@ what this repo adds.
   the clip-end signal, frame 0.
 - [First-person camera and HUD](#first-person-camera-and-hud) — effector order and the deferred
   list, the shared `m_FPCam`, the pick follows the camera, HUD FOV, script hand anims and stopping
-  them, movement bob, `custom_ui_func`, input order.
+  them, movement bob, `hud_adjust` scope, `custom_ui_func`, input order.
 - [Physics](#physics) — dead-body collision, kinematic ragdoll playback, grabs, the weapon grafted
   into a corpse, a throw's first contact.
 - [Weather](#weather) — `SetWeather` forced and deferred.
@@ -205,6 +205,14 @@ force)` and `stop_all_hud_anms` (`StopBlendAnm`, `StopAllBlendAnms`) act on `.an
 
 **Vanilla: HUD movement bob is global, not per weapon.** `[hud_movement_layers] movement_layer_0..5`
 (`defines.ltx`) are read once in `player_hud`'s constructor (`player_hud.cpp`).
+
+**Vanilla: `hud_adjust` is one global switch.** Lua's `hud_adjust.enabled` / `set_value`
+(`hud_adj_state`, `hud_adj_value` in `level_script.cpp`) set `g_player_hud->m_adjust_mode` and
+`m_adjust_zoom_factor[]`, meant for the HUD editor's weapon. Vanilla `CWeapon::UpdateZoomParams`
+read the switch for every weapon it rebuilt, so a weapon rebuilt while a mod held it (3DSS
+magnifiers hold it for as long as the weapon is drawn) took the in-hand weapon's scope factor as its
+own, until the next rebuild. **Engine fix (unguarded):** `CWeapon::HudAdjustTargetsThis` limits the
+override in `UpdateZoomParams`, `UpdateUIScope` and `Load` to the weapon `g_player_hud` has attached.
 
 **Vanilla: `custom_ui_func` is first-person only.** `CHudItem::Load` reads it, and the HUD paths that
 use it are gated by `GetHUDmode` (`HudItem.cpp`). Other players see the item's world model.

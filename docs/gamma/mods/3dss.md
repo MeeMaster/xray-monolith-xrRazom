@@ -19,6 +19,18 @@ carrier aliases the entries to the weapon and prunes them on unregister. The the
 
 The tester confirmed the canted-sight half. The magnifier half was not tested separately.
 
+## Magnifier zoom leaking into other weapons
+
+`magnifier_switch` (and `scripted_canted_irons`) turn on the engine's `hud_adjust` mode with the
+drawn weapon's `scope_zoom_factor`. Any other weapon whose zoom was rebuilt meanwhile took that
+value as its own max magnification. On a peer this hit the K98 kit (`marchf_s`, 5–40) at every join
+and transition with the magnifier AUG active: its range became 42.86–40, so scrolling bounced back to
+max until an addon change rebuilt it. A host loading a save builds its inventory before Lua's first
+update, so it never saw it; single-player can hit it when a weapon comes online while a magnifier
+weapon is drawn. Fixed in the engine, not in the mod: the hud_adjust entry in
+`docs/engine/render-physics-anim.md`; verified on a GAMMA peer. Which peer call rebuilds the K98 after the AUG claims the mode
+was not pinned; the engine fix does not depend on it.
+
 ## Shader swaps from NPC slot changes
 
 Four of GAMMA's 3DSS `actor_on_changed_slot` subscribers swap shaders on the objects the callback

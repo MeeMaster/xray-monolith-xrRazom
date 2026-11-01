@@ -303,6 +303,22 @@ void updateCurrentScope() {
 	}
 }
 
+// hud_adjust is one global switch, but its values belong to the weapon in hand. Mods
+// (3DSS magnifiers) hold it on for as long as that weapon is drawn; any other weapon
+// whose zoom or scope is rebuilt meanwhile must keep its own config values.
+bool CWeapon::HudAdjustTargetsThis() const
+{
+	if (!g_player_hud || !g_player_hud->m_adjust_mode)
+		return false;
+	for (u16 i = 0; i < 2; ++i)
+	{
+		const attachable_hud_item* hi = g_player_hud->attached_item(i);
+		if (hi && hi->m_parent_hud_item == static_cast<const CHudItem*>(this))
+			return true;
+	}
+	return false;
+}
+
 void CWeapon::UpdateZoomParams() {
 	//////////
 	m_zoom_params.m_fMinBaseZoomFactor = READ_IF_EXISTS(pSettings, r_float, cNameSect(), "min_scope_zoom_factor", 200.0f);
@@ -322,22 +338,24 @@ void CWeapon::UpdateZoomParams() {
 		pWpnScopeXml->Load(CONFIG_PATH, UI_PATH, "scopes.xml");
 	}
 
+	const bool hud_adjust = HudAdjustTargetsThis();
+
 	// update zoom factor
 	if (m_zoomtype == 2) //GL
 	{
 		m_zoom_params.m_bUseDynamicZoom = m_zoom_params.m_bUseDynamicZoom_GL || READ_IF_EXISTS(pSettings, r_bool, cNameSect(), "scope_dynamic_zoom_gl", false);
-		m_zoom_params.m_fScopeZoomFactor = g_player_hud->m_adjust_mode ? g_player_hud->m_adjust_zoom_factor[1] : READ_IF_EXISTS(pSettings, r_float, cNameSect(), "gl_zoom_factor", 0);
+		m_zoom_params.m_fScopeZoomFactor = hud_adjust ? g_player_hud->m_adjust_zoom_factor[1] : READ_IF_EXISTS(pSettings, r_float, cNameSect(), "gl_zoom_factor", 0);
 		m_zoom_params.m_fZoomStepCount = 0;
 	} else if (m_zoomtype == 1) //Alt
 	{
 		m_zoom_params.m_bUseDynamicZoom = m_zoom_params.m_bUseDynamicZoom_Alt || READ_IF_EXISTS(pSettings, r_bool, cNameSect(), "scope_dynamic_zoom_alt", false);
-		m_zoom_params.m_fScopeZoomFactor = (g_player_hud->m_adjust_mode ? g_player_hud->m_adjust_zoom_factor[2] : READ_IF_EXISTS(pSettings, r_float, cNameSect(), "scope_zoom_factor_alt", 0)) / (READ_IF_EXISTS(pSettings, r_string, cNameSect(), "scope_texture_alt", NULL) && zoomFlags.test(SDS_ZOOM) && (SDS_Radius(true) > 0.0) ? zoom_multiple : 1);
+		m_zoom_params.m_fScopeZoomFactor = (hud_adjust ? g_player_hud->m_adjust_zoom_factor[2] : READ_IF_EXISTS(pSettings, r_float, cNameSect(), "scope_zoom_factor_alt", 0)) / (READ_IF_EXISTS(pSettings, r_string, cNameSect(), "scope_texture_alt", NULL) && zoomFlags.test(SDS_ZOOM) && (SDS_Radius(true) > 0.0) ? zoom_multiple : 1);
 		m_zoom_params.m_fZoomStepCount = 0;
 	} else //Main Sight
 	{
 		m_zoom_params.m_bUseDynamicZoom = m_zoom_params.m_bUseDynamicZoom_Primary || READ_IF_EXISTS(pSettings, r_bool, cNameSect(), "scope_dynamic_zoom", false);
 		u32 stepCount = 0;
-		if (g_player_hud->m_adjust_mode)
+		if (hud_adjust)
 		{
 			m_zoom_params.m_fScopeZoomFactor = g_player_hud->m_adjust_zoom_factor[0] / zoom_multiple;
 		} else if (ALife::eAddonPermanent != m_eScopeStatus && 0 != (m_flagsAddOnState & CSE_ALifeItemWeapon::eWeaponAddonScope) && m_scopes.size())
@@ -413,7 +431,7 @@ void CWeapon::UpdateUIScope()
 		xr_delete(m_UIScope);
 		scope_2dtexactive = 0; //crookr
 
-		if (!scope_tex_name || scope_tex_name.equal("none") || g_player_hud->m_adjust_mode) {
+		if (!scope_tex_name || scope_tex_name.equal("none") || HudAdjustTargetsThis()) {
 			//
 		} else {
 			m_scope_tex_name = scope_tex_name;
@@ -802,7 +820,7 @@ void CWeapon::Load(LPCSTR section)
 	{
 		shared_str scope_tex_name = READ_IF_EXISTS(pSettings, r_string, cNameSect(), "scope_texture", NULL);
 
-		if (!!scope_tex_name && !scope_tex_name.equal("none") && !g_player_hud->m_adjust_mode)
+		if (!!scope_tex_name && !scope_tex_name.equal("none") && !HudAdjustTargetsThis())
 		{
 			if (!g_dedicated_server)
 			{

@@ -575,6 +575,7 @@ public:
 
 protected:
 	virtual void UpdateFireDependencies_internal();
+	bool HudAdjustTargetsThis() const;
 	void UpdateUIScope();
 	void SwitchZoomType();
 	void ToggleGrenadeLauncher();
