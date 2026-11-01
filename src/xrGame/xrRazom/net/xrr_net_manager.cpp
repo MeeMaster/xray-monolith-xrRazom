@@ -296,6 +296,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
 
         xr_string nick = m_players.peer_nickname(netid);
         const bool was_ready = m_players.was_ever_ready(netid);
+        m_players.mark_departing(netid);
 
         // A peer dropping mid-dialog never sends NPC_UNLOCK: the NPCs it held are
         // force-unlocked below, or they stay un-talkable on the host and every mirror.
@@ -1060,6 +1061,7 @@ const xr_vector<HSteamNetConnection>& XrrNetManager::ready_conns(
     {
         // An invalid `exclude` excludes nothing; an invalid peer conn stays listed
         // so the fan-out reports it as a failed send.
+        if (p.departing) continue;
         if (exclude != k_HSteamNetConnection_Invalid && p.conn == exclude) continue;
         if (reach == XrrReach::Ready && !m_players.is_ready(p.netid)) continue;
         if (reach == XrrReach::World && !m_players.is_world_reachable(p.netid)) continue;

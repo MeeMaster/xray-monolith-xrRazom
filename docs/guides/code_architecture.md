@@ -468,14 +468,12 @@ with a second world entry, because a slip in reset code stays silent until re-en
 - **No writer ↔ reader symmetry audit has been run.** Nobody has checked every domain writer against its
   reader in `net/xrr_rpc_*.cpp` / `net/xrr_net_rpc.cpp`, or built the `AiStateMask` bit × field-width table.
   Only spot checks exist.
-- **Some unreliable streams carry no sequence check.** The NPC bulk (by `server_tick`, `last_tick` in
-  `mirror/xrr_mirror_apply.cpp`), `PHYS_STATE_BULK` (`sync/xrr_physics_sync.cpp`) and `CORPSE_POSE`
-  (`sync/xrr_corpse_sync.cpp`) drop reordered packets. `PLAYER_STATE`, `VEHICLE_STATE` (a queue-age drop
-  only), `HELI_STATE` (receive-time stamps), `ARTIFACT_POS` and `MOUNTED_GUN_STATE` do not, so a late packet
-  can overwrite newer state, or land on the successor of a recycled id. Stale state of this kind has been
-  seen in play.
-- **The table fingerprint hashes row names only.** Two builds that differ only in a row's `jf` flag pass
-  HELLO, and that message then drains on different sides of the first-update gate.
+- **Two unreliable streams carry no sequence check.** The NPC bulk (by `server_tick`, `last_tick` in
+  `mirror/xrr_mirror_apply.cpp`), `PHYS_STATE_BULK` (`sync/xrr_physics_sync.cpp`), `CORPSE_POSE`
+  (`sync/xrr_corpse_sync.cpp`), `VEHICLE_STATE` (`xrr_kin_push`, `take_state`), `HELI_STATE` (by its host
+  stamp, `xrr_handle_heli_state`) and `PLAYER_STATE` (`CXrrPeerAvatar::accept_state_seq`) drop reordered
+  packets. `ARTIFACT_POS` and `MOUNTED_GUN_STATE` do not; a late one gives one wrong correction or aim
+  frame, which the next packet overwrites.
 - **The NPC bulk's amortisation cap stretches emit intervals under load.** `XRR_AMORT_CAP`
   (`ai/xrr_ai_broadcast.h`) round-robins NPC emits, so with many NPCs each one's interval grows. Watched, not
   fixed.

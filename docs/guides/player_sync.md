@@ -101,6 +101,15 @@ are spread out: `player/xrr_player_sync.cpp` (state, equipment, death, push),
 | `PLAYER_INVENTORY`, `REQUEST_INVENTORY`, `PLAYER_QUICKSLOTS` | reliable | peer ↔ host | Full inventory snapshot (recovery, on demand), quickslot assignments |
 | `ITEM_INTENT` | reliable | mostly peer → host | Per-item reports and verbs, including drop (`XRR_INTENT_DROP`) and ground pickup (`XRR_INTENT_TAKE_GROUND`) |
 
+**`PLAYER_STATE` is sequenced.** After the sender netid it carries a `u16` from
+`XrrPlayerSyncState::state_seq`, counted over every one sent, the reliable `send_full` seed included.
+`CXrrPeerAvatar::accept_state_seq` drops a sample not newer than the last one accepted, before it is
+applied or relayed. This is vanilla `process_packet`'s older-stamp reject, which cannot fire here because
+the avatar's buffers carry arrival times. A sample more than 64 behind is taken as the sender restarting
+its count. The counter lives on the avatar, so a respawned avatar starts fresh. A stale `send_full`
+seed still applies its weapon state, the only `AI_WEAPON_STATE` ever sent, and the dispatcher never
+coalesces the seed away.
+
 **`PLAYER_STATE` is a delta stream with a heartbeat.** The period is the cvar `xrr_player_sync_ms`
 (default 60 ms). Every 8th tick is a heartbeat that carries the full mask
 (`compute_player_delta_mask`). Between heartbeats:

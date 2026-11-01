@@ -140,7 +140,9 @@ A boot in flight also holds a newer `LOAD_LEVEL`, and what follows it, until the
 
 **xrRazom: the in-game drain is budgeted, with three exceptions.** `dispatch_pending` handles this
 frame's arrivals plus last frame's leftovers (`m_deferred`):
-1. `PLAYER_STATE` is coalesced to the newest per sender and never deferred.
+1. `PLAYER_STATE` is coalesced to the newest sequence per avatar (the sender netid in the payload, since
+   a host relays every player's stream over its one connection to a peer) and never deferred; the older
+   ones are dropped, except the join seed (`AI_WEAPON_STATE` set), which always runs.
 2. `JOIN_PRE_COMPLETE` is exempt from the budget, so a `PLAYER_STATE` stream cannot starve it.
 3. `ALIFE_NPC_STATE_BULK` is thinned to the last 4 per sender (`XRR_AI_BULK_KEEP`), not to 1: the host's
    16 ms tick beats against a 16.7 ms frame, so two real samples often share a frame.
