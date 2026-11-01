@@ -1064,22 +1064,22 @@ Behaviour:
   `ignore_enemy_by_overrides` still give avatars a hand-rolled answer (`relation >= 2`) instead of the
   mod body. The "any player" sites (tasks, bounty credit, companion assist, heli flags) are not fixed.
 - **Vitals:** a host save and load after a peer died returns that peer alive at 1 % (the sidecar's 0.01
-  floor; a fix needs a persisted died flag). The condition blob is not flushed on disconnect
-  (`xrr_condition_report_flush` runs only on a level change), so the last 0–5 s of it is lost on a quit
-  and rejoin. A peer that left near death comes back with its wounds at full size and can bleed out in
-  seconds.
-- **Progress:** the report's `has_pending()` gate holds `PEER_PROGRESS` while an equip restore is
-  pending, and that restore waits while the actor is dead, so a peer that dies or rejoins dead with an
-  equip pending reports no rank, reputation or money until it lives again.
-- **Statistics:** `stashes_found` is credited to the host when a stash is cleaned through
-  `xrr_on_stash_cleaned` (`xrr_net_server.script`). Reported but not re-traced: `arena_battles` credited
+  floor; a fix needs a persisted died flag). `send_final_peer_reports` flushes only pstor and m_data:
+  the condition blob (`xrr_condition_report_flush` runs only on a level change), the stats blob and
+  `PEER_PROGRESS` lose their last report window (5 s, 1 s, 0.5 s) on a quit and rejoin. A peer that
+  left near death comes back with its wounds at full size and can bleed out in seconds.
+- **Statistics:** `stashes_found` and its +10 rank are credited to the host when a peer loots a
+  treasure stash: `xrr_on_stash_cleaned` (`xrr_net_server.script`) runs `increment_statistic` on
+  `db.actor`, and the peer is credited nothing. Reported but not re-traced: `arena_battles` credited
   to the host; `killed_companions`, `killed_prisoners`, `enemies_surrendered` and `boxes_smashed` not
   credited for a peer.
 - **Goodwill:** a peer-side writer
   outside a condlist that the host also runs would apply twice; none is known (watch for doubled
   `forwarded shared` lines).
-- **Suspected:** the exposure reputation hit may be 0 (`XrrDisguiseExposePenalty` →
-  `change_factions_community_num` gets a name where an id is expected); unverified.
+- **Exposure reputation:** the hit is always 0. `XrrDisguiseExposePenalty` passes a faction name to
+  `change_factions_community_num`, whose `change_community_goodwill` binding takes an int, so the Lua
+  errors (caught by `disg_lua_expose_penalty`) before the reputation line. Vanilla `expose_actor`
+  fails the same way.
 - **Disguise:** the peer's re-disguise block after an exposure checks `anybody_see` (what mirrors
   perceive), not the host's `anybody_remember`, so the host can expose it again at once. Per-NPC
   suspicion memory resets on save and load, which errs in the player's favour. Another player's
