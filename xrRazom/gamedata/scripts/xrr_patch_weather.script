@@ -70,17 +70,14 @@ if psi_storm_manager then
     PSI_CLASS = psi_storm_manager.CPsiStormManager or psi_storm_manager.PsiStormManager
 end
 
--- Vanilla dream_callback minus level.change_game_time: the world clock is host-owned.
+-- The winning dream_callback (a sleep mod's rest rate and wakeup roll included)
+-- with its clock jump dropped: the world clock is host-owned.
 local function local_nap_dream()
-    local GUI = ui_sleep_dialog.GUI
-    if GUI and GUI.forced then
-        level.add_cam_effector("camera_effects\\surge_01.anm", 10, false, "ui_sleep_dialog.dream_callback2")
-    else
-        level.add_cam_effector("camera_effects\\sleep.anm", 10, false, "ui_sleep_dialog.dream_callback2")
-    end
-    local hours = (GUI and (GUI.forced or (GUI.time_track and GUI.time_track:GetIValue()))) or 0
-    if db.actor then db.actor.power = 1 end
-    SendScriptCallback("actor_on_sleep", hours)
+    local change_game_time = level.change_game_time
+    level.change_game_time = function() end
+    local ok, err = pcall(_orig_dream_cb)
+    level.change_game_time = change_game_time
+    if not ok then printe("![xrRazom][Sleep] dream_callback failed: %s", tostring(err)) end
 end
 
 -- Read at load: at apply time the peer's clock may already run at surge rate.
