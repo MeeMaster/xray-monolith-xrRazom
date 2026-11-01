@@ -92,9 +92,6 @@ or the host. Checked against upstream MT `871e24912` (2026.10.11).
 | L6 | `CWeapon::shedule_Scale` (`Weapon.cpp`); `e71553f5d` | Any held weapon schedules by its owner's distance, not its own; near-zero visible effect | Owner path only when `xrr_nearest_peer_dist_sq() >= 0` |
 | L7 | `CInifile::record_loaded_file` (`xrCore/Xr_ini.cpp`); `9c5fdf4fe` | Every ini load CRCs the file and inserts into a map, used only by the HELLO config diff | Gate or make lazy |
 
-Minor, no material effect: `IGame_Level::Load` (`xrEngine/IGame_Level.cpp`) tests `bReady` twice
-(the sequencer fix `059b4ab01` ported a guard MT already had); delete one.
-
 **True multicore Lua is a non-goal.** One `lua_State` cannot run on two cores. Real parallelism
 needs isolated VMs that exchange copied messages, and Anomaly is built the other way:
 - one shared `_G` and `db.storage`;

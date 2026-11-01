@@ -247,7 +247,7 @@ public:
     void drain_pending_slot_activations();
     void drain_pending_weapon_changes();
     void drain_pending_grenades();
-    using PlayerDummyCallback = std::function<void(u64 netid, u32 host_id, u16 client_id)>;
+    using PlayerDummyCallback = std::function<void(u64 netid, u16 id)>;
     void drain_pending_mirror_spawns(u64 inbound_source_netid, const PlayerDummyCallback& on_player_dummy);
     void drain_pending_mirror_setups();
 
@@ -322,6 +322,7 @@ private:
     // Held but not yet active: a mint now would be a literal duplicate.
     bool owner_already_holds_desired(u16 client_id) const;
     void queue_arm(u16 client_id);
+    bool arm_queued(u16 client_id) const;
 
     std::unordered_map<u16, u8>          m_last_flags;
 

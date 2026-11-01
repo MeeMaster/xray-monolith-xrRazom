@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_squad_sync.h"
 #include "xrr_pda_sync.h"
+#include "xrr_relation_sync.h"
 #include "xrr_join_chunk.h"
 #include "xrr_entity_release.h"
 #include "../net/xrr_net_manager.h"
@@ -115,26 +116,16 @@ namespace
         return comm;
     }
 
-    constexpr int FACTION_ENEMIES_THRESHOLD = -1000;
-    constexpr int FACTION_FRIENDS_THRESHOLD =  1000;
-
     bool factions_enemy_of(pcstr a, pcstr b)
     {
-        if (!a || !b || std::strcmp(a, "none") == 0 || std::strcmp(b, "none") == 0) return false;
-        if (std::strcmp(a, b) == 0) return false;
-        CHARACTER_COMMUNITY ca; ca.set(a);
-        CHARACTER_COMMUNITY cb; cb.set(b);
-        return RELATION_REGISTRY().GetCommunityRelation(ca.index(), cb.index()) <= FACTION_ENEMIES_THRESHOLD;
+        return a && b && std::strcmp(a, b) != 0 && xrr_factions_enemies(a, b);
     }
 
-    // Vanilla game_relations.is_factions_friends plus warfare's same-faction shortcut.
+    // Plus warfare's same-faction shortcut.
     bool factions_friend_of(pcstr a, pcstr b)
     {
         if (!a || !b || std::strcmp(a, "none") == 0 || std::strcmp(b, "none") == 0) return false;
-        if (std::strcmp(a, b) == 0) return true;
-        CHARACTER_COMMUNITY ca; ca.set(a);
-        CHARACTER_COMMUNITY cb; cb.set(b);
-        return RELATION_REGISTRY().GetCommunityRelation(ca.index(), cb.index()) >= FACTION_FRIENDS_THRESHOLD;
+        return std::strcmp(a, b) == 0 || xrr_factions_friends(a, b);
     }
 
     // Vanilla sim_squad_scripted:show() tiers: 2 = own faction, 3 = non-enemy, 0 = none.
@@ -613,13 +604,13 @@ namespace
             ++online;
         }
         if (online)
-            return goodwill / online <= FACTION_ENEMIES_THRESHOLD;
+            return goodwill / online <= XRR_FACTION_ENEMIES;
 
         CHARACTER_COMMUNITY squad_comm;
         squad_comm.set(fac);
         const int relation = RELATION_REGISTRY().GetCommunityGoodwill(squad_comm.index(), actor->ID())
                            + RELATION_REGISTRY().GetCommunityRelation(squad_comm.index(), actor->Community());
-        return relation <= FACTION_ENEMIES_THRESHOLD;
+        return relation <= XRR_FACTION_ENEMIES;
     }
 
     u16 ensure_beacon(PeerSquad& e)

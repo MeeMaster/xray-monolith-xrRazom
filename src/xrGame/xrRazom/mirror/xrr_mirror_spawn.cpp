@@ -349,9 +349,9 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 return drop();
             const u16 cid = static_cast<u16>(se->ID);
 
-            on_player_dummy(owner, entry.host_id, cid);
-            Msg("[xrRazom][Client] PlayerDummySpawn: owner_netid=%llu host=%u → client=%u sec=%s",
-                owner, entry.host_id, cid, entry.section.c_str());
+            on_player_dummy(owner, cid);
+            Msg("[xrRazom][Client] PlayerDummySpawn: owner_netid=%llu id=%u sec=%s",
+                owner, cid, entry.section.c_str());
 
             // After registration, so the first net_Spawn is already gated.
             if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
@@ -988,8 +988,7 @@ void MirrorRegistry::drain_pending_grenades()
 
                 XrrNetManager* mgr = XrrNetManager::get();
 
-                if (e.host_grenade_id != 0 && e.entity_id == u16(e.host_grenade_id)
-                    && mgr && !mgr->is_host())
+                if (mgr && !mgr->is_host())
                 {
                     // Seeding Disable()s the body so host snapshots drive it, not
                     // local ODE.

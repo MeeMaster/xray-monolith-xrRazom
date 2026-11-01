@@ -728,3 +728,26 @@ void xrr_handle_relation_sync(XrrReader& rd)
         if (mgr) mgr->mirrors().set_actor_goodwill(npc_id, gw);
     }
 }
+
+static bool community_relation(pcstr a, pcstr b, CHARACTER_GOODWILL& out)
+{
+    if (!a || !a[0] || !b || !b[0]) return false;
+    if (std::strcmp(a, "none") == 0 || std::strcmp(b, "none") == 0) return false;
+    CHARACTER_COMMUNITY ca; ca.set(a);
+    CHARACTER_COMMUNITY cb; cb.set(b);
+    if (ca.index() < 0 || cb.index() < 0) return false;
+    out = RELATION_REGISTRY().GetCommunityRelation(ca.index(), cb.index());
+    return true;
+}
+
+bool xrr_factions_enemies(pcstr a, pcstr b)
+{
+    CHARACTER_GOODWILL rel;
+    return community_relation(a, b, rel) && rel <= XRR_FACTION_ENEMIES;
+}
+
+bool xrr_factions_friends(pcstr a, pcstr b)
+{
+    CHARACTER_GOODWILL rel;
+    return community_relation(a, b, rel) && rel >= XRR_FACTION_FRIENDS;
+}

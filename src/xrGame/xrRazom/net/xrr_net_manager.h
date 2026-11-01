@@ -131,7 +131,7 @@ public:
 
     // dummies() cannot add or remove: these two also keep the mirror registry,
     // map markers and wounded set in step.
-    void    register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id);
+    void    register_player_dummy(u64 peer_netid, u16 id);
     void    release_player_dummy(u64 peer_netid);
 
     XrrPlayerDummyRegistry&       dummies()       { return m_dummies; }

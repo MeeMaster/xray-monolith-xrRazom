@@ -352,7 +352,7 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     CObject* me = Level().CurrentEntity();
     if (!me)
     {
-        Msg("![xrRazom][possess] move %u: no local actor — refused (duty 7 is unenforceable)",
+        Msg("![xrRazom][possess] move %u: no local actor — refused (own-actor items can't be told apart)",
             host_item_id);
         return XrrMoveResult::Refused;
     }
@@ -382,7 +382,7 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
         if (dest_local == my_id)
         {
             Msg("![xrRazom][possess] move %u: destination %u resolved to THIS peer's own actor "
-                "— refused (duty 7)", host_item_id, dest_host_id);
+                "— refused (the peer owns its own inventory)", host_item_id, dest_host_id);
             return XrrMoveResult::Refused;
         }
     }

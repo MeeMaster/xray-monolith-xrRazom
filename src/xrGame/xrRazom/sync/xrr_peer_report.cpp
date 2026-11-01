@@ -13,23 +13,9 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
-#include "alife_graph_registry.h"
-#include "alife_graph_registry_inline.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../../xrEngine/xr_object_list.h"
 #include <map>
-
-void xrr_sync_actor_se_progress(s32 rank, s32 rep)
-{
-    const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return;
-
-    if (CSE_ALifeCreatureActor* se_actor = alife->graph().actor())
-    {
-        se_actor->m_rank       = rank;
-        se_actor->m_reputation = rep;
-    }
-}
 
 // The peer's actor is recreated at fresh defaults before the host's RESTORE
 // lands; reporting then would ship those defaults over PeerDb. So a new CActor
@@ -139,8 +125,6 @@ static void send_progress_if_changed(XrrNetManager* mgr)
     const s32 rank  = iown->Rank();
     const s32 rep   = iown->Reputation();
     const u32 money = iown->get_money();
-
-    xrr_sync_actor_se_progress(rank, rep);
 
     if (rank == s_pr.last_sent_rank && rep == s_pr.last_sent_rep
         && money == s_pr.last_sent_money)
@@ -373,9 +357,10 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
                     pd->fwd_base_valid = true;
                 }
             }
-            if (const CALifeSimulator* alife = ai().get_alife())
+            // SetRank writes the CSE only for an online object; net_Spawn reads it back.
+            else if (const CALifeSimulator* alife = ai().get_alife())
             {
-                CSE_Abstract* se = alife->objects().object(static_cast<u16>(proxy_id), false);
+                CSE_Abstract* se = alife->objects().object(static_cast<u16>(proxy_id), true);
                 if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
                 {
                     trader->m_rank       = rank;
@@ -393,7 +378,6 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
     Msg("[xrRazom][progress] restore rank=%d rep=%d money=%u", rank, rep, money);
     iown->SetRank(rank);
     iown->SetReputation(rep);
-    xrr_sync_actor_se_progress(rank, rep);
     // The gear bundle carries money only with a non-empty inventory, and is older.
     iown->set_money(money, false);
     mgr->pending_restore().drop_money();

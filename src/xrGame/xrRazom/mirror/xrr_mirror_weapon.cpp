@@ -122,11 +122,11 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
 
 void MirrorRegistry::reconcile_drawn_weapon(u16 client_id, u8 slot)
 {
+    // A timed-out arm keeps its entry for a late-landing item, but no longer owns
+    // the slot: the stream's slot applies meanwhile.
     if (m_weapons.count(client_id))
-    {
-        reconcile_active_weapon(client_id);
-        return;
-    }
+        if (reconcile_active_weapon(client_id) || arm_queued(client_id))
+            return;
     // Nothing pending: the host's slot is the whole truth.
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(client_id));
     if (io && (slot == NO_ACTIVE_SLOT || io->inventory().ItemFromSlot(slot)))
@@ -190,9 +190,15 @@ void MirrorRegistry::rearm(u16 client_id)
     if (m_weapons.find(client_id) == m_weapons.end()) return;
     if (reconcile_active_weapon(client_id)) return;
     // Re-queueing mid-arm would clear `spawned` and re-mint.
-    for (const auto& e : m_pending_slot_activations)
-        if (e.client_id == client_id) return;
+    if (arm_queued(client_id)) return;
     queue_arm(client_id);
+}
+
+bool MirrorRegistry::arm_queued(u16 client_id) const
+{
+    for (const auto& e : m_pending_slot_activations)
+        if (e.client_id == client_id) return true;
+    return false;
 }
 
 void MirrorRegistry::cancel_pending_arm(u16 client_id)

@@ -197,6 +197,7 @@ static bool   lua_pda_is_local_info_portion(XrrPdaFacade*, pcstr name)
 static void lua_pda_send_stat_increment(XrrPdaFacade*, pcstr netid_str, pcstr key, u8 count, s16 rank, s16 rep)
 { xrr_pda_send_stat_increment(M(), xrr_str_to_u64(netid_str), key, count, rank, rep); }
 
+// Published mod API; no caller in our own scripts.
 static void lua_pda_send_stat_increment_all(XrrPdaFacade*, pcstr key, u8 count, s16 rank, s16 rep)
 { xrr_pda_send_stat_increment(M(), 0, key, count, rank, rep); }   // target 0 = everyone
 
@@ -654,7 +655,7 @@ static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcst
 
     // The returning peer's fresh actor has nothing to reconcile away.
     xrr_level_send_load_level(M(), id, level, lvid, gvid, x, y, z, /*yaw=*/0.f, faction,
-                              /*with_seed=*/true, pd,
+                              /*with_cut=*/true, pd,
                               XRR_LOAD_TRANSITION, pd ? pd->health : 1.f);
 }
 

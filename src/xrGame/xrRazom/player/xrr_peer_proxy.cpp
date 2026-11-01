@@ -54,12 +54,12 @@ static u16 host_actor_wire_id(XrrNetManager* mgr)
     if (minted == 0 || minted == u16(-1))
     {
         // Not cached, so the next join asks again.
-        Msg("![xrRazom][idspace][w5] host-actor wire id mint FAILED (host ids exhausted) — "
+        Msg("![xrRazom][idspace] host-actor wire id mint FAILED (host ids exhausted) — "
             "this join gets no host avatar");
         return 0;
     }
     s_host_actor_wire_id = minted;
-    Msg("[xrRazom][idspace][w5] host-actor wire id minted: %u (real actor id stays 0)",
+    Msg("[xrRazom][idspace] host-actor wire id minted: %u (real actor id stays 0)",
         u32(s_host_actor_wire_id));
     return s_host_actor_wire_id;
 }
@@ -68,7 +68,7 @@ void xrr_proxy_drop_host_actor_wire_id(const char* reason)
 {
     if (!s_host_actor_wire_id)
         return;
-    Msg("[xrRazom][idspace][w5] host-actor wire id dropped (%s): %u",
+    Msg("[xrRazom][idspace] host-actor wire id dropped (%s): %u",
         reason ? reason : "?", u32(s_host_actor_wire_id));
     s_host_actor_wire_id = 0;
 }
@@ -76,11 +76,6 @@ void xrr_proxy_drop_host_actor_wire_id(const char* reason)
 namespace {
 
 constexpr pcstr AVATAR_SECTION = "xrr_avatar";
-
-pcstr proxy_section_for_faction(pcstr /*faction*/)
-{
-    return AVATAR_SECTION;
-}
 
 } // namespace
 
@@ -249,7 +244,7 @@ static bool bulk_add_host_actor(XrrNetManager* mgr, u64 peer_netid)
 
     PendingMirrorSpawn e;
     e.host_id       = wire_id;
-    e.section       = xrr_wire_str(proxy_section_for_faction(host_faction));
+    e.section       = xrr_wire_str(AVATAR_SECTION);
     e.pos           = pos;
     e.yaw           = xrr_spawn_body_yaw(a);
     e.gvid          = gvid;
@@ -494,20 +489,11 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
-    pcstr proxy_section = proxy_section_for_faction(faction);
-
     Fvector pos; pos.set(x, y, z);
     pos = find_free_spawn_pos(pos, lvid);
 
-    // A minted id lets other peers adopt the avatar. The mint returns a reservation
-    // and spawning onto a taken id asserts, hence the free. Failure is u16(-1).
-    const u16  want    = xrr::idspace::host_mint_possession_id();
-    const bool have_id = (want != u16(-1));
-    if (have_id)
-        Level().Server->FreeID(want, 0);
-    CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid,
-                                         ALife::_OBJECT_ID(-1), true,
-                                         have_id ? want : u16(-1));
+    CSE_Abstract* se = alife->spawn_item(AVATAR_SECTION, pos, lvid, gvid,
+                                         ALife::_OBJECT_ID(-1), true, u16(-1));
     if (!se)
     {
         Msg("![xrRazom][Server] xrr_proxy_spawn: alife create failed for peer %llu", peer_netid);
@@ -524,7 +510,7 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     if (applied_comm[0])
         xrr_seed_cse_community(se, applied_comm);
 
-    mgr->register_player_dummy(peer_netid, proxy_id, proxy_id);
+    mgr->register_player_dummy(peer_netid, proxy_id);
 
     if (weapon_section && weapon_section[0] && active_slot > 0)
         mgr->dummies().register_proxy_weapon(proxy_id, active_slot, weapon_section);
@@ -533,7 +519,7 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     restore_peer_session_state(mgr, peer_netid, proxy_id, pd, applied_comm);
 
     Msg("[xrRazom][Server] Spawned peer proxy id=%u nick=%s section=%s comm=%s for peer %llu",
-        proxy_id, nickname ? nickname : "?", proxy_section,
+        proxy_id, nickname ? nickname : "?", AVATAR_SECTION,
         applied_comm[0] ? applied_comm : "(none)", peer_netid);
 }
 

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_disguise_sync.h"
+#include "xrr_relation_sync.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -319,7 +320,6 @@ namespace
 
     constexpr float XRR_DISGUISE_SUSP_COOL = 5.f;     // per-tick meter cooldown
     constexpr int   XRR_DISGUISE_ALLY_GW   = 1000;
-    constexpr int   XRR_FACTION_ENEMIES    = -1000;   // game_relations.ENEMIES
 
     struct DisguiseNpcEntry
     {
@@ -344,17 +344,6 @@ namespace
 
     xr_map<u16, DisguiseProxyMem> s_disguise_mem;
     u32 s_disguise_next_tg = 0;
-
-    // vanilla game_relations.is_factions_enemies
-    bool disg_factions_enemies(pcstr a, pcstr b)
-    {
-        if (!a || !a[0] || !b || !b[0]) return false;
-        if (std::strcmp(a, "none") == 0 || std::strcmp(b, "none") == 0) return false;
-        CHARACTER_COMMUNITY ca; ca.set(a);
-        CHARACTER_COMMUNITY cb; cb.set(b);
-        if (ca.index() < 0 || cb.index() < 0) return false;
-        return RELATION_REGISTRY().GetCommunityRelation(ca.index(), cb.index()) <= XRR_FACTION_ENEMIES;
-    }
 
     // vanilla gameplay_disguise.get_npc_awareness — first "_N" substring wins
     float disg_npc_awareness(pcstr sec)
@@ -560,7 +549,7 @@ namespace
             if (it == mem.npcs.end())
             {
                 DisguiseNpcEntry e;
-                e.is_enem = disg_factions_enemies(true_faction, comm);
+                e.is_enem = xrr_factions_enemies(true_faction, comm);
                 const float limit = e.is_enem ? s_dcfg.enemy_memory_limit
                                               : s_dcfg.usual_memory_limit;
                 e.memo_ms   = static_cast<u32>(limit * 1000.f * ::Random.randF(0.8f, 1.2f));
@@ -571,7 +560,7 @@ namespace
             DisguiseNpcEntry& e = it->second;
             e.last_seen = tg;
 
-            if (!disg_factions_enemies(disg, comm))
+            if (!xrr_factions_enemies(disg, comm))
             {
                 const float stay  = disg_exam_stay_time(e.first_seen, e.last_seen);
                 const float dist  = disg_exam_distance(proxy_pos, o->Position());

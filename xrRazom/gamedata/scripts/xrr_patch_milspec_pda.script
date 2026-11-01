@@ -8,9 +8,7 @@
 
 function on_game_start()
     if not (item_milpda and item_milpda.actor_pda_can_see_mapspot) then return end
-    -- Milspec's own show() skips monster squads; kept should the registry ever carry them.
     _G.xrr_squad_pda_shows = function(faction)
-        return db.actor ~= nil and faction ~= "monster"
-            and item_milpda.actor_pda_can_see_mapspot(faction) == true
+        return db.actor ~= nil and item_milpda.actor_pda_can_see_mapspot(faction) == true
     end
 end

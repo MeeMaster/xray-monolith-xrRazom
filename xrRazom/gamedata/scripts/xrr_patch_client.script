@@ -325,7 +325,6 @@ function apply()
     game_relations.reset_all_relations   = function() end
     -- Its guaranteed drop would mint a peer-local item into a mirror corpse.
     unregister_cb("npc_on_use", guaranteed_loot, "npc_on_use")
-    xr_logic.create_items                = NOP
     xr_logic.spawn_items                 = NOP
 
     -- A mirror sets up its [logic] at net_spawn but never ticks it alive, so the
@@ -420,14 +419,11 @@ function apply()
         _kill_actor(actor, npc, p)
     end
 
-    bind_anomaly_field.load_state         = NOP
     bind_anomaly_field.dyn_anomalies_refresh = NOP
     bind_anomaly_field.dyn_anomalies_suffle  = NOP
     bind_anomaly_field.dyn_anomalies_update  = NOP
     bind_anomaly_field.dyn_anomalies_spawn   = NOP
     bind_anomaly_zone.force_spawn_artefacts  = NOP
-
-    pda.npc_on_net_spawn = NOP
 
     dialogs.drx_sl_give_sl_task = NOP
 

@@ -172,8 +172,11 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
 
         // The active slot drives draw/holster, as in vanilla remote actors; 0 = NO_ACTIVE_SLOT.
         // Strapped also sends NO_ACTIVE_SLOT, but the weapon must stay active to sling on the back.
-        if (!want_strap && inventory().GetActiveSlot() != u16(active_slot))
-            inventory().Activate(active_slot);
+        // As for NPC mirrors: a pending PLAYER_EQUIPPED arm owns the slot until it lands.
+        if (!want_strap && active_slot != inventory().GetActiveSlot()
+            && active_slot != inventory().GetNextActiveSlot())
+            if (auto* mgr = XrrNetManager::get())
+                mgr->mirrors().reconcile_drawn_weapon(ID(), active_slot);
 
         // Direct write: CActor::set_safemode touches g_player_hud and fires
         // local-player Lua callbacks.

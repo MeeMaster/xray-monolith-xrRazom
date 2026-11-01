@@ -2,51 +2,37 @@
 #include "pch_script.h"
 #include "xrr_player_dummy_registry.h"
 
-void XrrPlayerDummyRegistry::add(u64 peer_netid, u32 host_id, u16 client_id)
+void XrrPlayerDummyRegistry::add(u64 peer_netid, u16 id)
 {
     // Re-registering a netid onto a new id must not orphan the previous one in the
-    // sets — is_dummy/is_dummy_local and GetPeerCount answer from those.
-    auto it_h = m_netid_to_host.find(peer_netid);
-    if (it_h != m_netid_to_host.end() && it_h->second != host_id)
-        m_host_ids.erase(it_h->second);
-    auto it_c = m_netid_to_client.find(peer_netid);
-    if (it_c != m_netid_to_client.end() && it_c->second != client_id)
-        m_client_ids.erase(it_c->second);
+    // set — is_dummy/is_dummy_local and GetPeerCount answer from it.
+    auto it = m_netid_to_id.find(peer_netid);
+    if (it != m_netid_to_id.end() && it->second != id)
+        m_ids.erase(it->second);
 
-    m_host_ids.insert(host_id);
-    m_client_ids.insert(client_id);
-    m_netid_to_host[peer_netid]   = host_id;
-    m_netid_to_client[peer_netid] = client_id;
+    m_ids.insert(id);
+    m_netid_to_id[peer_netid] = id;
 }
 
-RemovedDummy XrrPlayerDummyRegistry::remove(u64 peer_netid)
+u16 XrrPlayerDummyRegistry::remove(u64 peer_netid)
 {
-    RemovedDummy r;
-    auto it_h = m_netid_to_host.find(peer_netid);
-    if (it_h != m_netid_to_host.end())
+    u16 id = u16(-1);
+    auto it = m_netid_to_id.find(peer_netid);
+    if (it != m_netid_to_id.end())
     {
-        r.host_id = it_h->second;
-        m_host_ids.erase(r.host_id);
-        m_netid_to_host.erase(it_h);
-    }
-    auto it_c = m_netid_to_client.find(peer_netid);
-    if (it_c != m_netid_to_client.end())
-    {
-        r.client_id = it_c->second;
-        m_client_ids.erase(r.client_id);
-        m_netid_to_client.erase(it_c);
+        id = it->second;
+        m_ids.erase(id);
+        m_netid_to_id.erase(it);
     }
     m_armor.erase(peer_netid);
     m_community.erase(peer_netid);
-    return r;
+    return id;
 }
 
 void XrrPlayerDummyRegistry::clear()
 {
-    m_host_ids.clear();
-    m_client_ids.clear();
-    m_netid_to_host.clear();
-    m_netid_to_client.clear();
+    m_ids.clear();
+    m_netid_to_id.clear();
     m_proxy_weapons.clear();
     m_armor.clear();
     m_community.clear();
@@ -98,19 +84,19 @@ xr_string XrrPlayerDummyRegistry::community(u64 peer_netid) const
 
 u16 XrrPlayerDummyRegistry::client_id(u64 netid) const
 {
-    auto it = m_netid_to_client.find(netid);
-    return (it != m_netid_to_client.end()) ? it->second : u16(-1);
+    auto it = m_netid_to_id.find(netid);
+    return (it != m_netid_to_id.end()) ? it->second : u16(-1);
 }
 
 u32 XrrPlayerDummyRegistry::host_id(u64 netid) const
 {
-    auto it = m_netid_to_host.find(netid);
-    return (it != m_netid_to_host.end()) ? it->second : 0;
+    auto it = m_netid_to_id.find(netid);
+    return (it != m_netid_to_id.end()) ? it->second : 0;
 }
 
 u64 XrrPlayerDummyRegistry::peer_netid(u32 host_id) const
 {
-    for (const auto& kv : m_netid_to_host)
+    for (const auto& kv : m_netid_to_id)
         if (kv.second == host_id) return kv.first;
     return 0;
 }

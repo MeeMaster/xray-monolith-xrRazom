@@ -44,7 +44,7 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id,
 bool xrr_verb_is_moving_own_item(u16 local_id);
 
 // True while xrr_move_item dispatches its engine events: routing seams must let
-// the fact reach the local engine, and mutation seams must not report it back.
+// the fact reach the local engine. Client-side reactions run after it clears.
 bool xrr_verb_applying();
 
 // Peer: an id is in flight from a routed intent's send until an ITEM_MOVE /

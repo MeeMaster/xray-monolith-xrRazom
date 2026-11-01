@@ -820,7 +820,7 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
     if (!xrr_level_send_load_level(mgr, snetid, Level().name().c_str(), lvid, gvid,
                                    pos.x, pos.y, pos.z, host_actor->Orientation().yaw,
                                    pd.faction.c_str(),
-                                   /*with_seed=*/true, &pd,
+                                   /*with_cut=*/true, &pd,
                                    XRR_LOAD_TRANSITION))
         return;
 
@@ -916,9 +916,7 @@ static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
         const xr_string hint = XrrNewsI18n::rebuild(hint_parts);  // this locale
         xrr_copy_strview(spot_buf, spot);
         xrr_copy_strview(sec_buf,  place.section);
-        XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf,
-                                         place.pos.x, place.pos.y, place.pos.z,
-                                         place.lvid, place.gvid, hint.c_str());
+        XrrPdaSync::recv_stash_add(host_id, spot_buf, sec_buf, hint.c_str());
     }
 }
 
@@ -1012,7 +1010,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
                 xrr_level_send_load_level(mgr, snetid, host_level, hlvid, hgvid,
                                           hpos.x, hpos.y, hpos.z, host_actor->Orientation().yaw,
                                           rpd->faction.c_str(),
-                                          /*with_seed=*/false, nullptr,
+                                          /*with_cut=*/false, nullptr,
                                           XRR_LOAD_TRANSITION, rpd->health);
                 return;
             }

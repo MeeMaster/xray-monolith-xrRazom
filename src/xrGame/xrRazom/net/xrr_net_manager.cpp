@@ -746,7 +746,7 @@ void XrrNetManager::drain_mirror_queues()
     xrr_probe_zone_begin(XPZ_DRAINS);
     m_mirrors.drain_pending_mirror_spawns(
         m_online_bulk.inbound_source_netid(),
-        [this](u64 n, u32 h, u16 c) { register_player_dummy(n, h, c); });
+        [this](u64 n, u16 id) { register_player_dummy(n, id); });
     m_mirrors.drain_pending_mirror_setups();
     m_mirrors.drain_spawned_script_anims();
     // Before slot activations: a weapon change resolved here queues one.
@@ -998,34 +998,34 @@ bool XrrNetManager::poll_boot_message(XrrMsgType& type, xr_vector<u8>& payload)
 
 // Player dummies
 
-void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id)
+void XrrNetManager::register_player_dummy(u64 peer_netid, u16 id)
 {
-    m_dummies.add(peer_netid, host_id, client_id);
+    m_dummies.add(peer_netid, id);
 
     // A deferred or failed spawn leaves no owner — see set_draw_player_marks.
     if (g_pGameLevel && m_show_marks)
     {
         const CALifeSimulator* ca = ai().get_alife();
-        if (ca && ca->objects().object(client_id, true))
-            if (CMapLocation* ml = Level().MapManager().AddMapLocation("xrr_player_location", client_id))
+        if (ca && ca->objects().object(id, true))
+            if (CMapLocation* ml = Level().MapManager().AddMapLocation("xrr_player_location", id))
             {
-                ml->SetHint(xrr_lookup_dummy_name(client_id));
+                ml->SetHint(xrr_lookup_dummy_name(id));
                 ml->SetSpotColor(xrr_player_color(peer_netid));
             }
     }
 
-    Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);
+    Msg("[xrRazom][player-sync] register dummy peer=%llu id=%u", peer_netid, id);
 }
 
 void XrrNetManager::release_player_dummy(u64 peer_netid)
 {
-    RemovedDummy r = m_dummies.remove(peer_netid);
+    const u16 id = m_dummies.remove(peer_netid);
 
-    if (r.client_id != u16(-1))
+    if (id != u16(-1))
     {
-        m_mirrors.remove(r.client_id);
+        m_mirrors.remove(id);
         if (g_pGameLevel)
-            Level().MapManager().RemoveMapLocation("xrr_player_location", r.client_id);
+            Level().MapManager().RemoveMapLocation("xrr_player_location", id);
     }
 
     xrr_wounded_on_peer_left(peer_netid);

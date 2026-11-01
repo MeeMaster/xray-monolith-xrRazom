@@ -63,18 +63,19 @@ copies are at a save or a rejoin is in [session_lifecycle.md](session_lifecycle.
 
 ## The registry
 
-**`XrrPlayerDummyRegistry` maps each player's netid to its avatar's ids.**
-`XrrNetManager::register_player_dummy(peer_netid, host_id, client_id)` fills it; code reads it through
-`mgr->dummies()`.
+**`XrrPlayerDummyRegistry` maps each player's netid to its avatar's id.** Every machine holds the
+avatar at the host's id, so `host_id(netid)` and `client_id(netid)` read the same number (0 and
+`u16(-1)` are their "unknown" values). `XrrNetManager::register_player_dummy(peer_netid, id)` fills it;
+code reads it through `mgr->dummies()`.
 - On the host, the avatar is spawned at `CLIENT_READY` (Lua `OnClientReady` in `xrr_net_server.script`
-  → `player/xrr_peer_proxy.cpp`) and registered with `host_id == client_id`.
+  → `player/xrr_peer_proxy.cpp`) and registered at its spawn id.
 - On a peer, the host's and the other peers' avatars arrive in the online bulk, and the drain
   registers them.
 - The host's own actor is id 0, and id 0 reads as each receiver's own actor. So its avatar goes out
   under a minted wire id (`host_actor_wire_id`, `player/xrr_peer_proxy.cpp`).
 - `dummies().host_id(netid)` returns 0 for "no avatar".
-- The host dictates the class: the section travels in the spawn row, and `proxy_section_for_faction`
-  (`player/xrr_peer_proxy.cpp`) is the single choke point. It returns `[xrr_avatar]` for every faction.
+- The host dictates the class: the section travels in the spawn row, and every avatar uses
+  `AVATAR_SECTION` (`[xrr_avatar]`, `player/xrr_peer_proxy.cpp`), whatever its faction.
 
 From Lua, `XrrPlayers():IsPlayerDummy(id)` takes the local object id: pass `obj:id()`.
 
@@ -220,7 +221,7 @@ The avatar reads three bits of the `AI_FLAGS` byte; the others have no reader on
   aim pose and the detector's `aim_0`.
 
 **A slung weapon stays the active item.** The sender reports `NO_ACTIVE_SLOT`, and
-`apply_player_state` skips `inventory().Activate(active_slot)` while `FLAG_STRAPPED` is set. The flag
+`apply_player_state` skips its slot activation while `FLAG_STRAPPED` is set. The flag
 plays a timed holster or draw gesture (`apply_strap_transition`, 700 ms holster, 600 ms draw), then
 sets `strapped_mode`, which poses the body empty-handed. `CXrrPeerAvatar::g_WeaponBones` returns the
 weapon's `strap_bone0/1`, cached per weapon id, or the hand bones when the skeleton lacks them.
@@ -238,6 +239,9 @@ actor, solo included (see [Decisions that stand](#decisions-that-stand)).
 2. `reconcile_worn_gear` slots outfit, helmet and torch by id
    ([what the avatar carries](../engine/actor-avatar-npc.md#what-the-avatar-carries)).
 3. `MirrorRegistry::ensure_weapon` puts the weapon in the hand by id; `ensure_detector` the device.
+   `PLAYER_STATE`'s slot goes through `reconcile_drawn_weapon`, as an NPC mirror's does, so a pending
+   arm keeps the slot until its weapon lands. An arm that timed out keeps its `m_weapons` entry for a
+   late item but no longer owns the slot: the stream's slot applies.
 4. The fire mode, and a silent `SetGrenadeLauncherMode`. That serves both as the join seed and as a
    backstop for a lost or refused `eSwitch` edge.
 
@@ -1115,9 +1119,6 @@ Behaviour:
   texture sets may be redistributed, nor the credit.
 
 Code:
-- **Two channels activate the avatar's weapon:** `apply_player_state`'s `Activate(active_slot)` and
-  `apply_equipped`'s `MirrorRegistry::ensure_weapon`. A slot skew mid-switch may flap the weapon until
-  the next state packet.
 - `FLAG_FIRING`, `FLAG_RELOAD`, `FLAG_MENTAL_LO` and `FLAG_CROUCH` are set by `derive_player_flags`
   but nothing on the avatar reads them; crouch reaches it through the movement word.
 - On the host, `finish_player_state` builds a nickname string and does a string-keyed `XrrPeerDb::find`
