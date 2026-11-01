@@ -91,7 +91,10 @@ faction screen is pre-game.
 
 **`StartGame` replaces vanilla's, it does not wrap it.** It closes the connecting box, disconnects a
 running a-life, unpauses the device and starts `server(all/single/alife/new) client(localhost)`, without
-vanilla's closing `main_menu off`.
+vanilla's closing `main_menu off`. On a hosting process it first ends the session (`IsListening`): a new
+game is a new world, and a session carried into `fake_start` would route a joiner nowhere. The host's
+auto-start opens a fresh one on the new world's first level (`tests/new_game_ends_session.lua`). A
+peer's rejoin also comes through `StartGame` and keeps its link.
 
 **A peer's menu has no saves.** `btn_save` / `btn_load` are greyed on a peer in game and their handlers
 return; "Last save" sends `SendPeerLoadLastSaveRequest()` (see [Saves](#saves)).
