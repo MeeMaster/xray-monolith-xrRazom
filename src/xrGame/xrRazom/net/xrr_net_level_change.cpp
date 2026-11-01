@@ -109,13 +109,6 @@ void XrrHostTransition::queue_save_load_notify(XrrPendingSaveLoadNotify&& n)
     m_save_load_notify.push_back(std::move(n));
 }
 
-bool XrrHostTransition::save_load_notify_pending(u64 netid) const
-{
-    for (const XrrPendingSaveLoadNotify& n : m_save_load_notify)
-        if (n.netid == netid) return true;
-    return false;
-}
-
 bool XrrHostTransition::take_save_load_notify(xr_vector<XrrPendingSaveLoadNotify>& out)
 {
     if (m_save_load_notify.empty()) return false;
@@ -153,7 +146,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_artifact_sync_clear();
     xrr_item_facts_clear("level transition");   // no entity release
     xrr_item_mdata_hold_reset();
-    xrr_world_objects_reset_maps();
+    xrr_world_objects_clear();
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();

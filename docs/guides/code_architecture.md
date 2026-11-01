@@ -434,8 +434,6 @@ with a second world entry, because a slip in reset code stays silent until re-en
   the role objects' `reset` / `reset_for_level`. Many modules are reset from both
   `clear_level_sync_state` and `reset_session_modules`. One object is reset under two names: direct
   `phys_broadcast().reset()` vs `xrr_physics_sync_reset`, which also resets telekinesis.
-  `xrr_world_objects_clear` and `xrr_world_objects_reset_maps` have identical bodies
-  (`sync/xrr_world_objects.cpp`).
 - **Several predicates mean "the peer is in the world":** `is_join_complete` (true solo and on the host),
   `world_sync_ready`,
   `XrrWorldEntry`'s `pending_world_sync` / `join_bulk_received` / `boot_in_flight`, `m_game_loaded`,
@@ -485,8 +483,6 @@ with a second world entry, because a slip in reset code stays silent until re-en
 Lua that authors world state still does. `xrr_patch_client.script` mutes it row by row, so a mod's new
 world-authoring Lua runs on the peer until it gets a row, or until the C++ create gate
 (`xrr_client_alife_create_blocked`, `mirror/xrr_mirror_registry.cpp`) refuses its spawn.
-
-**Dead code.** `XrrHostTransition::save_load_notify_pending` has no caller.
 
 **Later investigation: a C++ test seam.** There is no executable C++ test. Tests today are the in-game
 Lua harness (`test.ps1`, `tools/xrr_test/`). A unit-test exe was sketched but never built: it would test

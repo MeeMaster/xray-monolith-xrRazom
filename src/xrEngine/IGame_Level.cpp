@@ -98,8 +98,6 @@ bool IGame_Level::Load(u32 dwNum)
 	if (bReady) return TRUE;
 	extern xr_task_group prefetch_task;
 	prefetch_task.wait();
-	// Repeated Load double-IR_Capture()s the level; net_Stop releases once, stranding a dead cbStack entry.
-	if (bReady) return TRUE;
 	//SECUROM_MARKER_PERFORMANCE_ON(10)
 
 	// Initialize level data

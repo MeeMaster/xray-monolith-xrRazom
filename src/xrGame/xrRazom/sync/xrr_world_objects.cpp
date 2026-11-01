@@ -427,11 +427,6 @@ void xrr_world_objects_clear()
     s_pending_fixups.clear();
 }
 
-void xrr_world_objects_reset_maps()
-{
-    s_pending_fixups.clear();
-}
-
 // Debug
 
 void xrr_goto_cmd(const char* args)

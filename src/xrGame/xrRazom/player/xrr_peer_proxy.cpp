@@ -54,12 +54,12 @@ static u16 host_actor_wire_id(XrrNetManager* mgr)
     if (minted == 0 || minted == u16(-1))
     {
         // Not cached, so the next join asks again.
-        Msg("![xrRazom][idspace][w5] host-actor wire id mint FAILED (host ids exhausted) — "
+        Msg("![xrRazom][idspace] host-actor wire id mint FAILED (host ids exhausted) — "
             "this join gets no host avatar");
         return 0;
     }
     s_host_actor_wire_id = minted;
-    Msg("[xrRazom][idspace][w5] host-actor wire id minted: %u (real actor id stays 0)",
+    Msg("[xrRazom][idspace] host-actor wire id minted: %u (real actor id stays 0)",
         u32(s_host_actor_wire_id));
     return s_host_actor_wire_id;
 }
@@ -68,7 +68,7 @@ void xrr_proxy_drop_host_actor_wire_id(const char* reason)
 {
     if (!s_host_actor_wire_id)
         return;
-    Msg("[xrRazom][idspace][w5] host-actor wire id dropped (%s): %u",
+    Msg("[xrRazom][idspace] host-actor wire id dropped (%s): %u",
         reason ? reason : "?", u32(s_host_actor_wire_id));
     s_host_actor_wire_id = 0;
 }

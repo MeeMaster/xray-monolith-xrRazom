@@ -64,7 +64,6 @@ struct XrrHostTransition
 
     void queue_save_load_notify(XrrPendingSaveLoadNotify&& n);
     void clear_save_load_notify() { m_save_load_notify.clear(); }
-    bool save_load_notify_pending(u64 netid) const;
 
     // Takes the whole queue, so a failure part-way leaves nothing to replay.
     bool take_save_load_notify(xr_vector<XrrPendingSaveLoadNotify>& out);

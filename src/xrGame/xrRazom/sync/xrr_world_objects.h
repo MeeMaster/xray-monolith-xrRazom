@@ -24,8 +24,6 @@ void xrr_handle_world_object_remove(XrrReader& rd);
 // Every frame: applies the deferred spawn transforms.
 void xrr_world_objects_tick();
 
-// Bookkeeping only: session end kicks the peer to the menu, and net_Stop/Unload
-// destroys these mirrors.
+// Bookkeeping only, at session end and level transition: net_Stop/Unload destroys
+// these mirrors.
 void xrr_world_objects_clear();
-
-void xrr_world_objects_reset_maps();
