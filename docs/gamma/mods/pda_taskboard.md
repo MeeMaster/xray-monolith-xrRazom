@@ -59,7 +59,9 @@ Self-applied from its own `on_game_start`, gated on the presence of `pda_taskboa
 - **Row text (peer).** `prepare_task` skips the original: no `on_job_descr` (it has world side effects for
   every scanned NPC) and no faked `currently_processed_npc_id`. It calls `xrr_peer_render_fetch_preview`,
   which renders the fetch "needs:" line from the host-synced `<tid>_fetch` (the mod's stealer can capture
-  it), and sets the body from `xrr_peer_task_long_description`.
+  it), and sets the body from the mod's own `get_long_task_description` with `dialogs._FETCH_TEXT` set
+  from that var, so a `*mechanic_task*` shows `job_descr` as on the host (`tools/xrr_test/tests/gamma_patch_fixes.lua`). Without that function it falls
+  back to `xrr_peer_task_long_description`.
 - **Details (peer).** `get_details` asks the original first when the row has a `details_id` (the stolen
   queue replays a frame later and only while the PDA is shown, so an id is not proof); else the host's
   capture through `xrr_peer_task_offer_preview`; else the original (igi tasks, categories that post no
@@ -87,9 +89,6 @@ Refresh spam, the timeout path, and Sidorovich / Forester on a peer's board.
 
 - On a peer, vanilla `generate_ongoing_tasks` overwrites the `ongoing_tasks[id]` the host's response
   wrote. Harmless: both derive from the shared journal.
-- The peer's body for a `*mechanic_task*` uses `fetch_descr` (`xrr_peer_task_long_description`), the
-  mod's own `get_long_task_description` uses `job_descr`, so host and peer boards show different text for
-  the same row. The peer matches the dialog text. Cosmetic.
 - The availability callback can fire up to 5 s later, after the PDA closed; `DrawCategoryList` then runs
   on a hidden tab, inside `avail_req_finish`'s `pcall`.
 - The mod's own bug: `clear_task_that_already_eccepted` names its loop variable `table`, so `table.insert`

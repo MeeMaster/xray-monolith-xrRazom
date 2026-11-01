@@ -49,7 +49,14 @@ local function prepare_task(task_data)
     -- on_job_descr is skipped: world side effects per task of every scanned NPC. Never
     -- fake get_currently_processed_npc_id to finish the render: it is read game-wide.
     xrr_peer_render_fetch_preview(task_data.task_id)
-    task_data.task_description = xrr_peer_task_long_description(task_data.task_id)
+    if not (task_data.task_id and pda_taskboard.get_long_task_description) then
+        task_data.task_description = xrr_peer_task_long_description(task_data.task_id)
+        return
+    end
+    -- The mod's own text choice (mechanic tasks use job_descr), fed the host's item.
+    local fetch_sec = db.actor and utils_data.load_var(db.actor, task_data.task_id .. "_fetch")
+    dialogs._FETCH_TEXT = fetch_sec and ui_item.get_sec_name(fetch_sec) or nil
+    task_data.task_description = pda_taskboard.get_long_task_description(task_data)
 end
 
 local function get_details(task_info)
