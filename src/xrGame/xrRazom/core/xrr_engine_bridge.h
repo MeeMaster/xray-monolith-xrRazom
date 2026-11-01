@@ -255,6 +255,10 @@ void xrr_on_actor_item_take(CInventoryItem* item);
 // Physical drops only, not pre-destroy removals (consumed items, quest removals).
 void xrr_on_actor_item_drop(CInventoryItem* item);
 
+// A held item the engine destroys while still parented (a thrown grenade): the
+// server's reject clears the parent before the release hook can see it.
+void xrr_on_actor_item_spent(u16 item_id);
+
 // Call right after the eUseObject callback, for the local actor only.
 void xrr_on_actor_item_use(pcstr section);
 

@@ -266,6 +266,13 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     send_inv_item_remove(mgr, peer_item_id, XRR_INV_RM_TRANSFERRED);
 }
 
+void xrr_on_actor_item_spent(u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    send_inv_item_remove(mgr, static_cast<u32>(item_id), XRR_INV_RM_CONSUMED);
+}
+
 void xrr_on_actor_item_take(CInventoryItem* item)
 {
     XrrNetManager* mgr = XrrNetManager::get();

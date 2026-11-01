@@ -347,6 +347,12 @@ loaded and cannot fire. `apply_to` instead refills `m_magazine2` with `SetAmmoTy
 `xrr_on_actor_item_drop` reports a `REMOVE` (`DEPLETED` or `CONSUMED`) instead of a drop, so the host
 never spawns a full box from the husk.
 
+**A thrown grenade is a removal.** `CGrenade::State(eThrowEnd)` destroys the held grenade while it is
+still parented, so neither the drop seam nor the release seam sees an actor-held item: the drop runs
+with `just_before_destroy`, and the server's reject clears the parent before `alife().release`. The
+peer reports it right before the destroy, `xrr_on_actor_item_spent` → `REMOVE CONSUMED`; without it
+the avatar and PeerDb kept the grenade and a save/reload gave it back.
+
 ### Modular scopes
 
 A modular weapon's attached optic is `CWeapon::m_cur_scope`, an index into the scope list its group
