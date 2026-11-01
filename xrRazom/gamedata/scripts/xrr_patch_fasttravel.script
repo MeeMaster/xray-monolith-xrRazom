@@ -77,7 +77,7 @@ local function property_box_clicked_wrapper(property_ui)
 
     if db.actor and level.name() == lvl0
         and db.actor:position():distance_to(pos0) > MOVE_EPS
-        and get_console_cmd(1, "xrr_sync_teleport") then
+        and xrr_travel_settings_authority.session_rule("sync_teleport") then
         local d = db.actor:position()
         if XrrIsHost() then
             XrrPlayers():SendTeleportAll(d.x, d.y, d.z, TP_NO_DIR,

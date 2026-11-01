@@ -217,6 +217,12 @@ local function install_methods()
     -- the base body.
     cls.StartGame = function(self)
         clear_connecting(self)
+        -- A new game is a new world: the host's session would ride into fake_start,
+        -- where a joiner is routed nowhere. A peer's rejoin also comes through here.
+        local gm = XrrNet and XrrNet()
+        if gm and gm:IsListening() then
+            xrr_end_session_safe()
+        end
         if alife() ~= nil then
             exec_console_cmd("disconnect")
         end

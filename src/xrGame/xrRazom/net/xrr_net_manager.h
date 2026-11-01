@@ -224,7 +224,9 @@ public:
     void    send_peer_quicksave_request();
     void    send_peer_load_last_save_request();
     void    broadcast_game_saved(pcstr save_name);
-    bool    check_peer_save_load_cooldown();
+    // One stamp for every peer: a save or load is host-wide, and a refused one does not stamp.
+    bool    check_peer_save_load_cooldown() const;
+    void    stamp_peer_save_load_cooldown();
 
     // Survives disconnect and the Lua VM restart; the main menu consumes it.
     void    set_pending_error(pcstr msg) { m_pending_error = msg ? msg : ""; }

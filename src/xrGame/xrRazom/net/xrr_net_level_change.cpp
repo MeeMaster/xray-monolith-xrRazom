@@ -739,6 +739,9 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
                                       faction, /*with_seed=*/false,
                                       /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH,
                                       pd->health);
+            // Its flush at this LOAD_LEVEL, and any report in flight, would land
+            // on the record the load is about to reread.
+            mgr->get_player_manager()->begin_report_discard(peer.netid);
 
             XrrPendingSaveLoadNotify n;
             n.netid      = peer.netid;
@@ -752,7 +755,7 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
             ++peer_idx;
 
             Msg("[xrRazom] on_host_save_load: detach LOAD_LEVEL sent to '%s' (netid=%llu) — "
-                "%u-item bundle deferred to the alife-load seam",
+                "%u-item bundle deferred to the alife-load seam, reports discarded until its CLIENT_READY",
                 nick.c_str(), peer.netid, (u32)pd->inventory.size());
         }
         else

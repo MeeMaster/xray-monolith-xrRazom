@@ -197,7 +197,7 @@ must touch manager-private state. Two things it does not spell out:
   (`sync/xrr_sound_send.cpp`).
 
 Senders that stay on the class for a private-state reason: `flush_actor_shots` (the shot accumulator),
-`check_peer_save_load_cooldown` (writes the cooldown), `send_peer_live_if_settled` (writes `m_live_sent`;
+`stamp_peer_save_load_cooldown` (writes the cooldown), `send_peer_live_if_settled` (writes `m_live_sent`;
 the only one whose declaration comment says so). The rest stay without one ([Known gaps](#known-gaps)).
 
 ## Inbound dispatch

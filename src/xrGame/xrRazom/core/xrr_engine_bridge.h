@@ -926,7 +926,7 @@ struct lua_State;
 bool xrr_rewrite_script_source(const char* ns_name, const char* src, size_t len, std::string& out);
 // Call after the package library opens.
 void xrr_install_lua_rewrite_searcher(lua_State* L);
-// pSettings never reads those files, so the HELLO config fingerprint folds them
-// in here. Returns `crc` unchanged when the folder is absent.
-u32 xrr_rewrite_files_fingerprint(u32 crc);
+// pSettings never reads those files, so the HELLO fingerprint and manifest list them
+// here: "xrr_rewrites\<name>.ltx", lowercased and sorted.
+void xrr_rewrite_file_keys(xr_vector<xr_string>& out);
 

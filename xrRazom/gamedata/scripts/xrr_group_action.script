@@ -6,30 +6,14 @@
   travel, book time-skips, sleep) require everyone gathered first.
 ]]
 
-local OVERLAY_PREFIX = "options/xrrazom/xrr_session/"
-
--- nil when solo or when an older host never pushed `key`.
-local function overlay(key)
-    -- The options page calls in from the main menu, before xrr_core defines this.
-    if not (XrrIsConnected and XrrIsConnected()) then return nil end
-    local mcm = XrrMcm()
-    return (mcm and mcm:OverlayTag(key) >= 0) and mcm or nil
-end
-
 function gather_radius()
-    local key = OVERLAY_PREFIX .. "gather_radius"
-    local mcm = overlay(key)
-    if mcm then return mcm:OverlayNumber(key) end
-    return tonumber(get_console_cmd(0, "xrr_gather_radius")) or 10
+    return xrr_travel_settings_authority.session_rule("gather_radius")
 end
 
 -- Governs the fast-travel / backpack-travel gate only; book time-skips and
 -- sleep keep theirs unconditionally.
 function party_fast_travel()
-    local key = OVERLAY_PREFIX .. "party_fast_travel"
-    local mcm = overlay(key)
-    if mcm then return mcm:OverlayBool(key) end
-    return get_console_cmd(1, "xrr_party_fast_travel") and true or false
+    return xrr_travel_settings_authority.session_rule("party_fast_travel")
 end
 
 -- True = blocked (tip shown). Runs on both roles, against every avatar proxy present;

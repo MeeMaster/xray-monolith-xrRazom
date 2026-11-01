@@ -19,12 +19,8 @@ local function curr_num(cmd)
 end
 
 -- Locked on a peer: show the host's value, not the local console's leftover.
-local function curr_party_fast_travel()
-    return xrr_group_action.party_fast_travel()
-end
-
-local function curr_gather_radius()
-    return xrr_group_action.gather_radius()
+local function curr_rule(id)
+    return xrr_travel_settings_authority.session_rule(id)
 end
 
 local function curr_rescue()
@@ -73,17 +69,20 @@ local function build_page()
             }, },
             { id = "xrr_session", sh = true, gr = {
                 slide("xrr_session"),
-                chk("friendly_fire",        "xrr_friendly_fire"),
+                chk("friendly_fire",        "xrr_friendly_fire",
+                    { curr_rule, "friendly_fire" }),
                 chk("rescue",               "xrr_rescue",        { curr_rescue }),
                 chk("rescue_medkit",        "xrr_rescue_medkit", { curr_rescue_medkit }),
-                chk("allow_peer_save_load", "xrr_allow_peer_save_load"),
-                chk("sync_teleport",        "xrr_sync_teleport"),
+                chk("allow_peer_save_load", "xrr_allow_peer_save_load",
+                    { curr_rule, "allow_peer_save_load" }),
+                chk("sync_teleport",        "xrr_sync_teleport",
+                    { curr_rule, "sync_teleport" }),
                 ob.track { id = "teleport_radius", cmd = "xrr_teleport_radius", step = 5,
-                           curr = { curr_num, "xrr_teleport_radius" } },
+                           curr = { curr_rule, "teleport_radius" } },
                 chk("party_fast_travel",    "xrr_party_fast_travel",
-                    { curr_party_fast_travel }),
+                    { curr_rule, "party_fast_travel" }),
                 ob.track { id = "gather_radius", cmd = "xrr_gather_radius", step = 5,
-                           curr = { curr_gather_radius } },
+                           curr = { curr_rule, "gather_radius" } },
             }, },
         }
     }

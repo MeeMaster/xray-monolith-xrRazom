@@ -49,3 +49,11 @@ Role functions run as coroutines from `actor_on_update`, so they can block:
 
 Every line is flushed immediately, so a crashed run still shows how far it got.
 Saves are per-machine; a test's `save` must exist in the host install.
+
+A test that reads its own log mid-run (`pstor_caps.lua`, `save_load_cut.lua`) must:
+- name the file `xray_<os.getenv("USERNAME")>.log`: `user_name()` can read `player` on a
+  peer, while the file keeps the Windows user's name it was opened with;
+- call `flush()` and then `t.wait(1)` before reading: `flush()` only asks the logger thread.
+
+A host save load sends each peer through the main menu on a live link (the DETACH
+rebuild); the runner reconnects a peer only when `XrrNet():IsConnected()` is false.

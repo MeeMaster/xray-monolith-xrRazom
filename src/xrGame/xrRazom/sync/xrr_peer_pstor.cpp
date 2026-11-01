@@ -27,6 +27,8 @@ bool s_armed = false;
 u32  s_next_report_ms = 0;
 u32  s_restore_applied = 0;
 std::map<xr_string, xr_vector<u8>> s_baseline;
+std::set<xr_string> s_refused;      // keys already logged as refused at capture
+u32 s_count_refused = 0;            // new keys past the count cap at the last report
 
 // The host's last delivery per task-id key. Its fields are host-owned: capture
 // skips them, and merge-apply removes the ones the host dropped since.
@@ -173,8 +175,10 @@ u32 push_own_fields(lua_State* L, const xr_string& key)
     return n;
 }
 
-// A key over the value cap keeps its previous baseline bytes, not a delete.
-bool snapshot_capturable(lua_State* L, ByteMap& out, u32& over_cap)
+enum class Capture { WHOLE, OWN_FIELDS };
+
+// Names every capturable key, sorted, and leaves the pstor table pushed.
+bool collect_capturable(lua_State* L, std::map<xr_string, Capture>& out)
 {
     if (!xrr_lua_collect_table(L, "xrr_get_actor_pstor", "PeerPstor: xrr_get_actor_pstor()"))
         return false;
@@ -201,62 +205,47 @@ bool snapshot_capturable(lua_State* L, ByteMap& out, u32& over_cap)
     lua_pushnil(L);
     while (lua_next(L, -2) != 0)
     {
-        if (lua_isstring(L, -2))
+        const int vt = lua_type(L, -1);
+        if (lua_type(L, -2) == LUA_TSTRING
+            && vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD)
         {
             size_t klen = 0;
             const char* key = lua_tolstring(L, -2, &klen);
-            const int vt = lua_type(L, -1);
-            bool whole = false, own_only = false;
-            if (vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD && klen > 0)
-            {
-                if (!XrrPstorEssentials::is_essential(key, klen))
-                    whole = true;
-                else if (vt == LUA_TTABLE
-                         && XrrPstorEssentials::is_task_id_key(key, klen))
-                {
-                    const size_t bl = XrrPstorEssentials::task_id_base_len(key, klen);
-                    own_only = live_tasks.count(xr_string(key, bl)) != 0;
-                    // dead task → neither captured nor carried: DELETE by diff
-                }
-            }
-            if (whole || own_only)
-            {
-                xr_string k(key, klen);
-                if (klen > XRR_PEER_PSTOR_KEY_MAX || out.size() >= XRR_PEER_PSTOR_COUNT_MAX)
-                {
-                    ++over_cap;
-                }
-                else
-                {
-                    u32 own_n = 1;
-                    if (own_only)
-                        own_n = push_own_fields(L, k);  // value, own
-                    if (own_n == 0)
-                    {
-                        lua_pop(L, 1);  // empty own-table: nothing peer-authored
-                    }
-                    else
-                    {
-                        XrrWriter w;
-                        pstor_write_value(w, L, -1, 3);
-                        if (own_only) lua_pop(L, 1);    // own-table
-                        if (w.buf.size() > XRR_PEER_PSTOR_VALUE_MAX)
-                        {
-                            ++over_cap;
-                            auto prev = s_baseline.find(k);
-                            if (prev != s_baseline.end())
-                                out.emplace(std::move(k), prev->second);
-                        }
-                        else
-                            out.emplace(std::move(k), std::move(w.buf));
-                    }
-                }
-            }
+            if (klen && !XrrPstorEssentials::is_essential(key, klen))
+                out.emplace(xr_string(key, klen), Capture::WHOLE);
+            // A dead task's key is not captured, so the diff deletes the host's copy.
+            else if (klen && vt == LUA_TTABLE && XrrPstorEssentials::is_task_id_key(key, klen)
+                     && live_tasks.count(xr_string(key, XrrPstorEssentials::task_id_base_len(key, klen))))
+                out.emplace(xr_string(key, klen), Capture::OWN_FIELDS);
         }
         lua_pop(L, 1);
     }
-    lua_pop(L, 1);  // pstor table
     return true;
+}
+
+// False when an own-fields key has no field of the peer's: nothing to capture.
+bool encode_capture(lua_State* L, int tbl, const xr_string& key, Capture kind, xr_vector<u8>& out)
+{
+    lua_pushlstring(L, key.c_str(), key.size());
+    lua_rawget(L, tbl);
+    bool any = true;
+    if (kind == Capture::OWN_FIELDS)
+        any = push_own_fields(L, key) != 0;     // value, own
+    if (any)
+    {
+        XrrWriter w;
+        pstor_write_value(w, L, -1, 3);
+        out = std::move(w.buf);
+    }
+    lua_pop(L, kind == Capture::OWN_FIELDS ? 2 : 1);
+    return any;
+}
+
+void note_refused(const xr_string& key, pcstr cap, bool held)
+{
+    if (s_refused.insert(key).second)
+        Msg("![xrRazom][PeerPstor] key '%s' over %s cap at capture — %s", key.c_str(), cap,
+            held ? "not reported, the host keeps its last copy" : "not stored");
 }
 
 void flush_restore_chunk(HSteamNetConnection conn, XrrWriter& w, u16& count, u32& chunks)
@@ -271,49 +260,93 @@ void flush_restore_chunk(HSteamNetConnection conn, XrrWriter& w, u16& count, u32
     ++chunks;
 }
 
+// Admits in the order it emits: deletes, then the baseline's keys, then new keys
+// sorted, so the next baseline is what the host will hold whatever lua_next's order.
 void report(XrrNetManager* mgr, lua_State* L, pcstr reason)
 {
-    ByteMap now;
-    u32 over_cap = 0;
-    if (!snapshot_capturable(L, now, over_cap))
+    std::map<xr_string, Capture> names;
+    if (!collect_capturable(L, names))
         return;
+    const int tbl = lua_gettop(L);
 
     XrrWriter w;
     w.w_u8(XRR_PSTOR_DELTA);
     w.w_u16(0);
     u16 count = 0;
     u32 changed = 0, deleted = 0, bytes = 0;
-
-    for (const auto& kv : now)
+    auto emit = [&](const xr_string& key, const xr_vector<u8>& value)
     {
-        auto it = s_baseline.find(kv.first);
-        if (it != s_baseline.end() && it->second == kv.second) continue;
-        w.w_str(kv.first.c_str());
-        w.w_u16(static_cast<u16>(kv.second.size()));
-        w.buf.insert(w.buf.end(), kv.second.begin(), kv.second.end());
-        bytes += static_cast<u32>(kv.second.size());
-        ++changed; ++count;
+        w.w_str(key.c_str());
+        w.w_u16(static_cast<u16>(value.size()));
+        w.buf.insert(w.buf.end(), value.begin(), value.end());
+        ++count;
         if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
             xrr_pstor_send_delta_chunk(mgr, w, count, XRR_PSTOR_DELTA);
-    }
+    };
+
+    ByteMap next = s_baseline;
+    u32 total = 0;
+    for (const auto& kv : next) total += static_cast<u32>(kv.second.size());
+
+    xr_vector<std::pair<xr_string, xr_vector<u8>>> updates;
     for (const auto& kv : s_baseline)
     {
-        if (now.count(kv.first)) continue;
-        w.w_str(kv.first.c_str());
-        w.w_u16(0);
-        ++deleted; ++count;
-        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-            xrr_pstor_send_delta_chunk(mgr, w, count, XRR_PSTOR_DELTA);
+        const auto n = names.find(kv.first);
+        xr_vector<u8> value;
+        if (n != names.end() && encode_capture(L, tbl, kv.first, n->second, value))
+        {
+            if (value != kv.second) updates.emplace_back(kv.first, std::move(value));
+            continue;
+        }
+        total -= static_cast<u32>(kv.second.size());
+        next.erase(kv.first);
+        emit(kv.first, xr_vector<u8>());
+        ++deleted;
     }
+
+    // A refused update keeps its previous bytes on both sides, never a delete.
+    for (const auto& u : updates)
+    {
+        if (pcstr cap = xrr_pstor_admit(next, total, XRR_PEER_PSTOR_CAPS, u.first, u.second))
+        {
+            note_refused(u.first, cap, true);
+            continue;
+        }
+        s_refused.erase(u.first);
+        emit(u.first, u.second);
+        bytes += static_cast<u32>(u.second.size());
+        ++changed;
+    }
+
+    u32 count_refused = 0;
+    for (const auto& n : names)
+    {
+        if (s_baseline.count(n.first)) continue;
+        if (next.size() >= XRR_PEER_PSTOR_COUNT_MAX) { ++count_refused; continue; }
+        xr_vector<u8> value;
+        if (!encode_capture(L, tbl, n.first, n.second, value)) continue;
+        if (pcstr cap = xrr_pstor_admit(next, total, XRR_PEER_PSTOR_CAPS, n.first, value))
+        {
+            note_refused(n.first, cap, false);
+            continue;
+        }
+        s_refused.erase(n.first);
+        emit(n.first, value);
+        bytes += static_cast<u32>(value.size());
+        ++changed;
+    }
+    lua_pop(L, 1);  // pstor table
     xrr_pstor_send_delta_chunk(mgr, w, count, XRR_PSTOR_DELTA);
 
-    if (changed || deleted || over_cap)
-        Msg("[xrRazom][PeerPstor] report(%s): %u keys, %u deleted (%u B)%s",
-            reason, changed, deleted, bytes, over_cap ? " — some keys over cap, dropped" : "");
-    if (over_cap)
-        Msg("![xrRazom][PeerPstor] %u key(s) over cap at capture — not reported", over_cap);
+    if (changed || deleted)
+        Msg("[xrRazom][PeerPstor] report(%s): %u keys, %u deleted (%u B, %u held)",
+            reason, changed, deleted, bytes, static_cast<u32>(next.size()));
+    if (count_refused != s_count_refused && count_refused)
+        Msg("![xrRazom][PeerPstor] %u new key(s) over the %u-key cap at capture — not stored",
+            count_refused, XRR_PEER_PSTOR_COUNT_MAX);
+    s_count_refused = count_refused;
 
-    s_baseline = std::move(now);
+    s_baseline = std::move(next);
 }
 
 void handle_delta(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
@@ -321,10 +354,8 @@ void handle_delta(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
     PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender);
     if (!pd) return;
 
-    const XrrPstorCaps caps{ XRR_PEER_PSTOR_KEY_MAX, XRR_PEER_PSTOR_VALUE_MAX,
-                             XRR_PEER_PSTOR_COUNT_MAX, XRR_PEER_PSTOR_TOTAL_MAX };
-    const XrrPstorStoreStats st =
-        xrr_pstor_store_delta_entries(rd, pd->pstor, caps, pd->nickname.c_str(), "PeerPstor");
+    const XrrPstorStoreStats st = xrr_pstor_store_delta_entries(
+        rd, pd->pstor, XRR_PEER_PSTOR_CAPS, pd->nickname.c_str(), "PeerPstor");
     if (st.stored || st.erased)
         Msg("[xrRazom][PeerPstor] %s: stored %u keys, %u deleted (%u held)",
             pd->nickname.c_str(), st.stored, st.erased, static_cast<u32>(pd->pstor.size()));
@@ -429,16 +460,35 @@ void xrr_pstor_send_delta_chunk(XrrNetManager* mgr, XrrWriter& w, u16& count, u8
     count = 0;
 }
 
+pcstr xrr_pstor_admit(XrrPstorByteMap& map, u32& total, const XrrPstorCaps& caps,
+                      const xr_string& key, const xr_vector<u8>& value)
+{
+    const u32 len = static_cast<u32>(value.size());
+    if (key.empty() || key.size() > caps.key_max) return "key name";
+    if (len > caps.value_max) return "value";
+    const auto it = map.find(key);
+    if (it == map.end() && map.size() >= caps.count_max) return "count";
+    const u32 prev = it != map.end() ? static_cast<u32>(it->second.size()) : 0;
+    if (total - prev + len > caps.total_max) return "bucket";
+    total = total - prev + len;
+    if (it != map.end()) it->second = value;
+    else                 map.emplace(key, value);
+    return nullptr;
+}
+
 XrrPstorStoreStats xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap& map,
                                                  const XrrPstorCaps& caps, pcstr who, pcstr tag)
 {
     XrrPstorStoreStats st;
+    u32 total = 0;
+    for (const auto& kv : map) total += static_cast<u32>(kv.second.size());
+
     const u16 count = rd.r_u16();
     for (u16 i = 0; i < count && rd.good(); ++i)
     {
         XrrStrView key = rd.r_str();
         const u16 len = rd.r_u16();
-        if (!rd.good() || key.len == 0 || key.len > caps.key_max || len > caps.value_max)
+        if (!rd.good() || key.len == 0)
         {
             Msg("![xrRazom][%s] %s: malformed entry (key=%u len=%u) — chunk dropped",
                 tag, who, key.len, len);
@@ -447,27 +497,22 @@ XrrPstorStoreStats xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap&
         xr_string k(key.ptr, key.len);
         if (len == 0)
         {
-            st.erased += map.erase(k) ? 1 : 0;
+            const auto it = map.find(k);
+            if (it == map.end()) continue;
+            total -= static_cast<u32>(it->second.size());
+            map.erase(it);
+            ++st.erased;
             continue;
         }
         xr_vector<u8> value(len);
         rd.r_raw(value.data(), len);
         if (!rd.good()) return st;
 
-        if (!map.count(k) && map.size() >= caps.count_max)
+        if (pcstr cap = xrr_pstor_admit(map, total, caps, k, value))
         {
-            Msg("![xrRazom][%s] %s: key '%s' over count cap — dropped", tag, who, k.c_str());
+            Msg("![xrRazom][%s] %s: key '%s' over %s cap — dropped", tag, who, k.c_str(), cap);
             continue;
         }
-        u32 total = static_cast<u32>(len);
-        for (const auto& kv : map)
-            if (kv.first != k) total += static_cast<u32>(kv.second.size());
-        if (total > caps.total_max)
-        {
-            Msg("![xrRazom][%s] %s: key '%s' over bucket cap — dropped", tag, who, k.c_str());
-            continue;
-        }
-        map[std::move(k)] = std::move(value);
         ++st.stored;
     }
     return st;
@@ -498,6 +543,8 @@ void xrr_peer_pstor_on_level_change(lua_State* L)
     s_baseline.clear();
     s_host_baseline.clear();
     s_restore_applied = 0;
+    s_refused.clear();
+    s_count_refused = 0;
 }
 
 bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrReader& rd)
@@ -627,5 +674,7 @@ void xrr_peer_pstor_reset()
     s_restore_applied = 0;
     s_baseline.clear();
     s_host_baseline.clear();
+    s_refused.clear();
+    s_count_refused = 0;
     xrr_peer_mdata_reset();
 }
