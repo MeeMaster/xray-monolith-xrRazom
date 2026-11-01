@@ -300,7 +300,8 @@ so it shows only with a detector out, solo too.
 **A peer's insert and removal run the mod's own move handlers**, since the mod's checks and the active
 slot are keyed on the mapping a peer lacks. Mechanism: `../../guides/peer_world_actions.md#linked-stashes`.
 
-**Known conflict, not xrRazom: FDDA Redone takes the display copy** (unconfirmed solo †). Its
+**Known conflict, not xrRazom: FDDA Redone takes the display copy.** The host takes it in
+single-player too. Its
 `actor_on_item_before_pickup` sets `ret_value = false` regardless of earlier vetoes and then calls
 `db.actor:take_item` after its animation. Its `zzzz_liz_fdda_redone_hideout_furniture_patch` exempts
 `weapon_showcase` displays only.
