@@ -56,7 +56,12 @@ local function relay_call(name)
     end
 end
 
--- (p, host_money_delta) → (money, items_blob). Goodwill has no capture: the C++
+-- An item vanilla gives an NPC reaches its mirror as an ordinary object.
+local function targets_actor(id)
+    return id ~= nil and id == db.actor:id()
+end
+
+-- (p, host_money_delta, npc) → (money, items_blob). Goodwill has no capture: the C++
 -- goodwill setter hook shares the host's actual write.
 local REWARD_CAPTURE = {
     reward_money        = relay_call("reward_money"),
@@ -68,9 +73,18 @@ local REWARD_CAPTURE = {
     reward_item         = relay_call("reward_item"),
     reward_random_item  = relay_call("reward_random_item"),
     give_actor = function(p) return 0, table.concat(p, ",") end,
-    give_item  = function(p) return 0, tostring(p[1] or "") end,
-    give_items = function(p) return 0, table.concat(p, ",") end,
-    give_letter = function(p) return 0, tostring(p[1] or "") end,
+    give_item  = function(p, _, npc)
+        local id
+        if p[2] ~= nil then id = get_story_object_id(p[2]) else id = npc and npc:id() end
+        if not targets_actor(id) then return 0, "" end
+        return 0, tostring(p[1] or "")
+    end,
+    give_items = function(p, _, npc)
+        if not targets_actor(npc and npc:id()) then return 0, "" end
+        return 0, table.concat(p, ",")
+    end,
+    -- Each peer checks its own unlocked note, as vanilla checks the host's.
+    give_letter = relay_call("give_letter"),
     drx_sl_reward_random_rifle    = relay_call("drx_sl_reward_random_rifle"),
     drx_sl_reward_random_artefact = relay_call("drx_sl_reward_random_artefact"),
     increase_rank                 = relay_call("increase_rank"),
@@ -116,21 +130,36 @@ local function crate_should_fire()
     return false
 end
 
--- fetch_reward_and_remove pays through reward_random_money from a 1 s timer, after
--- the replay: FIFO of the task ids those pays belong to. Expires because frar can
--- return early without paying.
-local _frar_pending = {}
+-- fetch_reward_and_remove pays through reward_random_money from its own "delay_reward"
+-- timer, after the replay: the task id that timer pays for, while it runs.
+local _frar_pay_tid = false
 local _frar_wrapped = false
-local function arm_fetch_pay_relay(task_id)
-    _frar_pending[#_frar_pending + 1] = { task_id = task_id, expires = time_global() + 3000 }
-end
+
 local function take_fetch_pay_relay()
-    local now = time_global()
-    while #_frar_pending > 0 do
-        local e = table.remove(_frar_pending, 1)
-        if now <= e.expires then return e.task_id end
+    local tid = _frar_pay_tid
+    _frar_pay_tid = false
+    return tid
+end
+
+-- Via _G: tasks_fetch resolves the bare global name.
+local function call_binding_pay(orig, task_id, actor, npc, p)
+    local orig_cte = _G.CreateTimeEvent
+    _G.CreateTimeEvent = function(ev_id, act_id, timer, f, ...)
+        if act_id == "delay_reward" and type(f) == "function" then
+            local pay = f
+            f = function(...)
+                _frar_pay_tid = task_id
+                local ok, r = pcall(pay, ...)
+                _frar_pay_tid = false
+                if not ok then error(r, 0) end
+                return r
+            end
+        end
+        return orig_cte(ev_id, act_id, timer, f, ...)
     end
-    return nil
+    local ok, err = pcall(orig, actor, npc, p)
+    _G.CreateTimeEvent = orig_cte
+    if not ok then error(err, 0) end
 end
 
 -- The pcall shields fail open: a throw would abort the condlist eval on one machine only.
@@ -158,6 +187,7 @@ function apply()
     _G.xrr_in_condlist_effects         = _G.xrr_in_condlist_effects or false
     _G.xrr_current_condlist            = _G.xrr_current_condlist or false
     _G.xrr_suppress_condlist_info_sync = _G.xrr_suppress_condlist_info_sync or false
+    _G.xrr_in_reward_effect            = _G.xrr_in_reward_effect or false
 
     local _orig_pick = xr_logic.pick_section_from_condlist
     xr_logic.pick_section_from_condlist = function(obj, npc, condlist)
@@ -204,7 +234,7 @@ function apply()
                 if XrrIsClient() and _G.xrr_in_condlist_effects then
                     return
                 end
-                -- A condlist-fired reward is a real one and never takes a fetch entry.
+                -- A condlist-fired reward is a real one, never frar's pay.
                 local fetch_tid = name == "reward_random_money" and not _G.xrr_in_condlist_effects
                     and XrrIsHosted() and take_fetch_pay_relay()
                 -- Reward effects call other wrapped effects; only the outermost may
@@ -225,7 +255,7 @@ function apply()
                     XrrAlife():SendQuestReward(fetch_tid, 0, blob)
                 end
                 if captures then
-                    local cok, money, items = pcall(capture, p or {}, db.actor:money() - money_before)
+                    local cok, money, items = pcall(capture, p or {}, db.actor:money() - money_before, npc)
                     if not cok then
                         log_effect_err(name .. ":capture", money)
                     elseif _G.xrr_completing_task_id then
@@ -241,16 +271,14 @@ function apply()
         end
     end
 
-    -- Once-guarded: a double wrap would arm each pay twice.
     if not _frar_wrapped then
         local _orig_frar = xr_effects.fetch_reward_and_remove
         if _orig_frar then
             _frar_wrapped = true
             xr_effects.fetch_reward_and_remove = function(actor, npc, p)
-                if XrrIsHosted() and _G.xrr_completing_task_id then
-                    arm_fetch_pay_relay(_G.xrr_completing_task_id)
-                end
-                return _orig_frar(actor, npc, p)
+                local task_id = XrrIsHosted() and _G.xrr_completing_task_id
+                if not task_id then return _orig_frar(actor, npc, p) end
+                call_binding_pay(_orig_frar, task_id, actor, npc, p)
             end
         end
     end

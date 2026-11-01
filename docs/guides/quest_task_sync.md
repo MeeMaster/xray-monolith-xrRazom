@@ -494,9 +494,12 @@ when it is a fetch task (below). It merges three sources:
    - `relay_call(name)` builds `@name:arg1:arg2…` with every argument `tostring`'d and money 0. The
      relayed set: `reward_money`, `reward_random_money`, `reward_exact_money`, `reward_item`,
      `reward_random_item`, `drx_sl_reward_random_rifle`, `drx_sl_reward_random_artefact`,
-     `increase_rank`, `decrease_rep`, `devushka_quest_one_reward`.
-   - `give_actor`, `give_item`, `give_items` and `give_letter` send plain sections, which the peer
-     creates with `alife_create_item`.
+     `increase_rank`, `decrease_rep`, `devushka_quest_one_reward`, `give_letter` (so each peer checks
+     its own unlocked note).
+   - `give_actor`, `give_item` and `give_items` send plain sections, which the peer creates with
+     `alife_create_item`. `give_item` and `give_items` send them only when vanilla's target is the
+     host's actor (a task completion runs with `npc = db.actor`); an item given to an NPC reaches its
+     mirror as an ordinary object †.
    - The host measures a money delta (`db.actor:money()` before and after) only for an outermost,
      hosted, condlist-fired captured call.
    - **Peer:** `OnQuestReward` splits the blob on `,`. For an `@` entry it calls the peer's wrapped
@@ -513,10 +516,11 @@ when it is a fetch task (below). It merges three sources:
 
 **Fetch pay.** frar (vanilla `tasks_fetch.script`) prices the item and pays through
 `xr_effects.reward_random_money(actor, npc, {min, max})` from a 1 s `CreateTimeEvent` after the
-replay. The frar wrap, only when hosting and inside a completion, arms a relay: an entry in a task-id
-FIFO with a 3 s expiry (`arm_fetch_pay_relay` / `take_fetch_pay_relay`), because frar can return
-without paying. Only a `reward_random_money` fired outside a condlist on the host takes an entry; one
-fired from a condlist is a real reward and captured as such. The host is paid by vanilla, and the same
+replay. The frar wrap, only when hosting and inside a completion, shims `_G.CreateTimeEvent` for the
+call so frar's own `delay_reward` action runs with the task id set (`call_binding_pay`); only the
+`reward_random_money` that action makes outside a condlist relays, so a frar that returns early relays
+nothing and another host pay in the same second is not mistaken for it †. One fired from a condlist is
+a real reward and captured as such. The host is paid by vanilla, and the same
 price range goes to peers as a second `QUEST_REWARD` (`fetch pay relayed`). Each peer rolls its own
 ±10 % over the installed frar's price, so condition, the artefact factor and GAMMA's pricing rules all
 apply.
@@ -918,9 +922,8 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   when a peer did the task. `_G.xrr_cf_task_owner[tid]` already names the requester for the faction
   change and is still set when the payment runs; routing the fee by it is the fix.
 - If frar finds no fetch item, nobody is paid.
-- `REWARD_CAPTURE` ignores the original's target and branch: `give_item` and `give_items`, which vanilla
-  puts on the NPC, land on the peer's actor, and `give_letter` relays even when vanilla returned early
-  (section missing, note already unlocked). Read in code, examples not re-run.
+- Vanilla frar keys every pay timer `delay_reward`, so two completions inside one second pay once,
+  for the first task, on every machine.
 
 **PDA news**
 - Undecided origins default to local: `game_relations.send_news` (ceasefire), `xr_eat_medkit.broadcast`,
