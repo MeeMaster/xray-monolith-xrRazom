@@ -1,5 +1,5 @@
 // One row per XrrMsgType; the enum, RPC-stats names and join-flow lookup expand it.
-// Rows carry no wire value: their order is hashed into HELLO, so adding or moving
+// Rows carry no wire value: their order and jf are hashed into HELLO, so adding or moving
 // one is free, but HELLO must stay row 0 and a payload change still needs the
 // XRR_PROTOCOL_VERSION bump. jf=1 = drained ahead of the peer's first-update gate.
 // No include guard: each include site #defines XRR_MSG and #undefs it.

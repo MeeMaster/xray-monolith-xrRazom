@@ -37,8 +37,12 @@ public:
         // Once per connection, unlike the ready set: survives transitions and
         // save loads, which also rebuild the host's Lua VM.
         bool                ever_ready{ false };
+        // The transport already closed `conn`; the disconnect teardown still needs
+        // the record, but nothing may be sent to it.
+        bool                departing{ false };
     };
     const xr_vector<PeerInfo>& peers() const { return m_peers; }
+    void mark_departing(u64 netid);
 
     // True the first time only; false for an unknown netid.
     bool mark_ever_ready(u64 netid);

@@ -574,8 +574,9 @@ host is authoritative. On a peer every heli is a mirror (`xrr_is_mirror_heli` is
 `xrr_is_peer_session()`).
 
 1. **Host:** `xrr_heli_host_tick` sends `HELI_STATE` every 55 ms (~18 Hz), unreliable, to every ready
-   peer: `u16 count`, then per heli `u16 id`, position, quaternion, `u8 flags` (bit 0 dead, bit 1 has
-   enemy, bit 2 flaming), then the enemy's position when bit 1 is set.
+   peer: `u32` host time, `u16 count`, then per heli `u16 id`, position, quaternion, `u8 flags` (bit 0
+   dead, bit 1 has enemy, bit 2 flaming), then the enemy's position when bit 1 is set. The peer drops a
+   message whose host time is not newer than the last one it accepted.
 2. **Peer:** the mirror branch of `CHelicopter::UpdateCL` interpolates the pose 100 ms in the past
    (lerp and slerp), holding at the newest snapshot rather than extrapolating.
 3. **Peer, combat:** the mirror sets the streamed enemy position as its `m_enemy` and runs its own
