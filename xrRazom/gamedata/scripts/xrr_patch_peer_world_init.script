@@ -30,6 +30,7 @@ local CALLBACKS = {
     -- New Storylines' story scanner: the host's copy runs it for the whole party
     -- (xrr_patch_new_storylines).
     { "operacia_monolith",     "actor_on_update" },
+    { "grok_sniper_remover",   "actor_on_update" },
 }
 
 -- m_data first-run flags checked inside a local callback, which no NOPS row can

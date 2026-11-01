@@ -352,11 +352,10 @@ online gates), `alife_online_offline_group.cpp` (the squad edges and the peer's 
   them again would duplicate content (`xrr_patch_peer_world_init.script`). Its three tables: `NOPS` for a
   module-global initializer (ZCP's `bar_medic_remove_stuff` and `darkscape_remove_physics_objects`, and
   Fair Fast Travel's `spawn_fast_travel_zones`, since the peer never loads its `zone_spawn_version`),
-  `CALLBACKS` for a callback registered by value, and `SEEDS`, m_data first-run flags set at the actor's
-  `on_game_load` for a check inside a local callback no NOPS row can reach (ZCP's `item_removal_done`).
-  `TB_Remove_Bugged_Stashes` is not muted (an empty file in the G.A.M.M.A. profile). GAMMA Snipers
-  Remover's periodic `actor_on_update` sweep (`grok_sniper_remover`) is unmuted; the peer release gate
-  (B4) refuses its releases of host NPCs.
+  `CALLBACKS` for a callback registered by value (GAMMA Snipers Remover's `actor_on_update` sweep among
+  them †), and `SEEDS`, m_data first-run flags set at the actor's `on_game_load` for a check inside a
+  local callback no NOPS row can reach (ZCP's `item_removal_done`). `TB_Remove_Bugged_Stashes` is not
+  muted (an empty file in the G.A.M.M.A. profile).
 - **Creatures follow the vanilla client rule,** holding an object only while the server has it online (see
   [the model](#the-model)).
 - **`rtc` by default, never PPMd.** `rtc` (LZO1X-1) compresses a 6 MB cut in about 15 ms against about
