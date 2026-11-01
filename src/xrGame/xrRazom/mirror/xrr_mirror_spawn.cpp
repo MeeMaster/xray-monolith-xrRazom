@@ -350,8 +350,8 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             const u16 cid = static_cast<u16>(se->ID);
 
             on_player_dummy(owner, cid);
-            Msg("[xrRazom][Client] PlayerDummySpawn: owner_netid=%llu host=%u → client=%u sec=%s",
-                owner, entry.host_id, cid, entry.section.c_str());
+            Msg("[xrRazom][Client] PlayerDummySpawn: owner_netid=%llu id=%u sec=%s",
+                owner, cid, entry.section.c_str());
 
             // After registration, so the first net_Spawn is already gated.
             if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))

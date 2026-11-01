@@ -321,7 +321,6 @@ void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section, u64 se
     apply_remove(host_id, spot, item_section);
 }
 
-
 void invalidate_stale_stash_anchors()
 {
     XrrNetManager* mgr = XrrNetManager::get();
