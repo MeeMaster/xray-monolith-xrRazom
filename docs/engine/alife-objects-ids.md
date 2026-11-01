@@ -613,6 +613,13 @@ finds its tables nil.
 children are filtered too, so restore `flCanSave` when an item enters the actor (xrRazom does this in
 `net/xrr_item_intent_send.cpp`).
 
+**Upstream: a transition autosave's header names the level being left.** `CALifeSpawnRegistry::save`
+writes the loaded level graph's level into the header, and `CALifeUpdateManager::change_level` saves
+after moving the actor to the destination vertex but before the new level loads.
+`CSavedGameWrapper::level_name` returns that header level; the load itself goes to the actor's vertex.
+To know which level a save loads, read the level of `CSavedGameWrapper::actor_graph_id`
+(`xrr_level_on_host_save_load`).
+
 **Vanilla: `flCanSave` is also a lifetime verdict.** When a holder goes offline, `add_offline_impl`
 (`alife_trader_abstract.cpp` for inventory owners, `alife_dynamic_object.cpp` for boxes) permanently
 releases every child with `!can_save()`. So clearing `flCanSave` on a loadout to keep it out of a save

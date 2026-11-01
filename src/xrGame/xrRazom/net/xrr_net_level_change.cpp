@@ -666,18 +666,24 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
     }
 
     CSavedGameWrapper wrapper(save_name);
-    LPCSTR level_name = wrapper.level_name();
 
-    // Anchored on the actor's saved location: an arbitrary vertex on the level
-    // can lie outside the playable area.
-    const CGameGraph::SLevel& lvl = ai().game_graph().header().level(level_name);
+    // The engine loads the level of the actor's vertex. The header's level comes from the
+    // loaded level graph, which in change_level's autosave is still the level being left.
+    // Anchored on the actor's saved location: an arbitrary vertex can lie outside the playable area.
     GameGraph::_GRAPH_ID best_gvid   = wrapper.actor_graph_id();
     u32                  best_lvid   = wrapper.actor_node_id();
     Fvector              fallback_pos = wrapper.actor_position();
-    if (best_gvid >= ai().game_graph().header().vertex_count()
-        || ai().game_graph().vertex(best_gvid)->level_id() != lvl.id())
+    LPCSTR level_name;
+    if (best_gvid < ai().game_graph().header().vertex_count())
     {
-        // Degenerate save header: first vertex on the level.
+        const GameGraph::_LEVEL_ID level_id = ai().game_graph().vertex(best_gvid)->level_id();
+        level_name = *ai().game_graph().header().level(level_id).name();
+    }
+    else
+    {
+        // No usable actor vertex: the header's level, at its first vertex.
+        level_name = wrapper.level_name();
+        const CGameGraph::SLevel& lvl = ai().game_graph().header().level(level_name);
         best_gvid = GameGraph::_GRAPH_ID(-1);
         GameGraph::_GRAPH_ID n = ai().game_graph().header().vertex_count();
         for (GameGraph::_GRAPH_ID i = 0; i < n; ++i)

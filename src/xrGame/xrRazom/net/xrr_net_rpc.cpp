@@ -799,8 +799,8 @@ static bool client_ready_passes_discard(XrrReader rd, HSteamNetConnection sender
     if (!peer_level || 0 == xr_strcmp(peer_level, "fake_start"))
         return true;
 
-    Msg("! [xrRazom] HOST: CLIENT_READY from peer %llu on level '%s' dropped — its save-load "
-        "DETACH to '%s' is outstanding", netid, peer_level, host_level);
+    Msg("! [xrRazom] HOST: CLIENT_READY from peer %llu on level '%s' dropped — the host loaded "
+        "'%s'; its save-load DETACH is outstanding", netid, peer_level, host_level);
     return false;
 }
 

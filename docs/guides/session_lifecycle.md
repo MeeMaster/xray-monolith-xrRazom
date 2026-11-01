@@ -486,7 +486,10 @@ every host load:
 1. It arms the host menu block (`xrr_arm_host_menu_block`). See below.
 2. It reads PeerDb from the save's sidecar.
 3. For each peer: a peer in the sidecar gets a `DETACH` `LOAD_LEVEL`, at its saved position if that was
-   on the loaded level, else at the save's actor position. A peer not in the sidecar gets `SESSION_RESET`, unless it
+   on the loaded level, else at the save's actor position. The loaded level is the one holding the
+   actor's saved game vertex, which is what the engine loads, never the save header's level: a
+   transition autosave's header names the level being left (U35 in `docs/mt/upstream/known_defects.md`).
+   A peer not in the sidecar gets `SESSION_RESET`, unless it
    is still on the faction screen, which is kept.
 4. It clears every peer's ready and world flags: each gets a fresh cut once the save is loaded.
    Each detached peer's reports are discarded until its `CLIENT_READY` for the loaded world: the peer's
