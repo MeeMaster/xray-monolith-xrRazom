@@ -65,8 +65,11 @@ local function wrap_item_use_gate()
     local orig = _G.CInventory__eat
     if not orig then return end
     _G.CInventory__eat = function(item)
+        local in_session = XrrIsHosted() or XrrIsConnected()
+        -- ui_inventory.Action_Use passes nil for an item an FDDA clip already ate.
+        if not item and in_session then return false end
         local ok = orig(item)
-        if ok == false and item and (XrrIsHosted() or XrrIsConnected()) then
+        if ok == false and item and in_session then
             XrrPlayers():NoteVetoedUse(item:section())
         end
         return ok

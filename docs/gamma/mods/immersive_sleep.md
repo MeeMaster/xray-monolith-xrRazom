@@ -36,6 +36,17 @@ exists only in this mod family.
 
 Verified in-game.
 
+## The dream callback
+
+A peer's sleep and the host's forced nap must not move the shared clock, so `xrr_patch_weather`
+`local_nap_dream` runs the winning `ui_sleep_dialog.dream_callback` with `level.change_game_time`
+swapped for a no-op. That keeps this mod's `get_immersive_sleep_hours`: the comfort rest rate
+(`set_rest_per_hour`), the early-wakeup roll and its message (`tools/xrr_test/tests/gamma_patch_fixes.lua`).
+
+Known gap: the roll runs once per machine. The host broadcasts `SLEEP_BEGIN` with the requested hours
+before its own `dream_callback` rolls, so the shared clock advances by the host's roll while each peer
+recovers by its own.
+
 ## Rejected
 
 A host-side re-veto in `OnPeerSleepRequest`. The weather patch broadcasts `SLEEP_BEGIN` before
