@@ -266,7 +266,7 @@ static void handle_interact(lua_State* L, XrrReader& rd)
     }
 }
 
-void xrr_world_send_use_intent(XrrNetManager* mgr, pcstr verb, u16 obj_id, u8 state, pcstr args)
+void xrr_world_send_use_intent(XrrNetManager* mgr, pcstr verb, u32 obj_id, u8 state, pcstr args)
 {
     XrrWriter w;
     w.w_str(verb ? verb : "");

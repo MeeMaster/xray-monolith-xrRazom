@@ -52,7 +52,7 @@
 #include "xrr_transport.h"
 #include <unordered_map>
 
-bool xrr_dispatch_alife_msg       (lua_State* L, XrrMsgType type, XrrReader& rd);
+bool xrr_dispatch_alife_msg       (lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_inv_item_op       (u8 op, XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_player_item_drop  (XrrReader& rd, HSteamNetConnection sender);
@@ -716,7 +716,9 @@ static void xrr_handle_npc_edge_batch(lua_State* L, XrrReader& rd)
         {
         case XrrMsgType::MONSTER_CONTROL_EDGE:    xrr_handle_monster_control_edge(sub); break;
         case XrrMsgType::STALKER_PLANNER_EDGE:    xrr_handle_stalker_planner_edge(sub); break;
-        case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE: xrr_dispatch_alife_msg(L, XrrMsgType::ALIFE_NPC_WEAPON_CHANGE, sub); break;
+        case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE:
+            xrr_dispatch_alife_msg(L, XrrMsgType::ALIFE_NPC_WEAPON_CHANGE, sub, k_HSteamNetConnection_Invalid);
+            break;
         default:
             Msg("![xrRazom][RPC] NPC_EDGE_BATCH: unknown inner type 0x%02X — skipped", inner);
             break;
@@ -838,7 +840,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     }
 
     if (xrr_dispatch_join_msg(L, type, rd, sender)) return;
-    if (xrr_dispatch_alife_msg(L, type, rd)) return;
+    if (xrr_dispatch_alife_msg(L, type, rd, sender)) return;
     if (xrr_dispatch_player_sync_msg(L, type, rd, sender, raw)) return;
     if (xrr_dispatch_world_msg(L, type, rd, sender, raw)) return;
     if (xrr_dispatch_pda_msg(L, type, rd, sender)) return;
@@ -860,7 +862,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PHYS_IMPULSE:           xrr_handle_phys_impulse(rd, sender); break;
     case XrrMsgType::CORPSE_POSE:            xrr_handle_corpse_pose(rd); break;
     case XrrMsgType::CORPSE_DRAG:            xrr_handle_corpse_drag(rd); break;
-    case XrrMsgType::PEER_NPC_USE:           xrr_handle_peer_npc_use(rd); break;
+    case XrrMsgType::PEER_NPC_USE:           xrr_handle_peer_npc_use(rd, sender); break;
     case XrrMsgType::TELE_GRAB:              xrr_handle_tele_grab(rd); break;
     case XrrMsgType::TELE_RELEASE:           xrr_handle_tele_release(rd); break;
     case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L, rd); break;

@@ -41,7 +41,7 @@ void xrr_world_send_interact(XrrNetManager* mgr, u16 obj_id, u8 type, bool state
 // No-op on the host, which releases directly.
 void xrr_world_request_entity_despawn(XrrNetManager* mgr, u16 se_id);
 
-void xrr_world_send_use_intent(XrrNetManager* mgr, pcstr verb, u16 obj_id, u8 state, pcstr args);
+void xrr_world_send_use_intent(XrrNetManager* mgr, pcstr verb, u32 obj_id, u8 state, pcstr args);
 
 // An object's active xr_logic section (doors, restrictors), not a bool: the
 // receiver re-runs switch_to_section so door physics never welds shut out-of-band.

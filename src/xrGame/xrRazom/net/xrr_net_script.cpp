@@ -967,7 +967,7 @@ static void lua_world_end_own_goodwill(XrrWorldFacade*)   { xrr_own_goodwill_lea
 static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool state)
 { xrr_world_send_interact(M(), obj_id, type, state); }
 
-static void lua_world_send_use_intent(XrrWorldFacade*, pcstr verb, u16 obj_id, u8 state, pcstr args)
+static void lua_world_send_use_intent(XrrWorldFacade*, pcstr verb, u32 obj_id, u8 state, pcstr args)
 { xrr_world_send_use_intent(M(), verb ? verb : "", obj_id, state, args ? args : ""); }
 
 static void lua_world_send_logic_section(XrrWorldFacade*, u16 obj_id, pcstr section)

@@ -5,6 +5,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "xrr_wounded.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "GameObject.h"
@@ -43,7 +44,7 @@ bool xrr_relay_mirror_npc_use(CGameObject* target)
 // CGameObject::use, never the Lua-bound CScriptGameObject::Use — the latter's
 // actor-only tail would StartCarBody a CInventoryOwner target, and the proxy
 // is CActor-derived.
-void xrr_handle_peer_npc_use(XrrReader& rd)
+void xrr_handle_peer_npc_use(XrrReader& rd, HSteamNetConnection sender_conn)
 {
     const u64 sender    = rd.r_u64();
     const u16 target_id = rd.r_u16();
@@ -51,13 +52,14 @@ void xrr_handle_peer_npc_use(XrrReader& rd)
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
+    if (!mgr->get_player_manager()->sent_by(sender_conn, sender, "PEER_NPC_USE")) return;
 
     if (target_id == 0) return;                        // id 0 is the host's own actor
 
     const u32 proxy_hid = mgr->dummies().host_id(sender);
     if (proxy_hid == 0) return;
-    CGameObject* proxy = smart_cast<CGameObject*>(Level().Objects.net_Find(static_cast<u16>(proxy_hid)));
-    if (!proxy) return;
+    CEntityAlive* proxy = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(proxy_hid)));
+    if (!proxy || !proxy->g_Alive() || xrr_wounded_is_netid(sender)) return;
 
     // Re-check on the authoritative side: the peer's view of the target can be stale.
     CGameObject* target = smart_cast<CGameObject*>(Level().Objects.net_Find(target_id));

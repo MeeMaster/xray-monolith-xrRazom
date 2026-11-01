@@ -17,6 +17,8 @@ public:
     xr_string peer_nickname(u64 netid) const;
     xr_string peer_nickname_by_conn(HSteamNetConnection conn) const;
     u64       netid_by_conn(HSteamNetConnection conn) const;
+    // A payload netid is only a claim: true when it names the sending connection's own.
+    bool      sent_by(HSteamNetConnection conn, u64 claimed, pcstr what) const;
     HSteamNetConnection conn_by_netid(u64 netid) const;
 
     // False, with nothing sent, when this peer already received its join bundle.

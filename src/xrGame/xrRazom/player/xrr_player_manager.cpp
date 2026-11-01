@@ -64,6 +64,14 @@ u64 XrrPlayerManager::netid_by_conn(HSteamNetConnection conn) const
     return 0;
 }
 
+bool XrrPlayerManager::sent_by(HSteamNetConnection conn, u64 claimed, pcstr what) const
+{
+    const u64 actual = netid_by_conn(conn);
+    if (actual && actual == claimed) return true;
+    Msg("![xrRazom] %s refused: names %llu, sent by %llu", what, claimed, actual);
+    return false;
+}
+
 HSteamNetConnection XrrPlayerManager::conn_by_netid(u64 netid) const
 {
     for (const auto& p : m_peers)

@@ -681,7 +681,7 @@ the exception: the peer builds those hints itself. NPC markers carry no hint.
 | Method | Args | Notes |
 | --- | --- | --- |
 | `SendInteract(obj_id, type, state)` | `number(u16), number(u8), bool` | Toggle a shared interactable. `type`: `0` = campfire, `2` = button (`1` is unused; doors go through `SendLogicSection`). |
-| `SendUseIntent(verb, obj_id, state, args)` | `string, number(u16), number(u8), string` | Peer → host: the use-intent envelope. Don't call it raw — go through `xrr_use_intent.request` / `.register`, which add resolve-or-request, in-flight dedup and timeouts on top. |
+| `SendUseIntent(verb, obj_id, state, args)` | `string, number(u32), number(u8), string` | Peer → host: the use-intent envelope. Don't call it raw — go through `xrr_use_intent.request` / `.register`, which add resolve-or-request, in-flight dedup and timeouts on top. |
 | `SendLogicSection(obj_id, section)` | `number(u16), string` | An object's active `xr_logic` section. Doors: any machine. Restrictors: host only — the host refuses one sent by a peer. |
 | `SendRadioChannelState(channel, kind, name)` | `2×number(u8), string` | Host → party: what a radio channel is playing. `xrr_patch_radio_fm.script` owns the channel/kind vocabulary. |
 

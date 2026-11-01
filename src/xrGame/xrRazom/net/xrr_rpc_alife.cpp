@@ -27,7 +27,7 @@
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 
-void xrr_handle_peer_npc_hit(XrrReader& rd);
+void xrr_handle_peer_npc_hit(XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_peer_actor_hit(XrrReader& rd);
 
 // Also the invalidation edge for every deferred structure keyed on this id: it
@@ -134,7 +134,7 @@ static bool read_online_entry(XrrNetManager* mgr, XrrReader& rd)
     return true;
 }
 
-bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
+bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender)
 {
     switch (type)
     {
@@ -345,7 +345,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         return true;
     }
     case XrrMsgType::PEER_NPC_HIT:
-        xrr_handle_peer_npc_hit(rd);
+        xrr_handle_peer_npc_hit(rd, sender);
         return true;
     case XrrMsgType::PEER_ACTOR_HIT:
         xrr_handle_peer_actor_hit(rd);

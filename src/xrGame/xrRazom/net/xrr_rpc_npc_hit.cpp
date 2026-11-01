@@ -111,7 +111,7 @@ float xrr_hit_scale_relayed(pcstr key)
 
 // PEER_NPC_HIT, host side: the peer's proxy is the attacker, so damage and the
 // goodwill cascade run on the host.
-void xrr_handle_peer_npc_hit(XrrReader& rd)
+void xrr_handle_peer_npc_hit(XrrReader& rd, HSteamNetConnection sender)
 {
     if (!g_pGameLevel) return;
 
@@ -123,6 +123,7 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
+    if (!mgr->get_player_manager()->sent_by(sender, sender_netid, "PEER_NPC_HIT")) return;
 
     const u32 attacker_host_id = mgr->dummies().host_id(sender_netid);
     if (attacker_host_id == 0)

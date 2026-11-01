@@ -305,15 +305,6 @@ void news_remote_exit(XrrNetManager* mgr, u64 snetid, u8 reason, u64 rescuer)
     Msg("[xrRazom][wounded] peer %llu is UP (reason=%u)", snetid, reason);
 }
 
-// The host routes on the payload's netids, so the one naming the sender must be its own.
-bool sent_by(XrrNetManager* mgr, u32 sender_conn, u64 claimed, pcstr what)
-{
-    const u64 actual = mgr->get_player_manager()->netid_by_conn(sender_conn);
-    if (actual && actual == claimed) return true;
-    Msg("![xrRazom][wounded] %s refused: names %llu, sent by %llu", what, claimed, actual);
-    return false;
-}
-
 // Rescuer target detection
 
 // Same HUD pick as level.get_target_obj; 0 unless a wounded teammate is in range.
@@ -608,7 +599,7 @@ void xrr_wounded_handle_msg(XrrReader& rd, u32 sender_conn, const xr_vector<u8>&
         char sect[64];
         xrr_copy_strview(sect, rd.r_str());
         if (!rd.good()) return;
-        if (mgr->is_host() && !sent_by(mgr, sender_conn, rescuer, "RESCUE_REQUEST")) return;
+        if (mgr->is_host() && !mgr->get_player_manager()->sent_by(sender_conn, rescuer, "RESCUE_REQUEST")) return;
         if (target != mgr->get_my_snetid())
         {
             if (mgr->is_host())   // forward to the wounded player's machine
@@ -630,7 +621,7 @@ void xrr_wounded_handle_msg(XrrReader& rd, u32 sender_conn, const xr_vector<u8>&
         char sect[64];
         xrr_copy_strview(sect, rd.r_str());
         if (!rd.good()) return;
-        if (mgr->is_host() && !sent_by(mgr, sender_conn, owner, "RESCUE_RESULT")) return;
+        if (mgr->is_host() && !mgr->get_player_manager()->sent_by(sender_conn, owner, "RESCUE_RESULT")) return;
         if (rescuer != mgr->get_my_snetid())
         {
             if (mgr->is_host())   // forward to the rescuer's machine
