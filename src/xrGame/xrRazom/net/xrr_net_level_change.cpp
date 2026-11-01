@@ -585,7 +585,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         // Health rides even without a bundle, or the peer heals to full.
         xrr_level_send_load_level(this, peer.netid, level_name, target_lvid, target_gvid,
                                   peer_pos.x, peer_pos.y, peer_pos.z, target_angles.y,
-                                  faction, /*with_seed=*/same_level,
+                                  faction, /*with_cut=*/same_level,
                                   same_level ? pd : nullptr, XRR_LOAD_TRANSITION,
                                   pd->health);
         ++peer_idx;
@@ -729,7 +729,7 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
             // No bundle yet: ids minted now would collide with ones the save reclaims.
             xrr_level_send_load_level(mgr, peer.netid, level_name, best_lvid, best_gvid,
                                       spawn_pos.x, spawn_pos.y, spawn_pos.z, /*yaw=*/0.f,
-                                      faction, /*with_seed=*/false,
+                                      faction, /*with_cut=*/false,
                                       /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH,
                                       pd->health);
             // Its flush at this LOAD_LEVEL, and any report in flight, would land
@@ -859,7 +859,7 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
         // No LOAD_LEVEL: one landing mid-boot is deferred, and would take this
         // WORLD_CREATE, the message the boot hold waits for, down with it.
         if (!xrr_level_send_world_create(mgr, n.netid, n.level_name.c_str(),
-                                         n.faction.c_str(), /*with_seed=*/true, pd, pd->health))
+                                         n.faction.c_str(), /*with_cut=*/true, pd, pd->health))
             continue;
 
         Msg("[xrRazom] save-load notify: WORLD_CREATE sent to '%s' (netid=%llu) with %u inv items "

@@ -159,7 +159,7 @@ reason is in the [objects guide's decisions](world_sync_objects.md#decisions-tha
 | A cross-level transition, a `CLIENT_READY` redirect, the peer's own level changer | no | the peer reloads its own autosave, which holds the host's registry |
 
 The no-cut boots work because the peer saves the host's non-creature registry. World facts that arrive
-while it reloads are kept (see Reach). Creatures come back through the next join bulk. The `with_seed`
+while it reloads are kept (see Reach). Creatures come back through the next join bulk. The `with_cut`
 argument of `xrr_level_send_load_level` / `xrr_level_send_world_create` (`net/xrr_net_level_change.h`)
 decides the cut: a join passes `true`, the transition loop `same_level`, the `CLIENT_READY` redirect
 `false`, and a host save load cuts only at its destination's `WORLD_CREATE`.

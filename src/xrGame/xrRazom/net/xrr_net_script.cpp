@@ -654,7 +654,7 @@ static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcst
 
     // The returning peer's fresh actor has nothing to reconcile away.
     xrr_level_send_load_level(M(), id, level, lvid, gvid, x, y, z, /*yaw=*/0.f, faction,
-                              /*with_seed=*/true, pd,
+                              /*with_cut=*/true, pd,
                               XRR_LOAD_TRANSITION, pd ? pd->health : 1.f);
 }
 

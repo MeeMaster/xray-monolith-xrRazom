@@ -29,7 +29,7 @@
 bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
                                float x, float y, float z, float yaw, pcstr faction,
-                               bool with_seed,
+                               bool with_cut,
                                PeerPlayerData* pd,
                                u8 kind,
                                float health)
@@ -54,15 +54,15 @@ bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
             peer_netid, level_name);
         return true;
     }
-    return xrr_level_send_world_create(mgr, peer_netid, level_name, faction, with_seed, pd, health);
+    return xrr_level_send_world_create(mgr, peer_netid, level_name, faction, with_cut, pd, health);
 }
 
 bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
-                                 pcstr faction, bool with_seed, PeerPlayerData* pd, float health)
+                                 pcstr faction, bool with_cut, PeerPlayerData* pd, float health)
 {
     // Ahead of WORLD_CREATE on the same reliable stream. A transition skips it:
     // the peer's autosave already holds its world.
-    if (with_seed)
+    if (with_cut)
         for (const auto& p : mgr->get_player_manager()->peers())
             if (p.netid == peer_netid)
             {
@@ -146,7 +146,7 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     Msg("[xrRazom] Sent WORLD_CREATE + actor snapshot to peer %llu: level=%s faction=%s inv=%u lease=%u "
         "cut=%d",
         peer_netid, level_name, faction ? faction : "", inv_count,
-        (u32)lease_ids.size(), with_seed ? 1 : 0);
+        (u32)lease_ids.size(), with_cut ? 1 : 0);
     if (pd)
         Msg("[xrRazom] WORLD_CREATE equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
             pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),
@@ -154,7 +154,7 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
             pd->quick_slots[0].c_str(), pd->quick_slots[1].c_str(),
             pd->quick_slots[2].c_str(), pd->quick_slots[3].c_str());
 
-    if (with_seed)
+    if (with_cut)
         xrr_world_rows_cut_done();
     return true;
 }

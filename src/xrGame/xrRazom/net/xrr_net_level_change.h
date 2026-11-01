@@ -10,13 +10,13 @@ class  XrrNetManager;
 // The host level transition and the world (re)load seam.
 
 // Unless kind is the save-load DETACH, WORLD_CREATE and the actor-state group
-// follow. pd is re-keyed onto fresh ids as written; with_seed only on a fresh world build.
+// follow. pd is re-keyed onto fresh ids as written; with_cut only on a fresh world build.
 // yaw is the arrival heading in o_torso.yaw convention (a level changer's angles.y).
 // False once a failed world-cut send has closed the peer's connection.
 bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
                                float x, float y, float z, float yaw, pcstr faction,
-                               bool with_seed,
+                               bool with_cut,
                                PeerPlayerData* pd = nullptr,
                                u8 kind = XRR_LOAD_TRANSITION,
                                float health = 1.f);
@@ -24,7 +24,7 @@ bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
 // The WORLD_CREATE half alone, for a DETACH's destination once the host's world
 // is loaded. level_name is for the log only.
 bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
-                                 pcstr faction, bool with_seed, PeerPlayerData* pd, float health);
+                                 pcstr faction, bool with_cut, PeerPlayerData* pd, float health);
 
 // WORLD_CREATE's head: the lease (u16 n + u16[n]), then the host clock (u64 game
 // ms, f32 time factor). Read by both the await step and the handler; false if

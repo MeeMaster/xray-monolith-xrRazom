@@ -77,11 +77,6 @@ namespace {
 
 constexpr pcstr AVATAR_SECTION = "xrr_avatar";
 
-pcstr proxy_section_for_faction(pcstr /*faction*/)
-{
-    return AVATAR_SECTION;
-}
-
 } // namespace
 
 static constexpr float OVERLAP_DIST  = 1.5f;
@@ -249,7 +244,7 @@ static bool bulk_add_host_actor(XrrNetManager* mgr, u64 peer_netid)
 
     PendingMirrorSpawn e;
     e.host_id       = wire_id;
-    e.section       = xrr_wire_str(proxy_section_for_faction(host_faction));
+    e.section       = xrr_wire_str(AVATAR_SECTION);
     e.pos           = pos;
     e.yaw           = xrr_spawn_body_yaw(a);
     e.gvid          = gvid;
@@ -494,8 +489,6 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
-    pcstr proxy_section = proxy_section_for_faction(faction);
-
     Fvector pos; pos.set(x, y, z);
     pos = find_free_spawn_pos(pos, lvid);
 
@@ -505,7 +498,7 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     const bool have_id = (want != u16(-1));
     if (have_id)
         Level().Server->FreeID(want, 0);
-    CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid,
+    CSE_Abstract* se = alife->spawn_item(AVATAR_SECTION, pos, lvid, gvid,
                                          ALife::_OBJECT_ID(-1), true,
                                          have_id ? want : u16(-1));
     if (!se)
@@ -533,7 +526,7 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     restore_peer_session_state(mgr, peer_netid, proxy_id, pd, applied_comm);
 
     Msg("[xrRazom][Server] Spawned peer proxy id=%u nick=%s section=%s comm=%s for peer %llu",
-        proxy_id, nickname ? nickname : "?", proxy_section,
+        proxy_id, nickname ? nickname : "?", AVATAR_SECTION,
         applied_comm[0] ? applied_comm : "(none)", peer_netid);
 }
 

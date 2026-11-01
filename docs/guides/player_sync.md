@@ -73,8 +73,8 @@ copies are at a save or a rejoin is in [session_lifecycle.md](session_lifecycle.
 - The host's own actor is id 0, and id 0 reads as each receiver's own actor. So its avatar goes out
   under a minted wire id (`host_actor_wire_id`, `player/xrr_peer_proxy.cpp`).
 - `dummies().host_id(netid)` returns 0 for "no avatar".
-- The host dictates the class: the section travels in the spawn row, and `proxy_section_for_faction`
-  (`player/xrr_peer_proxy.cpp`) is the single choke point. It returns `[xrr_avatar]` for every faction.
+- The host dictates the class: the section travels in the spawn row, and every avatar uses
+  `AVATAR_SECTION` (`[xrr_avatar]`, `player/xrr_peer_proxy.cpp`), whatever its faction.
 
 From Lua, `XrrPlayers():IsPlayerDummy(id)` takes the local object id: pass `obj:id()`.
 

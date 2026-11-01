@@ -820,7 +820,7 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
     if (!xrr_level_send_load_level(mgr, snetid, Level().name().c_str(), lvid, gvid,
                                    pos.x, pos.y, pos.z, host_actor->Orientation().yaw,
                                    pd.faction.c_str(),
-                                   /*with_seed=*/true, &pd,
+                                   /*with_cut=*/true, &pd,
                                    XRR_LOAD_TRANSITION))
         return;
 
@@ -1012,7 +1012,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
                 xrr_level_send_load_level(mgr, snetid, host_level, hlvid, hgvid,
                                           hpos.x, hpos.y, hpos.z, host_actor->Orientation().yaw,
                                           rpd->faction.c_str(),
-                                          /*with_seed=*/false, nullptr,
+                                          /*with_cut=*/false, nullptr,
                                           XRR_LOAD_TRANSITION, rpd->health);
                 return;
             }
