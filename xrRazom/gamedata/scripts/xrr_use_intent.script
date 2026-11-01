@@ -43,35 +43,70 @@ function host_bridge(owner_id, key, value)
     se_save_var(owner_id, nil, key, value)
 end
 
--- Resolve-or-request + poll. opts.resolve(obj_id) must be a PURE READ of
--- replicated state; nil resolve = fire-and-forget. Keyed (verb, obj_id) and
--- no-op while a poll is live — a duplicate send would deploy a second fixture.
-function request(opts)
-    local resolve, on_ready = opts.resolve, opts.on_ready
-    local act_id = opts.verb .. ":" .. opts.obj_id
-    if resolve then
-        local v = resolve(opts.obj_id)
-        if v ~= nil then
-            if on_ready then on_ready(v) end
-            return
-        end
-        if inflight[act_id] then return end
+local function join(entry, on_ready)
+    if not on_ready then return end
+    for _, fn in ipairs(entry.waiters) do
+        if fn == on_ready then return end
     end
+    entry.waiters[#entry.waiters + 1] = on_ready
+end
 
+-- A waiter that threw left the poll queued with its entry gone: it ends on the next tick.
+local function settle(act_id, v)
+    local entry = inflight[act_id]
+    if not entry then return end
+    inflight[act_id] = nil
+    for _, fn in ipairs(entry.waiters) do fn(v) end
+end
+
+-- Resolve-or-request + poll. opts.resolve(obj_id) must be a PURE READ of
+-- replicated state; nil resolve = fire-and-forget. Keyed (verb, obj_id, state):
+-- while a poll is live a repeat sends nothing, since a duplicate would deploy a
+-- second fixture. The same args join the poll; other args are dropped, because
+-- that poll's answer is not theirs.
+function request(opts)
+    local resolve = opts.resolve
     local state = opts.state
     if type(state) ~= "number" then state = state and 1 or 0 end
-    XrrWorld():SendUseIntent(opts.verb, opts.obj_id, state, opts.args or "")
+    local args = opts.args or ""
+    local act_id = opts.verb .. ":" .. opts.obj_id .. ":" .. state
+
+    if resolve then
+        local entry = inflight[act_id]
+        local joins = entry and entry.args == args
+        local v = resolve(opts.obj_id)
+        if v ~= nil then
+            if not joins then
+                if opts.on_ready then opts.on_ready(v) end
+                return
+            end
+            -- Never from inside the poll: the queue's own removal of a returned
+            -- true would then count it twice.
+            RemoveTimeEvent("xrr_use_intent", act_id)
+            join(entry, opts.on_ready)
+            settle(act_id, v)
+            return
+        end
+        if joins then
+            join(entry, opts.on_ready)
+            return
+        end
+        if entry then return end
+    end
+
+    XrrWorld():SendUseIntent(opts.verb, opts.obj_id, state, args)
     if not resolve then return end
 
     local timeout_ms = opts.timeout_ms or 12000
     local poll_s     = opts.poll_s or 0.5
     local t0         = time_global()
-    inflight[act_id] = true
+    local entry = { verb = opts.verb, obj_id = opts.obj_id, args = args, waiters = {} }
+    join(entry, opts.on_ready)
+    inflight[act_id] = entry
     CreateTimeEvent("xrr_use_intent", act_id, poll_s, function()
         local v = resolve(opts.obj_id)
         if v ~= nil then
-            inflight[act_id] = nil
-            if on_ready then on_ready(v) end
+            settle(act_id, v)
             return true
         end
         if time_global() - t0 > timeout_ms then
@@ -86,7 +121,10 @@ function request(opts)
 end
 
 function is_inflight(verb, obj_id)
-    return inflight[verb .. ":" .. obj_id] == true
+    for _, entry in pairs(inflight) do
+        if entry.verb == verb and entry.obj_id == obj_id then return true end
+    end
+    return false
 end
 
 -- Open a resolved linked box once this machine's own copy onlines — a peer's

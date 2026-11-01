@@ -56,8 +56,13 @@ and the rules for handlers are in [modding_guide.md](modding_guide.md) §6. Four
 - **`state` arrives as a raw number.** Compare `state ~= 0`; `0` is truthy in Lua.
 - **Anomaly's `strformat` is not `string.format`.** It substitutes `%s` only and leaves every other
   specifier as literal text (`_g.script`). Build `args` with `tostring` and concatenation.
-- **Deduplication covers only waiting requests.** The `inflight` set guards requests that have a
-  `resolve` function. A fire-and-forget request (no `resolve`) is sent every time.
+- **Deduplication covers only waiting requests.** The `inflight` table is keyed on verb, object and
+  `state`, and holds only requests that have a `resolve` function. While a poll is live, a repeat
+  sends nothing. With the same `args` it adds its `on_ready` to the poll's waiters (once per
+  function), so a dialog's warm-up request and the click right behind it both get the answer. With
+  other `args` it is dropped, because that answer is not its own: a second `hf:place` of the same item
+  elsewhere would deploy a duplicate fixture. A different `state` (showcase mount, then unmount) is a
+  request of its own and is sent. A fire-and-forget request (no `resolve`) is sent every time.
 - **A container take and a verb sent in the same Lua call arrive out of order.** A peer's takes are
   frame-coalesced (`xrr_tick_intent_takes`, `sync/xrr_container_intent.cpp`, flushed from
   `XrrNetManager::update`), while `request()` sends inline on the same reliable lane, so the host sees

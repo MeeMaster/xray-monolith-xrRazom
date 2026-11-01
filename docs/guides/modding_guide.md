@@ -1266,10 +1266,12 @@ xrr_use_intent.request{
 }
 ```
 
-While a waiting request (one with `resolve`) for the same verb+object is in
-flight, a repeat call sends nothing — a double-click can't ask the host twice.
-Fire-and-forget requests (6.3) are not deduplicated. On timeout it gives up
-with a log line.
+While a waiting request (one with `resolve`) with the same verb, object and
+`state` is in flight, a repeat call sends nothing — a double-click can't ask
+the host twice. If its `args` match too, its `on_ready` joins the waiting one,
+so both run on the answer (the same function only once); other `args` are
+dropped. A different `state` is sent on its own. Fire-and-forget requests
+(6.3) are not deduplicated. On timeout it gives up with a log line.
 
 For the *host → peer* direction of this dance, the framework has a simple
 carrier: **bridge keys**. The host publishes a value onto the object's
