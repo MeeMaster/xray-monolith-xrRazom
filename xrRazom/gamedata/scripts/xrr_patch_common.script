@@ -214,6 +214,19 @@ local function call_with_player_identity(avatar, fn, ...)
 end
 _G.XrrPlayerIdentityCall = call_with_player_identity
 
+-- Vanilla picks the stalker or monster rank table by IsStalker, so the avatar read
+-- the monster names.
+local function patch_rank_name_avatar()
+    if not (AVATAR_CLSID and ranks and ranks.get_obj_rank_name) then return end
+    local orig = ranks.get_obj_rank_name
+    ranks.get_obj_rank_name = function(obj)
+        if not (obj and obj:clsid() == AVATAR_CLSID) then return orig(obj) end
+        local ok, name = call_with_proxy_isstalker(orig, obj)
+        if not ok then error(name, 0) end
+        return name
+    end
+end
+
 -- The co-op reading of a script's `id == 0` test. Session flag first: this sits on
 -- every hit and corpse think.
 function XrrIsPlayerId(id)
@@ -953,6 +966,7 @@ end
 function apply()
     AVATAR_CLSID = clsid and clsid.xrr_avatar
     patch_character_community_avatar()
+    patch_rank_name_avatar()
     patch_death_manager_proxy_guard()
     patch_change_level_guard()
     patch_sr_teleport_transition_notice()

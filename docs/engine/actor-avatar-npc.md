@@ -448,12 +448,11 @@ named:
   no-op without its mod: `xrr_patch_kill_tracker.script` (`ish_kill_tracker.safename`) †, and
   `xrr_patch_stealth.script` (`visual_memory_manager.get_visible_value`, gated on `stealth_mcm`; the
   engine looks the functor up by name per call, so it needs no re-registration).
+- `patch_rank_name_avatar`: `ranks.get_obj_rank_name` picks the stalker rank table only for
+  `IsStalker` / `IsTrader` clsids, so for the avatar's clsid it runs under `call_with_proxy_isstalker`;
+  every caller, the PDA rankings included, gets a stalker rank name.
 
 Known gaps:
-- `ranks.get_obj_rank_name` picks the stalker rank table only for `IsStalker` / `IsTrader` clsids, and
-  `xrr_patch_pda.script` calls it on the avatar outside `XrrAvatarAwareCall`
-  (`coc_rankings_set_description` and the ranking pack). The avatar's rank name in the PDA rankings
-  comes from the monster table, on the host and in what peers receive.
 - Low-confidence AI sites reject a peer and stay unfixed until a tester reports the behaviour:
   `xr_camper`'s `action_patrol:process_danger` (the urgent-danger test on `best_danger_object`),
   `mob_camp:select_state` (its `h.who` gate), and `npc_on_hear_callback` (in the table below).
