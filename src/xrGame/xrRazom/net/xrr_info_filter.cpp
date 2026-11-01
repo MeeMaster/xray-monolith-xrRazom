@@ -40,6 +40,10 @@ namespace
         "jup_a10_avtosave",
         // The peer sets this itself: its inventory is host-restored.
         "start_equippment_handled",
+        // A -dbg launch; replicated, it disqualifies the other player's hardcore
+        // achievement.
+        "debug_mode_flag_on",
+        "remove_outfits_hack",   // bind_stalker_ext's first-load latch
 
         // Barrier defense: coupled to host-only mdata, so a peer copy walks
         // tasks_defense into a nil-state deref. barrier_defense_*_finished must

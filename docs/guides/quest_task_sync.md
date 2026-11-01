@@ -945,10 +945,9 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   class is open-ended (GAMMA adds more), so these are not blocked one by one.
 - Synced on purpose: the `esc_2_12_*` and `zat_b51_*` trader-order machines, the `bar_arena_*` progress
   flags and the `info_portions.script` give cascade, which converges.
-- `remove_outfits_hack` and `debug_mode_flag_on` from a `-dbg` peer replicate to the host
-  (`net/xrr_info_filter.cpp` `kLocalInfoPortions` lists neither). Noise when both run `-dbg`; otherwise
-  `debug_mode_flag_on` is written into the host's save and disqualifies a non-debug host's hardcore
-  achievement.
+- `debug_mode_flag_on` is a per-machine latch (`net/xrr_info_filter.cpp` `kLocalInfoPortions`) †, but
+  a host save written before that keeps a copy a `-dbg` peer replicated; it still disqualifies the
+  host's hardcore achievement.
 
 **Achievements**
 - A peer that earns `tourist` runs vanilla's `create_random_stash` locally (three stashes the host never
