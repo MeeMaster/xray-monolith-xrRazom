@@ -19,6 +19,16 @@ rescue or a self-recovery). If psy health is at or below the mod's lethal thresh
 to 0.3, the same fraction as the revive HP. The actor condition's own psy health is left alone:
 the latch reads only the mod's `psy_table`.
 
+The same handler also ends the mod's psy death scene. In the Psy rework copy that scene is dead
+code: `manage_zombification()` is commented out, so `psy_table.psy_death_scene` is never set. In
+the Voiced Actor copy, which wins only when Psy rework is disabled or ordered below it, the scene
+sets the flag and calls `level.disable_input()`, and it clears both only at its own end, after
+`db.actor:kill()`. Once a revive lifts psy above 0, that end never comes: the flag stays, and with
+it `on_enemy_eval` keeps hostile NPCs from targeting the player. The flag is also saved with
+`psy_table`. So on revive the patch fetches the live table through `arszi_psy.save_state` and, if
+the flag is set, clears it and re-enables input. **†** Not run: no profile we test loads the Voiced
+Actor copy.
+
 ## Save and reload
 
 `psy_table` is in the peer m_data manifest (`xrr_peer_mdata.script`), so the latch survives a

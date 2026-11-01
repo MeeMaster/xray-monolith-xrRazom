@@ -10,15 +10,29 @@
 local PSY_LETHAL       = 0.001
 local PSY_REVIVE_FLOOR = 0.3  -- same fraction as XRR_WND_REVIVE_HP
 
+-- The death scene (live only where Voiced Actor's copy wins) clears its flag and
+-- re-enables input only at its own end; a revive cuts it short. save_state hands
+-- out the mod's live psy_table.
+local function end_death_scene()
+    local m_data = {}
+    arszi_psy.save_state(m_data)
+    local psy_table = m_data.psy_table
+    if not (psy_table and psy_table.psy_death_scene) then return end
+    psy_table.psy_death_scene = nil
+    level.enable_input()
+    printf("[xrRazom][arszi_psy] revived: death scene cleared")
+end
+
 local function on_revived()
     local psy = arszi_psy.get_psy_health()
     if psy and psy <= PSY_LETHAL then
         arszi_psy.set_psy_health(PSY_REVIVE_FLOOR)
         printf("[xrRazom][arszi_psy] revived: psy %s -> %s", tostring(psy), tostring(PSY_REVIVE_FLOOR))
     end
+    end_death_scene()
 end
 
 function on_game_start()
-    if not (arszi_psy and arszi_psy.get_psy_health and arszi_psy.set_psy_health) then return end
+    if not (arszi_psy and arszi_psy.get_psy_health and arszi_psy.set_psy_health and arszi_psy.save_state) then return end
     RegisterScriptCallback("xrr_on_actor_revived", on_revived)
 end
