@@ -520,7 +520,8 @@ and an argument-less `load_last_save` (`CCC_LoadLastSave`) send the same `PEER_L
 **The peer's smart terrains keep only geometry.** `xrr_patch_client.script` replaces
 `se_smart_terrain:update` on a peer with one that keeps `dist_to_actor` and
 `smart_terrain.nearest_to_actor_smart`, which save gates such as YACS' `is_within_friendly_base` read,
-and drops respawn, registration and `smart_terrain_on_update`.
+and vanilla's `actor_on_interaction("smarts")` visit within 50 m, and drops respawn, registration and
+`smart_terrain_on_update`.
 
 **A peer's autosave is a transport artifact.** The engine writes one at each cross-level ChangeLevel,
 and the next reload reads it. That is the one path where a peer save carries state, so every

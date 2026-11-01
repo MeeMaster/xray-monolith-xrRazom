@@ -1034,7 +1034,16 @@ function OnStatIncrement(key, count, rank_delta, rep_delta)
 end
 
 -- Peers have no save file, so the host persists this blob in PeerDb. Sorted keys keep it
--- deterministic for the C++ change-gate: "<key>:<count>;...|<level>,<level>,..."
+-- deterministic for the C++ change-gate: "<key>:<count>;...|<level>,...|<smart>,..."
+local function sorted_true_keys(t)
+    local out = {}
+    for k, v in pairs(t) do
+        if v == true then out[#out + 1] = k end
+    end
+    table.sort(out)
+    return table.concat(out, ",")
+end
+
 function xrr_collect_stats_blob()
     if not game_statistics then return "" end
     local keys = {}
@@ -1045,21 +1054,17 @@ function xrr_collect_stats_blob()
         local s = game_statistics.actor_statistics[k]
         parts[#parts + 1] = k .. ":" .. tostring((s and s.count) or 0)
     end
-    local counts = table.concat(parts, ";")
-
-    local lv = {}
-    for k, v in pairs(game_statistics.actor_visited_levels) do
-        if v == true then lv[#lv + 1] = k end
-    end
-    table.sort(lv)
-    return counts .. "|" .. table.concat(lv, ",")
+    return table.concat(parts, ";")
+        .. "|" .. sorted_true_keys(game_statistics.actor_visited_levels)
+        .. "|" .. sorted_true_keys(game_statistics.actor_visited_smarts)
 end
 
 -- SET counts, never increment_statistic: restoring N kills must not re-award N× rank/rep.
 function OnPeerStatsRestore(blob)
     if not game_statistics then return end
     if not blob or blob == "" then return end
-    local counts_str, lv_str = blob:match("^(.-)|(.*)$")
+    -- A record saved before visited smarts were carried has no third field.
+    local counts_str, lv_str, smarts_str = blob:match("^([^|]*)|([^|]*)|?(.*)$")
     if counts_str then
         for k, c in counts_str:gmatch("([%w_]+):(%-?%d+)") do
             local s = game_statistics.actor_statistics[k]
@@ -1071,6 +1076,16 @@ function OnPeerStatsRestore(blob)
             if game_statistics.actor_visited_levels[name] ~= nil then
                 game_statistics.actor_visited_levels[name] = true
             end
+        end
+    end
+    if smarts_str and smarts_str ~= "" then
+        for name in smarts_str:gmatch("([%w_]+)") do
+            game_statistics.actor_visited_smarts[name] = true
+        end
+        -- The restore lands after on_game_load, where fast travel built its spots
+        -- from an empty visited set.
+        if db.actor and game_fast_travel and game_fast_travel.update_settings then
+            game_fast_travel.update_settings()
         end
     end
 end

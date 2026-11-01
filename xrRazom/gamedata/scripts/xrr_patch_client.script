@@ -455,8 +455,8 @@ function apply()
     unregister_cb("actor_on_update",             warfare,               "actor_on_update")
     unregister_cb("server_entity_on_unregister", warfare,               "squad_on_unregister")
 
-    -- Only the actor-local dist_to_actor / nearest_to_actor_smart bookkeeping
-    -- stays: condlists and mods read it.
+    -- Only the actor-local half stays: dist_to_actor / nearest_to_actor_smart, which
+    -- condlists and mods read, and the visit callback fast travel's spots key on.
     function smart_terrain.se_smart_terrain:try_respawn() end
     -- Every creature here is the host's: a job would set m_smart_terrain_id and
     -- walk the frozen record to its smart.
@@ -466,6 +466,9 @@ function apply()
         self.dist_to_actor = self.online and self.position:distance_to(se_actor.position) or math.huge
 
         if self.online then
+            if self.dist_to_actor <= 50 then
+                SendScriptCallback("actor_on_interaction", "smarts", self, self:name())
+            end
             local nearest = smart_terrain.nearest_to_actor_smart
             if nearest.id then
                 if nearest.id == self.id then

@@ -465,7 +465,7 @@ older sidecar reads as a strict prefix. A change to an existing field's shape ne
 |---|---|---|---|
 | `PEER_PROGRESS` | peer, polled about every 0.5 s | `s32 rank, s32 rep, u32 money`; the direction tells report from restore | Sent at the avatar spawn |
 | `PEER_PROGRESS_DELTA` | host, every 500 ms | `s32` rank and reputation drift the engine granted the avatar | — |
-| `PEER_STATS` | peer, ~1 s and on level change | `game_statistics` counts and visited levels, as an opaque Lua blob | Sent at the avatar spawn, always, even empty |
+| `PEER_STATS` | peer, ~1 s and on level change | `game_statistics` counts, visited levels and visited smarts, as an opaque Lua blob | Sent at the avatar spawn, always, even empty |
 | `PEER_CONDITION` | peer | The condition blob: satiety, thirst, sleep, radiation, wounds, boosters; never health | Sent at the avatar spawn |
 | `PEER_VAR` | peer | A key → value store; an empty value deletes | Echoed back at the respawn |
 

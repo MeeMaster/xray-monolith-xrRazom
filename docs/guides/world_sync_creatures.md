@@ -218,10 +218,12 @@ The live mirror's AI cut (`shedule_Update`, the binder gate) and the other engin
 - `se_smart_terrain:register_npc` and `try_respawn` are no-ops: a host NPC must not take a job on the
   peer's copy of the smart terrain, and the peer spawns no squads.
 - `se_smart_terrain:update` is replaced (`apply`): it keeps only `dist_to_actor` and
-  `smart_terrain.nearest_to_actor_smart`, which condlists and mods read, and sets `self.disabled = true`
-  every tick. It skips `cse_alife_smart_zone.update`, the debug map spot (`show`), `update_jobs`, `check_smart_faction`, the 12000 s campfire sweep
-  (`bind_campfire.turn_off_campfires_by_smart_name`), and the `actor_on_interaction("smarts")` and
-  `smart_terrain_on_update` callbacks.
+  `smart_terrain.nearest_to_actor_smart`, which condlists and mods read, and vanilla's
+  `actor_on_interaction("smarts")` within 50 m, which records the visit (`game_statistics`) that
+  visit-only fast travel's spots key on. It sets `self.disabled = true` every tick, and skips
+  `cse_alife_smart_zone.update`, the debug map spot (`show`), `update_jobs`, `check_smart_faction`, the
+  12000 s campfire sweep (`bind_campfire.turn_off_campfires_by_smart_name`) and the
+  `smart_terrain_on_update` callback.
 - `xr_motivator` and `bind_monster` `net_spawn` clear the mirror's vertex bookmarks
   (`db.offline_objects[id]`, `db.spawned_vertex_by_id[id]`). Otherwise `net_spawn` would snap the
   mirror to where it last went offline on the peer, over the position the host onlined it at.
