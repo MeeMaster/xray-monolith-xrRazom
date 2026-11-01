@@ -36,11 +36,27 @@ local function switch_off_in_session()
     RegisterScriptCallback("on_loading_screen_dismissed", notify)
 end
 
+-- Switched off, PAW's text functor returns nil and check_task would set_title(nil): a
+-- null m_Title that the Discord presence and the PDA task windows dereference.
+local function keep_saved_task_text()
+    local orig = task_functor.waypoint_task_text_functor
+    if type(orig) ~= "function" then return end
+    task_functor.waypoint_task_text_functor = function(task_id, field, p, tsk)
+        if tsk and not tasks_placeable_waypoints.paw_enabled
+           and (XrrWillHost() or XrrIsConnected()) then
+            if field == "title" then return tsk.current_title end
+            if field == "descr" then return tsk.current_descr end
+        end
+        return orig(task_id, field, p, tsk)
+    end
+end
+
 function on_game_start()
     switch_off_in_session()
     if _applied then return end
     if not (tasks_placeable_waypoints and task_functor.waypoint_task_target_functor) then return end
     _applied = true
+    keep_saved_task_text()
 
     _G.xrr_local_tasks = _G.xrr_local_tasks or {}
     _G.xrr_local_tasks["task_placeable_waypoint"] = true
