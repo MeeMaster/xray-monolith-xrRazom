@@ -221,7 +221,7 @@ The avatar reads three bits of the `AI_FLAGS` byte; the others have no reader on
   aim pose and the detector's `aim_0`.
 
 **A slung weapon stays the active item.** The sender reports `NO_ACTIVE_SLOT`, and
-`apply_player_state` skips `inventory().Activate(active_slot)` while `FLAG_STRAPPED` is set. The flag
+`apply_player_state` skips its slot activation while `FLAG_STRAPPED` is set. The flag
 plays a timed holster or draw gesture (`apply_strap_transition`, 700 ms holster, 600 ms draw), then
 sets `strapped_mode`, which poses the body empty-handed. `CXrrPeerAvatar::g_WeaponBones` returns the
 weapon's `strap_bone0/1`, cached per weapon id, or the hand bones when the skeleton lacks them.
@@ -239,6 +239,8 @@ actor, solo included (see [Decisions that stand](#decisions-that-stand)).
 2. `reconcile_worn_gear` slots outfit, helmet and torch by id
    ([what the avatar carries](../engine/actor-avatar-npc.md#what-the-avatar-carries)).
 3. `MirrorRegistry::ensure_weapon` puts the weapon in the hand by id; `ensure_detector` the device.
+   `PLAYER_STATE`'s slot goes through `reconcile_drawn_weapon`, as an NPC mirror's does, so a pending
+   arm keeps the slot until its weapon lands.
 4. The fire mode, and a silent `SetGrenadeLauncherMode`. That serves both as the join seed and as a
    backstop for a lost or refused `eSwitch` edge.
 
@@ -1116,9 +1118,6 @@ Behaviour:
   texture sets may be redistributed, nor the credit.
 
 Code:
-- **Two channels activate the avatar's weapon:** `apply_player_state`'s `Activate(active_slot)` and
-  `apply_equipped`'s `MirrorRegistry::ensure_weapon`. A slot skew mid-switch may flap the weapon until
-  the next state packet.
 - `FLAG_FIRING`, `FLAG_RELOAD`, `FLAG_MENTAL_LO` and `FLAG_CROUCH` are set by `derive_player_flags`
   but nothing on the avatar reads them; crouch reaches it through the movement word.
 - On the host, `finish_player_state` builds a nickname string and does a string-keyed `XrrPeerDb::find`

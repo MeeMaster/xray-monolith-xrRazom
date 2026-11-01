@@ -492,15 +492,8 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     Fvector pos; pos.set(x, y, z);
     pos = find_free_spawn_pos(pos, lvid);
 
-    // A minted id lets other peers adopt the avatar. The mint returns a reservation
-    // and spawning onto a taken id asserts, hence the free. Failure is u16(-1).
-    const u16  want    = xrr::idspace::host_mint_possession_id();
-    const bool have_id = (want != u16(-1));
-    if (have_id)
-        Level().Server->FreeID(want, 0);
     CSE_Abstract* se = alife->spawn_item(AVATAR_SECTION, pos, lvid, gvid,
-                                         ALife::_OBJECT_ID(-1), true,
-                                         have_id ? want : u16(-1));
+                                         ALife::_OBJECT_ID(-1), true, u16(-1));
     if (!se)
     {
         Msg("![xrRazom][Server] xrr_proxy_spawn: alife create failed for peer %llu", peer_netid);
