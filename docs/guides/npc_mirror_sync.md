@@ -1060,8 +1060,6 @@ timeout.
   `xr_logic` ([callbacks past the binder gate](../engine/actor-avatar-npc.md#callbacks-past-the-binder-gate)),
   so the hit reaches `st.hit` and `st.combat_ignore` on the peer. Section switches are refused there.
   Any other side effect of a scheme's hit handler has not been checked.
-- **The bribe cancel may disagree between machines.** `xr_combat_ignore` keys it on
-  `who:id() == AC_ID`, which is true on the peer and false on the host. Untested.
 - **Undeclared player-owned changes land nowhere.** Factors are multiplicative, so a consumer that adds
   a flat amount is approximated. A player-owned veto is not carried. A host consumer that issues a
   second avatar-drafted hit inside the relayed `Hit()` reads the same factor again; none is known.

@@ -677,6 +677,22 @@ goodwill thresholds), so a peer starting from the ltx defaults would disagree.
 The `[rel-dbg]` tracers are kept on purpose: `xrr_debug_goodwill_write` (personal writes, host only,
 deduplicated) and `xrr_debug_log_npc_attitude` (once per NPC and avatar per 30 s).
 
+### Ceasefire (bribe)
+
+Vanilla's trader ceasefire (`xr_bribe.script`) stores the purchase where the dialog runs and enforces
+it only for `AC_ID` in `xr_combat_ignore.is_enemy`. The avatar path of that function skips the vanilla
+body, so a peer's purchase protected nobody. `xrr_patch_bribe.script` makes it per buyer:
+- On a peer, `xr_bribe.set_bribe` and `cmd.bribes_reset` send `xrr_bribe_set` to the host instead of
+  storing anything. Every caller is covered, including New Storylines' armistice. The money is taken
+  on the peer by the dialog as usual.
+- The host keeps the entries per peer netid, saved with its game (`m_data.xrr_peer_bribes`). Its
+  `on_enemy_eval` hook runs vanilla's `at_peace` test against the avatar. Coming inside the radius or
+  hitting that faction (`npc_on_before_hit`) breaks it, and a time event expires it.
+- The host sends the peer the break, expiry and "too close" tips (`xrr_bribe_end`, `xrr_bribe_warn`).
+
+**Gap:** vanilla's `remark@aim_bribe` switch (NPCs stop and aim as you approach) runs from
+`npc_on_update` against `db.actor` and stays host-only. A peer gets no aiming, only the tip.
+
 ### Disguise
 
 **Vanilla `gameplay_disguise` works in co-op, with the authority split.** A mirror NPC's binder never

@@ -1,0 +1,175 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Vanilla ceasefire (xr_bribe) for peers: a peer's purchase is forwarded to the
+  host, which keeps it per peer and enforces it on its own NPCs. Buyer-only, as
+  in vanilla: the buyer's own approach or hit ends it.
+]]
+
+local EVT_SET  = "xrr_bribe_set"   -- peer -> host: "faction,distance,seconds"; "" clears all
+local EVT_END  = "xrr_bribe_end"   -- host -> peer: "faction,expired"
+local EVT_WARN = "xrr_bribe_warn"  -- host -> peer: "faction"
+
+-- netid string -> faction -> vanilla's entry shape { distance, duration, start }.
+local peer_bribes = {}
+local last_warning = {}  -- netid .. faction -> time_global()
+local installed = false
+
+local function check_interval()
+    return (30 * 60) / level.get_time_factor()  -- vanilla's BRIBE_CHECK_TIME
+end
+
+local function peer_netid(obj)
+    if not (obj and XrrPeerCount > 0) then return nil end
+    local players = XrrPlayers()
+    if not players:IsPlayerDummy(obj:id()) then return nil end
+    local netid = players:PlayerDummyPeerNetid(obj:id())
+    if netid and netid ~= "" and netid ~= "0" then return netid end
+    return nil
+end
+
+local function end_bribe(netid, faction, expired)
+    local bribes = peer_bribes[netid]
+    if not (bribes and bribes[faction]) then return end
+    bribes[faction] = nil
+    if not next(bribes) then peer_bribes[netid] = nil end
+    printf("[xrRazom][bribe] peer %s: ceasefire with %s %s", netid, faction,
+        expired and "expired" or "broken")
+    xrr_script_event.send(EVT_END, netid, faction .. "," .. (expired and "1" or "0"))
+end
+
+local function expire_bribes()
+    local now = game.get_game_time()
+    local ended = {}
+    for netid, bribes in pairs(peer_bribes) do
+        for faction, b in pairs(bribes) do
+            if now:diffSec(utils_data.CTime_from_table(b.start)) > b.duration then
+                ended[#ended + 1] = { netid, faction }
+            end
+        end
+    end
+    for _, e in ipairs(ended) do end_bribe(e[1], e[2], true) end
+    if not next(peer_bribes) then return true end
+    ResetTimeEvent("xrr_bribe", "expire", check_interval())
+    return false
+end
+
+local function warn(netid, faction)
+    local key = netid .. faction
+    local now = time_global()
+    local last = last_warning[key]
+    if last and now - last < xr_bribe.WARNING_TIME * 1000 / level.get_time_factor() then return end
+    last_warning[key] = now
+    xrr_script_event.send(EVT_WARN, netid, faction)
+end
+
+-- Host: vanilla's at_peace, asked of the avatar instead of AC_ID.
+local function on_enemy_eval(npc, ene, flags)
+    if not next(peer_bribes) then return end
+    local netid = peer_netid(ene)
+    local bribes = netid and peer_bribes[netid]
+    if not bribes then return end
+    local faction = character_community(npc)
+    local b = bribes[faction]
+    if not (b and game_relations.is_factions_enemies(faction, character_community(ene))) then return end
+    local dist = ene:position():distance_to_sqr(npc:position())
+    if dist <= b.distance then
+        end_bribe(netid, faction, false)
+        return
+    end
+    if dist < b.distance + xr_bribe.WARNING_DISTANCE then warn(netid, faction) end
+    flags.override = true
+    flags.result = false
+end
+
+local function on_before_hit(npc, s_hit)
+    if not next(peer_bribes) then return end
+    local netid = peer_netid(s_hit and s_hit.draftsman)
+    if netid then end_bribe(netid, character_community(npc), false) end
+end
+
+local function on_set(args, sender)
+    if not XrrIsHost() or sender == "host" then return end
+    if args == "" then
+        peer_bribes[sender] = nil
+        printf("[xrRazom][bribe] peer %s: all ceasefires cleared", sender)
+        return
+    end
+    local faction, distance, seconds = args:match("^([^,]+),([^,]+),([^,]+)$")
+    distance, seconds = tonumber(distance), tonumber(seconds)
+    if not (faction and distance and seconds) then
+        printf("![xrRazom][bribe] peer %s: bad ceasefire '%s' dropped", sender, args)
+        return
+    end
+    peer_bribes[sender] = peer_bribes[sender] or {}
+    peer_bribes[sender][faction] = {
+        distance = distance,
+        duration = seconds,
+        start    = utils_data.CTime_to_table(game.get_game_time()),
+    }
+    CreateTimeEvent("xrr_bribe", "expire", check_interval(), expire_bribes)
+    printf("[xrRazom][bribe] peer %s: ceasefire with %s for %ss", sender, faction, seconds)
+end
+
+local function on_end(args)
+    local faction, expired = args:match("^([^,]+),([01])$")
+    if faction then xr_bribe.announce_break(faction, expired == "1") end
+end
+
+-- Vanilla's own untranslated warning text.
+local function on_warn(faction)
+    news_manager.send_tip(db.actor, strformat("You are getting too close to a %s!",
+        game.translate_string(faction)))
+end
+
+-- Peer: the ceasefire lives on the host, so nothing is stored here.
+local function patch_peer_side()
+    local orig_set = xr_bribe.set_bribe
+    xr_bribe.set_bribe = function(faction, distance, seconds)
+        if XrrIsHost() then return orig_set(faction, distance, seconds) end
+        if not xrr_script_event.send(EVT_SET, "host",
+                strformat("%s,%s,%s", tostring(faction), tostring(distance), tostring(seconds))) then
+            printf("![xrRazom][bribe] ceasefire with %s not sent to the host", tostring(faction))
+        end
+    end
+
+    local orig_reset = xr_bribe.cmd.bribes_reset
+    xr_bribe.cmd.bribes_reset = function(...)
+        if XrrIsHost() then return orig_reset(...) end
+        xrr_script_event.send(EVT_SET, "host", "")
+        return "all ceasefires removed"
+    end
+end
+
+function on_game_start()
+    if installed then return end  -- a VM that outlives a load must not re-wrap
+    if not (xr_bribe and type(xr_bribe.set_bribe) == "function"
+        and xr_bribe.cmd and type(xr_bribe.cmd.bribes_reset) == "function"
+        and type(xr_bribe.announce_break) == "function") then
+        printe("![xrRazom][bribe] xr_bribe changed shape — peers' ceasefires stay unenforced")
+        return
+    end
+    installed = true
+    patch_peer_side()
+
+    xrr_script_event.register(EVT_SET, on_set)
+    xrr_script_event.register(EVT_END, on_end)
+    xrr_script_event.register(EVT_WARN, on_warn)
+
+    RegisterScriptCallback("on_enemy_eval", on_enemy_eval)
+    RegisterScriptCallback("npc_on_before_hit", on_before_hit)
+    -- Host-only: a peer's own save must not revive entries and expire them from there.
+    RegisterScriptCallback("save_state", function(m_data)
+        if XrrIsHost() then m_data.xrr_peer_bribes = peer_bribes end
+    end)
+    RegisterScriptCallback("load_state", function(m_data)
+        peer_bribes = XrrIsHost() and m_data.xrr_peer_bribes or {}
+        last_warning = {}
+    end)
+    RegisterScriptCallback("actor_on_first_update", function()
+        if next(peer_bribes) then
+            CreateTimeEvent("xrr_bribe", "expire", check_interval(), expire_bribes)
+        end
+    end)
+end
