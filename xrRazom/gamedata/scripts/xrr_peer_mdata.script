@@ -20,9 +20,6 @@ manifest = {
 	-- Body Health System head-injury state (zzz_player_injuries).
 	"head_tbl",
 
-	-- Undercover / Modular Tweaks disguise flag (gameplay_disguise).
-	"disguise_state",
-
 	-- Campfires seen on the map — keyed by world ids, valid on both machines.
 	"visited_campfires",
 

@@ -326,21 +326,29 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
 
             // Avatars skip the online cap: one per peer, queued behind every NPC of
             // the bulk, and each PLAYER_STATE before it exists is dropped.
+            // The bulk sender is always the host, so the owner comes from owner_netid.
+            const u64 owner = entry.owner_netid != 0 ? entry.owner_netid : inbound_source_netid;
+            // A dropped entry pushes no setup, which is what clears its deferred equip.
+            auto drop = [owner]
+            {
+                if (XrrNetManager* mgr = XrrNetManager::get())
+                    mgr->dummies().clear_deferred_equipped(owner);
+                return true;
+            };
+
             const MirrorClaim claim = claim_host_id(entry);
             if (claim == MirrorClaim::Retry)
-                return !keep_retrying(entry);
+                return keep_retrying(entry) ? false : drop();
             if (claim != MirrorClaim::Adopted)
-                return true;
+                return drop();
             if (!slots_ready(entry))
                 return false;
 
             CSE_Abstract* se = create_mirror_cse(entry, a);
             if (!se)
-                return true;
+                return drop();
             const u16 cid = static_cast<u16>(se->ID);
 
-            // The bulk sender is always the host, so the owner comes from owner_netid.
-            const u64 owner = entry.owner_netid != 0 ? entry.owner_netid : inbound_source_netid;
             on_player_dummy(owner, entry.host_id, cid);
             Msg("[xrRazom][Client] PlayerDummySpawn: owner_netid=%llu host=%u → client=%u sec=%s",
                 owner, entry.host_id, cid, entry.section.c_str());

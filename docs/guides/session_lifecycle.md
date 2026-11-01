@@ -840,9 +840,10 @@ An empty map is `len 0`; a cross-level transition passes no record, so it is alw
 **Which keys are exact.** A mod that keeps its live table in m_data and mutates it (alias class, e.g.
 `haru_skills`' `skills_levels`) is exact to 5 s plus the round trip; the world-ready prime is what
 makes the alias. A mod that builds the value inside `save_state` (copy class: Experience Framework's
-`traits_savedata`, `item_radio`'s `RF_freq`, `gameplay_disguise`'s `disguise_state`) is fresh only at
-boundaries. The remedy is a per-mod patch that aliases the live source, not the mechanism. At a host
-save the sidecar is at most that stale.
+`traits_savedata`, `item_radio`'s `RF_freq`) is fresh only at boundaries. The remedy is a per-mod
+patch that aliases the live source, not the mechanism. At a host save the sidecar is at most that
+stale. `gameplay_disguise`'s `disguise_state` is not in the manifest: the host's `DISGUISE_RESTORE`
+owns the disguise, and a stale copy-class `true` would survive a restore that says "not disguised".
 
 **The `xrr_local_` prefix does nothing for the actor pstor.** A host key outside the allowlist never
 goes down, whatever its name, and a peer's own `xrr_local_` key goes into PeerDb like any other (the
@@ -1102,7 +1103,7 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 - **A task-ltx or world mismatch names no file;** those checks log two crcs.
 - **Id-bearing m_data keys are excluded from the manifest, not remapped.**
 - **Copy-class m_data keys lose a peer crash's changes** since the last boundary (`traits_savedata`,
-  `last_ctime`, `RF_freq`, `disguise_state`).
+  `last_ctime`, `RF_freq`).
 - **A key a mod nils across a cross-level transition stays in the host's map** until the next fresh
   rejoin: the transition's empty blob seeds an empty cache, so the first sweep cannot delete it.
 - **A manifest mod whose `load_state` registers after `on_game_start`** has its default written back

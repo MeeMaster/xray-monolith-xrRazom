@@ -355,7 +355,7 @@ id to fall back to.
   while alive, and `destroy_from_parent`, `ai/monsters/pseudodog/psy_dog.cpp`) sends a real
   `ENTITY_RELEASED`.
 - **The host actor** is sent as a record in the join bulk, so the peer can draw the host. Its id on the
-  wire is meant never to be 0, which is every receiver's own actor (see Known gaps): `host_actor_wire_id` (`player/xrr_peer_proxy.cpp`)
+  wire is never 0, which is every receiver's own actor (see Known gaps): `host_actor_wire_id` (`player/xrr_peer_proxy.cpp`)
   mints a stand-in from the host's reservation (`host_mint_possession_id`, so in no peer's lease) at the
   first join bulk, caches it so every peer sees one number, and drops it, never frees it, at the host's
   alife load and at session end. A reservation with no entity is invisible to a rebuilt generator, so a free
@@ -615,8 +615,8 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
   (`sync/xrr_corpse_sync.cpp`) sends `CORPSE_DRAG` for an NPC still alive on the host, and `ENTITY_OFFLINE`
   is refused for it. If the host refuses the kill, the peer keeps a corpse of a live NPC.
 - **A reconnecting peer given its old avatar id** passes `holds_entity` (same section, same netid).
-- **A failed host-actor mint** (the host's generator within `HOST_ID_RESERVE` of exhaustion) sends id 0;
-  every peer refuses it and draws no host avatar for that join.
+- **A failed host-actor mint** (the host's generator within `HOST_ID_RESERVE` of exhaustion) leaves the
+  host-avatar row out of that join bulk, so the peer draws no host avatar; the next join asks again.
 - **† A peer that disconnects during its grenade's fuse** leaves the host's copy inert, where it used to deal
   the frags (the initiator latch, [actor-avatar-npc.md](../engine/actor-avatar-npc.md#which-predicate-a-site-asks)).
   The peer-side half, a thrower killed during the fuse, has not been run in-game.

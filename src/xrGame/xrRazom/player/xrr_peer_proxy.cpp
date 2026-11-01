@@ -53,9 +53,9 @@ static u16 host_actor_wire_id(XrrNetManager* mgr)
     const u16 minted = xrr::idspace::host_mint_possession_id();
     if (minted == 0 || minted == u16(-1))
     {
-        // Not cached: that would pin the fallback for the whole world entry.
-        Msg("![xrRazom][idspace][w5] host-actor wire id mint FAILED — avatar falls "
-            "back to the relative id 0 this join");
+        // Not cached, so the next join asks again.
+        Msg("![xrRazom][idspace][w5] host-actor wire id mint FAILED (host ids exhausted) — "
+            "this join gets no host avatar");
         return 0;
     }
     s_host_actor_wire_id = minted;
@@ -225,6 +225,10 @@ static bool bulk_add_host_actor(XrrNetManager* mgr, u64 peer_netid)
     CActor* a = smart_cast<CActor*>(Level().CurrentEntity());
     if (!a || !a->g_Alive()) return false;
 
+    // Never a->ID(): that is 0, which every receiver reads as its own actor.
+    const u16 wire_id = host_actor_wire_id(mgr);
+    if (!wire_id) return false;
+
     const Fvector& pos  = a->Position();
     const u32      lvid = a->ai_location().level_vertex_id();
     const u16      gvid = a->ai_location().game_vertex_id();
@@ -243,9 +247,6 @@ static bool bulk_add_host_actor(XrrNetManager* mgr, u64 peer_netid)
 
     u8 host_flags = derive_player_flags(a);
 
-    // Not a->ID(): that is 0, which every receiver reads as its own actor.
-    const u16 minted  = host_actor_wire_id(mgr);
-    const u16 wire_id = minted ? minted : a->ID();
     PendingMirrorSpawn e;
     e.host_id       = wire_id;
     e.section       = xrr_wire_str(proxy_section_for_faction(host_faction));

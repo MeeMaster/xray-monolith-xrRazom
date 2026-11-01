@@ -183,15 +183,13 @@ end
 
 -- Host side: config push + expose penalty
 
--- Penalty tuning defaults (mirrors vanilla gameplay_disguise locals).
+-- Penalty tuning default (mirrors vanilla gameplay_disguise's local).
 local host_cfg_loaded = false
-local relation_hit, reputation_hit, goodwill_hit = -75, -100, -50
+local relation_hit = -75
 
 local function refresh_host_config()
     local ini = ini_file("plugins\\disguise.ltx")
-    relation_hit   = ini:r_float_ex("relation_impact", "relation_hit")   or -75
-    reputation_hit = ini:r_float_ex("relation_impact", "reputation_hit") or -100
-    goodwill_hit   = ini:r_float_ex("relation_impact", "goodwill_hit")   or -50
+    relation_hit = ini:r_float_ex("relation_impact", "relation_hit") or -75
 
     -- SetDisguiseCfg arms the evaluator, so it goes last of the three pushes.
     XrrPlayers():SetDisguiseFactors(
@@ -217,8 +215,9 @@ local function refresh_host_config()
     host_cfg_loaded = true
 end
 
--- No Lua caller: the engine's evaluator calls this on break_point. Applies vanilla
--- expose_actor's relation/goodwill hits; returns the reputation hit it sends back.
+-- No Lua caller: the engine's evaluator calls this on break_point. Applies the one hit
+-- vanilla expose_actor lands: its goodwill call passes a faction name for an id and
+-- errors, so neither that nor its reputation hit ever applies. Returns that reputation hit.
 function XrrDisguiseExposePenalty(comm, true_faction, is_enem)
     if is_enem or comm == true_faction then return 0 end
     if (ui_options.get("alife/general/dynamic_relations") == true)
@@ -227,8 +226,7 @@ function XrrDisguiseExposePenalty(comm, true_faction, is_enem)
        and (not game_relations.is_faction_pair_unaffected(comm, true_faction)) then
         game_relations.change_faction_relations(comm, true_faction, relation_hit)
     end
-    game_relations.change_factions_community_num(comm, true_faction, goodwill_hit)
-    return math.floor(reputation_hit)
+    return 0
 end
 
 -- Dispatch + callback registration

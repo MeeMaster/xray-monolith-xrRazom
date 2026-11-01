@@ -268,7 +268,12 @@ void MirrorRegistry::drain_pending_slot_activations()
 
             const bool held_or_coming = held || xrr_avatar_gear_pending(e.client_id);
 
-            if (!e.spawned && avatar_of(e.client_id) && !held_or_coming)
+            // Only a bolt is minted; any other weapon is the host's item, re-armed when it lands.
+            const auto wit = m_weapons.find(e.client_id);
+            const bool is_avatar = avatar_of(e.client_id) != nullptr;
+            const bool mintable  = wit != m_weapons.end() && xrr_section_is_bolt(wit->second.section.c_str());
+
+            if (!e.spawned && mintable && is_avatar && !held_or_coming)
             {
                 spawn_weapon_entity(e.client_id);
                 e.spawned     = true;
@@ -276,7 +281,7 @@ void MirrorRegistry::drain_pending_slot_activations()
             }
             else if (Device.dwTimeGlobal > e.deadline_ms)
             {
-                if (!e.spawned && !held)
+                if (!e.spawned && !held && (mintable || !is_avatar))
                 {
                     spawn_weapon_entity(e.client_id);
                     e.spawned     = true;

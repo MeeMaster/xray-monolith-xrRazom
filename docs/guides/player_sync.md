@@ -806,7 +806,9 @@ for mods with their own health model (`xrr_patch_bhs.script`, `xrr_patch_arszi_p
 netid is in `s_wounded_netids`, alive, with a 400 ms grace for a momentary miss. On `kUSE`,
 `XrrPlayers():RescueKeyDown()` swallows F for a valid target, medkit or not, so `ActorUse` does not
 search the body under the teammate. The medkit is `cheapest_medkit()`, the cheapest `cost` among
-`medkit`, `medkit_army` and `medkit_scientic`, re-picked each frame. The prompt shows
+`medkit`, `medkit_army` and `medkit_scientic`, re-picked each frame until the hold arms. `begin_hold`
+latches it (`s_hold_medkit`): the injector skin shows it, the request sends it, and the hold breaks if
+it leaves the inventory. The prompt shows
 `st_xrr_rescue_hold` with the bound key, or `st_xrr_rescue_need_medkit`, over a procedural ring that
 fills with the hold and stays round off 4:3.
 
@@ -831,8 +833,11 @@ cancels the gesture.
 `g_Alive()`: a mod's absolute write can leave health below zero until the next tick). It raises health
 to `REVIVE_HP` if lower, clears wounds (else the bleed eats the revive), caps radiation at
 `REVIVE_RAD`, calls `ApplyItemEffects(sect)` when the section is not empty, and exits with `RESCUED`.
-The rescuer (`rescuer_handle_result`) calls `xrr_wounded.on_rescue_granted(sect)` only for a grant with
-a section; it removes that section, or any rescue medkit as a fallback, and logs if none is left.
+The rescuer (`rescuer_handle_result`) accepts a result only from the target it last asked
+(`s_request_target`, kept past the 5 s reply timeout so a late grant still pays; a new request to
+someone else drops it, and that late grant is then free). It pays the section it asked with
+(`s_request_medkit`), not the one the reply names: `xrr_wounded.on_rescue_granted(sect)` runs only
+for a grant with a section, removes it, or any rescue medkit as a fallback, and logs if none is left.
 
 ### The messages
 
@@ -846,7 +851,9 @@ a section; it removes that section, or any rescue medkit as a fallback, and logs
 | `RESCUE_RESULT` | `u64 target, u64 rescuer, u8 granted, str medkit_section` | target → host → rescuer |
 
 The host forwards a request or a result to the addressee's netid unless it is the addressee itself
-(`xrr_wounded_handle_msg`). `ENTER` and `EXIT` are news only: each machine shows a toast
+(`xrr_wounded_handle_msg`). It first refuses one whose sender field (the request's rescuer, the
+result's target) is not the sending connection's netid (`sent_by`), so a peer can only speak for
+itself. `ENTER` and `EXIT` are news only: each machine shows a toast
 (`st_xrr_news_down`, `_rescued`, `_recovered`; a died exit is left to the death news), echo-guarded on
 its own netid. A lost edge costs a toast, never state.
 
@@ -1075,10 +1082,11 @@ Behaviour:
 - **Goodwill:** a peer-side writer
   outside a condlist that the host also runs would apply twice; none is known (watch for doubled
   `forwarded shared` lines).
-- **Exposure reputation:** the hit is always 0. `XrrDisguiseExposePenalty` passes a faction name to
-  `change_factions_community_num`, whose `change_community_goodwill` binding takes an int, so the Lua
-  errors (caught by `disg_lua_expose_penalty`) before the reputation line. Vanilla `expose_actor`
-  fails the same way.
+- **An exposure costs no goodwill or reputation, as solo.** Vanilla `expose_actor` passes a faction
+  name to `change_factions_community_num`, whose `change_community_goodwill` binding takes an int, so
+  it errors before its goodwill and reputation hits; only the relation hit lands.
+  `XrrDisguiseExposePenalty` applies that one hit and returns 0, and `DISGUISE_EXPOSE` keeps its
+  `rep_hit` field, always 0.
 - **Disguise:** the peer's re-disguise block after an exposure checks `anybody_see` (what mirrors
   perceive), not the host's `anybody_remember`, so the host can expose it again at once. Per-NPC
   suspicion memory resets on save and load, which errs in the player's favour. Another player's

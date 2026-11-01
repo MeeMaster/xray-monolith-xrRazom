@@ -79,7 +79,10 @@ bool  s_key_held            = false;
 volatile bool s_hold_was_valid = false;
 u32   s_hold_start_ms       = 0;
 u64   s_hold_target         = 0;
+pcstr s_hold_medkit         = "";  // latched at begin_hold: the skin shown is the medkit spent
 bool  s_request_pending     = false;
+u64   s_request_target      = 0;   // the only owner whose grant is accepted, late ones included
+pcstr s_request_medkit      = "";  // what that grant costs, whatever the reply names
 u32   s_request_deadline_ms = 0;
 u64   s_pick_target         = 0;   // last successful crosshair pick …
 u32   s_pick_ok_ms          = 0;   // … and when (XRR_RESCUE_PICK_GRACE_MS)
@@ -168,6 +171,8 @@ void send_rescue_request(XrrNetManager* mgr, u64 target, pcstr medkit_sect)
     w.w_str(medkit_sect);
     send_directed(mgr, target, w.buf);
     s_request_pending     = true;
+    s_request_target      = target;
+    s_request_medkit      = medkit_sect;
     s_request_deadline_ms = Device.dwTimeGlobal + XRR_RESCUE_REPLY_TIMEOUT_MS;
     Msg("[xrRazom][wounded] RESCUE_REQUEST -> %llu (%s)", target, medkit_sect);
 }
@@ -265,8 +270,16 @@ void owner_handle_rescue_request(XrrNetManager* mgr, u64 rescuer, pcstr medkit_s
 }
 
 // The medkit is consumed only on a grant, so a rescuer who lost a race keeps it.
-void rescuer_handle_result(u8 granted, pcstr medkit_sect)
+void rescuer_handle_result(u64 owner, u8 granted)
 {
+    if (!owner || owner != s_request_target)
+    {
+        Msg("![xrRazom][wounded] RESCUE_RESULT from %llu refused: no request to it", owner);
+        return;
+    }
+    const pcstr medkit_sect = s_request_medkit;
+    s_request_target  = 0;
+    s_request_medkit  = "";
     s_request_pending = false;
     Msg("[xrRazom][wounded] RESCUE_RESULT %s (%s)", granted ? "granted" : "denied", medkit_sect);
     // No section = a medkit-less rescue: nothing was promised, nothing is consumed.
@@ -290,6 +303,15 @@ void news_remote_exit(XrrNetManager* mgr, u64 snetid, u8 reason, u64 rescuer)
     lua_notify("xrr_wounded.on_peer_recovered",
                nick_of(mgr, snetid).c_str(), rescuer_nick.c_str(), int(reason));
     Msg("[xrRazom][wounded] peer %llu is UP (reason=%u)", snetid, reason);
+}
+
+// The host routes on the payload's netids, so the one naming the sender must be its own.
+bool sent_by(XrrNetManager* mgr, u32 sender_conn, u64 claimed, pcstr what)
+{
+    const u64 actual = mgr->get_player_manager()->netid_by_conn(sender_conn);
+    if (actual && actual == claimed) return true;
+    Msg("![xrRazom][wounded] %s refused: names %llu, sent by %llu", what, claimed, actual);
+    return false;
 }
 
 // Rescuer target detection
@@ -345,6 +367,14 @@ pcstr cheapest_medkit()
     return best;
 }
 
+bool actor_carries(pcstr sect)
+{
+    if (!g_actor) return false;
+    for (PIItem item : g_actor->inventory().m_all)
+        if (0 == xr_strcmp(item->object().cNameSect().c_str(), sect)) return true;
+    return false;
+}
+
 // "" (the rule waives the medkit) shows the plain injector.
 pcstr rescue_hud_section(pcstr medkit)
 {
@@ -359,6 +389,7 @@ void begin_hold(XrrNetManager* mgr, u64 target, pcstr medkit, bool first_person)
 {
     s_hold_start_ms  = Device.dwTimeGlobal;
     s_hold_target    = target;
+    s_hold_medkit    = medkit;
     s_hold_was_valid = true;
     // The remote copy expires exactly as the hold completes, so a rescue needs no
     // explicit stop. The clip is longer than the hold and is cut there.
@@ -423,6 +454,7 @@ void xrr_wounded_session_reset()
     s_wounded_netids.clear();
     end_hold();
     s_key_held = s_request_pending = false;
+    s_request_target = 0;
     s_pick_target = 0;
     s_hud = {};
     if (s_wounded)
@@ -435,6 +467,7 @@ void xrr_wounded_on_local_actor_spawn()
 {
     forget_hold();
     s_key_held = s_request_pending = false;
+    s_request_target = 0;
     s_pick_target = 0;
     s_hud = {};
     s_weapons_blocked = false;   // fresh inventory, nothing of ours blocked in it
@@ -473,6 +506,7 @@ void xrr_wounded_frame(lua_State* /*L*/)
     {
         end_hold();
         s_key_held = s_request_pending = false;
+        s_request_target = 0;
         s_pick_target = 0;
         return;
     }
@@ -500,8 +534,12 @@ void xrr_wounded_frame(lua_State* /*L*/)
         s_pick_target = 0;
 
     // "" = the rule waives the medkit: none is spent or applied, even if carried.
+    // An armed hold keeps its medkit; losing that one breaks the hold.
     pcstr medkit = nullptr;
-    if (target) medkit = xrr_wounded_rule_medkit() ? cheapest_medkit() : "";
+    if (target && s_hold_was_valid)
+        medkit = (!s_hold_medkit[0] || actor_carries(s_hold_medkit)) ? s_hold_medkit : nullptr;
+    else if (target)
+        medkit = xrr_wounded_rule_medkit() ? cheapest_medkit() : "";
     s_hud.valid_target = target != 0;
     s_hud.has_medkit   = medkit != nullptr;
 
@@ -570,6 +608,7 @@ void xrr_wounded_handle_msg(XrrReader& rd, u32 sender_conn, const xr_vector<u8>&
         char sect[64];
         xrr_copy_strview(sect, rd.r_str());
         if (!rd.good()) return;
+        if (mgr->is_host() && !sent_by(mgr, sender_conn, rescuer, "RESCUE_REQUEST")) return;
         if (target != mgr->get_my_snetid())
         {
             if (mgr->is_host())   // forward to the wounded player's machine
@@ -585,12 +624,13 @@ void xrr_wounded_handle_msg(XrrReader& rd, u32 sender_conn, const xr_vector<u8>&
     }
     case XRR_WND_RESCUE_RESULT:
     {
-        rd.r_u64();                          // target (the sender/owner)
+        const u64 owner   = rd.r_u64();
         const u64 rescuer = rd.r_u64();
         const u8  granted = rd.r_u8();
         char sect[64];
         xrr_copy_strview(sect, rd.r_str());
         if (!rd.good()) return;
+        if (mgr->is_host() && !sent_by(mgr, sender_conn, owner, "RESCUE_RESULT")) return;
         if (rescuer != mgr->get_my_snetid())
         {
             if (mgr->is_host())   // forward to the rescuer's machine
@@ -601,7 +641,7 @@ void xrr_wounded_handle_msg(XrrReader& rd, u32 sender_conn, const xr_vector<u8>&
             }
             return;
         }
-        rescuer_handle_result(granted, sect);
+        rescuer_handle_result(owner, granted);
         return;
     }
     default:
