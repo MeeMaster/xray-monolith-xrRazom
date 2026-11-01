@@ -47,14 +47,27 @@ void xrr_handle_level_music(XrrReader& rd)
 {
     const XrrStrView name = rd.r_str();
     const u32 elapsed_ms  = rd.r_u32();
-    if (!rd.ok || !name.len || name.len >= sizeof(string_path)) return;
+    if (!rd.ok || !name.len || name.len >= sizeof(string_path))
+    {
+        Msg("![xrRazom][music] peer: unreadable track message — dropped");
+        return;
+    }
 
     // Before PEER_LIVE a broadcast may have waited out the load, so its offset is
     // stale; the host answers PEER_LIVE with the current track.
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host() || !mgr->peer_live_sent() || !g_pGameLevel) return;
+    if (!mgr || mgr->is_host()) return;
+    if (!mgr->peer_live_sent() || !g_pGameLevel)
+    {
+        Msg("[xrRazom][music] peer: '%.*s' before PEER_LIVE — dropped", int(name.len), name.ptr);
+        return;
+    }
     CLevelSoundManager* snd = Level().level_sound_manager();
-    if (!snd) return;
+    if (!snd)
+    {
+        Msg("![xrRazom][music] peer: '%.*s' with no level sound manager — dropped", int(name.len), name.ptr);
+        return;
+    }
 
     string_path file;
     memcpy(file, name.ptr, name.len);

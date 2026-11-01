@@ -225,10 +225,10 @@ sends to all once per serial. `xrr_level_music_send_current` answers a peer's `P
 `xrr_handle_level_music` queued (`QueueHostTrack` → `PlayHostTrack`: find the file in this level's tracks,
 stop the current one, `Play(offset)`). Between host tracks the peer is silent.
 
-Most drops are silent: a message before the peer's `PEER_LIVE` or with no level; a resend of the track
-already playing; an offset past the track's length; nothing playing on the host when `PEER_LIVE` arrives
-(the peer waits for the next track). Only a track missing from the peer's level music logs
-(`! [xrRazom][music] host track ... is not in this level's music`).
+Every drop logs a `[xrRazom][music] peer:` line: a message before the peer's `PEER_LIVE` or with no
+level, an unreadable one, a resend of the track already playing, an offset past the track's length, and
+a track missing from the peer's level music. One case sends nothing at all: nothing playing on the host
+when `PEER_LIVE` arrives (the peer waits for the next track).
 
 ## Message map
 

@@ -260,9 +260,15 @@ void CLevelSoundManager::PlayHostTrack(LPCSTR file, u32 offset_ms)
 	SMusicTrack& T = m_MusicTracks[idx];
 	// A late resend of the track already started from its beginning: keep it.
 	if (offset_ms && idx == m_CurrentTrack && T.IsPlaying())
+	{
+		Msg("[xrRazom][music] peer: '%s' +%ums already playing — kept", file, offset_ms);
 		return;
+	}
 	if (offset_ms >= T.LengthMs())
+	{
+		Msg("[xrRazom][music] peer: '%s' +%ums is past its %ums end — not followed", file, offset_ms, T.LengthMs());
 		return;
+	}
 
 	if (m_CurrentTrack >= 0 && m_CurrentTrack != idx)
 		m_MusicTracks[m_CurrentTrack].Stop();
