@@ -65,6 +65,8 @@ end
 
 -- Vanilla target functors read host-side caches that are empty on the peer.
 local _functors_wrapped = false
+-- check_task re-runs a throwing functor every update; one line per task and field.
+local _threw_logged = {}
 
 local function wrap_task_functors()
     if _functors_wrapped then return end
@@ -102,8 +104,12 @@ local function wrap_task_functors()
                     -- A throwing text functor must not abort the give.
                     local ok, v = pcall(orig, task_id, field, p, tsk, ...)
                     if not ok then
-                        printf("![xrRazom][quest] %s functor threw for %s: %s",
-                            field, tostring(task_id), tostring(v))
+                        local key = tostring(task_id) .. "|" .. field
+                        if not _threw_logged[key] then
+                            _threw_logged[key] = true
+                            printf("![xrRazom][quest] %s functor threw for %s: %s",
+                                field, tostring(task_id), tostring(v))
+                        end
                     elseif v then
                         return v
                     end
@@ -306,6 +312,7 @@ end
 function apply()
     log("[xrRazom] Patching task functors with peer-side host-guards")
     _enemy_spot_sent = {}   -- stale entries from a previous session would send a spurious hide
+    _threw_logged = {}
     apply_host_only_guards()
     wrap_task_functors()
     install_host_after_hooks()
