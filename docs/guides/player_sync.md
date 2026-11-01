@@ -240,7 +240,8 @@ actor, solo included (see [Decisions that stand](#decisions-that-stand)).
    ([what the avatar carries](../engine/actor-avatar-npc.md#what-the-avatar-carries)).
 3. `MirrorRegistry::ensure_weapon` puts the weapon in the hand by id; `ensure_detector` the device.
    `PLAYER_STATE`'s slot goes through `reconcile_drawn_weapon`, as an NPC mirror's does, so a pending
-   arm keeps the slot until its weapon lands.
+   arm keeps the slot until its weapon lands. An arm that timed out keeps its `m_weapons` entry for a
+   late item but no longer owns the slot: the stream's slot applies.
 4. The fire mode, and a silent `SetGrenadeLauncherMode`. That serves both as the join seed and as a
    backstop for a lost or refused `eSwitch` edge.
 

@@ -10,6 +10,10 @@
 #include "Level.h"
 #include "Actor.h"
 #include "InventoryOwner.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "xrServer_Objects_ALife_Monsters.h"
 #include "../../xrEngine/xr_object_list.h"
 #include <map>
 
@@ -351,6 +355,16 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
                     pd->fwd_rank_base  = rank;
                     pd->fwd_rep_base   = rep;
                     pd->fwd_base_valid = true;
+                }
+            }
+            // SetRank writes the CSE only for an online object; net_Spawn reads it back.
+            else if (const CALifeSimulator* alife = ai().get_alife())
+            {
+                CSE_Abstract* se = alife->objects().object(static_cast<u16>(proxy_id), true);
+                if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+                {
+                    trader->m_rank       = rank;
+                    trader->m_reputation = rep;
                 }
             }
         }

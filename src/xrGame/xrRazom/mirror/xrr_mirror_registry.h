@@ -322,6 +322,7 @@ private:
     // Held but not yet active: a mint now would be a literal duplicate.
     bool owner_already_holds_desired(u16 client_id) const;
     void queue_arm(u16 client_id);
+    bool arm_queued(u16 client_id) const;
 
     std::unordered_map<u16, u8>          m_last_flags;
 

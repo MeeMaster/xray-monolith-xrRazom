@@ -268,7 +268,8 @@ written before it exists. So seed the CSE before the object comes online:
 entity is stale on a machine that has not saved since the value changed, and a peer saves only at its
 own level transitions. Rank and reputation, which the PDA ranking reads from the SE, are the exception:
 `CInventoryOwner::SetRank` / `SetReputation` (`InventoryOwner.cpp`) write the trader CSE too, and they
-are the only writers of the client values.
+are the only writers of the client values. They need the live object, so for an avatar that is not
+online yet `xrr_handle_peer_progress` writes the CSE itself, and `net_Spawn` reads it back.
 
 **Vanilla: `XFORM` and `o_Angle` do not hold a creature's live heading.** The `XFORM` heading is stale
 until the creature's first `UpdateCL` after `net_Spawn`. `o_Angle` is a state angle that gameplay never
