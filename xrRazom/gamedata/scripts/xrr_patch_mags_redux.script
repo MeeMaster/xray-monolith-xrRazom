@@ -156,9 +156,9 @@ local function host_ground_eject(obj_id, state, args, sender)
 		_orig_ground_eject, obj_id)
 	if not ok then
 		printe("![xrRazom][mags] %s %s failed: %s", VERB_EJECT_GROUND, tostring(obj_id), tostring(err))
-		return
 	end
-	-- Every peer's copy of the weapon still holds the magazine in its rider.
+	-- Every peer's copy of the weapon still holds the magazine in its rider; a
+	-- failure can land after the mod already emptied the weapon.
 	XrrWorld():MarkSeObjectDirty(obj_id)
 end
 
