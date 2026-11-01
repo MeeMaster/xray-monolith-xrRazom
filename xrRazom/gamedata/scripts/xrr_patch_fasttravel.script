@@ -117,6 +117,10 @@ function on_game_start()
         _orig_advance = ft.advance_trip_time
         ft.advance_trip_time = advance_trip_time_wrapper
         RegisterScriptCallback("on_try_fast_travel", on_try_fast_travel)
+        -- The player's own half; the zone table is the host's world.
+        xrr_peer_mdata.register("fast_travel_system", {
+            "cooldowns", "locations_found", "survival_paused", "stored_satiety",
+        })
     end
 
     -- Resolved by name per click; vanilla's own click handlers are file-locals.

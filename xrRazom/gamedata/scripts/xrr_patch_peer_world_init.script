@@ -14,9 +14,13 @@ local NOPS = {
     { "tb_new_stashes",                           "make_new_stashes" },
     { "gamma_dynamic_radiation_areas_from_arzsi", "spawn_radiation_fields_at_new_game" },
     { "game_setup",                               "freedom_medic_fix" },
+    { "game_setup",                               "bar_medic_remove_stuff" },
+    { "game_setup",                               "darkscape_remove_physics_objects" },
     -- The peer's safe-zone map icons find the host's cubes by section.
     { "tb_coordinate_based_safe_zones",           "add_tiny_cubes_to_world" },
     { "tb_coordinate_based_safe_zones",           "remove_tiny_cubes_from_world" },
+    -- Keyed on zone_spawn_version, which the peer never loads.
+    { "game_fast_travel",                         "spawn_fast_travel_zones" },
 }
 
 -- Registered by value under a function of the same name; the mod's own
@@ -28,8 +32,20 @@ local CALLBACKS = {
     { "operacia_monolith",     "actor_on_update" },
 }
 
+-- m_data first-run flags checked inside a local callback, which no NOPS row can
+-- reach; set at the actor's net_spawn so they precede every first update.
+local SEEDS = {
+    "item_removal_done",         -- game_setup's local actor_on_first_update
+}
+
+local function seed_flags()
+    local m = alife_storage_manager.get_state()
+    for _, key in ipairs(SEEDS) do m[key] = true end
+end
+
 function on_game_start()
     if not XrrIsClient() then return end
+    RegisterScriptCallback("on_game_load", seed_flags)
     for _, e in ipairs(NOPS) do
         local m = _G[e[1]]
         if m and m[e[2]] then m[e[2]] = function() end end

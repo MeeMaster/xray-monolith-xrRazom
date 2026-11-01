@@ -349,14 +349,14 @@ online gates), `alife_online_offline_group.cpp` (the squad edges and the peer's 
   produces.
 - **The peer world-init mutes stay.** A row-built peer still has fresh m_data, its own actor and no
   `.scoc`, so first-run mods still see a new game; their results already arrive as host rows, and running
-  them again would duplicate content (`xrr_patch_peer_world_init.script`). Three first-run mods are not
-  muted: `TB_Remove_Bugged_Stashes` (an empty file in the G.A.M.M.A. profile), Fair Fast Travel
-  (`fft_restrictors_spawned`, an info portion) and the release half of ZCP's `item_removal_done`. ZCP's
-  `bar_medic_remove_stuff` and `darkscape_remove_physics_objects` (`game_setup.actor_on_first_update`)
-  also run unmuted on every peer world entry: each sweeps every id for all.spawn objects the host already
-  released, so on a row-built peer it should find nothing †. GAMMA Snipers Remover's periodic `actor_on_update`
-  sweep (`grok_sniper_remover`) is unmuted too; the peer release gate (B4) refuses its releases of host
-  NPCs.
+  them again would duplicate content (`xrr_patch_peer_world_init.script`). Its three tables: `NOPS` for a
+  module-global initializer (ZCP's `bar_medic_remove_stuff` and `darkscape_remove_physics_objects`, and
+  Fair Fast Travel's `spawn_fast_travel_zones`, since the peer never loads its `zone_spawn_version`),
+  `CALLBACKS` for a callback registered by value, and `SEEDS`, m_data first-run flags set at the actor's
+  `on_game_load` for a check inside a local callback no NOPS row can reach (ZCP's `item_removal_done`).
+  `TB_Remove_Bugged_Stashes` is not muted (an empty file in the G.A.M.M.A. profile). GAMMA Snipers
+  Remover's periodic `actor_on_update` sweep (`grok_sniper_remover`) is unmuted; the peer release gate
+  (B4) refuses its releases of host NPCs.
 - **Creatures follow the vanilla client rule,** holding an object only while the server has it online (see
   [the model](#the-model)).
 - **`rtc` by default, never PPMd.** `rtc` (LZO1X-1) compresses a 6 MB cut in about 15 ms against about
