@@ -288,6 +288,23 @@ table, the peer through the bridge key. The host's `hf:pickup`
 offline on its side; once it is empty, releasing the harvester runs the host's `net_destroy`, which frees
 the box with nothing to move (`tools/xrr_test/tests/gamma_furniture_pickup.lua`).
 
+**The artifact on top is a display copy.** `spawn_display` creates a second, frozen world artifact of the
+active section above the harvester and records it in the file-local `harvester_displays`;
+`harvester_actor_on_item_before_pickup` refuses a pickup of it. Only the host fills that table, so the
+peer's own check passes and a detector shows the copy as a free artifact. The host refuses the take
+instead: `host_harvester_veto` (`xrr_patch_hf_gadgets.script`) forwards
+`xrr_on_peer_item_before_pickup` to the mod's own handler. Like any loose artifact with a non-zero
+`af_rank`, the copy hides 5 s after it was last revealed (`SArtefactDetectorsSupport::UpdateOnFrame`),
+so it shows only with a detector out, solo too.
+
+**A peer's insert and removal run the mod's own move handlers**, since the mod's checks and the active
+slot are keyed on the mapping a peer lacks. Mechanism: `../../guides/peer_world_actions.md#linked-stashes`.
+
+**Known conflict, not xrRazom: FDDA Redone takes the display copy** (unconfirmed solo †). Its
+`actor_on_item_before_pickup` sets `ret_value = false` regardless of earlier vetoes and then calls
+`db.actor:take_item` after its animation. Its `zzzz_liz_fdda_redone_hideout_furniture_patch` exempts
+`weapon_showcase` displays only.
+
 **Known gap: an offline switch on the host still evacuates into the host's player** †. The cleanup runs
 on the host whenever the harvester leaves the host's online radius, so a box a peer stocked goes to the
 host's `db.actor`. Whether that radius is the host's alone in a co-op session is unchecked.

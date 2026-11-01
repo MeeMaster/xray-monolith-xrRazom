@@ -82,7 +82,7 @@ Registered verbs, by patch. Most patches register a verb only when the mod funct
 |---|---|
 | `hf:place`, `hf:pickup`, `hf:lamp_toggle`, `hf:lamp_refuel`, `hf:workshop_stash` | `xrr_patch_hideout_furniture` |
 | `hf:stove_stash` | `xrr_patch_hf_expansion` |
-| `hf:harvester_stash`, `hf:showcase_mount` | `xrr_patch_hf_gadgets` |
+| `hf:harvester_stash`, `hf:harvester_insert`, `hf:showcase_mount` | `xrr_patch_hf_gadgets` |
 | `hf:radio_power`, `hf:radio_volume`, `hf:radio_channel` | `xrr_patch_hf_radio` |
 | `xrr:stash_pickup` | `xrr_net_server` (host half) |
 | `gs:throw`, `gs:pickup` | `xrr_patch_glowstick` |
@@ -183,6 +183,19 @@ retry.
 harvester keeps a module-local table that only its own save hook aliases into `m_data`, so the host
 calls `bind_artifact_harvester.harvester_save_state(m_data)` first. Never write `harvester_stashes`
 from outside, and never mirror it to peers.
+
+**Harvester inserts and removals run the mod's own move handlers** (`xrr_patch_hf_gadgets.script`).
+Every handler resolves its box through `harvester_stashes`, so on a peer it ignores the box. Both handlers
+are local; the patch reads them as upvalues of the mod's `ensure_callbacks_registered` and calls them
+with the harvester id as `case_id`, which they accept without the mapping.
+- **Peer:** the patch keeps its own box → harvester map, filled when `hf:harvester_stash` resolves.
+  Its `ActorMenu_on_item_before_move` runs the mod's `on_item_before_move`, so the allowlist,
+  the condition check and "one input" refuse before anything moves. An accepted artifact insert
+  sends `hf:harvester_insert` (`obj_id` = item, `args` = harvester id).
+- **Host:** `host_harvester_insert` waits up to 3 s for the peer's `PUT` to land in the box, then
+  runs `on_item_after_move` as an actor-bag insert: active slot, display copy, production. A peer's take
+  out of the box (`xrr_on_peer_item_take`, `host_harvester_take`) runs it as a move out, which clears
+  the slot and the display.
 
 The peer opens the box with `xrr_use_intent.open_box_when_online`, which gives up after 10 s; the
 workbench's own workshop window opens through the mod's `OpenWorkshop`, 0.1 s after the link resolves

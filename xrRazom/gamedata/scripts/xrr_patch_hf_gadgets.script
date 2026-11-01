@@ -22,17 +22,57 @@ local _applied = false
 local _orig_open_stash
 local _orig_spawn_display, _orig_remove_display, _orig_respawn
 
+-- The mod's local ActorMenu move handlers. Both resolve a harvester id passed as
+-- case_id directly, without the box mapping a peer must not hold.
+local _mod_before_move, _mod_after_move
+
+local function upvalue(fn, name)
+    local i = 1
+    while fn do
+        local n, v = debug.getupvalue(fn, i)
+        if not n then return nil end
+        if n == name then return v end
+        i = i + 1
+    end
+end
+
 -- Peer
 
 -- No mirror_fn: a peer that knew the box link would have
 -- artifact_harvester_wrapper:net_destroy release the box on every offline switch.
 local peer_resolve = xrr_use_intent.linked_box_resolver(KEY)
 
+-- box id -> harvester id, ours rather than the mod's table so no sweep can read it.
+local _peer_box_harvester = {}
+
 local function peer_open_harvester_stash(harvester_id)
     xrr_use_intent.request{
         verb = "hf:harvester_stash", obj_id = harvester_id, state = true,
         resolve = peer_resolve,
-        on_ready = xrr_use_intent.open_box_when_online,
+        on_ready = function(stash_id)
+            _peer_box_harvester[stash_id] = harvester_id
+            xrr_use_intent.open_box_when_online(stash_id)
+        end,
+    }
+end
+
+-- The mod's own checks (allowlist, condition, one input) refuse before the move.
+local function peer_harvester_before_move(flags, case_id, item, mode, bag_from)
+    local harvester_id = case_id and _peer_box_harvester[case_id]
+    if harvester_id then _mod_before_move(flags, harvester_id, item, mode, bag_from) end
+end
+
+-- The insert's bookkeeping (active slot, display, production) is the host's.
+local function peer_harvester_after_move(case_id, item, mode, bag_from)
+    local harvester_id = case_id and _peer_box_harvester[case_id]
+    if not (harvester_id and item and mode == "loot" and IsArtefact(item)) then return end
+    local L = EDDListType
+    if not (bag_from == L.iActorBag or bag_from == L.iActorSlot or bag_from == L.iActorBelt) then
+        return
+    end
+    xrr_use_intent.request{
+        verb = "hf:harvester_insert", obj_id = item:id(), state = 1,
+        args = tostring(harvester_id),
     }
 end
 
@@ -178,6 +218,51 @@ local function host_harvester_box(harvester_id)
     return scratch.harvester_stashes and scratch.harvester_stashes[harvester_id]
 end
 
+local function host_harvester_of_box(box_id)
+    local scratch = {}
+    bind_artifact_harvester.harvester_save_state(scratch)
+    for harvester_id, stash_id in pairs(scratch.harvester_stashes or {}) do
+        if stash_id == box_id then return harvester_id end
+    end
+end
+
+-- The peer's PUT and this verb travel separately, so the item may not be in the
+-- box yet: wait for it rather than record an insert that has not landed.
+local function host_harvester_insert(item_id, state, args, sender_netid)
+    local harvester_id = tonumber(args)
+    local box_id = harvester_id and host_harvester_box(harvester_id)
+    if not box_id then
+        printe("![xrRazom][use] hf:harvester_insert item=%s: harvester %s has no box — refused",
+            tostring(item_id), tostring(args))
+        return
+    end
+    local t0 = time_global()
+    CreateTimeEvent("xrr_harv_insert", tostring(item_id), 0, function()
+        local item   = level.object_by_id(item_id)
+        local parent = item and item:parent()
+        if parent and parent:id() == box_id then
+            _mod_after_move(harvester_id, item, "loot", EDDListType.iActorBag)
+            return true
+        end
+        if time_global() - t0 > 3000 then
+            printe("![xrRazom][use] hf:harvester_insert item=%s never reached box %s — dropped",
+                tostring(item_id), tostring(box_id))
+            return true
+        end
+        return false
+    end)
+end
+
+-- A peer's take out of the box is the mod's "moved out": clear the slot and display.
+local function host_harvester_take(avatar_id, item_id)
+    local item   = level.object_by_id(item_id)
+    local parent = item and IsArtefact(item) and item:parent()
+    local harvester_id = parent and host_harvester_of_box(parent:id())
+    if harvester_id then
+        _mod_after_move(harvester_id, item, "loot", EDDListType.iDeadBodyBag)
+    end
+end
+
 -- state: 1 mount, 0 unmount. obj_id is the ITEM so two mounts onto one case in
 -- quick succession don't dedupe against each other.
 local function host_showcase_mount(item_id, state, args, sender_netid)
@@ -197,6 +282,12 @@ local function host_showcase_mount(item_id, state, args, sender_netid)
         if world_id then _orig_remove_display(item_id, world_id, case_id) end
     end
     xrr_use_intent.host_bridge(case_id, DKEY, encode_displays(case_id))
+end
+
+-- The mod refuses a pickup of its display copy from a table only the host fills.
+local function host_harvester_veto(avatar_id, item_id, flags)
+    local obj = level.object_by_id(item_id)
+    if obj then bind_artifact_harvester.harvester_actor_on_item_before_pickup(obj, flags) end
 end
 
 -- The host's own mounts publish the map too; the peer has no other source.
@@ -229,6 +320,22 @@ function on_game_start()
         xrr_use_intent.register("hf:harvester_stash", host_harvester_stash)
         -- No release: the harvester's net_destroy frees its emptied box.
         xrr_use_intent.register_linked_box{ peer = peer_resolve, host = host_harvester_box }
+        if bind_artifact_harvester.harvester_actor_on_item_before_pickup then
+            RegisterScriptCallback("xrr_on_peer_item_before_pickup", host_harvester_veto)
+        end
+
+        local ensure = upvalue(bind_artifact_harvester.on_game_start, "ensure_callbacks_registered")
+        _mod_before_move = upvalue(ensure, "on_item_before_move")
+        _mod_after_move  = upvalue(ensure, "on_item_after_move")
+        if _mod_before_move and _mod_after_move then
+            xrr_use_intent.register("hf:harvester_insert", host_harvester_insert)
+            RegisterScriptCallback("xrr_on_peer_item_take", host_harvester_take)
+            RegisterScriptCallback("ActorMenu_on_item_before_move", peer_harvester_before_move)
+            RegisterScriptCallback("ActorMenu_on_item_after_move", peer_harvester_after_move)
+            xrr_register_cleanup(function() _peer_box_harvester = {} end)
+        else
+            printe("![xrRazom] hf_gadgets: harvester move handlers not found — peer inserts unchecked")
+        end
     end
 
     if has_showcase then
