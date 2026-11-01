@@ -266,8 +266,7 @@ bool is_stash_spot(pcstr spot_type)
     return spot_registered_as(spot_type, SpotFamily::Stash);
 }
 
-void recv_delta_stash_add(u32 host_id, pcstr spot, pcstr section,
-                          float, float, float, u32, u16, pcstr hint)
+void recv_stash_add(u32 host_id, pcstr spot, pcstr section, pcstr hint)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
@@ -322,13 +321,6 @@ void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section, u64 se
     apply_remove(host_id, spot, item_section);
 }
 
-void recv_join_stash_spot(u32 host_id, pcstr spot, pcstr section,
-                          float, float, float, u32, u16, pcstr hint)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host()) return;
-    apply_add(host_id, spot, section, hint);
-}
 
 void invalidate_stale_stash_anchors()
 {

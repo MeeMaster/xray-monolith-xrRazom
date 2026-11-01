@@ -916,9 +916,7 @@ static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
         const xr_string hint = XrrNewsI18n::rebuild(hint_parts);  // this locale
         xrr_copy_strview(spot_buf, spot);
         xrr_copy_strview(sec_buf,  place.section);
-        XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf,
-                                         place.pos.x, place.pos.y, place.pos.z,
-                                         place.lvid, place.gvid, hint.c_str());
+        XrrPdaSync::recv_stash_add(host_id, spot_buf, sec_buf, hint.c_str());
     }
 }
 

@@ -262,9 +262,7 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd, HSteamNetConnecti
         char spot_buf[128], sec_buf[128];
         xrr_copy_strview(spot_buf, spot);
         xrr_copy_strview(sec_buf,  place.section);
-        XrrPdaSync::recv_delta_stash_add(srv_id, spot_buf, sec_buf,
-                                         place.pos.x, place.pos.y, place.pos.z,
-                                         place.lvid, place.gvid, hint.c_str());
+        XrrPdaSync::recv_stash_add(srv_id, spot_buf, sec_buf, hint.c_str());
         break;
     }
     case MAP_SPOT_STASH_REMOVE:

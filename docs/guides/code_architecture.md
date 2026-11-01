@@ -452,10 +452,8 @@ with a second world entry, because a slip in reset code stays silent until re-en
 - **The peer's world-entry phases are independent bools in `XrrWorldEntry`**, not one explicit state
   (idle, rejoin queued, booting, holding, live). One explicit state is a possible future improvement, to be
   made only if it proves to help.
-- **Dummy identity is four containers for one number** in `XrrPlayerDummyRegistry` (host ids, client ids,
-  netid → host, netid → client), kept apart because the host reads one side and the peer the other. "Who
-  is connected" is `peers()` on the host (host-populated only) and `XrrLink::is_peer_connected` on a peer,
-  joined in `has_active_peers`.
+- **"Who is connected"** is `peers()` on the host (host-populated only) and `XrrLink::is_peer_connected`
+  on a peer, joined in `has_active_peers`.
 - **`XrrRpcDispatcher::m_mutex` looks vestigial.** `enqueue` is called only from `pull_inbound_messages`
   and the only `queue_size()` caller is a log line in `XrrNetManager::set_game_loaded`, both on the main
   thread.

@@ -504,8 +504,10 @@ the numbers.
   settled right after it spawns, and WPO freezes the first roll for good.
 - **WPO's own verbs need no voice**: `set_parts_con` writes through `se_save_var`.
 - **Applying is silent.** The machine that moves an item records the move; the machine that applies a
-  host-issued move does not echo it back. `xrr_verb_applying()` (`sync/xrr_possession.cpp`) marks that
-  window on the peer, and `xrr_own_item_to_voice` and `xrr_peer_container_mutate_parent` check it.
+  host-issued move does not echo it back. `xrr_verb_applying()` (`sync/xrr_possession.cpp`) marks the
+  window in which `xrr_move_item` sends its engine events, so the two routing seams in
+  `sync/xrr_container_intent.cpp` let them through. The item's client-side reactions run after the
+  window closes, so no mutation seam can check it.
 
 ## The peer's own inventory
 
@@ -1176,9 +1178,9 @@ Ids:
   `ADD`.
 
 Possession:
-- **`xrr_verb_applying()` is call-scoped**, while the client events it is meant to silence run a step
-  later, so a seam checking it may report a host-issued move back. The host's `SLOT`/`PLACE` skip
-  absorbs part of it.
+- **A host-issued move's client-side reactions are not silenced.** `xrr_verb_applying()` is
+  call-scoped and the client events run a step later, so the mutation seams may report a host-issued
+  move back. The host's `SLOT`/`PLACE` skip absorbs part of it.
 - **A drop whose transfer to the ground fails** leaves the dropper with an untracked copy: the paired
   `REMOVE` destroys the avatar's entity (`xrr_handle_player_item_drop` logs it).
 - **`ADD` and `REMOVE` on the avatar do not check the section**: they act on whatever the avatar holds

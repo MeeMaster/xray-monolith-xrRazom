@@ -265,9 +265,10 @@ written before it exists. So seed the CSE before the object comes online:
   classes finish: movement params still hold constructor values and the inventory is empty.
 
 **Vanilla: the CSE is refreshed from the client only on save.** A value that a UI reads from the server
-entity (the PDA ranking reads the SE rank and reputation) is stale on a machine that has not saved since
-the value changed. A peer saves only at its own level transitions, so xrRazom writes those values for a
-peer in `xrr_sync_actor_se_progress` (`sync/xrr_peer_report.cpp`).
+entity is stale on a machine that has not saved since the value changed, and a peer saves only at its
+own level transitions. Rank and reputation, which the PDA ranking reads from the SE, are the exception:
+`CInventoryOwner::SetRank` / `SetReputation` (`InventoryOwner.cpp`) write the trader CSE too, and they
+are the only writers of the client values.
 
 **Vanilla: `XFORM` and `o_Angle` do not hold a creature's live heading.** The `XFORM` heading is stale
 until the creature's first `UpdateCL` after `net_Spawn`. `o_Angle` is a state angle that gameplay never

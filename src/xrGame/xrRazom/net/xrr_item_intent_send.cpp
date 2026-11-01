@@ -333,10 +333,8 @@ static CInventoryItem* xrr_host_free_standing_item(u16 item_id)
     return (itm && !itm->object().H_Parent()) ? itm : nullptr;
 }
 
-// A host-issued verb being replayed on the peer is not the peer's to report.
 static CInventoryItem* xrr_own_item_to_voice(u16 item_id)
 {
-    if (xrr_verb_applying()) return nullptr;
     CInventoryItem* itm = xrr_actor_owned_item(item_id);
     if (!itm) itm = xrr_host_free_standing_item(item_id);
     if (!itm) return nullptr;
@@ -395,7 +393,7 @@ static bool host_voices_item(u16 item_id)
 // onto box children coming online; forwarding those would undo host writes.
 static u16 xrr_peer_container_mutate_parent(XrrNetManager* mgr, u16 item_id)
 {
-    if (!mgr->peer_chain_window() || xrr_verb_applying()) return 0;
+    if (!mgr->peer_chain_window()) return 0;
     CInventoryItem* itm = xrr_container_held_item(item_id);
     if (!itm) return 0;
     if (xrr_section_is_untracked(itm->object().cNameSect().c_str())) return 0;

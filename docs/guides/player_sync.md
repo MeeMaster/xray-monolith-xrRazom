@@ -63,11 +63,12 @@ copies are at a save or a rejoin is in [session_lifecycle.md](session_lifecycle.
 
 ## The registry
 
-**`XrrPlayerDummyRegistry` maps each player's netid to its avatar's ids.**
-`XrrNetManager::register_player_dummy(peer_netid, host_id, client_id)` fills it; code reads it through
-`mgr->dummies()`.
+**`XrrPlayerDummyRegistry` maps each player's netid to its avatar's id.** Every machine holds the
+avatar at the host's id, so `host_id(netid)` and `client_id(netid)` read the same number (0 and
+`u16(-1)` are their "unknown" values). `XrrNetManager::register_player_dummy(peer_netid, id)` fills it;
+code reads it through `mgr->dummies()`.
 - On the host, the avatar is spawned at `CLIENT_READY` (Lua `OnClientReady` in `xrr_net_server.script`
-  → `player/xrr_peer_proxy.cpp`) and registered with `host_id == client_id`.
+  → `player/xrr_peer_proxy.cpp`) and registered at its spawn id.
 - On a peer, the host's and the other peers' avatars arrive in the online bulk, and the drain
   registers them.
 - The host's own actor is id 0, and id 0 reads as each receiver's own actor. So its avatar goes out

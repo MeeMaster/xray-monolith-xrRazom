@@ -7,6 +7,15 @@ struct PeerPlayerData;
 
 // Relations and goodwill between host NPCs and a peer's proxy.
 
+// game_relations.ENEMIES / FRIENDS.
+constexpr int XRR_FACTION_ENEMIES = -1000;
+constexpr int XRR_FACTION_FRIENDS =  1000;
+
+// Vanilla game_relations.is_factions_enemies / is_factions_friends: false for an
+// empty, "none" or unknown community.
+bool xrr_factions_enemies(pcstr a, pcstr b);
+bool xrr_factions_friends(pcstr a, pcstr b);
+
 // Every community (0 where unset) plus NPCs' personal goodwill. The avatar
 // holds the peer's canonical value; the peer's actor is a display copy.
 void xrr_send_relation_sync(u16 proxy_id);

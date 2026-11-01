@@ -517,7 +517,7 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     if (applied_comm[0])
         xrr_seed_cse_community(se, applied_comm);
 
-    mgr->register_player_dummy(peer_netid, proxy_id, proxy_id);
+    mgr->register_player_dummy(peer_netid, proxy_id);
 
     if (weapon_section && weapon_section[0] && active_slot > 0)
         mgr->dummies().register_proxy_weapon(proxy_id, active_slot, weapon_section);

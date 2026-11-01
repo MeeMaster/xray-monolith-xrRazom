@@ -247,7 +247,7 @@ public:
     void drain_pending_slot_activations();
     void drain_pending_weapon_changes();
     void drain_pending_grenades();
-    using PlayerDummyCallback = std::function<void(u64 netid, u32 host_id, u16 client_id)>;
+    using PlayerDummyCallback = std::function<void(u64 netid, u16 id)>;
     void drain_pending_mirror_spawns(u64 inbound_source_netid, const PlayerDummyCallback& on_player_dummy);
     void drain_pending_mirror_setups();
 
