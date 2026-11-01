@@ -83,12 +83,14 @@ xrRazom/tools/_*.png
 3rd party mods/xAGNA/*
 !3rd party mods/xAGNA/README.md
 #
-# UA localization — keep the README + our patched ui_options.script (adds "ukr"
-# to the language dropdown); ignore the verbatim translations/textures/voices.
+# UA localization — keep the README + our own scripts (ui_options adds "ukr" to
+# the language dropdown; xrr_ua_voices maps NPC voices); ignore the verbatim
+# translations/textures/voices.
 3rd party mods/UA localization/gamedata/*
 !3rd party mods/UA localization/gamedata/scripts/
 3rd party mods/UA localization/gamedata/scripts/*
 !3rd party mods/UA localization/gamedata/scripts/ui_options.script
+!3rd party mods/UA localization/gamedata/scripts/xrr_ua_voices.script
 #
 # MAS (Modular Attachment System) — test-environment mod, keep only the README.
 3rd party mods/MAS/*

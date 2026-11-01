@@ -1,0 +1,31 @@
+--[[
+  xrRazom UA Localization — Ukrainian voices for NPC profiles.
+  Rewrites characters_voice\human\<set>\ to human_ukr\<set>\ for the sets this
+  add-on ships, on top of whichever mod's profile wins. A replaced
+  character_desc file would drop that mod's profiles.
+]]
+
+local SHIPPED = {
+    bandit_1 = true, bandit_2 = true, bandit_3 = true,
+    csky_1 = true, csky_3 = true,
+    ecolog_3 = true,
+    freedom_1 = true, freedom_3 = true,
+    military_1 = true, military_3 = true,
+    stalker_1 = true, stalker_2 = true, stalker_3 = true,
+}
+
+local function ukr_voice(path)
+    local head, set, tail = path:match("^(%s*characters_voice\\)human\\([^\\]+)(\\%s*)$")
+    if head and SHIPPED[set] then
+        return head .. "human_ukr\\" .. set .. tail
+    end
+end
+
+-- on_xml_read skips character_desc_general.xml and its includes; this runs per
+-- profile, from every file.
+function on_game_start()
+    RegisterScriptCallback("on_specific_character_init", function(_, data)
+        local ukr = data.snd_config and ukr_voice(data.snd_config)
+        if ukr then data.snd_config = ukr end
+    end)
+end

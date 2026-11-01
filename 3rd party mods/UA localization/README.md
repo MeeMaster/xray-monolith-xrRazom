@@ -6,11 +6,14 @@ Ukrainian voice-overs.
 
 - **Text/textures:** Ukrainizator Anomaly (v16-02-25) — by Sosombo / UnDenya
 - **Voices:** "Ukrainian Voices" (anomaly_ukrainian-voices v1.2.2). 100% by
-  default — `configs/gameplay/character_desc_*.xml` (29 files, generic factions
-  **and** per-level named/story NPCs) point each profile at
+  default — our `scripts/xrr_ua_voices.script` points every NPC profile at
   `characters_voice\human_ukr\<voice>\` where a Ukrainian recording exists
-  (13 voices incl. ecolog) and at vanilla `characters_voice\human\<voice>\`
-  otherwise (dolg, monolith, zombied, killer, woman, …). Also ships scenario /
+  (13 voices incl. ecolog) and leaves vanilla `characters_voice\human\<voice>\`
+  otherwise (dolg, monolith, zombied, killer, woman, …). It rewrites the voice
+  from dxml's `on_specific_character_init`, on top of whichever profile wins, so
+  the pack ships no `configs/gameplay/character_desc_*.xml`: a copy of one would
+  drop another mod's profiles (GAMMA's Dux kit) and crash a save holding one. Delete
+  the 29 copies the voice pack brings. Also ships scenario /
   trader / dialog / multiplayer / player voices and `scripts/mob_sound.script`
   (vanilla trader-monolog router, data-only delta — routes the UA scenario lines).
   - Carried over from the previous "Additional Ukrainian Voices" mod (the new
@@ -25,8 +28,9 @@ The Ukrainizator translations/textures and the voice-over packs (~210 MB) are
 **gitignored** — they're other authors' redistributable content. Re-fetch them
 from their ModDB pages and extract into `gamedata/` to build with `-UA`.
 
-**Tracked here:** this README and our patched `gamedata/scripts/ui_options.script`
-(everything else under `gamedata/` is ignored).
+**Tracked here:** this README, our patched `gamedata/scripts/ui_options.script`
+and our `gamedata/scripts/xrr_ua_voices.script` (everything else under
+`gamedata/` is ignored).
 
 ## `ui_options.script` patch (why it's tracked)
 
