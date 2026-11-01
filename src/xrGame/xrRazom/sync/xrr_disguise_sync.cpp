@@ -4,6 +4,7 @@
 #include "xrr_relation_sync.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_rpc_pda.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_manager.h"
@@ -340,6 +341,7 @@ namespace
         u32     last_tg       = 0;
         s32     last_sent     = -1;
         bool    allies_pinned = false;
+        u64     stat_minute_from = 0;   // game ms; vanilla's last_min_scan
     };
 
     xr_map<u16, DisguiseProxyMem> s_disguise_mem;
@@ -417,6 +419,18 @@ namespace
             mem.last_sent = v;
             xrr_send_disguise_suspicion(proxy_id, static_cast<u8>(v));
         }
+    }
+
+    // vanilla increment_disguise_statistic: a minute of game time passed under watch
+    void disg_count_watched_minute(XrrNetManager* mgr, u16 proxy_id, DisguiseProxyMem& mem)
+    {
+        const u64 now = Level().GetGameTime();
+        if (!mem.stat_minute_from) mem.stat_minute_from = now;
+        if (now - mem.stat_minute_from <= 60 * 1000) return;
+        mem.stat_minute_from = now;
+
+        const u64 netid = mgr->dummies().peer_netid(proxy_id);
+        if (netid) xrr_pda_send_stat_increment(mgr, netid, "minutes_disguised", 1, 0, 0);
     }
 
     void disg_unpin_allies(XrrNetManager* mgr, u16 proxy_id, DisguiseProxyMem& mem)
@@ -581,6 +595,7 @@ namespace
                     disg_host_expose(proxy_id, comm, e.is_enem, true_faction, mem);
                     return;
                 }
+                disg_count_watched_minute(mgr, proxy_id, mem);
             }
         }
 

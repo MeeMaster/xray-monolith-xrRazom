@@ -434,6 +434,37 @@ local function patch_anomaly_before_activate_proxy_bypass()
     end
 end
 
+-- Rank/rept 0: OnStatIncrement then takes the peer's own game_statistics values.
+local function credit_avatar_stat(avatar_id, key)
+    local netid = XrrPlayers():PlayerDummyPeerNetid(avatar_id)
+    local pda = XrrPda()
+    if not (pda and netid and netid ~= "0") then return end
+    pda:SendStatIncrement(netid, key, 1, 0, 0)
+end
+
+-- "Infantile Pleasure": vanilla counts a smashed box only for AC_ID or an IsStalker NPC.
+local function patch_box_smash_attribution()
+    local binder = bind_physic_object and bind_physic_object.generic_physics_binder
+    if not (binder and binder.death_callback) then
+        log("[xrRazom][box] bind_physic_object.generic_physics_binder.death_callback missing — peer box smashes won't count")
+        return
+    end
+    local box_visuals = {
+        [ [[dynamics\box\box_metall_01]] ] = true,
+        [ [[dynamics\box\box_wood_01]] ]   = true,
+        [ [[dynamics\box\box_wood_02]] ]   = true,
+    }
+    local orig = binder.death_callback
+    function binder:death_callback(victim, who)
+        orig(self, victim, who)
+        if not (who and XrrPeerCount > 0 and XrrPlayers():IsPlayerDummy(who:id())) then return end
+        local ini = victim:spawn_ini()
+        if (ini and ini:section_exist("drop_box")) or box_visuals[victim:get_visual_name()] then
+            credit_avatar_stat(who:id(), "boxes_smashed")
+        end
+    end
+end
+
 -- "Down to Earth": vanilla heli_binder:on_hit credits only AC_ID or an IsStalker NPC.
 local function patch_heli_kill_attribution()
     local heli_b = bind_heli and bind_heli.heli_binder
@@ -452,19 +483,10 @@ local function patch_heli_kill_attribution()
         if not (heli and heli:GetfHealth() <= 0.005) then return end   -- only the lethal hit
         st.__xrr_heli_credited = true
 
-        local peer_netid = XrrPlayers():PlayerDummyPeerNetid(enemy_id)
-        if not peer_netid or peer_netid == "0" then return end
-        local pda = XrrPda()
-        if not pda then return end
-
-        local function credit(key)
-            local s = game_statistics.actor_statistics[key]
-            pda:SendStatIncrement(peer_netid, key, 1, s and s.rank or 0, s and s.rept or 0)
-        end
-        credit("helicopters_downed")
+        credit_avatar_stat(enemy_id, "helicopters_downed")
         local proxy = db.storage[enemy_id] and db.storage[enemy_id].object
         if proxy and IsLauncher(proxy:active_item()) then
-            credit("helicopters_downed2")   -- RPG / launcher bonus
+            credit_avatar_stat(enemy_id, "helicopters_downed2")   -- RPG / launcher bonus
         end
     end
 end
@@ -524,7 +546,18 @@ local function patch_arena_reward_all()
         end
         _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
         _G.xrr_story_quest_handlers["__" .. name] = function(npc_host_id)
-            dialogs_bar[name](nil, nil)   -- the wrap above: pay host + broadcast
+            -- The fight is the claiming peer's: the host pays, the peer counts it.
+            local conn = _G.xrr_quest_accept_conn
+            local pid = conn and XrrPlayers():GetPeerLocalIdByConn(conn)
+            local gs = game_statistics
+            local orig_inc = gs.increment_statistic
+            gs.increment_statistic = function(key, ...)
+                if key ~= "arena_battles" then return orig_inc(key, ...) end
+            end
+            local ok, err = pcall(dialogs_bar[name], nil, nil)   -- the wrap above: pay host + broadcast
+            gs.increment_statistic = orig_inc
+            if not ok then error(err, 0) end
+            if pid and pid > 0 then credit_avatar_stat(pid, "arena_battles") end
         end
     end
     wrap_reward("arena_give_reward")
@@ -982,6 +1015,7 @@ function apply()
     patch_reset_goodwill_own()
     patch_dynamic_news_avatar()
     patch_anomaly_before_activate_proxy_bypass()
+    patch_box_smash_attribution()
     patch_heli_kill_attribution()
     patch_peer_heli_binder()
     patch_arena_reward_all()

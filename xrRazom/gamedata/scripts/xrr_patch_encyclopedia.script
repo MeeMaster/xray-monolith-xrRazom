@@ -169,6 +169,8 @@ function on_game_start()
     end
     mute_during_apply(actor_menu, "set_notification")
     mute_during_apply(enc, "set_article")
+    -- The "articles" count and its rank belong to whoever found the entry.
+    mute_during_apply(game_statistics, "increment_statistic")
     _orig_unlock_note    = enc.unlock_note
     _orig_unlock_article = enc.unlock_article
     -- The module env is this table, so the tab's own internal calls hit the wrappers too.

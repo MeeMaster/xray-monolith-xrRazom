@@ -583,6 +583,17 @@ PDA counters are pure Lua state, so no C++ chokepoint can exist for them.
 `CEntityAlive::Die`), `xrr_patch_stealth_kill_detection.script`, and `xrr_on_stash_cleaned`
 (`stashes_found`: the treasure table lives on the host, so the sender of `MAP_SPOT_STASH_REMOVE` is
 credited). The peer applies it with `game_statistics.increment_statistic`.
+`patch_box_smash_attribution` credits `boxes_smashed`: the host runs the box's death callback with the
+avatar as `who`, and the peer's replayed destroy (`ForceDestroy`) has no `who`. The arena reward
+handler (`patch_arena_reward_all`) credits `arena_battles` to the claiming peer and drops the host's
+own count of it. `disg_count_watched_minute` (`sync/xrr_disguise_sync.cpp`) credits
+`minutes_disguised` once per game minute in which a host NPC watches the disguised avatar, which
+is vanilla's `increment_disguise_statistic`. These credits send rank and reputation 0, so the peer's own
+`game_statistics` values apply (`OnStatIncrement` turns 0 into nil).
+
+**A shared encyclopedia unlock does not count `articles`.** Vanilla `unlock_article` increments the
+stat, so `xrr_patch_encyclopedia.script` mutes `increment_statistic` during an inbound apply. Only the
+player who found the entry gets the count and its rank.
 
 **`OnPeerStatsRestore` sets counts; it never increments them.** It writes `actor_statistics[k].count`
 as `game_statistics.load_state` does (`xrr_net_client.script`). `increment_statistic` would award the
@@ -1105,9 +1116,19 @@ Behaviour:
   floor; a fix needs a persisted died flag). A dropped connection loses the last report window of the
   condition blob, the stats blob and `PEER_PROGRESS` (5 s, 1 s, 0.5 s); a clean quit flushes them. A
   peer that left near death comes back with its wounds at full size and can bleed out in seconds.
-- **Statistics:** reported but not re-traced: `arena_battles` credited
-  to the host; `killed_companions`, `killed_prisoners`, `enemies_surrendered` and `boxes_smashed` not
-  credited for a peer.
+- **Statistics:**
+  - **Surrender:** `enemies_surrendered` and `killed_prisoners` are never counted for a peer, because
+    the surrender mechanic itself does not reach peers. `xrs_kill_wounded`'s `npc_on_update` judges
+    only the host actor, and the surrender dialog needs a `victim_surrender` that mirrors never get.
+  - **Artefact list:** `game_statistics.actor_artefacts`, the dedupe list for `artefacts_found`, is not
+    in the stats blob. After a fresh boot, an artefact the peer owned but was not carrying counts again
+    when picked up.
+  - **Ironman and difficulty flags:** the ironman, difficulty-change and debug flags behind Murky
+    Spirit and Invictus are machine-local info portions, so they reset on a rejoin.
+  - **Restore order:** a `STAT_INCREMENT` that lands before the `PEER_STATS` restore is overwritten by
+    the restore's SET.
+  - **Artefacts detected:** `artefacts_detected` misses an artefact whose zone link had not reached the
+    peer yet.
 - **Goodwill:** a peer-side writer
   outside a condlist that the host also runs would apply twice; none is known (watch for doubled
   `forwarded shared` lines).

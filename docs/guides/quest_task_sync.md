@@ -953,8 +953,6 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   host's hardcore achievement.
 
 **Achievements**
-- A peer that earns `tourist` runs vanilla's `create_random_stash` locally (three stashes the host never
-  sees) and the host spawns three real ones, so the originator sees six.
 - With a host in ironman and a peer not, the peer's PDA can read one more achievement than its total.
 
 **Arena**
