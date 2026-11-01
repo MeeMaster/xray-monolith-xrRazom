@@ -628,5 +628,5 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
 - **Registry:** squads `classify_squad` skips (monster and zombied squads, communities outside its faction
   list) get no spot and no `IsTrackedSquad`. The UPSERT's member list feeds the PDA-3 relation
   ([squad marks](coop_ui.md)).
-- **`PLAYER_STATE: no avatar`** lines while the join bulk applies are noise: the host's avatar spawns a
-  few seconds after the peer's world is ready.
+- **`PLAYER_STATE: no avatar`** while the join bulk applies is noise, logged once per sender and
+  message: the host's avatar spawns a few seconds after the peer's world is ready.

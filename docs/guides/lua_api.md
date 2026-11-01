@@ -383,8 +383,8 @@ change callback: poll `GetPeerVar` where the value is used. On the host,
 `Set/GetPeerVar` is session-only scratch (the host's own state belongs in its
 pstor, which rides the savegame); use the `…Of(nickname, …)` pair to reach any
 peer's store. Limits: key ≤ 64 chars, value ≤ 4096 bytes, 32 vars per peer.
-The 32-var cap is enforced by the host: a peer's 33rd var still reads back
-locally until its next rejoin, and the drop is logged on the host.
+A peer refuses its own 33rd var with a log line, so it never reads back a
+var the host would drop; the host enforces the same cap.
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
@@ -522,7 +522,7 @@ and read the resulting meter for the vanilla bar.
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `NearestPlayerInRangeXZ(x, z, max_dist)` | 3×`float` | `string` | Host-only. Nearest player, living or not, within `max_dist` (horizontal XZ) of `(x,z)`: `""` = none, `"host"` = the host actor, otherwise a decimal netid. Lets a peer standing on an unowned base trigger and sustain a capture the same way the host actor does. |
+| `NearestPlayerInRangeXZ(x, z, max_dist)` | 3×`float` | `string` | Host-only. Nearest living player within `max_dist` (horizontal XZ) of `(x,z)`: `""` = none, `"host"` = the host actor, otherwise a decimal netid. Lets a peer standing on an unowned base trigger and sustain a capture the same way the host actor does. |
 
 ### Animations
 

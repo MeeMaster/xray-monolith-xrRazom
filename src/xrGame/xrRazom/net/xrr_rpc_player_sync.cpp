@@ -60,13 +60,18 @@ static u32 gns_lag_ms(HSteamNetConnection sender)
 
 static CObject* resolve_dummy_object(XrrNetManager* mgr, u64 sender_netid, const char* tag)
 {
+    auto& logged = xrr_player_sync_state().no_avatar_logged;
     const u16 client_id = mgr->dummies().client_id(sender_netid);
     if (client_id == u16(-1))
     {
-        Msg("![xrRazom][player-sync] %s: no avatar for peer=%llu", tag, sender_netid);
+        if (logged.insert({ sender_netid, tag }).second)
+            Msg("![xrRazom][player-sync] %s: no avatar for peer=%llu (logged once until it registers)",
+                tag, sender_netid);
         return nullptr;
     }
 
+    logged.erase(logged.lower_bound({ sender_netid, nullptr }),
+                 logged.lower_bound({ sender_netid + 1, nullptr }));
     return Level().Objects.net_Find(client_id);
 }
 

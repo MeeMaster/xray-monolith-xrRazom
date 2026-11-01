@@ -248,7 +248,7 @@ XrrPlayers():NearestPlayerInRangeXZ(x, z, r) -- host-only: who is closest to
                                              -- "host", or a peer's netid
 ```
 
-The first three count the local player as well as the avatars, and only
+All but `AnyPeerBeyond` count the local player as well as the avatars, and only
 living players. "Host-only" means they return `false` (or `""`) anywhere but
 a hosting machine — solo included, so keep your vanilla test for the solo branch. The
 zone pair is what `patch_actor_in_zone_team` in `xrr_patch_common.script` uses
@@ -968,9 +968,8 @@ local v = XrrPlayers():GetPeerVar("mymod_cooldown")        -- "" when unset
 Values are strings — serialize numbers/tables yourself (concatenate, or a
 small JSON-ish encoder). Limits: key ≤ 64 chars, value ≤ 4096 bytes,
 32 vars per player. An oversized key or value is refused on the writing
-machine with a log line. A 33rd var is dropped by the host — the line is in
-the *host's* log, and on the peer the var is simply missing after the next
-rejoin. On the host itself, `SetPeerVar` is session-only scratch; the host's
+machine with a log line, and so is a peer's 33rd var: `GetPeerVar` reads
+`""` for it at once. On the host itself, `SetPeerVar` is session-only scratch; the host's
 own state belongs in its pstor, which rides the savegame.
 
 A typical shape — carrying a module-local value across rejoins:

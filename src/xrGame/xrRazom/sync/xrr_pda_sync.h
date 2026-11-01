@@ -77,7 +77,8 @@ namespace XrrPdaSync
     void recv_delta_stash_add   (u32 host_id, pcstr spot, pcstr section,
                                  float x, float y, float z, u32 lvid, u16 gvid,
                                  pcstr hint);
-    void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section);
+    // sender_netid: the peer that emptied the stash, credited with the find on the host.
+    void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section, u64 sender_netid);
 
     void recv_join_stash_spot   (u32 host_id, pcstr spot, pcstr section,
                                  float x, float y, float z, u32 lvid, u16 gvid,

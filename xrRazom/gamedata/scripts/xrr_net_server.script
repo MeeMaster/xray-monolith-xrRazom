@@ -261,7 +261,7 @@ function on_game_start()
     xrr_wrap_mutant_loot_host()
 end
 
-function xrr_on_stash_cleaned(host_id)
+function xrr_on_stash_cleaned(host_id, peer_netid)
     local m_data = alife_storage_manager.get_state()
     local section = ""
     if m_data.player_created_stashes then
@@ -283,7 +283,11 @@ function xrr_on_stash_cleaned(host_id)
         treasure_manager.caches[host_id] = nil
     end
     if section == "" and was_treasure then
-        game_statistics.increment_statistic("stashes_found")
+        local s = game_statistics.actor_statistics["stashes_found"]
+        local pda = XrrPda()
+        if pda and peer_netid and peer_netid ~= "0" then
+            pda:SendStatIncrement(peer_netid, "stashes_found", 1, s and s.rank or 0, s and s.rept or 0)
+        end
         xrr_with_news_broadcast(news_manager.send_treasure, 1)
     end
     return section

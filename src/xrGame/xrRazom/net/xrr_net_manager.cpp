@@ -1451,6 +1451,14 @@ void XrrNetManager::send_final_peer_reports(lua_State* L)
     xrr_peer_pstor_flush(this, L, "session end");
     // The last boundary: a skip here is an error.
     xrr_peer_mdata_send(this, L, "session end", true /* final boundary */);
+    // The periodic reports' last window. Their collectors read db.actor; without an actor
+    // they would ship defaults. Actor() itself needs the level: a menu-side end has none.
+    if (!m_is_host && L && g_pGameLevel && g_pGameLevel->bReady && Actor())
+    {
+        xrr_lua_call_safe(L, "xrr_condition_report_flush", 0);
+        xrr_lua_call_safe(L, "xrr_stats_report_flush", 0);
+        xrr_peer_progress_flush(this);
+    }
 
     // A later session in the same world mints its own stand-in.
     xrr_proxy_drop_host_actor_wire_id("session end");

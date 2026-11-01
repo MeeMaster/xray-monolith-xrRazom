@@ -468,14 +468,16 @@ void CActor::Load(LPCSTR section)
 				sndHit[hit_type].back().create(_GetItem(hit_snds, i, tmp), st_Effect, sg_SourceType);
 			}
 			char buf[256];
+			// xrRazom: the path is the section name, and the peer avatar dies with the actor's voice.
+			pcstr die_dir = xrr_is_remote_authored(this) ? "actor" : *cName();
 
-			::Sound->create(sndDie[0], strconcat(sizeof(buf), buf, *cName(), "\\die0"), st_Effect,
+			::Sound->create(sndDie[0], strconcat(sizeof(buf), buf, die_dir, "\\die0"), st_Effect,
 			                SOUND_TYPE_MONSTER_DYING);
-			::Sound->create(sndDie[1], strconcat(sizeof(buf), buf, *cName(), "\\die1"), st_Effect,
+			::Sound->create(sndDie[1], strconcat(sizeof(buf), buf, die_dir, "\\die1"), st_Effect,
 			                SOUND_TYPE_MONSTER_DYING);
-			::Sound->create(sndDie[2], strconcat(sizeof(buf), buf, *cName(), "\\die2"), st_Effect,
+			::Sound->create(sndDie[2], strconcat(sizeof(buf), buf, die_dir, "\\die2"), st_Effect,
 			                SOUND_TYPE_MONSTER_DYING);
-			::Sound->create(sndDie[3], strconcat(sizeof(buf), buf, *cName(), "\\die3"), st_Effect,
+			::Sound->create(sndDie[3], strconcat(sizeof(buf), buf, die_dir, "\\die3"), st_Effect,
 			                SOUND_TYPE_MONSTER_DYING);
 
 			m_HeavyBreathSnd.create(pSettings->r_string(section, "heavy_breath_snd"), st_Effect,

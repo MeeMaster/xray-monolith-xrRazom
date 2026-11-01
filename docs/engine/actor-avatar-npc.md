@@ -182,8 +182,11 @@ one for the host's own actor and one for each other peer, never one for itself
   to the player the avatar stands for (`xrr_relay_npc_hit_to_peer` on the host,
   `xrr_send_peer_actor_hit` on a peer).
 - `Die` bypasses `CActor::Die`, which is written for the player (death camera, game-over tutorial), and
-  calls `CEntityAlive::Die` directly. `apply_death`, on the owner's `PLAYER_DIED`, is the only way an
-  avatar dies; `apply_player_state` keeps streamed health above zero.
+  calls `CEntityAlive::Die` directly, then plays `CActor::Die`'s death cry (`sndDie`) itself.
+  `apply_death`, on the owner's `PLAYER_DIED`, is the only way an avatar dies; `apply_player_state`
+  keeps streamed health above zero.
+- `CActor::Load` builds the death sounds' path from the object name (`cName()`), not from a key, so
+  for an avatar (`xrr_is_remote_authored`) it uses `actor` instead: `[xrr_avatar]` ships none.
 - `net_Export` / `net_Import`, `net_Relevant` and `OnEvent` skip `CActorMP`'s vanilla-MP versions.
 - `UpdateArtefactsOnBeltAndOutfit` is empty: `CActor`'s version keys its interval on a function-local
   static shared by every `CActor`, so an avatar running it would starve the local player's update.

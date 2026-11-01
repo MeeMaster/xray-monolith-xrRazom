@@ -4,6 +4,7 @@
 #include "xrCore/_stl_extensions.h"
 #include "xrr_phased_gesture.h"
 #include <unordered_map>
+#include <set>
 
 class XrrNetManager;
 class CInventoryItem;
@@ -52,6 +53,10 @@ struct XrrPlayerSyncState
 
     // false init: PLAYER_DIED fires only once a tick has announced this life.
     bool      last_alive { false };
+
+    // (sender, message tag) already logged as having no avatar; else every packet before
+    // the avatar registers logs. Tags are string literals, compared by address.
+    std::set<std::pair<u64, const char*>> no_avatar_logged;
 
     bool inv_force_send{ true };  // initial join: fires the first snapshot
 

@@ -352,19 +352,28 @@ static u32 lua_players_peer_local_id_by_conn(XrrPlayersFacade*, u32 conn)
 // scratch, as the host's own persistent state belongs in the actor pstor.
 static void lua_players_set_peer_var(XrrPlayersFacade*, pcstr key, pcstr value)
 {
-    if (!key || !key[0] || xr_strlen(key) > 64)
+    if (!key || !key[0] || xr_strlen(key) > XRR_PEER_VAR_KEY_MAX)
     {
         Msg("![xrRazom][PeerVar] SetPeerVar: bad key");
         return;
     }
-    if (value && xr_strlen(value) > 4096)
+    if (value && xr_strlen(value) > XRR_PEER_VAR_VALUE_MAX)
     {
-        Msg("![xrRazom][PeerVar] SetPeerVar('%s'): value over 4096 bytes — refused", key);
+        Msg("![xrRazom][PeerVar] SetPeerVar('%s'): value over %u bytes — refused", key,
+            XRR_PEER_VAR_VALUE_MAX);
         return;
     }
     XrrNetManager* mgr = M();
+    const bool to_host = !mgr->is_host() && mgr->is_session_active();
+    const bool erase   = !value || !value[0];
+    if (to_host && !erase && !xrr_local_peer_var_fits(key))
+    {
+        Msg("![xrRazom][PeerVar] SetPeerVar('%s'): %u vars already set — refused", key,
+            XRR_PEER_VAR_COUNT_MAX);
+        return;
+    }
     xrr_local_peer_var_store(key, value ? value : "");
-    if (!mgr->is_host() && mgr->is_session_active())
+    if (to_host)
         xrr_send_peer_var_set(mgr, key, value ? value : "");
 }
 
@@ -456,7 +465,8 @@ static u32 lua_players_send_money(XrrPlayersFacade*, pcstr target_netid_str, u32
     return xrr_player_send_money_transfer(M(), xrr_str_to_u64(target_netid_str), amount);
 }
 
-// Host only. "" = none in range, "host" = the host actor, else the peer's netid string.
+// Host only, living players only. "" = none in range, "host" = the host actor, else the
+// peer's netid string.
 static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, float z,
                                                    float max_dist)
 {
@@ -476,14 +486,15 @@ static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, f
         if (d2 <= best_sq) { best_sq = d2; found = true; best_host = is_host; best_netid = netid; }
     };
 
-    if (CActor* a = Actor())
+    CActor* a = Actor();
+    if (a && a->g_Alive())
         consider(a->Position(), true, 0);
 
     for (u32 hid : mgr->dummies().host_ids())
     {
-        CObject* o = Level().Objects.net_Find(static_cast<u16>(hid));
-        if (!o) continue;
-        consider(o->Position(), false, mgr->dummies().peer_netid(hid));
+        CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(hid)));
+        if (!ea || !ea->g_Alive()) continue;
+        consider(ea->Position(), false, mgr->dummies().peer_netid(hid));
     }
 
     if (!found) return buf;

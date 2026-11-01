@@ -1009,6 +1009,11 @@ void CXrrPeerAvatar::Die(CObject* who)
     // CEntityAlive::Die still runs the death callback, GE_ASSIGN_KILLER and the ragdoll.
     conditions().SetHealth(0.f);
     CEntityAlive::Die(who);
+    // CActor::Die's death cry, replayed here.
+    ::Sound->play_at_pos(sndDie[Random.randI(SND_DIE_COUNT)], this, Position());
+    m_HeavyBreathSnd.stop();
+    m_BloodSnd.stop();
+    m_DangerSnd.stop();
     mstate_wishful &= ~mcAnyMove;
     mstate_real    &= ~mcAnyMove;
 }

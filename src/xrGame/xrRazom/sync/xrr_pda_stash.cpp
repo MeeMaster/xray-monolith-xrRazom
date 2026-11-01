@@ -274,7 +274,7 @@ void recv_delta_stash_add(u32 host_id, pcstr spot, pcstr section,
     apply_add(host_id, spot, section, hint);
 }
 
-void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section)
+void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section, u64 sender_netid)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
@@ -289,7 +289,9 @@ void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section)
             luabind::functor<pcstr> fn;
             if (ai().script_engine().functor("xrr_on_stash_cleaned", fn))
             {
-                pcstr s = fn(host_id);
+                char netid_buf[32];
+                snprintf(netid_buf, sizeof(netid_buf), "%llu", (unsigned long long)sender_netid);
+                pcstr s = fn(host_id, (pcstr)netid_buf);
                 if (s && *s) bp_section = s;
             }
         }

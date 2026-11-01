@@ -198,7 +198,7 @@ enum MapSpotDeltaAction : u8
     MAP_SPOT_HINT            = 0x09,
 };
 
-static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
+static void handle_map_spot_delta(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     u8 action = rd.r_u8();
     switch (action)
@@ -278,7 +278,9 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         xrr_copy_strview(spot_buf, spot);
         char item_buf[128];
         xrr_copy_strview(item_buf, item_section);
-        XrrPdaSync::recv_delta_stash_remove(srv_id, spot_buf, item_buf);
+        XrrNetManager* mgr = XrrNetManager::get();
+        const u64 sender_netid = mgr ? mgr->get_player_manager()->netid_by_conn(sender) : 0;
+        XrrPdaSync::recv_delta_stash_remove(srv_id, spot_buf, item_buf, sender_netid);
         break;
     }
     case MAP_SPOT_HINT:
@@ -561,7 +563,7 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::TASK_UPDATE:          handle_task_update(L, rd); return true;
     case XrrMsgType::TASK_ENEMY_SPOT:      handle_task_enemy_spot(L, rd); return true;
     case XrrMsgType::FORCED_TASK:          handle_forced_task(L, rd); return true;
-    case XrrMsgType::MAP_SPOT_DELTA:       handle_map_spot_delta(L, rd); return true;
+    case XrrMsgType::MAP_SPOT_DELTA:       handle_map_spot_delta(L, rd, sender); return true;
     case XrrMsgType::SQUAD_REGISTRY:       XrrSquadSync::recv_delta(rd); return true;
     case XrrMsgType::MAP_MARK:             xrr_map_mark_receive(rd, sender); return true;
     case XrrMsgType::PEER_STASH_DEPLOY:    handle_peer_stash_deploy(L, rd, sender); return true;

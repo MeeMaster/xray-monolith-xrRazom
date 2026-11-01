@@ -477,6 +477,11 @@ because the allocator can reuse the old address; the session reset disarms too
 (`xrr_peer_report_session_reset`). That is why the restore is sent even when empty: it is what arms a
 first-time joiner.
 
+**A clean session end sends each report's last window.** `XrrNetManager::send_final_peer_reports`
+runs the Lua `xrr_condition_report_flush` and `xrr_stats_report_flush` and `xrr_peer_progress_flush`
+before the link closes, only while the peer's actor exists: the collectors read `db.actor`, and
+without one they would ship defaults. A dropped link keeps the host's last periodic report.
+
 ### Health and vitals
 
 **Peer health is not in the condition blob.** It rides `PLAYER_STATE` into `PeerPlayerData::health`. On
@@ -562,8 +567,9 @@ PDA counters are pure Lua state, so no C++ chokepoint can exist for them.
 
 **`STAT_INCREMENT` carries what the peer cannot count.** Its users are `patch_heli_kill_attribution`
 (`helicopters_downed`: the heli lives on the host, and a `CHelicopter` never reaches
-`CEntityAlive::Die`) and `xrr_patch_stealth_kill_detection.script`. The peer applies it with
-`game_statistics.increment_statistic`.
+`CEntityAlive::Die`), `xrr_patch_stealth_kill_detection.script`, and `xrr_on_stash_cleaned`
+(`stashes_found`: the treasure table lives on the host, so the sender of `MAP_SPOT_STASH_REMOVE` is
+credited). The peer applies it with `game_statistics.increment_statistic`.
 
 **`OnPeerStatsRestore` sets counts; it never increments them.** It writes `actor_statistics[k].count`
 as `game_statistics.load_state` does (`xrr_net_client.script`). `increment_statistic` would award the
@@ -1048,10 +1054,6 @@ Behaviour:
   reconcile by id.
 - **Night vision is not restored** after a gear restore: the lights mask has no night-vision bit.
 - **The first launcher shot after a fresh equip can be a dud** (the asynchronous rocket attach).
-- **The avatar dies silently.** `CActor::Load` builds its death sounds from the object name, so the
-  avatar asks for `sounds\xrr_avatar\die0..3`, which xrRazom does not ship (four `Can't find sound`
-  lines per load). It should play the actor's; the name comes from `cName()`, not a config key, so the
-  ltx cannot redirect it.
 - **PeerDb may drift from the peer's real inventory** †. `XrrPeerDb::store_inventory` replaces the
   record, while `on_item_add` / `on_item_remove` patch it in between without a log, and a save bakes in
   whatever drift there is. No item loss is proven. To settle it, log section and id on add and remove,
@@ -1064,13 +1066,10 @@ Behaviour:
   `ignore_enemy_by_overrides` still give avatars a hand-rolled answer (`relation >= 2`) instead of the
   mod body. The "any player" sites (tasks, bounty credit, companion assist, heli flags) are not fixed.
 - **Vitals:** a host save and load after a peer died returns that peer alive at 1 % (the sidecar's 0.01
-  floor; a fix needs a persisted died flag). `send_final_peer_reports` flushes only pstor and m_data:
-  the condition blob (`xrr_condition_report_flush` runs only on a level change), the stats blob and
-  `PEER_PROGRESS` lose their last report window (5 s, 1 s, 0.5 s) on a quit and rejoin. A peer that
-  left near death comes back with its wounds at full size and can bleed out in seconds.
-- **Statistics:** `stashes_found` and its +10 rank are credited to the host when a peer loots a
-  treasure stash: `xrr_on_stash_cleaned` (`xrr_net_server.script`) runs `increment_statistic` on
-  `db.actor`, and the peer is credited nothing. Reported but not re-traced: `arena_battles` credited
+  floor; a fix needs a persisted died flag). A dropped connection loses the last report window of the
+  condition blob, the stats blob and `PEER_PROGRESS` (5 s, 1 s, 0.5 s); a clean quit flushes them. A
+  peer that left near death comes back with its wounds at full size and can bleed out in seconds.
+- **Statistics:** reported but not re-traced: `arena_battles` credited
   to the host; `killed_companions`, `killed_prisoners`, `enemies_surrendered` and `boxes_smashed` not
   credited for a peer.
 - **Goodwill:** a peer-side writer
@@ -1150,4 +1149,4 @@ Code:
   `peer … is DOWN`, `peer … is UP (reason=…)`. `local actor recreated — …`: an actor respawn forgot
   the state; `on_rescue_granted: no medkit left to consume` (rescuer): a grant with nothing to spend.
 - `PLAYER_STATE: no avatar` while a join bulk applies is noise: the host's avatar spawns a few seconds
-  after the peer's world is ready.
+  after the peer's world is ready. It logs once per sender and message until that avatar resolves.

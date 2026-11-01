@@ -123,15 +123,16 @@ void xrr_send_peer_condition_restore(XrrNetManager* mgr, u64 peer_netid, pcstr b
 }
 
 // Peer-authored: a dozen local game_statistics sources the host never sees.
-void xrr_peer_progress_poll(XrrNetManager* mgr)
+static bool progress_reportable(XrrNetManager* mgr)
 {
-    if (mgr->is_host() || !mgr->is_session_active()) return;
-    if (!s_pr.progress.armed()) return;
+    if (mgr->is_host() || !mgr->is_session_active()) return false;
+    if (!s_pr.progress.armed()) return false;
     // The gear restore sets the money; before it the actor holds a fresh default.
-    if (mgr->pending_restore().has_pending()) return;
-    if (++s_pr.progress_ctr < 30) return;   // ~0.5 s at 60 fps
-    s_pr.progress_ctr = 0;
+    return !mgr->pending_restore().has_pending();
+}
 
+static void send_progress_if_changed(XrrNetManager* mgr)
+{
     CInventoryOwner* iown = smart_cast<CInventoryOwner*>(Actor());
     if (!iown) return;
 
@@ -149,6 +150,19 @@ void xrr_peer_progress_poll(XrrNetManager* mgr)
     s_pr.last_sent_rep   = rep;
     s_pr.last_sent_money = money;
     send_peer_progress_report(mgr, rank, rep, money);
+}
+
+void xrr_peer_progress_poll(XrrNetManager* mgr)
+{
+    if (!progress_reportable(mgr)) return;
+    if (++s_pr.progress_ctr < 30) return;   // ~0.5 s at 60 fps
+    s_pr.progress_ctr = 0;
+    send_progress_if_changed(mgr);
+}
+
+void xrr_peer_progress_flush(XrrNetManager* mgr)
+{
+    if (progress_reportable(mgr)) send_progress_if_changed(mgr);
 }
 
 static void xrr_seed_peer_progress_baseline(s32 rank, s32 rep, u32 money)
@@ -200,6 +214,11 @@ void xrr_local_peer_var_store(pcstr key, pcstr value)
         s_local_peer_vars.erase(key);
     else
         s_local_peer_vars[key] = value;
+}
+
+bool xrr_local_peer_var_fits(pcstr key)
+{
+    return s_local_peer_vars.count(key) || s_local_peer_vars.size() < XRR_PEER_VAR_COUNT_MAX;
 }
 
 pcstr xrr_local_peer_var(pcstr key)
