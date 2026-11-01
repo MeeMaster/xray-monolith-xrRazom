@@ -369,6 +369,8 @@ local function apply_host()
     end
 
     function ui_sleep_dialog.UISleep:OnButtonSleep()
+        -- XrrIsHost() is also true in single-player.
+        if not XrrIsHosted() then return _orig_sleep_btn(self) end
         local forced = self.forced or (ui_sleep_dialog.GUI and ui_sleep_dialog.GUI.forced)
         if forced then
             printf("[xrRazom][Sleep] HOST forced nap hours=%s (local recovery, no broadcast)", tostring(forced))
