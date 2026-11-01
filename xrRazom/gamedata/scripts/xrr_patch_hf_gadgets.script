@@ -284,10 +284,22 @@ local function host_showcase_mount(item_id, state, args, sender_netid)
     xrr_use_intent.host_bridge(case_id, DKEY, encode_displays(case_id))
 end
 
--- The mod refuses a pickup of its display copy from a table only the host fills.
+-- Both mods refuse a pickup of their display copies from tables only the host
+-- fills. The showcase table is read directly: FDDA Redone empties the mod's handler.
 local function host_harvester_veto(avatar_id, item_id, flags)
     local obj = level.object_by_id(item_id)
     if obj then bind_artifact_harvester.harvester_actor_on_item_before_pickup(obj, flags) end
+end
+
+local function host_showcase_veto(avatar_id, item_id, flags)
+    for _, case in pairs(weapon_showcase.weapon_displays or {}) do
+        for _, world_id in pairs(case) do
+            if world_id == item_id then
+                flags.ret_value = false
+                return
+            end
+        end
+    end
 end
 
 -- The host's own mounts publish the map too; the peer has no other source.
@@ -342,6 +354,7 @@ function on_game_start()
         _orig_spawn_display  = weapon_showcase.spawn_displayed_item
         _orig_remove_display = weapon_showcase.remove_displayed_item
         xrr_use_intent.register("hf:showcase_mount", host_showcase_mount)
+        RegisterScriptCallback("xrr_on_peer_item_before_pickup", host_showcase_veto)
     end
 
     if has_harvester then
@@ -367,8 +380,7 @@ function on_game_start()
         end
 
         -- Nothing tells Lua when a bridge key changes, so the map is re-read when a
-        -- display spawns nearby. A late map lets a peer pick up a free copy:
-        -- actor_on_item_before_pickup refuses only the displays the map names.
+        -- display spawns nearby; the freeze waits on it.
         if XrrIsClient() then
             xrr_register_cleanup(function() _seen_display_blob = {} end)
 

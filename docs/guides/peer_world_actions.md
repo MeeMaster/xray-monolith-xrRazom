@@ -216,10 +216,10 @@ case.
 - **The host publishes the display map** into the case's `se_object` from both its spawn and remove
   functions, so its own mounts replicate too. On the peer the map is a mirror, and
   `respawn_weapon_displays` does nothing there.
-- **The map must arrive before a pickup.** `actor_on_item_before_pickup` refuses only the displays the
-  map names, so a late map lets a peer take the displayed gun. A `game_object_on_net_spawn` refresh
-  (weapons within 5 m) closes that window, and a 5 s `display_pump` re-reads the maps of cases within
-  30 m.
+- **The host refuses a peer's pickup of a display** (`host_showcase_veto` on
+  `xrr_on_peer_item_before_pickup`), reading its own map. The peer's mirror of the map drives the
+  freeze: a `game_object_on_net_spawn` refresh (weapons within 5 m) and a 5 s `display_pump` that
+  re-reads the maps of cases within 30 m.
 - **Pose and pin are the host's.** The display arrives as a row with its euler angle and the
   `XRR_ROW_FIXED` flag; the peer applies them at spawn. Never re-derive a pin on the peer from the map.
   The mod's freeze fixes each physics element, so the pinned test is `CPhysicsElement::isFixed()`
