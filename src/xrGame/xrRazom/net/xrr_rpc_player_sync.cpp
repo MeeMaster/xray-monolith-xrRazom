@@ -503,6 +503,21 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     raise_peer_item_drop(avatar_id, static_cast<u16>(se->ID));
 }
 
+// Mods veto pickups from Lua state only the host holds (decoy display tables);
+// the peer's own actor_on_item_before_pickup reads an empty copy. An absent hook allows.
+static bool peer_pickup_allowed(lua_State* L, u16 avatar_id, u16 item_id)
+{
+    if (!L) return true;
+    lua_getglobal(L, "xrr_host_peer_pickup_allowed");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return true; }
+    lua_pushnumber(L, avatar_id);
+    lua_pushnumber(L, item_id);
+    if (!xrr_lua_pcall(L, 2, 1, "xrr_host_peer_pickup_allowed")) return true;
+    const bool r = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return r;
+}
+
 // ITEM_INTENT TAKE_GROUND arrives before any local take: the ITEM_MOVE this
 // handler states IS the picker's take, so every refusal refuses for everyone.
 void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
@@ -581,6 +596,12 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
     // client objects.
     if (avatar_h != 0 && (best->m_bOnline || live))
     {
+        if (!peer_pickup_allowed(L, static_cast<u16>(avatar_h), static_cast<u16>(best->ID)))
+        {
+            Msg("[xrRazom][possess] pickup: %s(%u) vetoed by a host pickup hook — refused",
+                best->s_name.c_str(), best->ID);
+            return;
+        }
         if (xrr_peer_take_item(static_cast<u16>(best->ID), static_cast<u16>(avatar_h)))
             return;
     }

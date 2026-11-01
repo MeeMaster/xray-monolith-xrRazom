@@ -627,6 +627,16 @@ the peer receives it already rolled. `xrr_patch_drx_da.script` and
 `xrr_patch_anomalies.script` are two more examples (look for their
 `on_peer_*_take` handlers).
 
+**Refusing a peer's pickup: `xrr_on_peer_item_before_pickup`.** A mod that
+refuses pickups in `actor_on_item_before_pickup` from a table only the host
+fills (a display copy, a decoy) protects nothing against a peer: the peer runs
+that callback against its own empty copy. The host fires
+`xrr_on_peer_item_before_pickup(avatar_id, item_id, flags)` on a peer's ground
+pickup before the take; set `flags.ret_value = false` to refuse it. Only veto
+from host state: never act on the item or the actor, and never forward an
+animation-delay handler (FDDA's always answers `false`). The worked example is
+`xrr_patch_hf_gadgets.script`.
+
 **Drops.** When a peer drops an item, the host's `actor_on_item_drop` does
 not fire either, so mods that track dropped items never hear of it. For that,
 register `xrr_on_peer_item_drop`:

@@ -606,6 +606,16 @@ local function host_stash_pickup(obj_id, state, args, sender_netid)
 end
 xrr_use_intent.register("xrr:stash_pickup", host_stash_pickup)
 
+-- A peer's ground pickup, before any take: set flags.ret_value = false to refuse.
+-- For vetoes from host-only state; a handler must not act on the item or the actor.
+AddScriptCallback("xrr_on_peer_item_before_pickup")
+
+function xrr_host_peer_pickup_allowed(avatar_id, item_id)
+    local flags = { ret_value = true }
+    SendScriptCallback("xrr_on_peer_item_before_pickup", avatar_id, item_id, flags)
+    return flags.ret_value ~= false
+end
+
 -- Fires BEFORE the transfer, on the still-host-owned item: a handler may bake it
 -- synchronously but must not reparent or release it.
 AddScriptCallback("xrr_on_peer_item_take")
@@ -660,6 +670,7 @@ _G.OnRankingRequest          = OnRankingRequest
 _G.OnPdaStashReveal          = OnPdaStashReveal
 _G.OnMutantLootRequest       = OnMutantLootRequest
 _G.OnMutantLootClose         = OnMutantLootClose
+_G.xrr_host_peer_pickup_allowed      = xrr_host_peer_pickup_allowed
 _G.xrr_host_on_peer_item_take        = xrr_host_on_peer_item_take
 _G.xrr_host_on_peer_item_drop        = xrr_host_on_peer_item_drop
 _G.xrr_host_on_peer_new_character    = xrr_host_on_peer_new_character

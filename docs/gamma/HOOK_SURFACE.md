@@ -224,6 +224,10 @@ for events vanilla has no contract for. The one mod patches most often need:
   change reaches the taker ahead of its take. Never replay `actor_on_item_take` from it:
   the taker's own machine already ran everything actor-local. How it works:
   `docs/guides/item_sync.md#takes`.
+- `xrr_on_peer_item_before_pickup(avatar_id, item_id, flags)` — host only, a peer's ground
+  pickup, before any take; `flags.ret_value = false` refuses it. The home for a mod's pickup veto
+  that reads host-only state (display or decoy tables), which the peer's own
+  `actor_on_item_before_pickup` cannot see. Never forward an animation-delay handler (FDDA's).
 - `avatar_on_footstep(avatar, material, power, mstate)`, `avatar_on_jump(avatar)`,
   `avatar_on_land(avatar, speed)`, `avatar_on_attach_vehicle(avatar, car, seat)`,
   `avatar_on_detach_vehicle(avatar, car, seat)` (`xrr_callbacks.script`) — every machine, for each other

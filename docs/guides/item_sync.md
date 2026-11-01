@@ -640,7 +640,10 @@ callback. Host scripts that track items by id would never hear of it.
   and not answered;
 - it must be an item of the same section, within 16 m of the peer's pickup point (id and section can
   agree by accident); otherwise it is an id collision and ignored;
-- it must be online or live, and the peer must have an avatar.
+- it must be online or live, and the peer must have an avatar;
+- no host Lua handler may veto it: `xrr_host_peer_pickup_allowed` (`xrr_net_server.script`) raises
+  `xrr_on_peer_item_before_pickup`. Mods refuse pickups of their display copies from tables only the
+  host fills, which the peer's own `actor_on_item_before_pickup` cannot see.
 
 **The take seam** (`xrr_peer_take_item`, `sync/xrr_possession.cpp`), used by the ground pickup and the
 container take (a trade is not a take, and neither is companion loot, which travels as a `BUY`):

@@ -884,6 +884,7 @@ None of them fires solo, so register unconditionally.
 
 | Callback | Args | Fires |
 | --- | --- | --- |
+| `xrr_on_peer_item_before_pickup` | `avatar_id, item_id, flags` | Host, on a peer's ground pickup, before the take; `flags.ret_value = false` refuses it. For vetoes from host-only state. [Guide §4.6](modding_guide.md#46-when-a-peer-picks-something-up-or-drops-it-xrr_on_peer_item_take--_drop) |
 | `xrr_on_peer_item_take` | `avatar_id, item_id` | Host, just before a peer takes an item off the ground or out of a box or corpse (only for an item online on the host). [Guide §4.6](modding_guide.md#46-when-a-peer-picks-something-up-or-drops-it-xrr_on_peer_item_take--_drop) |
 | `xrr_on_peer_item_drop` | `avatar_id, item_id` | Host, just after a peer's dropped item lands on the ground. `avatar_id` is `65535` when the dropper has no avatar there; the item may still be offline, so read it with `alife_object`. |
 | `xrr_on_peer_new_character` | `avatar_id` | Host, once per character, when a peer that just created one first goes live, gear already on the avatar. The peer's stand-in for `new_game_equippment`. |
