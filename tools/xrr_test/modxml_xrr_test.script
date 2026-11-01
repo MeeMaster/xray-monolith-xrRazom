@@ -154,7 +154,9 @@ local function on_menu()
             return finish("error")
         end
         exec_console_cmd("start server(" .. spec.save .. "/single/alife/load) client(localhost)")
-    else
+    elseif not XrrNet():IsConnected() then
+        -- A same-level rebuild (a host save load's DETACH) passes through the menu on a
+        -- live link; reconnecting there would restart the join under the boot.
         XrrNet():Connect(spec.connect or "127.0.0.1:27015")
     end
 end
