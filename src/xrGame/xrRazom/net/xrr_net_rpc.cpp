@@ -43,6 +43,7 @@
 #include "xrr_rpc_world.h"
 #include "xrr_net_manager.h"
 #include "ai_space.h"
+#include "game_graph.h"
 #include "alife_simulator.h"
 #include "Level.h"
 #include "Actor.h"
@@ -503,21 +504,38 @@ static bool check_peer_save_load_allowed(XrrNetManager* mgr, const char* tag)
     return true;
 }
 
-static void handle_peer_quicksave_request(lua_State* L, XrrReader& rd)
+static void handle_peer_quicksave_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u64 requester = rd.r_u64();
+    rd.r_u64();                                 // the peer's own netid; the connection is authoritative
     auto* mgr = XrrNetManager::get();
     if (!check_peer_save_load_allowed(mgr, "PEER_QUICKSAVE_REQUEST")) return;
+    const u64 requester = mgr->get_player_manager()->netid_by_conn(sender);
+    if (requester == 0)
+    {
+        Msg("[xrRazom] PEER_QUICKSAVE_REQUEST dropped: unregistered sender");
+        return;
+    }
+
+    lua_getglobal(L, "OnPeerQuicksaveRequest");
+    if (!lua_isfunction(L, -1))
+    {
+        lua_pop(L, 1);
+        Msg("![xrRazom] PEER_QUICKSAVE_REQUEST: OnPeerQuicksaveRequest missing");
+        return;
+    }
     // Lets the host's on_before_save_input chain answer a refusal to that peer alone.
     xrr_lua_push_u64_str(L, requester);
-    if (!xrr_lua_call_safe(L, "OnPeerQuicksaveRequest", 1))
-        Msg("![xrRazom] PEER_QUICKSAVE_REQUEST: Lua call failed (function missing or error)");
+    if (!xrr_lua_pcall(L, 1, 1, "OnPeerQuicksaveRequest")) return;
+    const bool saved = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    if (saved) mgr->stamp_peer_save_load_cooldown();
 }
 
 static void handle_peer_load_last_save_request()
 {
     auto* mgr = XrrNetManager::get();
     if (!check_peer_save_load_allowed(mgr, "PEER_LOAD_LAST_SAVE_REQUEST")) return;
+    mgr->stamp_peer_save_load_cooldown();
     Msg("[xrRazom] PEER_LOAD_LAST_SAVE_REQUEST accepted — executing load_last_save");
     // A menu opened mid-load (a dead host pressing Space) has its scripted page freed by
     // the Lua-VM reset under a live input-stack pointer. Close any open one now, while valid.
@@ -556,7 +574,7 @@ static void handle_sleep_begin(lua_State* L, XrrReader& rd)
 
 // Teleport
 
-static void handle_peer_teleport_request(XrrReader& rd)
+static void handle_peer_teleport_request(XrrReader& rd, HSteamNetConnection sender)
 {
     auto* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host())
@@ -564,7 +582,7 @@ static void handle_peer_teleport_request(XrrReader& rd)
         Msg("![xrRazom][tp] PEER_TELEPORT_REQUEST: ignored on non-host");
         return;
     }
-    xrr_teleport_handle_request(mgr, rd);
+    xrr_teleport_handle_request(mgr, rd, sender);
 }
 
 static void handle_teleport_all(XrrReader& rd)
@@ -743,6 +761,45 @@ static bool is_actor_state_msg(XrrMsgType type)
     }
 }
 
+// Host, before the settle deferral, so the peer's reports behind it are kept: a
+// detached peer's CLIENT_READY for the loaded world ends the report discard. One for
+// another level is stale; its redirect would be held behind the DETACH and replace it.
+static bool client_ready_passes_discard(XrrReader rd, HSteamNetConnection sender)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel) return true;
+    XrrPlayerManager* players = mgr->get_player_manager();
+    const u64 netid = players->netid_by_conn(sender);
+    if (!players->discards_reports(netid)) return true;
+
+    rd.r_u64();                                 // snetid
+    rd.r_str();                                 // visual
+    rd.r_str();                                 // faction
+    rd.r_f32(); rd.r_f32(); rd.r_f32();
+    rd.r_u32();                                 // lvid
+    const u32 gvid = rd.r_u32();
+    const CGameGraph::CVertex* gv = (rd.ok && gvid < ai().game_graph().header().vertex_count())
+        ? ai().game_graph().vertex(static_cast<u16>(gvid)) : nullptr;
+    pcstr peer_level = gv ? *ai().game_graph().header().level(gv->level_id()).name() : nullptr;
+    pcstr host_level = Level().name().c_str();
+
+    if (peer_level && 0 == xr_strcmp(peer_level, host_level))
+    {
+        u32 dropped = 0;
+        players->end_report_discard(netid, dropped);
+        Msg("[xrRazom] HOST: peer %llu CLIENT_READY for the loaded world — %u reports from the "
+            "discarded timeline were dropped", netid, dropped);
+        return true;
+    }
+    // A boot stranded on fake_start has only the redirect to get out.
+    if (!peer_level || 0 == xr_strcmp(peer_level, "fake_start"))
+        return true;
+
+    Msg("! [xrRazom] HOST: CLIENT_READY from peer %llu on level '%s' dropped — its save-load "
+        "DETACH to '%s' is outstanding", netid, peer_level, host_level);
+    return false;
+}
+
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
 {
     if (type == XrrMsgType::HELLO) return;
@@ -796,6 +853,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     // entities, nor before the per-item m_data prime. Replayed from update().
     if (type == XrrMsgType::CLIENT_READY)
     {
+        if (!client_ready_passes_discard(rd, sender)) return;
         auto* mgr = XrrNetManager::get();
         const char* held = nullptr;
         if (mgr && mgr->host_broadcast_settling())   // already includes is_host
@@ -863,7 +921,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_NPC_USE:           xrr_handle_peer_npc_use(rd); break;
     case XrrMsgType::TELE_GRAB:              xrr_handle_tele_grab(rd); break;
     case XrrMsgType::TELE_RELEASE:           xrr_handle_tele_release(rd); break;
-    case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L, rd); break;
+    case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L, rd, sender); break;
     case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(); break;
     case XrrMsgType::HOST_GAME_SAVED:             handle_host_game_saved(rd); break;
     case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;
@@ -887,7 +945,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::DISGUISE_RESTORE:            xrr_handle_disguise_restore(rd, L); break;
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
-    case XrrMsgType::PEER_TELEPORT_REQUEST:       handle_peer_teleport_request(rd); break;
+    case XrrMsgType::PEER_TELEPORT_REQUEST:       handle_peer_teleport_request(rd, sender); break;
     case XrrMsgType::TELEPORT_ALL:                handle_teleport_all(rd); break;
     case XrrMsgType::ALIFE_TELEPORT:              xrr_handle_alife_teleport(rd); break;
     case XrrMsgType::MUTANT_LOOT:                 xrr_handle_mutant_loot(L, rd, sender); break;
@@ -935,6 +993,16 @@ static bool is_join_flow_candidate(u8 type_byte)
     return k_join_flow.v[type_byte];
 }
 
+// Host: a discarding peer's reports (PEER_PSTOR) keep their wire order behind the
+// CLIENT_READY that ends the discard, which this pump does not dispatch.
+static bool keeps_wire_order(HSteamNetConnection sender)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return false;
+    XrrPlayerManager* players = mgr->get_player_manager();
+    return players->discards_reports(players->netid_by_conn(sender));
+}
+
 void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
 {
     PROF_EVENT("xrr::dispatch_join");
@@ -952,7 +1020,7 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
         auto& msg = local.front();
         if (is_dropped_by_watermark(msg))
             ++dropped;
-        else if (!msg.data.empty() && is_join_flow_candidate(msg.data[0]))
+        else if (!msg.data.empty() && is_join_flow_candidate(msg.data[0]) && !keeps_wire_order(msg.sender))
         {
             dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
             // This message discarded the world (LOAD_LEVEL moved the watermark

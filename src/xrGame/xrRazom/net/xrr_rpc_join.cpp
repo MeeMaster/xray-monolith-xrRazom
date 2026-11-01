@@ -553,14 +553,18 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
         mgr->set_host_directed_level_change(true);
 
-        // The host's PEER_LIVE barrier should make this impossible. A dead actor
-        // sends PEER_LIVE with its restore pending by design, hence g_Alive().
+        // Transitions and save loads wait for PEER_LIVE, a CLIENT_READY redirect does not.
+        // A dead actor sends PEER_LIVE with its restore pending by design, hence g_Alive().
         CActor* actor = g_pGameLevel ? Actor() : nullptr;
         if (mgr->pending_restore().has_pending() && actor && actor->g_Alive())
-            Msg("! [xrRazom] LOAD_LEVEL | the gear restore is still pending — the host let a "
-                "transition through before PEER_LIVE; money and slots will not survive it");
+            Msg("! [xrRazom] LOAD_LEVEL | the gear restore is still pending — "
+                "money and slots will not survive it");
 
         mgr->reset_level_state();
+
+        // Held messages describe the world this one replaces, which the snapshot
+        // behind it covers; a union snapshot could not undo a held give.
+        xrr_world_entry().drop_held_actor_state("LOAD_LEVEL");
 
         // Every boot that expects a bundle starts here, so an id-space latch or a
         // world cut left by a boot that failed before its world step dies here too.
@@ -605,12 +609,6 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             xrr::worldrows::peer_arm_expected();
             // The queued backlog describes the world this message discards.
             xrr_msg_queue_drop_preceding(false);
-            if (load_kind == XRR_LOAD_SAVE_LOAD_DETACH)
-            {
-                // Held gives belong to the discarded timeline; a union snapshot
-                // could not undo them.
-                xrr_world_entry().drop_held_actor_state("save-load detach");
-            }
 
             xrr_world_entry().set_pending_world_sync(true);
             Msg("[xrRazom] LOAD_LEVEL | %s — disconnect + fresh rejoin, "
@@ -658,6 +656,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 mgr->pending_join().clear();
                 xrr_world_entry().clear_await_bundle();
                 xrr_world_entry().clear_await_group();
+                // Its WORLD_CREATE is discarded with no boot in flight, so this
+                // re-arms the m_data sweep the level-change flush disarmed.
+                xrr_peer_mdata_apply(L, xr_vector<u8>(), 0);
                 Msg("! [xrRazom] LOAD_LEVEL | ChangeLevel not issued — "
                     "transition gates rolled back (peer stays on %s)",
                     g_pGameLevel ? Level().name().c_str() : "<no level>");
@@ -999,6 +1000,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
             if (rpd && rpd->has_character && tries < 3)
             {
                 xrr_host_transition().note_redirect(snetid);
+                // Not live until the redirected world is: the barrier must hold for it.
+                mgr->get_player_manager()->clear_ready(snetid);
                 Msg("! [xrRazom] CLIENT_READY from '%s' on level '%s' but host is on '%s' "
                     "— redirect #%u", rnick.c_str(), peer_level, host_level, (u32)tries + 1);
 
@@ -1032,10 +1035,15 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     else
         xrr::idspace::host_grant_lease(snetid, xrr::idspace::LEASE_INITIAL);
 
-    // Lua's player_ready dies with the host's VM at every world entry; the C++
-    // ready set is cleared per level and alone gates the proxy spawn.
+    // The ready set is cleared per level and alone gates the proxy spawn.
     if (!mgr->get_player_manager()->sync_join_all(snetid, L))
         return;
+
+    // A ready peer reports its live world, even one the redirect limit left where it is.
+    u32 dropped = 0;
+    if (mgr->get_player_manager()->end_report_discard(snetid, dropped))
+        Msg("! [xrRazom] HOST: peer %llu ready off the loaded level — report discard ended "
+            "(%u dropped)", snetid, dropped);
 
     bool is_returning = false;
     xr_string nick = mgr->get_player_manager()->peer_nickname(snetid);
@@ -1086,9 +1094,12 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     xrr_proxy_spawn(mgr, snetid, nick.c_str(), visual_sec.c_str(), effective_faction.c_str(),
                     weapon_sec.c_str(), slot, x, y, z, lvid, gvid);
 
+    // Kept in C++: the host's Lua VM is rebuilt at every world entry.
+    const bool first_ready = mgr->get_player_manager()->mark_ever_ready(snetid);
     xrr_lua_push_u64_str(L, snetid);
     lua_pushstring(L, nick.c_str());
-    xrr_lua_call_safe(L, "OnClientReady", 2);
+    lua_pushboolean(L, first_ready ? 1 : 0);
+    xrr_lua_call_safe(L, "OnClientReady", 3);
 
     // Queued: the avatar spawned above only goes online later this frame, so
     // net_Find is still null here.

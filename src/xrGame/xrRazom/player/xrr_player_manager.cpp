@@ -34,6 +34,8 @@ void XrrPlayerManager::remove_peer(u64 netid)
 
     clear_ready(netid);
     clear_world(netid);
+    u32 dropped = 0;
+    end_report_discard(netid, dropped);
 }
 
 void XrrPlayerManager::rename_peer(u64 netid, pcstr new_nickname)
@@ -138,6 +140,25 @@ void XrrPlayerManager::clear_ready(u64 netid)
         m_live_peers.erase(lit);
 }
 
+bool XrrPlayerManager::mark_ever_ready(u64 netid)
+{
+    for (auto& p : m_peers)
+        if (p.netid == netid)
+        {
+            const bool first = !p.ever_ready;
+            p.ever_ready = true;
+            return first;
+        }
+    return false;
+}
+
+bool XrrPlayerManager::was_ever_ready(u64 netid) const
+{
+    for (const auto& p : m_peers)
+        if (p.netid == netid) return p.ever_ready;
+    return false;
+}
+
 void XrrPlayerManager::subscribe_world(u64 netid)
 {
     if (std::find(m_world_peers.begin(), m_world_peers.end(), netid) == m_world_peers.end())
@@ -171,12 +192,43 @@ bool XrrPlayerManager::is_live(u64 netid) const
     return false;
 }
 
+void XrrPlayerManager::begin_report_discard(u64 netid)
+{
+    if (!discards_reports(netid))
+        m_report_discard.push_back({ netid, 0 });
+}
+
+bool XrrPlayerManager::discards_reports(u64 netid) const
+{
+    for (const ReportDiscard& d : m_report_discard)
+        if (d.netid == netid) return true;
+    return false;
+}
+
+bool XrrPlayerManager::drop_report(u64 netid)
+{
+    for (ReportDiscard& d : m_report_discard)
+        if (d.netid == netid) { ++d.dropped; return true; }
+    return false;
+}
+
+bool XrrPlayerManager::end_report_discard(u64 netid, u32& dropped)
+{
+    auto it = std::find_if(m_report_discard.begin(), m_report_discard.end(),
+                           [netid](const ReportDiscard& d) { return d.netid == netid; });
+    if (it == m_report_discard.end()) return false;
+    dropped = it->dropped;
+    m_report_discard.erase(it);
+    return true;
+}
+
 void XrrPlayerManager::reset()
 {
     m_peers.clear();
     m_ready_peers.clear();
     m_world_peers.clear();
     m_live_peers.clear();
+    m_report_discard.clear();
 }
 
 PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn, u64* out_netid)
@@ -185,6 +237,7 @@ PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection c
     if (!mgr) return nullptr;
     const u64 netid = mgr->get_player_manager()->netid_by_conn(conn);
     if (netid == 0) return nullptr;
+    if (mgr->get_player_manager()->drop_report(netid)) return nullptr;
     if (out_netid) *out_netid = netid;
     const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
     return mgr->peer_db().find(nick.c_str());

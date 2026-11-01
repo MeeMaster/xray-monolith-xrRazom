@@ -32,8 +32,15 @@ public:
         u64                 netid;
         HSteamNetConnection conn;
         xr_string           nickname;
+        // Once per connection, unlike the ready set: survives transitions and
+        // save loads, which also rebuild the host's Lua VM.
+        bool                ever_ready{ false };
     };
     const xr_vector<PeerInfo>& peers() const { return m_peers; }
+
+    // True the first time only; false for an unknown netid.
+    bool mark_ever_ready(u64 netid);
+    bool was_ever_ready(u64 netid) const;
 
     bool is_ready(u64 netid) const;
 
@@ -50,15 +57,31 @@ public:
     void mark_live(u64 netid);
     bool is_live(u64 netid) const;
 
+    // From a host save load's DETACH to the peer's CLIENT_READY for the loaded
+    // world, what the peer reports belongs to the discarded timeline.
+    void begin_report_discard(u64 netid);
+    bool discards_reports(u64 netid) const;
+    // Counts the drop; false when the peer is not discarding.
+    bool drop_report(u64 netid);
+    // False when the peer was not discarding; dropped = reports dropped meanwhile.
+    bool end_report_discard(u64 netid, u32& dropped);
+
 private:
+    struct ReportDiscard
+    {
+        u64 netid;
+        u32 dropped;
+    };
+
     xr_vector<PeerInfo>  m_peers;
     xr_vector<u64>       m_ready_peers;
     xr_vector<u64>       m_world_peers;
     xr_vector<u64>       m_live_peers;
+    xr_vector<ReportDiscard> m_report_discard;
 };
 
-// nullptr for an unknown sender or one with no PeerDb record; out_netid is 0
-// only in the unknown-sender case.
+// nullptr, with out_netid 0, for an unknown sender or one whose reports a host
+// save load discards; nullptr alone for a sender with no PeerDb record.
 PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn,
                                        u64* out_netid = nullptr);
 

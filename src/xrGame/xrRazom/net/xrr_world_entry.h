@@ -115,8 +115,8 @@ struct XrrWorldEntry
          { out.swap(m_deferred_load_level); }
 
     // Actor-state group held until set_game_loaded(true) replays it, ahead of
-    // every actor_on_first_update reader. Lifetime as above; dropped on a
-    // save-load DETACH, whose gives describe the discarded timeline.
+    // every actor_on_first_update reader. Lifetime as above; dropped by every
+    // dispatched LOAD_LEVEL, whose snapshot covers it.
     void hold_actor_state(HSteamNetConnection conn, const xr_vector<u8>& raw)
          { m_held_actor_state.push_back(XrrRawMessage{ conn, raw }); }
     void take_held_actor_state(xr_vector<XrrRawMessage>& out)

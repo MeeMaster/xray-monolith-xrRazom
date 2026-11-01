@@ -16,6 +16,9 @@ class  XrrReader;
 // Manifest values dwarf pstor ones, so this bucket has its own per-key cap.
 constexpr u32 XRR_PEER_MDATA_VALUE_MAX = 32 * 1024;
 
+constexpr XrrPstorCaps XRR_PEER_MDATA_CAPS{ XRR_PEER_PSTOR_KEY_MAX, XRR_PEER_MDATA_VALUE_MAX,
+                                            XRR_PEER_PSTOR_COUNT_MAX, XRR_PEER_PSTOR_TOTAL_MAX };
+
 // Bounds the ASSEMBLED blob, which adds a tag, length and key per entry: the
 // value-sum cap would reject a legitimately full bucket and the gear bundle with it.
 constexpr u32 XRR_PEER_MDATA_BLOB_MAX =
@@ -34,9 +37,10 @@ void xrr_peer_mdata_tick(XrrNetManager* mgr, lua_State* L);
 // `final` (end_session) earns the error prefix on a skipped boundary.
 void xrr_peer_mdata_send(XrrNetManager* mgr, lua_State* L, pcstr reason, bool final = false);
 
-// Peer: the boundary above, then disarm + drop the cache. The rejoin's
-// WORLD_CREATE blob re-seeds both: the new VM's m_data is a fresh skeleton
-// until it lands, and sweeping that would delete the host's every key.
+// Peer: the boundary above, then disarm: the new VM's m_data is a fresh
+// skeleton until the WORLD_CREATE blob lands, and sweeping that would delete
+// the host's every key. The blob re-seeds the cache, except on a cross-level
+// move, which sends none and keeps the cache the flush left.
 void xrr_peer_mdata_on_level_change(XrrNetManager* mgr, lua_State* L);
 
 // Peer: overlay the blob and fire load_state at world-create, ahead of the

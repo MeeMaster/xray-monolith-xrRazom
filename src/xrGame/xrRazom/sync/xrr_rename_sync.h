@@ -12,3 +12,7 @@ struct XrrReader;
 void xrr_request_name_change(pcstr new_name);
 
 void xrr_handle_player_name_change(lua_State* L, XrrReader& rd, HSteamNetConnection sender);
+
+// The one canonical form of a player name, at every source and on the host's
+// checks; empty when nothing printable is left.
+xr_string xrr_sanitize_player_name(pcstr raw);

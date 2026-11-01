@@ -5,6 +5,7 @@
 #include "xrr_pstor_types.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_world_entry.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../ai/xrr_ai_broadcast.h"
@@ -151,15 +152,24 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
 
     read_flags(L);
 
-    u32 total = 0;
-    for (const auto& kv : s_cache) total += static_cast<u32>(kv.second.size());
-
     s_delta.buf.clear();
     s_delta.w_u8(XRR_PSTOR_MDATA);
     s_delta.w_u16(0);
     u16 count = 0;
     u32 changed = 0, deleted = 0, bytes = 0;
     xr_string names;
+
+    for (auto it = s_cache.begin(); it != s_cache.end(); )
+    {
+        if (std::find(s_keys.begin(), s_keys.end(), it->first) != s_keys.end()) { ++it; continue; }
+        emit_entry(mgr, it->first, nullptr, 0, count);
+        names += " -" + it->first;
+        ++deleted;
+        it = s_cache.erase(it);
+    }
+
+    u32 total = 0;
+    for (const auto& kv : s_cache) total += static_cast<u32>(kv.second.size());
 
     for (const xr_string& key : s_keys)
     {
@@ -183,37 +193,22 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
         }
         if (it != s_cache.end() && it->second == s_scratch.buf) continue;
 
-        // The caps the host enforces, mirrored before the commit: the cache
-        // means "what the host holds", so an entry the host would refuse must
-        // never be recorded as sent, or the key would never be retried.
-        const u32 len  = static_cast<u32>(s_scratch.buf.size());
-        const u32 prev = it != s_cache.end() ? static_cast<u32>(it->second.size()) : 0;
-        if (len > XRR_PEER_MDATA_VALUE_MAX
-            || total - prev + len > XRR_PEER_PSTOR_TOTAL_MAX
-            || (it == s_cache.end() && s_cache.size() >= XRR_PEER_PSTOR_COUNT_MAX))
+        // The cache is what the host holds: a refused entry is never recorded as
+        // sent, so it is retried.
+        const u32 len = static_cast<u32>(s_scratch.buf.size());
+        if (pcstr cap = xrr_pstor_admit(s_cache, total, XRR_PEER_MDATA_CAPS, key, s_scratch.buf))
         {
             if (s_over_cap.insert(key).second)
-                Msg("![xrRazom][PeerMData] key '%s' over cap (%u B) — not reported until it "
-                    "shrinks, the host keeps its last copy", key.c_str(), len);
+                Msg("![xrRazom][PeerMData] key '%s' over %s cap (%u B) — not reported until it "
+                    "fits, the host keeps its last copy", key.c_str(), cap, len);
             continue;
         }
         s_over_cap.erase(key);
 
-        total = total - prev + len;
-        s_cache[key].assign(s_scratch.buf.begin(), s_scratch.buf.end());
         emit_entry(mgr, key, s_scratch.buf.data(), len, count);
         names += " " + key;
         bytes += len;
         ++changed;
-    }
-
-    for (auto it = s_cache.begin(); it != s_cache.end(); )
-    {
-        if (std::find(s_keys.begin(), s_keys.end(), it->first) != s_keys.end()) { ++it; continue; }
-        emit_entry(mgr, it->first, nullptr, 0, count);
-        names += " -" + it->first;
-        ++deleted;
-        it = s_cache.erase(it);
     }
 
     lua_pop(L, 1);   // m_data
@@ -227,13 +222,14 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
             reason, changed, deleted, bytes, names.c_str());
 }
 
+// Keeps s_cache: after a level change's flush it is the host's live record,
+// which a cross-level move does not resend.
 void disarm()
 {
     s_armed   = false;
     s_applied = false;
     s_keys.clear();
     s_subs.clear();
-    s_cache.clear();
     s_next_ms = 0;
     s_timing_next_ms = 0;
     s_timing_reported = false;
@@ -416,19 +412,24 @@ bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob, u64 at)
     if (!L) return false;
     // No save_state prime ahead of the overlay: at world-create there is no
     // actor for those bodies to read.
+    const bool kept = xrr_world_entry().own_pstor_kept();
     if (blob.empty())
-        Msg("[xrRazom][PeerMData] load: empty blob — nothing to overlay");
+        Msg("[xrRazom][PeerMData] load: empty blob — nothing to overlay%s",
+            kept ? ", host-held cache kept" : "");
     else if (!apply_blob(L, blob, at))
         return false;   // not applied, so never armed — the host keeps its copy
 
     // Seeded from the host's own key set, not a re-encode of live state: only
     // that lets the first sweep after arming delete a key a mod nil'd while the
     // channel was down. Seeded here — XrrPendingRestore drops the bytes on return.
-    s_cache.clear();
-    if (!blob.empty() && !xrr_peer_mdata_split_blob(blob, s_cache))
+    if (!kept)
     {
         s_cache.clear();
-        Msg("![xrRazom][PeerMData] load: blob did not split — the first sweep re-sends every key");
+        if (!blob.empty() && !xrr_peer_mdata_split_blob(blob, s_cache))
+        {
+            s_cache.clear();
+            Msg("![xrRazom][PeerMData] load: blob did not split — the first sweep re-sends every key");
+        }
     }
 
     // Latched even with nothing applied: a first-time peer's own session is
@@ -449,6 +450,7 @@ void xrr_peer_mdata_fire_if_ready(XrrNetManager* mgr, lua_State* L)
 void xrr_peer_mdata_reset()
 {
     disarm();
+    s_cache.clear();
 }
 
 // Host
@@ -458,11 +460,9 @@ void xrr_peer_mdata_handle(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnectio
     PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender);
     if (!pd) return;
 
-    const XrrPstorCaps caps{ XRR_PEER_PSTOR_KEY_MAX, XRR_PEER_MDATA_VALUE_MAX,
-                             XRR_PEER_PSTOR_COUNT_MAX, XRR_PEER_PSTOR_TOTAL_MAX };
     const size_t held_before = pd->mdata.size();
-    const XrrPstorStoreStats st =
-        xrr_pstor_store_delta_entries(rd, pd->mdata, caps, pd->nickname.c_str(), "PeerMData");
+    const XrrPstorStoreStats st = xrr_pstor_store_delta_entries(
+        rd, pd->mdata, XRR_PEER_MDATA_CAPS, pd->nickname.c_str(), "PeerMData");
     // Plain 5 s updates repeat the peer's own send line; only a shape change logs.
     if (st.erased || pd->mdata.size() != held_before)
         Msg("[xrRazom][PeerMData] %s: stored %u keys, %u deleted (%u held)",

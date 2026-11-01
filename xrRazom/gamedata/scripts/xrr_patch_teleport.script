@@ -33,7 +33,8 @@ local function teleport_actor_wrapper(actor, npc, p)
         return
     end
 
-    if not get_console_cmd(1, "xrr_sync_teleport") or not (XrrIsHosted() or XrrIsConnected())
+    if not xrr_travel_settings_authority.session_rule("sync_teleport")
+       or not (XrrIsHosted() or XrrIsConnected())
        or not db.actor or not XrrPlayers() or not (p and p[1]) then
         return _orig_teleport_actor(actor, npc, p)
     end

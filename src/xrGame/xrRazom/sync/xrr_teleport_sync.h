@@ -1,5 +1,6 @@
 #pragma once
 #include "xrCore/xrCore.h"
+#include <steam/steamnetworkingtypes.h>
 
 struct XrrReader;
 struct XrrWriter;
@@ -9,7 +10,8 @@ class  XrrNetManager;
 // locally resolved move through the host; only xrr_teleport_apply_filtered moves
 // the local actor, so every machine teleports in one radius-gated, deduped step.
 
-// radius rides the wire: every machine gates on the originator's setting.
+// radius rides the wire: every machine gates on the host's setting. A peer's
+// request still carries its own, which the host replaces.
 struct XrrTeleportWire
 {
     Fvector dest   { 0.f, 0.f, 0.f };
@@ -31,7 +33,9 @@ void xrr_teleport_send_all(XrrNetManager* mgr, const Fvector& dest, float headin
 void xrr_teleport_send_request(XrrNetManager* mgr, const Fvector& dest, float heading,
                                bool has_dir, const Fvector& origin, u16 gvid);
 
-void xrr_teleport_handle_request(XrrNetManager* mgr, XrrReader& rd);
+// Host: sync teleport and its radius are the host's session rules. While the host's own
+// xrr_sync_teleport is off the requester alone is moved: it skipped its local move.
+void xrr_teleport_handle_request(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender);
 
 // Moves the local actor (via Lua OnTeleportApply) only when dest is on this level,
 // the actor is within radius of origin, and it is not a repeat of the last teleport.

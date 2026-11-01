@@ -8,6 +8,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../sync/xrr_mcm_sync.h"
 #include "../sync/xrr_pstor_essentials.h"
+#include "../sync/xrr_rename_sync.h"
 #include "xrr_transport.h"
 #include <cstring>
 #include <algorithm>
@@ -55,6 +56,35 @@ static u32 xrr_crc_ini(const CInifile& ini, u32 crc)
     return crc;
 }
 
+struct XrrCfgFileEntry
+{
+    xr_string name;
+    u32       crc;
+};
+
+// The load-time script rewrites: config read outside pSettings. Hashed parsed, so
+// line endings and comments don't count.
+static const xr_vector<XrrCfgFileEntry>& xrr_rewrite_files_manifest()
+{
+    static xr_vector<XrrCfgFileEntry> s_entries;
+    static bool s_done = false;
+    if (s_done)
+        return s_entries;
+    s_done = true;
+
+    xr_vector<xr_string> keys;
+    xrr_rewrite_file_keys(keys);
+    s_entries.reserve(keys.size());
+    for (const xr_string& key : keys)
+    {
+        string_path path;
+        FS.update_path(path, "$game_config$", key.c_str());
+        s_entries.push_back({ key, xrr_crc_ini(CInifile(path), 0) });
+    }
+    Msg("[xrRazom][rewrite] %u file(s) folded into the config fingerprint", (u32)s_entries.size());
+    return s_entries;
+}
+
 // CRC32 over the merged pSettings, immutable after engine init.
 static u32 xrr_local_config_fingerprint()
 {
@@ -67,23 +97,21 @@ static u32 xrr_local_config_fingerprint()
     if (pSettings)
         crc = xrr_crc_ini(*pSettings, crc);
 
-    // The load-time script rewrites are config too, read outside pSettings.
-    crc = xrr_rewrite_files_fingerprint(crc);
+    // The same per-file CRC the manifest carries, so a diff names the file.
+    for (const XrrCfgFileEntry& e : xrr_rewrite_files_manifest())
+    {
+        crc = xrr_crc_str(e.name.c_str(), crc);
+        crc = crc32(&e.crc, sizeof(e.crc), crc);
+    }
 
     s_fp   = crc;
     s_done = true;
     return s_fp;
 }
 
-// Per-file config manifest: the ini loader's byte CRC of every file it opened,
-// diffed on a fingerprint mismatch to name the files. A DIFFERS line means the
-// bytes differ, not that another file took its keys.
-struct XrrCfgFileEntry
-{
-    xr_string name;
-    u32       crc;
-};
-
+// Per-file config manifest, diffed on a fingerprint mismatch to name the files:
+// the ini loader's byte CRC of every file it opened (a DIFFERS line means the
+// bytes differ, not that another file took its keys), plus the rewrite files.
 static const xr_vector<XrrCfgFileEntry>& xrr_local_config_manifest()
 {
     static xr_vector<XrrCfgFileEntry> s_manifest;
@@ -92,19 +120,22 @@ static const xr_vector<XrrCfgFileEntry>& xrr_local_config_manifest()
         return s_manifest;
     s_done = true;
 
-    if (!pSettings)
-        return s_manifest;
-
-    // Map-sorted by key, the order the differ merges on.
-    const auto& files = pSettings->loaded_files();
-    s_manifest.reserve(files.size());
-    for (const auto& kv : files)
+    if (pSettings)
     {
-        // Per-install display language, like [string_table] above.
-        if (kv.first == "localization.ltx")
-            continue;
-        s_manifest.push_back({ kv.first, kv.second.crc });
+        for (const auto& kv : pSettings->loaded_files())
+        {
+            // Per-install display language, like [string_table] above.
+            if (kv.first == "localization.ltx")
+                continue;
+            s_manifest.push_back({ kv.first, kv.second.crc });
+        }
     }
+    const auto& rewrites = xrr_rewrite_files_manifest();
+    s_manifest.insert(s_manifest.end(), rewrites.begin(), rewrites.end());
+
+    // The differ merges on name order.
+    std::sort(s_manifest.begin(), s_manifest.end(),
+              [](const XrrCfgFileEntry& a, const XrrCfgFileEntry& b) { return a.name < b.name; });
     return s_manifest;
 }
 
@@ -154,22 +185,34 @@ static XrrCfgFileWhere xrr_cfg_file_where(const xr_string& key)
 {
     XrrCfgFileWhere w;
     w.size = 0;
-    if (!pSettings)
-        return w;
 
-    const auto& files = pSettings->loaded_files();
-    const auto it = files.find(key);
-    if (it == files.end())
-        return w;
-
-    w.size = it->second.size;
-    w.path = it->second.path.c_str();
+    bool loaded = false;
+    if (pSettings)
+    {
+        const auto& files = pSettings->loaded_files();
+        const auto it = files.find(key);
+        if (it != files.end())
+        {
+            loaded = true;
+            w.size = it->second.size;
+            w.path = it->second.path.c_str();
+        }
+    }
+    if (!loaded)
+    {
+        // A rewrite file: its key is the $game_config$-relative path.
+        string_path path;
+        FS.update_path(path, "$game_config$", key.c_str());
+        w.path = path;
+    }
 
     // exist() does not fold case the way r_open() does; unfolded, an archived file reads as loose.
     string_path lower;
-    xr_strcpy(lower, sizeof(lower), it->second.path.c_str());
+    xr_strcpy(lower, sizeof(lower), w.path.c_str());
     xr_strlwr(lower);
     const CLocatorAPI::file* f = FS.exist(lower);
+    if (f && !loaded)
+        w.size = f->size_real;
     if (f && f->vfs != u32(-1) && f->vfs < FS.m_archives.size())
     {
         w.archive = " [";
@@ -536,6 +579,15 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         return;
     }
 
+    // A peer sanitizes its own name, so a difference is a stale or hand-edited
+    // install; "Bob " would pass the taken check as a look-alike of "Bob".
+    if (nick_str.empty() || xrr_sanitize_player_name(nick_str.c_str()) != nick_str)
+    {
+        Msg("[xrRazom] HELLO rejected: nickname '%s' is not in canonical form", nick_str.c_str());
+        mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_nickname_taken");
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_nickname_taken", false);
+        return;
+    }
     for (const auto& p : players.peers())
     {
         if (_stricmp(p.nickname.c_str(), nick_str.c_str()) == 0)

@@ -48,6 +48,7 @@
 #include "../sync/xrr_disguise_sync.h"
 #include "../sync/xrr_peer_report.h"
 #include "../sync/xrr_teleport_sync.h"
+#include "../sync/xrr_rename_sync.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_map_mark_sync.h"
 #include "../sync/xrr_chat.h"
@@ -99,8 +100,7 @@ XrrNetManager::XrrNetManager()
 {
     // execUserScript has already restored g_xrr_player_name from user.ltx.
     // Never the Steam persona.
-    m_nickname = g_xrr_player_name[0] ? g_xrr_player_name : "Player";
-    m_link.set_hello_nickname(m_nickname.c_str());
+    set_nickname(g_xrr_player_name);
     Msg("[xrRazom] self_id=%llu nickname=%s mode=%d",
         m_link.lan_id(), m_nickname.c_str(), (int)xrr::transport::mode());
 
@@ -124,7 +124,9 @@ pcstr XrrNetManager::get_nickname() const
 
 void XrrNetManager::set_nickname(pcstr name)
 {
-    m_nickname = (name && *name) ? name : "Player";
+    // Canonical at the source: the host rejects a HELLO name sanitizing would change.
+    m_nickname = xrr_sanitize_player_name(name);
+    if (m_nickname.empty()) m_nickname = "Player";
     // Options must show the name in use (a host rename sanitizes it); persisting is the caller's.
     xr_strcpy(g_xrr_player_name, sizeof(g_xrr_player_name), m_nickname.c_str());
     m_link.set_hello_nickname(m_nickname.c_str());
@@ -293,6 +295,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         Msg("[xrRazom] Peer disconnected: netid=%llu", netid);
 
         xr_string nick = m_players.peer_nickname(netid);
+        const bool was_ready = m_players.was_ever_ready(netid);
 
         // A peer dropping mid-dialog never sends NPC_UNLOCK: the NPCs it held are
         // force-unlocked below, or they stay un-talkable on the host and every mirror.
@@ -318,7 +321,8 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         {
             xrr_lua_push_u64_str(L, netid);
             lua_pushstring(L, nick.c_str());
-            xrr_lua_call_safe(L, "OnPlayerDisconnected", 2);
+            lua_pushboolean(L, was_ready ? 1 : 0);
+            xrr_lua_call_safe(L, "OnPlayerDisconnected", 3);
         }
     }
 }
@@ -467,7 +471,7 @@ void XrrNetManager::send_peer_live_if_settled()
 
     m_live_sent = true;
     send_to_host_reliable(XrrMsgType::PEER_LIVE, xr_vector<u8>{});
-    Msg("[xrRazom] PEER_LIVE sent — past the load screen, gear restore %s",
+    Msg("[xrRazom] PEER_LIVE sent — world live, gear restore %s",
         alive ? "settled" : "skipped (actor dead)");
 }
 
@@ -516,13 +520,19 @@ void XrrNetManager::update(lua_State* L)
 
     // m_game_loaded alone is not enough: a same-level reload's late
     // actor_on_first_update can re-raise it after LOAD_LEVEL tore the level down.
-    const bool game_live = m_game_loaded && g_pGameLevel;
+    bool game_live = m_game_loaded && g_pGameLevel;
 
     if (game_live)
     {
         check_coop_boot_landing(L);
         replay_deferred_client_ready(L);
         replay_deferred_load_level(L);
+        // A replayed LOAD_LEVEL leaves this world: nothing below may report it live.
+        game_live = m_game_loaded && g_pGameLevel;
+    }
+
+    if (game_live)
+    {
         fire_pending_join_notices(L);
 
         m_pending_restore.tick(xrr_player_sync_state());
@@ -1235,20 +1245,21 @@ void XrrNetManager::rpc_sleep_begin(u8 hours)
 
 static constexpr u32 PEER_SAVE_LOAD_COOLDOWN_MS = 3000;
 
-bool XrrNetManager::check_peer_save_load_cooldown()
+bool XrrNetManager::check_peer_save_load_cooldown() const
 {
-    const u32 now = Device.dwTimeGlobal;
-    if (m_peer_save_load_cooldown_ms != 0 &&
-        (now - m_peer_save_load_cooldown_ms) < PEER_SAVE_LOAD_COOLDOWN_MS)
-        return false;
-    m_peer_save_load_cooldown_ms = now;
-    return true;
+    return m_peer_save_load_cooldown_ms == 0
+        || (Device.dwTimeGlobal - m_peer_save_load_cooldown_ms) >= PEER_SAVE_LOAD_COOLDOWN_MS;
+}
+
+void XrrNetManager::stamp_peer_save_load_cooldown()
+{
+    m_peer_save_load_cooldown_ms = Device.dwTimeGlobal;
 }
 
 void XrrNetManager::send_peer_quicksave_request()
 {
     XrrWriter w;
-    w.w_u64(get_my_snetid());            // host answers a refusal to this peer alone
+    w.w_u64(get_my_snetid());            // unread: the host answers by connection
     send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, w.buf);
 }
 

@@ -18,25 +18,26 @@
 #include "../../xrEngine/xr_object_list.h"
 #include <algorithm>
 
-namespace {
-
 // Strips '%' (nicknames render through printf-style CGameFont::Out) and '"'
 // (every store it passes through treats quotes specially); caps at 63 bytes
 // (the HELLO snapshot buffer m_nickname_hello[64]). Inner spaces survive.
-xr_string sanitize_player_name(pcstr raw)
+xr_string xrr_sanitize_player_name(pcstr raw)
 {
     if (!raw) return {};
     xr_string s(raw);
     s.erase(std::remove_if(s.begin(), s.end(),
                            [](char c) { return c == '%' || c == '"'; }), s.end());
+    // Cut before the trim, so a cut landing on a space cannot leave one trailing:
+    // the host rejects any name this would still change.
+    if (s.size() > 63) s.resize(63);
     const char* ws = " \t\r\n";
     const size_t b = s.find_first_not_of(ws);
     if (b == xr_string::npos) return {};
     const size_t e = s.find_last_not_of(ws);
-    s = s.substr(b, e - b + 1);
-    if (s.size() > 63) s.resize(63);
-    return s;
+    return s.substr(b, e - b + 1);
 }
+
+namespace {
 
 // This machine's copy of a player: the live object for nameplate and chat, the
 // CSE so later spawns, join bulks and the PDA ranking carry the name too.
@@ -173,7 +174,7 @@ void host_apply_name_change(XrrNetManager* mgr, lua_State* L, u64 netid,
                                       : players.peer_nickname(netid);
     if (current.empty()) return;  // requester vanished mid-flight — drop silently
 
-    const xr_string new_name = sanitize_player_name(requested);
+    const xr_string new_name = xrr_sanitize_player_name(requested);
     const u8 verdict = new_name.empty()
         ? u8(XRR_NAME_INVALID)
         : validate_name_collision(mgr, netid, is_self, current, new_name);

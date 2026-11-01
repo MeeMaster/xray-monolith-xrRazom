@@ -429,7 +429,7 @@ because only the host-owned families above ever go host → peer.
 | Method | Args | Notes |
 | --- | --- | --- |
 | `SendTeleportAll(dx, dy, dz, heading, ox, oy, oz, gvid)` | 7×`float`, `int` | Host: teleport everyone. `dest` = `(dx,dy,dz)`, `origin` = `(ox,oy,oz)` (used with `xrr_teleport_radius` to pick who comes along), `gvid` = destination game-vertex id. **Pass `heading >= 9.0e9` to mean "no look direction"**. |
-| `SendTeleportRequest(...)` | same | Peer: ask the host to run the same teleport. |
+| `SendTeleportRequest(...)` | same | Peer: ask the host to run the same teleport. While the host's own `xrr_sync_teleport` is off only the requester moves; otherwise the host gates it on its own `xrr_teleport_radius`. |
 
 The local actor is never moved by these calls directly — it moves when the
 host's teleport arrives and xrRazom calls the global

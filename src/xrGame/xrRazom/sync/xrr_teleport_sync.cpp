@@ -117,11 +117,22 @@ void xrr_teleport_send_request(XrrNetManager* mgr, const Fvector& dest, float he
         dest.x, dest.y, dest.z, tp.radius);
 }
 
-void xrr_teleport_handle_request(XrrNetManager* mgr, XrrReader& rd)
+void xrr_teleport_handle_request(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
 {
     if (!mgr->is_host()) return;
     XrrTeleportWire tp;
     if (!tp.read(rd)) return;
+
+    // The peer's overlay can lag the host's switch (a console flip pushes nothing).
+    if (!xrr_setting(XRR_SET_SYNC_TELEPORT))
+    {
+        XrrWriter w;
+        tp.write(w);
+        XrrRpcDispatcher::send_reliable(sender, XrrMsgType::TELEPORT_ALL, w.buf);
+        Msg("[xrRazom][tp] PEER_TELEPORT_REQUEST: sync teleport is off on the host — requester moves alone");
+        return;
+    }
+    tp.radius = float(g_xrr_teleport_radius);
 
     xrr_teleport_apply_filtered(tp);
 

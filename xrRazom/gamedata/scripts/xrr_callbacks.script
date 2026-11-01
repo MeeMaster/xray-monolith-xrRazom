@@ -365,10 +365,11 @@ function on_game_start()
     RegisterScriptCallback("actor_on_weapon_zoom_in", xrr_disguise_on_weapon_zoom)
     RegisterScriptCallback("on_option_change",       xrr_disguise_on_option_change)
 
-    -- Peer load delegation (F9/quickload here, death-screen engine-side). Saves
-    -- are deliberately not delegated from a callback: a handler in that chain
-    -- can't observe its own verdict, so it would overrule every save-gating mod.
-    RegisterScriptCallback("on_before_load_input", function(dik, bind, flags)
+    -- Peer load delegation (F9/quickload here, death-screen engine-side). POST, so a
+    -- load-gating mod's flags.ret veto is already set. Saves are delegated by the
+    -- engine's save command, after every save gate has run.
+    RegisterScriptCallbackPost("on_before_load_input", function(dik, bind, flags)
+        if flags.ret then return end
         if XrrIsClient() then
             flags.ret = true
             if db.actor and XrrNet() then

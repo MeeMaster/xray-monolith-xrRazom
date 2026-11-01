@@ -26,6 +26,9 @@ struct XrrPstorCaps
     u32 total_max;
 };
 
+constexpr XrrPstorCaps XRR_PEER_PSTOR_CAPS{ XRR_PEER_PSTOR_KEY_MAX, XRR_PEER_PSTOR_VALUE_MAX,
+                                            XRR_PEER_PSTOR_COUNT_MAX, XRR_PEER_PSTOR_TOTAL_MAX };
+
 void xrr_peer_pstor_tick(XrrNetManager* mgr, lua_State* L);
 
 // Peer: immediate report, for a clean leave while the link is still up.
@@ -48,6 +51,13 @@ void xrr_peer_pstor_reset();
 // Shared by both PEER_PSTOR buckets
 
 void xrr_pstor_send_delta_chunk(XrrNetManager* mgr, XrrWriter& w, u16& count, u8 sub);
+
+// Stores value under key unless a cap refuses it, keeping `total` (the sum of
+// map's values) current. Returns the refusing cap's name, or nullptr when stored.
+// Host store and peer capture both admit through it in wire order, so the
+// peer's copy of the map is the host's.
+pcstr xrr_pstor_admit(XrrPstorByteMap& map, u32& total, const XrrPstorCaps& caps,
+                      const xr_string& key, const xr_vector<u8>& value);
 
 // Host: stores a [key, len, bytes] run from rd into map under caps; len 0
 // deletes. who/tag only label the error lines.

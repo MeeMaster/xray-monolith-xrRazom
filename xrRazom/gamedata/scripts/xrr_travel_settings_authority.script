@@ -2,7 +2,7 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Host-authoritative fast-travel / backpack-travel options and group-action
+  Host-authoritative fast-travel / backpack-travel options and the co-op
   session rules, riding the MCM authority overlay. Peers' travel modules
   re-read on the on_option_change the delta handler already fires.
 ]]
@@ -38,18 +38,53 @@ local function push(path)
     return xrr_mcm_authority.push_authored(ui_options.get, path, PREFIX .. path)
 end
 
+-- The Options → xrRazom session page; each id's console variable is "xrr_" .. id.
+-- C++ reads rescue / rescue_medkit under these same keys.
+local SESSION_PREFIX = PREFIX .. "xrrazom/xrr_session/"
+local SESSION_RULES = {
+    friendly_fire        = "bool",
+    rescue               = "bool",
+    rescue_medkit        = "bool",
+    allow_peer_save_load = "bool",
+    sync_teleport        = "bool",
+    teleport_radius      = "number",
+    party_fast_travel    = "bool",
+    gather_radius        = "number",
+}
+
+local function local_rule(id, kind)
+    if kind == "bool" then return get_console_cmd(1, "xrr_" .. id) and true or false end
+    return tonumber(get_console_cmd(0, "xrr_" .. id))
+end
+
+-- A session rule as it governs this machine: the host's value on a peer, the own
+-- variable on the host or solo, or when an older host never pushed the rule.
+function session_rule(id)
+    local kind = SESSION_RULES[id]
+    -- The options page calls in from the main menu, before xrr_core defines this.
+    if XrrIsConnected and XrrIsConnected() then
+        local mcm = XrrMcm()
+        local key = SESSION_PREFIX .. id
+        if mcm and mcm:OverlayTag(key) >= 0 then
+            if kind == "bool" then return mcm:OverlayBool(key) end
+            return mcm:OverlayNumber(key)
+        end
+    end
+    return local_rule(id, kind)
+end
+
 -- ui_options.get can't reach these: their page is appended without re-running
 -- init_opt_coder, so they are read from their cvars.
 local function push_session_rules()
     local mcm = XrrMcm()
-    local r = tonumber(get_console_cmd(0, "xrr_gather_radius"))
-    if r then mcm:AuthoritySetNumber(PREFIX .. "xrrazom/xrr_session/gather_radius", r) end
-    mcm:AuthoritySetBool(PREFIX .. "xrrazom/xrr_session/party_fast_travel",
-                         get_console_cmd(1, "xrr_party_fast_travel") and true or false)
-    mcm:AuthoritySetBool(PREFIX .. "xrrazom/xrr_session/rescue",
-                         get_console_cmd(1, "xrr_rescue") and true or false)
-    mcm:AuthoritySetBool(PREFIX .. "xrrazom/xrr_session/rescue_medkit",
-                         get_console_cmd(1, "xrr_rescue_medkit") and true or false)
+    for id, kind in pairs(SESSION_RULES) do
+        local v = local_rule(id, kind)
+        if kind == "bool" then
+            mcm:AuthoritySetBool(SESSION_PREFIX .. id, v)
+        elseif v then
+            mcm:AuthoritySetNumber(SESSION_PREFIX .. id, v)
+        end
+    end
 end
 
 -- C++ drops unchanged values, so the flush carries only the delta.
