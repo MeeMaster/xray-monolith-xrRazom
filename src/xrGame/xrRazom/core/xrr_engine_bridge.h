@@ -309,6 +309,10 @@ void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
 // Call after the underbarrel round is consumed: GL fire bypasses ReloadMagazine.
 void xrr_on_gl_grenade_change(u16 weapon_id);
 
+// Call from CWeapon::FireEnd: shots consume rounds without passing the reload seam.
+// Cheap for a weapon the local actor has not fired.
+void xrr_on_weapon_fire_end(u16 weapon_id);
+
 // Call after m_ItemCurrPlace is updated.
 void xrr_on_actor_item_place_changed(CInventoryItem* item);
 

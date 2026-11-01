@@ -15,6 +15,7 @@
 #include "game_cl_mp.h"
 #include "reward_event_generator.h"
 #include "../Layers/xrRender/xrRender_console.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #define FLAME_TIME 0.05f
 
@@ -161,6 +162,8 @@ void CWeapon::FireEnd()
 {
 	CShootingObject::FireEnd();
 	StopShotEffector();
+
+	xrr_on_weapon_fire_end(ID()); // xrRazom: a peer's own magazine count, a no-op elsewhere
 }
 
 //--DSR-- SilencerOverheat_start

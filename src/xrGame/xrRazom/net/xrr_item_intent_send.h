@@ -14,5 +14,8 @@ void xrr_item_intent_give(XrrNetManager* mgr, u64 target_netid, u16 item_id);
 void xrr_item_intent_gift_section(XrrNetManager* mgr, u64 target_netid, pcstr section,
                                   float condition);
 
+// The local actor fired weapon_id; its magazine is reported at the next FireEnd.
+void xrr_note_own_weapon_shot(u16 weapon_id);
+
 // Call at session end: item ids are session-scoped.
-void xrr_item_condition_cap_clear();
+void xrr_item_sent_caps_clear();

@@ -462,6 +462,40 @@ void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
         send_inv_item_mutate_count(mgr, static_cast<u32>(box_id), box_count);
 }
 
+// Peer only: the host's own magazines persist through its save. FireEnd runs on every
+// exit from fire (release, stop, hide, reload), so a burst is reported once, at its end.
+static xr_vector<u16> s_fired_weapons;
+
+void xrr_note_own_weapon_shot(u16 weapon_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    if (std::find(s_fired_weapons.begin(), s_fired_weapons.end(), weapon_id) == s_fired_weapons.end())
+        s_fired_weapons.push_back(weapon_id);
+}
+
+void xrr_on_weapon_fire_end(u16 weapon_id)
+{
+    auto fired = std::find(s_fired_weapons.begin(), s_fired_weapons.end(), weapon_id);
+    if (fired == s_fired_weapons.end()) return;
+    s_fired_weapons.erase(fired);
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    CInventoryItem* itm = xrr_own_item_to_voice(weapon_id);
+    CWeaponMagazined* wpn = itm ? smart_cast<CWeaponMagazined*>(&itm->object()) : nullptr;
+    if (!wpn) return;
+
+    u16 count = static_cast<u16>(wpn->GetAmmoElapsed());
+    u8  type  = wpn->GetAmmoType();
+    if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
+    {
+        u8 gc, gt;
+        glw->GetCanonicalMagazines(count, type, gc, gt);
+    }
+    send_inv_item_mutate_ammo(mgr, static_cast<u32>(weapon_id), count, type);
+}
+
 // Covers firing too: LaunchGrenade bypasses ReloadMagazine.
 void xrr_on_gl_grenade_change(u16 weapon_id)
 {
@@ -646,9 +680,10 @@ void xrr_tick_pending_parts_resync()
 struct SentCondition { shared_str section; float value; };
 static std::unordered_map<u16, SentCondition> s_item_condition_sent;
 
-void xrr_item_condition_cap_clear()
+void xrr_item_sent_caps_clear()
 {
     s_item_condition_sent.clear();
+    s_fired_weapons.clear();
 }
 
 void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)

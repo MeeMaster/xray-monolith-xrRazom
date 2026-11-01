@@ -331,6 +331,15 @@ order rule (type before count) is in [alife-objects-ids.md](../engine/alife-obje
 the host it broadcasts one `ITEM_STATE` with all three weapon bits. A reload commits a pending ammo
 switch, so the type can change there.
 
+**A peer's shots are reported when it stops firing.** Shots spend rounds without passing the reload
+seam, so the actor branch of `xrr_on_weapon_shot` marks the active weapon
+(`xrr_note_own_weapon_shot`) and `CWeapon::FireEnd` → `xrr_on_weapon_fire_end` sends the live
+`AMMO_ELAPSED | AMMO_TYPE` (canonical magazines for a launcher weapon) for a marked weapon and clears
+the mark. `FireEnd` runs on every exit from fire (trigger release, `StopShooting`, hiding, reload), so
+a burst is reported once and an unfired weapon never is. Without it PeerDb kept the last reload's count and a
+rejoin refilled the magazine. The host sends nothing here: its own magazines persist through its
+save.
+
 **The launcher's round is reported on load and on fire.** Firing bypasses the reload seam, so
 `CWeaponMagazinedWGrenade::LaunchGrenade` calls `xrr_on_gl_grenade_change` right after it consumes the
 round. On a peer that sends a `GL_GRENADES` mutate; on the host it broadcasts `ITEM_STATE`.

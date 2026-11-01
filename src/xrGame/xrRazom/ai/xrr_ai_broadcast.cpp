@@ -3,6 +3,7 @@
 #include "xrr_ai_broadcast.h"
 #include "xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_item_intent_send.h"
 #include "../sync/xrr_alife_send.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -537,6 +538,8 @@ void xrr_on_weapon_shot(CGameObject* parent)
             Fvector fire_pos, fire_dir;
             pA->g_fireParams(nullptr, fire_pos, fire_dir);
             mgr->note_actor_shot(fire_pos, fire_dir);
+            if (PIItem active = pA->inventory().ActiveItem())
+                xrr_note_own_weapon_shot(active->object().ID());
         }
         return;
     }
