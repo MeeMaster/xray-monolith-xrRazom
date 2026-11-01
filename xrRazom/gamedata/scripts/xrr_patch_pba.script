@@ -376,6 +376,15 @@ local function host_corpse(obj_id, state, args, sender_netid)
     end
 end
 
+-- ALife::eRelationTypeWorstEnemy, which game_object binds no name for.
+local RELATION_WORST_ENEMY = 3
+
+-- CEntityAlive::is_relation_enemy, the rule a relayed hit goes through.
+local function is_relation_enemy(victim, avatar)
+    local rel = victim:relation(avatar)
+    return rel == game_object.enemy or rel == RELATION_WORST_ENEMY
+end
+
 -- A health write passes the invulnerability gate a relayed hit stops at, so the
 -- same rule is applied here. The NPC may go offline or be released mid-effect,
 -- so each cycle resolves it again.
@@ -385,7 +394,7 @@ local function host_bleed(obj_id, _, args, sender_netid)
     local victim = creature(obj_id)
     local avatar = xrr_use_intent.requester_avatar(sender_netid)
     if not (amount and seconds and amount < 0 and seconds > 0 and victim and avatar)
-        or (victim:invulnerable() and victim:relation(avatar) ~= game_object.enemy) then
+        or (victim:invulnerable() and not is_relation_enemy(victim, avatar)) then
         printf("[xrRazom][pba] bleed request on %s from %s refused: args '%s'",
             tostring(obj_id), tostring(sender_netid), tostring(args))
         return
