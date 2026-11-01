@@ -380,4 +380,13 @@
 	<string id="st_xrr_paw_disabled">
 		<text>PAW is disabled in co-op - use map marks instead (right-click the PDA map)</text>
 	</string>
+	<string id="st_xrr_stash_not_empty">
+		<text>Empty the stash before packing it up.</text>
+	</string>
+	<string id="st_xrr_hf_storage_not_empty">
+		<text>Empty its storage before packing it up.</text>
+	</string>
+	<string id="st_xrr_hf_stove_syncing">
+		<text>The stove's storage is still syncing - try again.</text>
+	</string>
 </string_table>

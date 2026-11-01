@@ -151,12 +151,16 @@ end
 
 -- A resolve() for request(). mirror_fn copies the hit into the mod's own table;
 -- omit it where that table feeds a teardown sweep.
+-- A stored link can outlive its box, and the id can recycle into anything.
+local function is_box_id(id)
+    local se = id and alife_object(id)
+    return se and IsInvbox(nil, se:clsid()) or false
+end
+
 local function box_resolver(lookup, mirror_fn)
     return function(owner_id)
         local stash_id = lookup(owner_id)
-        local se = stash_id and alife_object(stash_id)
-        if not se then return nil end
-        if not IsInvbox(nil, se:clsid()) then return nil end
+        if not is_box_id(stash_id) then return nil end
         if mirror_fn then mirror_fn(owner_id, stash_id) end
         return stash_id
     end
@@ -175,6 +179,26 @@ function mdata_box_resolver(table_key)
         local map = alife_storage_manager.get_state()[table_key]
         return map and map[owner_id]
     end)
+end
+
+-- Fixtures that own a hidden inventory box, which a pickup must not take with it.
+-- spec.peer / spec.host(owner_id) -> box id on that machine; spec.release(owner_id,
+-- box_id) frees an emptied box — nil where the mod's own net_destroy does it.
+local linked_boxes = {}
+
+function register_linked_box(spec)
+    linked_boxes[#linked_boxes + 1] = spec
+end
+
+-- { { spec, box_id }, ... } for every registered box this owner holds.
+function linked_boxes_of(owner_id)
+    local out = {}
+    local host = not XrrIsClient()
+    for _, spec in ipairs(linked_boxes) do
+        local box_id = (host and spec.host or spec.peer)(owner_id)
+        if is_box_id(box_id) then out[#out + 1] = { spec = spec, box_id = box_id } end
+    end
+    return out
 end
 
 _G.OnWorldUseIntent = dispatch

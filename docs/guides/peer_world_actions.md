@@ -137,13 +137,17 @@ The fixture reaches peers as a creation row, carrying its light data.
   unknown `pickup` keeps the vanilla path.
 - **Host** (`host_pickup`): refuses an unresolved netid *before* releasing anything, checks the
   object, reads its condition (the live binder's fuel, else the stored `hf_data` condition, else 1),
-  releases it, and gifts the item back. For a workbench it also tears down its `workshop_stashes`
-  entry and releases the box.
-- **A workbench must be empty first.** Its linked box is checked on the peer and again on the host;
-  the host also refuses while that box is offline on its side, because it needs the live box to test
-  emptiness. Vanilla would empty the box into `db.actor`, which on the host is the wrong player, and
-  the gift carries section and condition only. The stove and the harvester get no such check (see
-  [known gaps](#known-gaps)).
+  releases it, and gifts the item back. Before the release it frees each emptied linked box.
+- **A fixture with a linked box must be empty first.** Each patch whose fixture owns a hidden box
+  registers it with `xrr_use_intent.register_linked_box{ peer, host, release }`: the workbench
+  (`workshop_stashes`), the stove (`stove_stashes`, `xrr_patch_hf_expansion.script`) and the harvester
+  (the mod's own table read through `harvester_save_state`, `xrr_patch_hf_gadgets.script`).
+  `linked_boxes_of(owner_id)` asks the `peer` or `host` lookup for this machine. The peer refuses a
+  box it sees stocked (`st_xrr_hf_storage_not_empty`); the host refuses again, and also while a box is
+  offline on its side, because it needs the live box to test emptiness. A mod's cleanup would empty
+  the box into `db.actor`, which on the host is the wrong player, and the gift carries section and
+  condition only. `release` frees the box where the mod has no cleanup of its own (workbench, stove);
+  the harvester has none, because its `net_destroy` releases its emptied box with the fixture.
 
 `se_object[id]` needs no cleanup: `alife_storage_manager` purges it when the entity unregisters.
 
@@ -460,23 +464,21 @@ reconcile) runs on peers.
   no row is sent; the peer times out and keeps its item while the fixture exists on the host. This is
   the chosen dupe-favouring outcome. The stove and harvester stash verbs, `xrr:stash_pickup` and a
   workbench pickup likewise cannot serve a fixture the host does not hold online.
-- **A stocked harvester or stove picked up by a peer** gets no empty-first check. For the harvester,
-  the mod's `net_destroy` cleanup moves the box contents to `db.actor`, the host player, or, when the
-  box is offline on the host, releases it with its contents (`bind_artifact_harvester.script`
-  `cleanup_harvester_stash`); the stove's box is left behind with a
-  dangling `stove_stashes` entry, as on the host's own pickup. Read in code, not run.
+- **A host-side refusal of a pickup is silent on the peer.** The peer can refuse with a message only
+  for a link it has resolved: a harvester or stove the host stocked and the peer never opened has no
+  bridge key there, so the host refuses with a log line alone. Use-intent has no reply channel.
+- **A harvester that switches offline on the host evacuates into the host's player** †. The mod's
+  `net_destroy` runs on every offline switch (`cleanup_harvester_stash`, `bind_artifact_harvester.script`)
+  and moves the box contents into `db.actor`, the host player, whoever stocked it. Whether a harvester
+  near a peer but far from the host goes offline on the host is unchecked.
 - **The kicker's own mirror raises no hit callback.** The kick's hit happens on the host, and the only
   host→peer hit echo, `PEER_NPC_HIT_ECHO`, is sent from the `PEER_NPC_HIT` handler alone
   (`net/xrr_rpc_npc_hit.cpp`). Peer-side scripts keyed on "the actor hit a monster" stay silent for
   that peer's own kick. Flight, damage, goodwill and aggro are all the host's and stream back.
-- **`dispatch` does not bound `obj_id`.** A Lua number ≥ 65536 wraps in the peer's `u16` binding
-  (65536 becomes 0, the host's actor on the host). A handler must check ids itself; only
-  `xrr_patch_pba` `creature` does so explicitly (it refuses 0 and anything ≥ 65535), and a handler
-  that calls `level.object_by_id(0)` gets the host's actor. A bound must let 65535 through: `xrr_patch_companions` sends it as
-  its "all" sentinel.
-- **Some refusal messages are hard-coded English**: the stash, workbench and stove-syncing messages in
-  `xrr_patch_client.script` `actor_on_stash_remove`, `xrr_patch_hideout_furniture.script`
-  `peer_pickup` and `xrr_patch_hf_expansion.script` `peer_use_cook`.
+- **`dispatch` does not bound `obj_id`.** `SendUseIntent` takes it as `u32`, the wire's own width, so
+  no id wraps; a handler still checks ids itself (`xrr_patch_pba` `creature` refuses 0 and anything
+  ≥ 65535), and one that calls `level.object_by_id(0)` gets the host's actor. A bound must let 65535
+  through: `xrr_patch_companions` sends it as its "all" sentinel.
 - **"Use matches" from the inventory is broken on every machine** †. Vanilla `bind_campfire` registers
   its own `actor_on_item_use` before `xrr_patch_activatables` `apply` runs (registration order inferred
   from `axr_main`'s file order), and that function calls the patched `campfire_go_on` with the match as

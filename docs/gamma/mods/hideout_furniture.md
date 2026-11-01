@@ -243,8 +243,8 @@ rediscover it. (User decision, 2026-08-08.)
    `bind_hf_base:set_frozen` (`:118`) does **not**. Others unchecked.
 5. Whether `S_INVBOX` furniture should route through the container channel (which already owns
    inventory-box *contents*) or the seed. Settled: world rows carry it (§4).
-6. **A peer's pickup of an artifact harvester gives its artifacts to the host's player** (§8). Read
-   from code, not observed in-game.
+6. **A harvester's offline switch on the host gives its artifacts to the host's player**, whoever
+   stocked it (§8) †.
 
 ## 8. Artifact harvester (`470- Gadgets for Hideout Furniture`)
 
@@ -281,10 +281,16 @@ the open, with no `mirror_fn` writing it into the mod's table. Writing it there 
 the peer: every peer offline switch would then move the artifacts into the peer's inventory and release
 a box the host owns, racing the host's own transfers. The artifact return is a host-only operation.
 
-**Known gap: a peer's pickup gives the artifacts to the host's player.** The host runs a peer's
-`hf:pickup` (`xrRazom/gamedata/scripts/xrr_patch_hideout_furniture.script`). It refuses a pickup while a
-`workshop_stashes` box is not empty, but it does not check the harvester's box. Releasing the harvester
-runs the host's `net_destroy`, which evacuates the box into the host's `db.actor`.
+**A peer's pickup waits for an empty box.** The patch registers the harvester's box with
+`xrr_use_intent.register_linked_box`: the host reads it through `harvester_save_state` into a scratch
+table, the peer through the bridge key. The host's `hf:pickup`
+(`xrRazom/gamedata/scripts/xrr_patch_hideout_furniture.script`) refuses while the box is stocked or
+offline on its side; once it is empty, releasing the harvester runs the host's `net_destroy`, which frees
+the box with nothing to move (`tools/xrr_test/tests/gamma_furniture_pickup.lua`).
+
+**Known gap: an offline switch on the host still evacuates into the host's player** †. The cleanup runs
+on the host whenever the harvester leaves the host's online radius, so a box a peer stocked goes to the
+host's `db.actor`. Whether that radius is the host's alone in a co-op session is unchecked.
 
 **It rewrites its `se_object` entry every 10 s on the host, while the harvester is online.**
 `artifact_harvester_wrapper:update` runs on an `UPDATE_INTERVAL_SEC = 10` timer and stores

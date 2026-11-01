@@ -750,7 +750,7 @@ function apply()
         local box = id and level.object_by_id(id)
         if not box then return end
         if not box:is_inv_box_empty() then
-            actor_menu.set_msg(1, "Empty the stash before packing it up.", 4)
+            actor_menu.set_msg(1, game.translate_string("st_xrr_stash_not_empty"), 4)
             return
         end
         xrr_use_intent.request{ verb = "xrr:stash_pickup", obj_id = id, state = true }

@@ -379,4 +379,13 @@
 	<string id="st_xrr_paw_disabled">
 		<text>PAW вимкнено в кооперативі - використовуйте мітки на мапі (правий клік по мапі КПК)</text>
 	</string>
+	<string id="st_xrr_stash_not_empty">
+		<text>Спорожніть схованку, перш ніж згортати її.</text>
+	</string>
+	<string id="st_xrr_hf_storage_not_empty">
+		<text>Спорожніть сховище, перш ніж згортати.</text>
+	</string>
+	<string id="st_xrr_hf_stove_syncing">
+		<text>Сховище печі ще синхронізується - спробуйте ще раз.</text>
+	</string>
 </string_table>

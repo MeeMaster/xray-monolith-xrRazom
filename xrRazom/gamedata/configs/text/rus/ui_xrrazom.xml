@@ -379,4 +379,13 @@
 	<string id="st_xrr_paw_disabled">
 		<text>PAW отключён в кооперативе - используйте метки на карте (правый клик по карте КПК)</text>
 	</string>
+	<string id="st_xrr_stash_not_empty">
+		<text>Опустошите тайник, прежде чем сворачивать его.</text>
+	</string>
+	<string id="st_xrr_hf_storage_not_empty">
+		<text>Опустошите хранилище, прежде чем сворачивать.</text>
+	</string>
+	<string id="st_xrr_hf_stove_syncing">
+		<text>Хранилище печи ещё синхронизируется - попробуйте снова.</text>
+	</string>
 </string_table>

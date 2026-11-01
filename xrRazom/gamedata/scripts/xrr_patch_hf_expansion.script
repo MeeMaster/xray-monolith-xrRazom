@@ -46,7 +46,18 @@ end
 -- unresolved peer would cook on an empty stove.
 local function peer_use_cook(dlg)
     if peer_resolve(dlg.obj_id) then return _orig_use_cook(dlg) end
-    actor_menu.set_msg(1, "The stove's storage is still syncing — try again.", 4)
+    actor_menu.set_msg(1, game.translate_string("st_xrr_hf_stove_syncing"), 4)
+end
+
+local function host_stove_box(stove_id)
+    local stashes = alife_storage_manager.get_state().stove_stashes
+    return stashes and stashes[stove_id]
+end
+
+-- The mod keeps no cleanup of its own: without this the box outlives its stove.
+local function release_stove_box(stove_id, stash_id)
+    alife_storage_manager.get_state().stove_stashes[stove_id] = nil
+    alife_release_id(stash_id)
 end
 
 -- access_inventory both creates-or-gets the box and queues its open: reuse the
@@ -78,6 +89,9 @@ function on_game_start()
 
     _orig_access_inventory = ui_stove_furniture.access_inventory
     xrr_use_intent.register("hf:stove_stash", host_stove_stash)
+    xrr_use_intent.register_linked_box{
+        peer = peer_resolve, host = host_stove_box, release = release_stove_box,
+    }
 
     function ui_stove_furniture.access_inventory(obj)
         if not XrrIsClient() then return _orig_access_inventory(obj) end

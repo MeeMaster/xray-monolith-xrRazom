@@ -80,12 +80,14 @@ end
 local _routable_pickup = {}
 
 -- Empty-first: the gift leg carries section + condition only, never box contents.
+-- A link this peer never resolved is the host's to refuse.
 local function peer_pickup(obj_id)
-    local stash_id = peer_resolve(obj_id)
-    local box = stash_id and level.object_by_id(stash_id)
-    if box and not box:is_inv_box_empty() then
-        actor_menu.set_msg(1, "Empty the workbench stash before packing it up.", 4)
-        return
+    for _, link in ipairs(xrr_use_intent.linked_boxes_of(obj_id)) do
+        local box = level.object_by_id(link.box_id)
+        if box and not box:is_inv_box_empty() then
+            actor_menu.set_msg(1, game.translate_string("st_xrr_hf_storage_not_empty"), 4)
+            return
+        end
     end
     xrr_use_intent.request{ verb = "hf:pickup", obj_id = obj_id, state = true }
 end
@@ -277,6 +279,18 @@ local function host_lamp_refuel(obj_id)
     end
 end
 
+local function host_workshop_box(workbench_id)
+    local stashes = alife_storage_manager.get_state().workshop_stashes
+    return stashes and stashes[workbench_id]
+end
+
+local function release_workshop_box(workbench_id, stash_id)
+    alife_storage_manager.get_state().workshop_stashes[workbench_id] = nil
+    alife_release_id(stash_id)
+    -- Both ids may now recycle: a peer still holding this link would open a stranger's box.
+    XrrWorld():TouchWorldMData("workshop_stashes")
+end
+
 local function host_pickup(obj_id, state, args, sender_netid)
     -- Without a gift target the release would strand the item.
     if not sender_netid or sender_netid == "0" then
@@ -305,25 +319,24 @@ local function host_pickup(obj_id, state, args, sender_netid)
     local wrapper = bind_hf_base.get_wrapper(obj_id)
     local condition = (wrapper and wrapper.fuel) or (data and data.condition) or 1
 
-    -- Evacuating the box into db.actor is the requester's half: hence empty-first.
-    local stashes = alife_storage_manager.get_state().workshop_stashes
-    local stash_id = stashes and stashes[obj_id]
-    if stash_id then
-        local box = level.object_by_id(stash_id)
+    -- Evacuating a box into db.actor is the requester's half: hence empty-first. Here
+    -- db.actor is the host's player, which is where a mod's own cleanup would put it.
+    local links = xrr_use_intent.linked_boxes_of(obj_id)
+    for _, link in ipairs(links) do
+        local box = level.object_by_id(link.box_id)
         if not box then
-            printe("![xrRazom][use] hf:pickup obj=%s: linked stash %s offline host-side — refused",
-                tostring(obj_id), tostring(stash_id))
+            printe("![xrRazom][use] hf:pickup obj=%s: linked box %s offline host-side — refused",
+                tostring(obj_id), tostring(link.box_id))
             return
         end
         if not box:is_inv_box_empty() then
-            printe("![xrRazom][use] hf:pickup obj=%s: linked stash %s not empty — refused",
-                tostring(obj_id), tostring(stash_id))
+            printe("![xrRazom][use] hf:pickup obj=%s: linked box %s not empty — refused",
+                tostring(obj_id), tostring(link.box_id))
             return
         end
-        stashes[obj_id] = nil
-        alife_release_id(stash_id)
-        -- Both ids may now recycle: a peer still holding this link would open a stranger's box.
-        XrrWorld():TouchWorldMData("workshop_stashes")
+    end
+    for _, link in ipairs(links) do
+        if link.spec.release then link.spec.release(obj_id, link.box_id) end
     end
 
     alife_release_id(obj_id)
@@ -376,6 +389,9 @@ function on_game_start()
     xrr_use_intent.register("hf:lamp_toggle", host_lamp_toggle)
     xrr_use_intent.register("hf:lamp_refuel", host_lamp_refuel)
     xrr_use_intent.register("hf:pickup",      host_pickup)
+    xrr_use_intent.register_linked_box{
+        peer = peer_resolve, host = host_workshop_box, release = release_workshop_box,
+    }
 
     if placeable_furniture and placeable_furniture.create_object then
         _orig_create_object = placeable_furniture.create_object

@@ -171,6 +171,13 @@ local function host_harvester_stash(harvester_id)
     xrr_use_intent.host_bridge(harvester_id, KEY, stash_id)
 end
 
+-- The map is file-local in the mod; its save hook is the only reader.
+local function host_harvester_box(harvester_id)
+    local scratch = {}
+    bind_artifact_harvester.harvester_save_state(scratch)
+    return scratch.harvester_stashes and scratch.harvester_stashes[harvester_id]
+end
+
 -- state: 1 mount, 0 unmount. obj_id is the ITEM so two mounts onto one case in
 -- quick succession don't dedupe against each other.
 local function host_showcase_mount(item_id, state, args, sender_netid)
@@ -220,6 +227,8 @@ function on_game_start()
     if has_harvester then
         _orig_open_stash = bind_artifact_harvester.open_harvester_stash
         xrr_use_intent.register("hf:harvester_stash", host_harvester_stash)
+        -- No release: the harvester's net_destroy frees its emptied box.
+        xrr_use_intent.register_linked_box{ peer = peer_resolve, host = host_harvester_box }
     end
 
     if has_showcase then

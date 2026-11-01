@@ -1317,6 +1317,20 @@ manifest (§5.6) and resolve out of the mirrored table with
 `hf:workshop_stash` works today — with a `TouchWorldMData` after each host
 write, so the peer is not left waiting for the rotation.
 
+If a peer can pick the fixture up while its box holds items, register the box
+so the Hideout Furniture pickup refuses until it is empty:
+
+```lua
+xrr_use_intent.register_linked_box{
+    peer    = resolve,                  -- the request's resolver
+    host    = function(id) return my_map[id] end,
+    release = function(id, box_id)      -- omit if the mod's own
+        my_map[id] = nil                -- cleanup frees the box
+        alife_release_id(box_id)
+    end,
+}
+```
+
 Complete shipped examples of the whole flow: `hf:stove_stash` in
 `xrr_patch_hf_expansion.script` and `hf:harvester_stash` in
 `xrr_patch_hf_gadgets.script` (bridge key), `hf:workshop_stash` in
