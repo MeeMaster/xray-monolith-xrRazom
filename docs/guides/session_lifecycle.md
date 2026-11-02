@@ -367,6 +367,13 @@ real id.
 
 ## Moving the party
 
+**Every player is on the host's level.** No player changes level alone: a peer's level changer asks
+the host, and the host's transition moves the whole party. A peer is on another level only for a
+moment, mid-transition or after a boot that lands on the wrong level, which is redirected (both
+below). So "a peer on a level the host is not on" is not a scenario a feature has to handle: on the
+host, whatever is near a peer is online (see
+[online and offline](../engine/alife-objects-ids.md#online-and-offline)).
+
 ### `LOAD_LEVEL` and its three branches
 
 Every host-directed move is a `LOAD_LEVEL`. Its role byte, `XrrLoadKind` (`net/xrr_net_rpc.h`), is

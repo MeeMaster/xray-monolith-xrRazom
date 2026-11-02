@@ -432,10 +432,10 @@ reconcile) runs on peers.
   A host save load restores the world while PeerDb keeps the peer's inventory, so a pickup before the
   load duplicates, and a placement loses the fixture but keeps the item. That cannot be solved inside
   this seam.
-- **Presence is each handler's call.** The dispatcher never requires the object online, because a
-  fixture on a level the host is not on is offline on the host and online on the peer. A handler
-  either works on the server entity and its stored data (`hf:lamp_toggle`, the release in
-  `hf:pickup`) or needs the live object and says what happens without it: `hf:lamp_refuel` falls back
+- **Presence is each handler's call.** The dispatcher never requires the object online. Every peer is
+  on the host's level ([moving the party](session_lifecycle.md#moving-the-party)), so a fixture near
+  a peer is online on the host, but a handler still states what it needs. A handler either works on
+  the server entity and its stored data (`hf:lamp_toggle`, the release in `hf:pickup`) or needs the live object and says what happens without it: `hf:lamp_refuel` falls back
   to the stored condition, while the stove and harvester stash verbs, `xrr:stash_pickup` and a
   workbench pickup refuse.
 - **Hook the mod's consequence function, per mod.** Not `ui_on_interaction`: that only opens a local
@@ -473,10 +473,6 @@ reconcile) runs on peers.
   simulation.
 - **A peer's lamp fuel drifts** from the host's between binder re-inits, for every host-side fuel
   change.
-- **`hf:place` across levels.** If the host is on another level, it never onlines the new fixture, so
-  no row is sent; the peer times out and keeps its item while the fixture exists on the host. This is
-  the chosen dupe-favouring outcome. The stove and harvester stash verbs, `xrr:stash_pickup` and a
-  workbench pickup likewise cannot serve a fixture the host does not hold online.
 - **A host-side refusal of a pickup is silent on the peer.** The peer can refuse with a message only
   for a link it has resolved: a harvester or stove the host stocked and the peer never opened has no
   bridge key there, so the host refuses with a log line alone. Use-intent has no reply channel.

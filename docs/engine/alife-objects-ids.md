@@ -481,8 +481,9 @@ is far from it.
 
 **Vanilla: the switch walk is bound to the host actor's level.** `CALifeUpdateManager` walks
 `CALifeLevelRegistry` (`CALifeSwitchManager::switch_object`). `CALifeGraphRegistry::setup_current_level`
-builds that registry from the level of `actor()->m_tGraphID`. A peer on another level is therefore
-outside the walk: the host onlines nothing there.
+builds that registry from the level of `actor()->m_tGraphID`. This does not limit co-op: every peer is
+on the host's level ([moving the party](../guides/session_lifecycle.md#moving-the-party)), so the
+walk covers every player.
 
 **xrRazom: on the peer, a-life switches only non-creature records; host creatures follow the host.**
 The peer's own a-life switches non-creature records by the distance to the peer's actor. Host creatures
