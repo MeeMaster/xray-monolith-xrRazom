@@ -6,7 +6,7 @@ rejoin.
 
 ## Our patch
 
-`xrRazom/gamedata/scripts/xrr_patch_haru_quick_action_wheel.script`:
+`xrRazom/gamedata/scripts/mod_patches/xrr_patch_haru_quick_action_wheel.script`:
 
 1. `haru_qaw` is registered in the peer m_data manifest, so the whole layout rides the peer's
    m_data blob in PeerDb.

@@ -6,7 +6,7 @@ file it ships (`pda_taskboard.script`, `ui_pda_taskboard_tab.script`, `z_taskboa
 463's and 293's copies of the last two are shadowed). 293 supplies only `a_taskboard_utils.script` and
 the MCM page (`pda_taskboard_mcm.script`, read by 478's `load_settings` through
 `ui_mcm.get("pda_taskboard/" .. k)`); its own board never runs. Our patch is
-`xrRazom/gamedata/scripts/xrr_patch_pda_taskboard.script`, written against 478's shapes.
+`xrRazom/gamedata/scripts/mod_patches/xrr_patch_pda_taskboard.script`, written against 478's shapes.
 
 ## How the board works
 

@@ -276,7 +276,7 @@ So `harvester_stashes` stays empty on a peer, and `cleanup_harvester_stash` retu
 
 xrRazom keeps it that way. A peer opens the box through the `hf:harvester_stash` use-intent verb: the
 host runs the mod's own open and sends back the box id under the `se_object` key `xrr_harv_stash_id`
-(`xrRazom/gamedata/scripts/xrr_patch_hf_gadgets.script`). The peer's resolver passes that id straight to
+(`xrRazom/gamedata/scripts/mod_patches/xrr_patch_hf_gadgets.script`). The peer's resolver passes that id straight to
 the open, with no `mirror_fn` writing it into the mod's table. Writing it there would arm the sweep on
 the peer: every peer offline switch would then move the artifacts into the peer's inventory and release
 a box the host owns, racing the host's own transfers. The artifact return is a host-only operation.
@@ -284,7 +284,7 @@ a box the host owns, racing the host's own transfers. The artifact return is a h
 **A peer's pickup waits for an empty box.** The patch registers the harvester's box with
 `xrr_use_intent.register_linked_box`: the host reads it through `harvester_save_state` into a scratch
 table, the peer through the bridge key. The host's `hf:pickup`
-(`xrRazom/gamedata/scripts/xrr_patch_hideout_furniture.script`) refuses while the box is stocked or
+(`xrRazom/gamedata/scripts/mod_patches/xrr_patch_hideout_furniture.script`) refuses while the box is stocked or
 offline on its side; once it is empty, releasing the harvester runs the host's `net_destroy`, which frees
 the box with nothing to move (`tools/xrr_test/tests/gamma_furniture_pickup.lua`).
 

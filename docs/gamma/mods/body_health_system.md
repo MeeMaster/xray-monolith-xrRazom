@@ -16,7 +16,7 @@ rescue does not work.
 
 ## Our patch
 
-`xrRazom/gamedata/scripts/xrr_patch_bhs.script` handles `xrr_on_actor_revived`. `xrr_wounded.script`'s
+`xrRazom/gamedata/scripts/mod_patches/xrr_patch_bhs.script` handles `xrr_on_actor_revived`. `xrr_wounded.script`'s
 `on_wounded_exit` sends that callback on a rescue (reason 0) or a self-recovery (reason 1), with the
 medkit section that was used. The handler:
 

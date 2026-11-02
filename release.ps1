@@ -142,7 +142,7 @@ function New-Bundle([string]$name, [string]$tier) {
     }
 
     $dest = New-XrrStage -Xrr $xrr -Dest (Join-Path $work $name) -Configs $configs `
-                         -GamedataDirs ($loose + $xrr.XrrGamedata) -Db0Paths $db0 -Options $options
+                         -GamedataDirs ($loose + (Get-XrrFlatGamedata -Xrr $xrr)) -Db0Paths $db0 -Options $options
     New-XrrFomod -Stage $dest -Version $Version -Options $options
 
     $included = ($slim | ForEach-Object { $_.Key }) -join ', '

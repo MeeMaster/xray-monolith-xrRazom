@@ -2,7 +2,7 @@
 
 GAMMA mod `472- Dark Signal Amplified Footsteps Extended - Shrike & oleh5230`, enabled in the
 `G.A.M.M.A` profile. Its scripted footstep layer comes from Oleh's Extended MovementSFX. xrRazom's
-port is `xrRazom/gamedata/scripts/xrr_patch_oleh_movement.script`.
+port is `xrRazom/gamedata/scripts/mod_patches/xrr_patch_oleh_movement.script`.
 
 ## 1. It mutes the engine's actor steps
 

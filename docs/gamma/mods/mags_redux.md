@@ -144,7 +144,7 @@ id-space question, **not** fixed here; see §7.
 ## 5. Fix — both halves ride mechanisms we already have
 
 No new `XrrMsgType`, no protocol bump, no C++ change. The patch is one loose script,
-`xrRazom/gamedata/scripts/xrr_patch_mags_redux.script`, installed on host and peer.
+`xrRazom/gamedata/scripts/mod_patches/xrr_patch_mags_redux.script`, installed on host and peer.
 
 ### 5.1 Container verbs → the use-intent seam
 

@@ -14,7 +14,7 @@ only. In co-op, sleep is a party action
 
 ## Our patch
 
-`xrRazom/gamedata/scripts/xrr_patch_immersive_sleep.script`, applied from `xrr_callbacks.script`
+`xrRazom/gamedata/scripts/mod_patches/xrr_patch_immersive_sleep.script`, applied from `xrr_callbacks.script`
 after `xrr_patch_weather` so that its `OnButtonSleep` wrap layers over the weather one:
 
 1. Every 5 s each peer publishes its own tiredness, quantized to steps of 100, as the peer var

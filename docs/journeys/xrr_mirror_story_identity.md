@@ -63,7 +63,7 @@ Consequence in the same log: the mod's dialog precondition prints
   (its id was free). The divergent id is a *third* entity we created ourselves.
 - **`story_objects.unregister` is running correctly**, including for mirrors — that
   is precisely why the shadow can win the empty slot.
-- **The header comment in `xrRazom/gamedata/scripts/xrr_patch_aysd.script:27-31`
+- **The header comment in `xrRazom/gamedata/scripts/mod_patches/xrr_patch_aysd.script:27-31`
   is slightly wrong** ("the peer still holds that id's old binding"). It is not a
   stale mirror binding; it is a live shadow's binding. That comment needs one
   line corrected when the fix lands.

@@ -53,7 +53,7 @@ receive what a run names them in**, so before trusting a multi-peer log compare
 
 **GAMMA test environment:** `.\build_gamma.ps1` — same philosophy (`-SkipBuild` for script-only; `-SkipFlatten` for fast iteration; `-Mod ua,xrmpe` optional MO2 add-ons; `-Zip` release artifact) and the same `-To <names>`, over `$XrrGammaEnvs` (here `host` Default, `remote` opt-in — close Mod Organizer **on that machine too**, it can't be detected from here). Host = the real GAMMA install (MO2 at the row's `Mo2`, gamePath `Game`): exes + loose companion gamedata go into `Game`, xrRazom's gamedata becomes the single top-priority MO2 mod "xrRazom Co-op". Peer = `$XrrGammaPeerRoot`, a hardlink-flattened materialization of the MO2 VFS merge, launched directly without MO2 and always driven from the first `-To` environment. Full model in the script header. The manual-build rule applies to this script too.
 
-**Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch an install's `gamedata` directly — deploy overlays the staged tree and **prunes** every `*.script` the stage doesn't carry (configs/textures are overlaid, not pruned); any scratch file in the source dir WILL deploy.
+**Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch an install's `gamedata` directly — deploy overlays the staged tree and **prunes** every `*.script` the stage doesn't carry (configs/textures are overlaid, not pruned); any scratch file in the source dir WILL deploy. Script subfolders (`scripts/mod_patches/`) are source organisation only: `Get-XrrFlatGamedata` (`lib/xrr-common.ps1`) hoists them into a flat `scripts\` for every deploy, zip and MO2 mod, and a name clash across folders is a build error.
 
 ## Logs
 
@@ -107,7 +107,7 @@ GAMMA co-op runs against ~577 active mods; we have no full map of what can break
    - **General gap:** a *class* of mod behaviour we don't handle (exemplar: B4 — peer-side `alife():release` sweeps from `actor_on_update`; one structural guard covers every mod in the class). If several mods could trigger the same failure, it's a gap — prefer the structural fix over per-mod patches. This is the align-with-vanilla principle applied to mod support.
 
 3. **Fix per class:**
-   - **Mod patch** → `xrr_patch_*.script` / config override. One dedicated patch per mod — never fold several mods into a shared patch file. Exception: a mod's redundant world-init on the peer (a first-run spawner, a release sweep) is muted by one row in the shared `xrr_patch_peer_world_init.script`, not a file of its own.
+   - **Mod patch** → `scripts/mod_patches/xrr_patch_*.script` / config override. One dedicated patch per mod — never fold several mods into a shared patch file. Exception: a mod's redundant world-init on the peer (a first-run spawner, a release sweep) is muted by one row in the shared `xrr_patch_peer_world_init.script`, not a file of its own.
    - **Gap fix** → a structural change in xrRazom proper, in its own clean commit — never mixed with mod patches.
 
 **Protocol changes for mod compat must generalize.** If a compat fix seems to need a new RPC, first look for the general mechanism: extend an existing message (sub-action byte, sentinel flag — see *Message protocol*) or design one message that covers the whole *class* of mod behaviour. Per-mod, non-reusable wire cases are how we drown. Improving the network layer is welcome — but the design gets thought through and stated out loud before a slot is minted.
@@ -230,7 +230,7 @@ Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parame
 - `xrr_net_client.script` / `xrr_net_server.script` — peer-side / host-side RPC handlers.
 - `modxml_xrr_options.script` — the Options → xrRazom page (three sub-pages) + the keybind-group dxml injection. The settings themselves are **engine console variables** owned by `src/xrGame/xrRazom/core/xrr_settings.h` and registered in `console_commands.cpp`; nothing is mirrored into Lua. Read one with `get_console_cmd`, write one with `exec_console_cmd` + `cfg_save`.
 - `xrr_menu.script` — the main-menu patch (host/join UI); vanilla's `ui_main_menu.script` is patched, not replaced.
-- `xrr_patch_*.script` — per-domain vanilla monkey-patches (quests, weather, anomalies, activatables, pda, inventory, …). Patch vanilla here via `module.ClassName` — never edit `deps/` (reference-only, never deployed).
+- `xrr_patch_*.script` — per-domain vanilla monkey-patches (quests, weather, anomalies, activatables, pda, inventory, …); the third-party-mod patches live in `mod_patches/`. Patch vanilla here via `module.ClassName` — never edit `deps/` (reference-only, never deployed).
 
 **Cross-script globals:** write `_G.MyName = value`; read as `MyName`. Never use `setfenv` on xrRazom modules.
 

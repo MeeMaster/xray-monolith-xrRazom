@@ -187,7 +187,7 @@ if ($Zip) {
     }
 
     Copy-XrrRobocopy -Source $xrr.EngineGamedata -Dest $stgGd -What 'zip companion'
-    Copy-XrrRobocopy -Source $xrr.XrrGamedata -Dest (Join-Path $stgMod "$XrrCoopModName\gamedata") -What 'zip co-op mod'
+    Copy-XrrRobocopy -Source (Get-XrrFlatGamedata -Xrr $xrr) -Dest (Join-Path $stgMod "$XrrCoopModName\gamedata") -What 'zip co-op mod'
     foreach ($k in $Mod) {
         $m = Get-XrrMod -Key $k -Xrr $xrr
         Copy-XrrRobocopy -Source $m.Gamedata -Dest (Join-Path $stgMod "$($m.Mo2Name)\gamedata") -What "zip $($m.Mo2Name)"

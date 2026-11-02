@@ -14,7 +14,7 @@ alive for rescue, so a revived player is killed again within seconds.
 
 ## Our patch
 
-`xrRazom/gamedata/scripts/xrr_patch_arszi_psy.script` handles `xrr_on_actor_revived` (sent on a
+`xrRazom/gamedata/scripts/mod_patches/xrr_patch_arszi_psy.script` handles `xrr_on_actor_revived` (sent on a
 rescue or a self-recovery). If psy health is at or below the mod's lethal threshold, it lifts it
 to 0.3, the same fraction as the revive HP. The actor condition's own psy health is left alone:
 the latch reads only the mod's `psy_table`.

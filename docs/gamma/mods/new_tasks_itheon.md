@@ -1,6 +1,6 @@
 # Mod notes — New Tasks (iTheon): party-aware triggers
 
-`403- New Tasks - iTheon`, enabled. Patch: `xrRazom/gamedata/scripts/xrr_patch_nta.script`.
+`403- New Tasks - iTheon`, enabled. Patch: `xrRazom/gamedata/scripts/mod_patches/xrr_patch_nta.script`.
 
 ## The mechanism
 

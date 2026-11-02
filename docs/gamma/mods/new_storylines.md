@@ -2,7 +2,7 @@
 
 `197- New Storylines (DLTX minimodpack) - Demonized`, enabled in the `G.A.M.M.A` profile. This
 note covers its story scanner. The mod's dialog spawns and Hidden Threat cutscenes are patched in
-the same file, `xrRazom/gamedata/scripts/xrr_patch_new_storylines.script`.
+the same file, `xrRazom/gamedata/scripts/mod_patches/xrr_patch_new_storylines.script`.
 
 ## The story scanner
 

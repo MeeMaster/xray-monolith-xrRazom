@@ -279,3 +279,31 @@ function Copy-XrrRobocopy {
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($What): exit $LASTEXITCODE" }
     $global:LASTEXITCODE = 0
 }
+
+function Get-XrrFlatGamedata {
+    <#
+        xrRazom's gamedata as it ships: every scripts\<folder>\*.script hoisted into
+        scripts\. The engine finds a script by bare name, so the repo's script
+        folders (mod_patches\) are source organisation only; deploys, zips and the
+        MO2 mod all read this mirror instead of $Xrr.XrrGamedata.
+    #>
+    param([Parameter(Mandatory = $true)][object] $Xrr)
+
+    $flat    = Join-Path $Xrr.Root '_build\_xrr_gamedata'
+    $scripts = Join-Path $Xrr.XrrGamedata 'scripts'
+    $folders = @(Get-ChildItem -LiteralPath $scripts -Directory)
+
+    Copy-XrrRobocopy -Source $Xrr.XrrGamedata -Dest $flat -What 'flat xrRazom gamedata' `
+                     -ExtraArgs (@('/MIR', '/XD') + @($folders | ForEach-Object { $_.FullName }))
+
+    $taken = @{}
+    foreach ($f in Get-ChildItem -LiteralPath $scripts -File) { $taken[$f.Name] = $f.FullName }
+    foreach ($f in $folders | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -File }) {
+        if ($taken.ContainsKey($f.Name)) {
+            throw "Script name clash after flattening: $($f.FullName) vs $($taken[$f.Name])"
+        }
+        $taken[$f.Name] = $f.FullName
+        Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $flat 'scripts') -Force
+    }
+    return $flat
+}

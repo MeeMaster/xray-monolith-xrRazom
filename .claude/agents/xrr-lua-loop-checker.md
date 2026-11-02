@@ -70,7 +70,7 @@ If no loops are found: `FILE: xrr_net_client.script — CLEAN (0 loops found)`.
 ## Workflow
 
 1. **Grep the live C++→Lua surface**: `xrr_lua_call_safe` sites in `src/xrGame/xrRazom/`, `RegisterScriptCallback` in the scripts, `_G.` exports in the target files.
-2. **Read** every `.script` file the user named (or all `xrr_*.script` under `xrRazom/gamedata/scripts/` if none named).
+2. **Read** every `.script` file the user named (or all `xrr_*.script` under `xrRazom/gamedata/scripts/`, `mod_patches/` included, if none named).
 3. **Inspect each C++-reachable function** body for loop patterns; cross-check the NOT-A-LOOP list before flagging.
 4. **Report** with file:line refs on both sides of the boundary.
 

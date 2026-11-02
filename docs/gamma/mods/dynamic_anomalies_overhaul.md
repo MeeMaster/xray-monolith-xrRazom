@@ -1,7 +1,7 @@
 # Mod notes — Dynamic Anomalies Overhaul (DAO): host-only lifecycle, shared flash jump
 
 `234- Dynamic Anomalies Overhaul - Demonized`, enabled. Patch:
-`xrRazom/gamedata/scripts/xrr_patch_drx_da.script`. It registers from its own `on_game_start` (no
+`xrRazom/gamedata/scripts/mod_patches/xrr_patch_drx_da.script`. It registers from its own `on_game_start` (no
 `xrr_callbacks` entry) and applies only when `drx_da_main.anomalies_hit_functions` exists. Log:
 `[xrRazom][drx_da] patch applied: … 9 lifecycle functions are peer NOPs`.
 

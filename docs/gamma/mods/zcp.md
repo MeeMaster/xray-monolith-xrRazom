@@ -12,7 +12,7 @@ reaches them. On a peer the spawn is refused by the client create gate,
 
 ## Our patch
 
-`xrRazom/gamedata/scripts/xrr_patch_zcp.script`:
+`xrRazom/gamedata/scripts/mod_patches/xrr_patch_zcp.script`:
 
 - **Peer:** `smr_loot.try_spawn` is a no-op while `XrrIsConnected()`. Loot is the host's to
   generate.

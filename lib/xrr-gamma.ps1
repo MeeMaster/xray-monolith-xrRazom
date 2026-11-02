@@ -154,7 +154,7 @@ function Deploy-XrrGammaEnv {
     Copy-XrrRobocopy -Source $Xrr.EngineGamedata -Dest $Env.Loose -What 'companion gamedata'
     Write-Host "  [$($Env.Name)] loose: modded-exes companion gamedata" -ForegroundColor Gray
 
-    Copy-XrrRobocopy -Source $Xrr.XrrGamedata -Dest (Join-Path $Env.Mods "$XrrCoopModName\gamedata") `
+    Copy-XrrRobocopy -Source (Get-XrrFlatGamedata -Xrr $Xrr) -Dest (Join-Path $Env.Mods "$XrrCoopModName\gamedata") `
                      -What $XrrCoopModName -ExtraArgs @('/MIR')
     Write-Host "  [$($Env.Name)] MO2 mod: $XrrCoopModName" -ForegroundColor Gray
 
@@ -338,10 +338,11 @@ function Update-XrrPeerOverlay {
     $peerGd = Join-Path $PeerRoot 'gamedata'
     if (-not (Test-Path $peerGd)) { throw "No peer flatten at $peerGd - run once without -SkipFlatten first." }
 
-    Copy-XrrRobocopy -Source $Xrr.XrrGamedata -Dest $peerGd -What 'peer overlay'
+    $flat = Get-XrrFlatGamedata -Xrr $Xrr
+    Copy-XrrRobocopy -Source $flat -Dest $peerGd -What 'peer overlay'
 
     $repo = @{}
-    foreach ($f in Get-ChildItem (Join-Path $Xrr.XrrGamedata 'scripts\*.script')) { $repo[$f.Name] = $true }
+    foreach ($f in Get-ChildItem (Join-Path $flat 'scripts\*.script')) { $repo[$f.Name] = $true }
     foreach ($f in Get-ChildItem (Join-Path $peerGd 'scripts\xrr_*.script') -ErrorAction SilentlyContinue) {
         if (-not $repo.ContainsKey($f.Name)) {
             Remove-Item $f.FullName -Force

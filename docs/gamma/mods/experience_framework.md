@@ -1,7 +1,7 @@
 # Mod notes — Experience Framework (Orleon)
 
 `Experience Framework v2.1 Update 2 - Orleon` is **disabled** in the `G.A.M.M.A` profile; testers
-run it on their own. Patch: `xrRazom/gamedata/scripts/xrr_patch_experience_framework.script`.
+run it on their own. Patch: `xrRazom/gamedata/scripts/mod_patches/xrr_patch_experience_framework.script`.
 
 ## The player's progression persists
 
