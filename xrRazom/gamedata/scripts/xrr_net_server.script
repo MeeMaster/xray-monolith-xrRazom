@@ -228,31 +228,11 @@ function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type, item_s
         .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")")
 end
 
--- Reward stashes assign content late, after the box is already online, so re-run the
--- eager spawn once it lands. Host-gated: peers call set_random_stash for the map hint.
-local _xrr_set_random_stash_wrapped = false
-local function xrr_wrap_set_random_stash()
-    if _xrr_set_random_stash_wrapped then return end
-    if not (treasure_manager and treasure_manager.set_random_stash) then return end
-    _xrr_set_random_stash_wrapped = true
-
-    local _orig = treasure_manager.set_random_stash
-    treasure_manager.set_random_stash = function(no_spot, hint, bonus_items, id, dbg)
-        local ret = _orig(no_spot, hint, bonus_items, id, dbg)
-        -- ret is the box id only when content landed (caches[ret] set to a string).
-        if ret and not dbg and XrrIsHost() and xrr_ensure_box_loot then
-            xrr_ensure_box_loot(ret)
-        end
-        return ret
-    end
-end
-
 function on_game_start()
     xrr_register_cleanup(function()
         player_nicknames = {}
         xrr_reset_mutant_loot_locks()
     end)
-    xrr_wrap_set_random_stash()
     xrr_wrap_mutant_loot_host()
 end
 
@@ -288,15 +268,11 @@ function xrr_on_stash_cleaned(host_id, peer_netid)
     return section
 end
 
--- True if items were freshly spawned: the caller must defer the send. caches[id] is a
--- string while content is planned but unspawned, and it persists across sessions.
-function xrr_ensure_box_loot(box_id)
-    local box = level.object_by_id(box_id)
-    if not box or not IsInvbox(box) then return false end
-    if type(treasure_manager.caches[box_id]) ~= "string" then return false end
-    log("[xrRazom][Server] Pre-spawning box loot for peer request id=" .. tostring(box_id))
+-- caches[id] is a string while content is planned but unspawned, and it persists across sessions.
+local function ensure_box_loot(box)
+    if type(treasure_manager.caches[box:id()]) ~= "string" then return end
+    log("[xrRazom][Server] Spawning treasure for peer open id=" .. tostring(box:id()))
     treasure_manager.try_spawn_treasure(box)
-    return true
 end
 
 -- Mod patches read this to suppress listener feedback aimed at the local actor.
@@ -305,7 +281,7 @@ function xrr_host_box_open_for_peer()
     return _dispatching_box_open
 end
 
--- Loot generators run here, where alife spawns work. Treasure is pre-spawned under its own
+-- Loot generators run here, where alife spawns work. Treasure spawns first, under its own
 -- pcall: the listener chain is unprotected, and one throw drops every listener after it.
 function xrr_host_dispatch_box_open(box_id, avatar_id)
     local box = level.object_by_id(box_id)
@@ -316,9 +292,9 @@ function xrr_host_dispatch_box_open(box_id, avatar_id)
     local orig_sound = xr_sound.set_sound_play
     xr_sound.set_sound_play = function() end
     _dispatching_box_open = true
-    local ok, err = pcall(xrr_ensure_box_loot, box_id)
+    local ok, err = pcall(ensure_box_loot, box)
     if not ok then
-        printe("![xrRazom] host_box_open: box %s — treasure pre-spawn threw: %s",
+        printe("![xrRazom] host_box_open: box %s — treasure spawn threw: %s",
             tostring(box_id), tostring(err))
     end
     ok, err = pcall(SendScriptCallback, "physic_object_on_use_callback", box, avatar)
@@ -660,7 +636,6 @@ _G.OnPeerStashDeploy        = OnPeerStashDeploy
 _G.OnEntityDespawnRequest   = OnEntityDespawnRequest
 _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
-_G.xrr_ensure_box_loot      = xrr_ensure_box_loot
 _G.xrr_is_treasure_box      = xrr_is_treasure_box
 _G.xrr_host_dispatch_box_open  = xrr_host_dispatch_box_open
 _G.xrr_host_box_open_for_peer  = xrr_host_box_open_for_peer

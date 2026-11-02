@@ -775,33 +775,6 @@ void xrr_on_weapon_magazine_unloaded(CGameObject* wpn)
     }
 }
 
-// Eager box loot
-
-// Drained on the tick: spawning children while the box is mid-net_Spawn is unsafe.
-static constexpr u32 EAGER_BOX_LOOT_PER_TICK = 6;
-
-static xr_set<u16> s_pending_box_loot;
-
-void xrr_mark_box_pending_loot(u16 box_id)
-{
-    s_pending_box_loot.insert(box_id);
-}
-
-void xrr_tick_pending_box_loot()
-{
-    if (s_pending_box_loot.empty()) return;
-    if (!g_pGameLevel) return;
-
-    u32  done = 0;
-    auto it   = s_pending_box_loot.begin();
-    while (it != s_pending_box_loot.end() && done < EAGER_BOX_LOOT_PER_TICK)
-    {
-        xrr_lua_call_bool(ai().script_engine().lua(), "xrr_ensure_box_loot", *it);
-        it = s_pending_box_loot.erase(it);
-        ++done;
-    }
-}
-
 void xrr_item_facts_host_tick()
 {
     xrr_drain_deferred(s_pending_creations, "ItemSpawn(creation)", apply_pending_creation);
@@ -824,7 +797,6 @@ void xrr_item_facts_host_clear(const char* reason)
     s_consume_window_until = 0;
     s_pending_creations.clear();
     s_pending_rejects.clear();
-    s_pending_box_loot.clear();
     s_taken_parented_lines = 0;
     reset_creation_diag(reason);
 }

@@ -774,7 +774,6 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_tick_container_refresh();
     xrr_tick_intent_takes();
     xrr_tick_deferred_box_send();
-    xrr_tick_pending_box_loot();
     xrr_tick_deferred_trader_ready();
     xrr_tick_pending_news();
     xrr_disguise_host_tick();

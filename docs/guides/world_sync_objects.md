@@ -567,11 +567,11 @@ loot generated on first open, a trader's resupply, treasure, money.
    marks the container synced as it sends, because one open can arrive through both `StartCarBody` and
    the Lua `physic_object_on_use` seam (`xrr_callbacks.script`, the only Lua caller).
 2. **Host** (`handle_container_open`, `net/xrr_rpc_npc_trade.cpp`):
-   - **Box:** `xrr_host_dispatch_box_open(box, avatar)` runs `xrr_ensure_box_loot`, then
-     `physic_object_on_use_callback` with the peer's avatar as `who`, with `xr_sound.set_sound_play` muted
-     and `xrr_host_box_open_for_peer()` true for mod patches. Treasure usually exists already: a box
-     coming online on the host is queued for eager loot (`xrr_mark_box_pending_loot`, drained 6 a tick by
-     `xrr_tick_pending_box_loot`), and the `set_random_stash` wrap runs it too.
+   - **Box:** `xrr_host_dispatch_box_open(box, avatar)` spawns planned treasure (`try_spawn_treasure`
+     when `treasure_manager.caches[id]` is a string), then fires `physic_object_on_use_callback` with
+     the peer's avatar as `who`, with `xr_sound.set_sound_play` muted and `xrr_host_box_open_for_peer()`
+     true for mod patches. Treasure is generated on open, as in vanilla: both run in the request's
+     frame, so `xrr_creations_pending_for_parent` counts their items and the reply waits for them.
    - **Corpse:** Lua `xrr_ensure_corpse_loot`, and the money-to-item conversion.
    - **Box and corpse reply** (`xrr_schedule_deferred_box_send`): a floor of 100 ms (box) / 250 ms
      (corpse), then ready when the box has no pending creations and, for a treasure box or one with

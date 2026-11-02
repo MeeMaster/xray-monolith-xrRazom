@@ -84,11 +84,6 @@ void xrr_write_item_spawn(XrrWriter& w, CSE_Abstract* se, u16 parent_wire);
 
 bool xrr_item_is_fixed(u16 id);
 
-// Eager box loot
-
-void xrr_mark_box_pending_loot(u16 box_id);
-void xrr_tick_pending_box_loot();
-
 // Lifecycle
 void xrr_item_facts_host_tick();
 void xrr_item_facts_host_clear(const char* reason);

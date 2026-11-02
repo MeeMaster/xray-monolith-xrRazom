@@ -95,9 +95,8 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
         Msg("![xrRazom] container_open: xrr_host_dispatch_box_open missing — box "
             "%u serves whatever is already inside it", id);
 
-    // Freshly generated items are on the CSE but not yet in the live m_items whose
-    // parts the reply mints, so poll past the pre-creation count. A treasure may
-    // still be materialising loot queued before this request.
+    // Freshly generated items, treasure included, are on the CSE but not yet in the
+    // live m_items whose parts the reply mints, so poll past the pre-creation count.
     const bool is_treasure = xrr_lua_call_bool(L, "xrr_is_treasure_box", id);
     const u32  pending_new = xrr_creations_pending_for_parent(id);
     xrr_schedule_deferred_box_send(sender, id, /*kind=*/0,

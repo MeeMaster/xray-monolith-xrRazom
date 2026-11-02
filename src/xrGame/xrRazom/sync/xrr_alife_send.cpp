@@ -41,7 +41,6 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "CustomMonster.h"
 #include "InventoryOwner.h"
-#include "InventoryBox.h"
 #include "GameObject.h"
 #include "ai/crow/ai_crow.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
@@ -337,11 +336,6 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         send_entity_online(mgr, e);
         return;
     }
-
-    // Box loot generates lazily on open, racing a peer's first CONTAINER_OPEN.
-    // Queued, not generated here: never spawn children inside net_Spawn.
-    if (smart_cast<CInventoryBox*>(obj))
-        xrr_mark_box_pending_loot(obj->ID());
 
     // Both channels filter by SE type; only the matching one emits.
     if (!smart_cast<CCustomMonster*>(obj))
