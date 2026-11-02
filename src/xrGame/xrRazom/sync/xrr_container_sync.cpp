@@ -63,7 +63,9 @@ void xrr_tick_container_refresh()
 }
 
 // Deferred box / corpse reply (host-side)
-static constexpr u32 BOX_SPAWN_DELAY_MS    = 100;
+// Box listeners that defer their work (CreateTimeEvent with delay 0, e.g. Perk-Based
+// Artefacts' artefact cull) run a frame or two after the open, whatever the frame rate.
+static constexpr u32 BOX_SETTLE_FRAMES     = 3;
 static constexpr u32 CORPSE_SEND_DELAY_MS  = 250;
 static constexpr u32 BOX_SEND_DEADLINE_MS  = 1000;
 
@@ -72,8 +74,9 @@ struct DeferredBoxSend
     HSteamNetConnection conn;
     u16                 box_id;
     u32                 deadline;
-    u32                 earliest;    // never before this: the fixed-delay floor
-    u32                 min_items;   // poll readiness: m_items reached at least this count
+    u32                 earliest;        // ms floor (corpse)
+    u32                 earliest_frame;  // frame floor (box)
+    u32                 min_items;       // poll readiness: m_items reached at least this count
     u8                  kind;
     bool                poll;
 };
@@ -83,9 +86,7 @@ static xr_vector<DeferredBoxSend> s_deferred_box_sends;
 void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, u8 kind, bool poll,
                                     u32 pending_new)
 {
-    // The fixed delay is the floor: listeners that defer their box work by a frame
-    // (CreateTimeEvent) land inside it.
-    const u32 fixed = (kind == 1) ? CORPSE_SEND_DELAY_MS : BOX_SPAWN_DELAY_MS;
+    const bool corpse = kind == 1;
 
     // For an already-stocked box, non-empty proves nothing: wait for the count to
     // grow past the pre-creation baseline.
@@ -97,7 +98,9 @@ void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, u
             min_items = static_cast<u32>(box->m_items.size()) + pending_new;
     }
     s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + BOX_SEND_DEADLINE_MS,
-                                    Device.dwTimeGlobal + fixed, min_items, kind, poll});
+                                    Device.dwTimeGlobal + (corpse ? CORPSE_SEND_DELAY_MS : 0),
+                                    Device.dwFrame + (corpse ? 0 : BOX_SETTLE_FRAMES),
+                                    min_items, kind, poll});
 }
 
 void xrr_tick_deferred_box_send()
@@ -109,7 +112,8 @@ void xrr_tick_deferred_box_send()
     {
         // A fill of more than one drain tick's roots is still going out as rows.
         bool ready = now >= it->deadline;
-        if (!ready && now >= it->earliest && !xrr_has_pending_creations(it->box_id))
+        if (!ready && now >= it->earliest && Device.dwFrame >= it->earliest_frame
+            && !xrr_has_pending_creations(it->box_id))
         {
             ready = !it->poll;
             if (it->poll && g_pGameLevel)

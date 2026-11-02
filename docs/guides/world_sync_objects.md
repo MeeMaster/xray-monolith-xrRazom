@@ -573,8 +573,9 @@ loot generated on first open, a trader's resupply, treasure, money.
      true for mod patches. Treasure is generated on open, as in vanilla: both run in the request's
      frame, so `xrr_creations_pending_for_parent` counts their items and the reply waits for them.
    - **Corpse:** Lua `xrr_ensure_corpse_loot`, and the money-to-item conversion.
-   - **Box and corpse reply** (`xrr_schedule_deferred_box_send`): a floor of 100 ms (box) / 250 ms
-     (corpse), then ready when the box has no pending creations and, for a treasure box or one with
+   - **Box and corpse reply** (`xrr_schedule_deferred_box_send`): a floor of 3 frames (box,
+     `BOX_SETTLE_FRAMES`: a listener that defers its work by a `CreateTimeEvent`, such as Perk-Based
+     Artefacts' artefact cull, lands inside it) / 250 ms (corpse), then ready when the box has no pending creations and, for a treasure box or one with
      creations queued, its item count has reached the expected one; at most 1 s
      (`BOX_SEND_DEADLINE_MS`). A box the host holds offline answers from its CSE children.
    - **Trader:** the NPC lock must be the requester's (`xrr_npc_lock_is_held_by`, else dropped). Then
