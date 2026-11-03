@@ -386,6 +386,10 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
             ? p.h.se : nullptr;
     if (!p.ok() || (!p.h.live && !offline)) return false;
 
+    // The host's bolt lives one online of its holder, and this fact comes as it
+    // starts: the mirror is about to come online, so the bolt waits for it.
+    if (offline && xrr_section_is_bolt(snap.section.c_str())) return false;
+
     // A different section at the id is a squatter: the spawn's claim evicts it.
     CSE_Abstract* held = fact_entity(item_id);
     if (held && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
@@ -416,10 +420,6 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
 
     if (offline)
     {
-        // The host's bolt lives one online of its holder, and this fact comes as it
-        // starts: the mirror is about to come online, so the bolt waits for it.
-        if (xrr_section_is_bolt(snap.section.c_str())) return false;
-
         bool waits = false;
         CSE_Abstract* se = spawn_copy(snap, offline->o_Position, offline->m_tNodeID,
                                       offline->m_tGraphID, p.id, /*spawns_online=*/false, &waits);

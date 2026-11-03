@@ -863,6 +863,11 @@ in its `m_data`. So a peer's bolts need their own rules.
   (`xrr_on_world_item_destroy`, `sync/xrr_item_facts_host.cpp`); for the host's thrown bolt
   (`is_thrown_bolt_expiring`) that is the only thing that ends the peers' copies. A thrown grenade
   detonating is not sent: every machine runs its own fuse.
+- **An NPC's bolt is client-only** (`m_bALifeControl` false, no simulator pointer): vanilla's
+  `remove_online` drops it rather than filing it offline. So a parented bolt fact for a holder that
+  is offline here waits for the holder's online, even when this machine already holds a bolt at the
+  id (`spawn_item_into_parent`, `sync/xrr_item_facts_peer.cpp`), and `xrr_move_item` refuses any
+  client-only item bound for an offline holder: `switch_offline` on one dereferences a null simulator.
 - **In a hand,** a bolt is machine-local: the peer's copy of an avatar mints its own
   (`CXrrPeerAvatar::mint_local_bolt`, `bolt` and `bolt_bullet` only, `xrr_section_is_bolt`).
 - **PeerDb is a peer's only bolt carrier** across joins and loads. A bolt `ADD` records it and never

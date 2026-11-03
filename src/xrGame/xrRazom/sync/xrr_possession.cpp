@@ -471,6 +471,14 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
                 "the registry attach has nothing to file under", host_item_id, dest_local);
             return XrrMoveResult::Refused;
         }
+        // Vanilla's remove_online drops client-only children (an NPC's bolt): one has
+        // no simulator, so it can never be filed under an offline holder.
+        if (!dest_live && !se_abs->m_bALifeControl)
+        {
+            Msg("![xrRazom][possess] move %u (%s): client-only item cannot go to offline "
+                "holder %u — refused", host_item_id, se_abs->s_name.c_str(), dest_local);
+            return XrrMoveResult::Refused;
+        }
 
         // A refused take is destructive on a peer (the engine answers with its own
         // GE_OWNERSHIP_REJECT), so the predicate runs up-front.
