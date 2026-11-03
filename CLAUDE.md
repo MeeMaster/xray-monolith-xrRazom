@@ -89,8 +89,9 @@ Reading them:
   case-sensitive when that matters.
 - Read whole logs as line arrays, not as one `-Raw` blob: a `[^\r\n]*<id>[^\r\n]*`
   regex over a 3 MB string backtracks catastrophically and hangs.
-- Use the `log-errors` / `log-events` skills (host) and the
-  `peer-session-triager` agent (host + peer together).
+- Use the `log-errors` / `log-events` skills (host), `log-health` (a long session's
+  health, segment by segment, per level) and the `peer-session-triager` agent
+  (host + peer together).
 
 ---
 
