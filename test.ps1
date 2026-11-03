@@ -119,7 +119,11 @@ function Start-Role($r) {
         Move-Item -LiteralPath $r.Log -Destination (Join-Path $outDir "$($r.Role)-previous.log") -Force
     }
 
-    $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_test `"$Test`""
+    # tests\repl.lua takes its commands from here; other tests ignore it.
+    $repl = Join-Path $outDir "repl\$($r.Role)"
+    New-Item -ItemType Directory -Path $repl -Force | Out-Null
+
+    $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_test `"$Test`" -xrr_repl `"$repl`""
     Write-Host "[$($r.Role)] $($r.ExePath) $argLine" -ForegroundColor Cyan
     if ($r.Install.Mo2) {
         Start-Mo2Game $r $argLine

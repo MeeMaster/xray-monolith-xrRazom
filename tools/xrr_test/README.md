@@ -57,3 +57,29 @@ A test that reads its own log mid-run (`pstor_caps.lua`, `save_load_cut.lua`) mu
 
 A host save load sends each peer through the main menu on a live link (the DETACH
 rebuild); the runner reconnects a peer only when `XrrNet():IsConnected()` is false.
+
+## Interactive session (REPL)
+
+`tests\repl.lua` runs no checks of its own: each role serves Lua chunks sent by
+`repl.ps1` until one calls `stop()`. Start the run in the background, then send:
+
+```powershell
+.\test.ps1 -Test tools\xrr_test\tests\repl.lua -Peer -TimeoutSec 3600
+.\tools\xrr_test\repl.ps1 'level.name()'                         # host by default
+.\tools\xrr_test\repl.ps1 -Role peer 'XrrPlayers():GetPeerCount()'
+.\tools\xrr_test\repl.ps1 -File my_probe.lua -TimeoutSec 120
+.\tools\xrr_test\repl.ps1 -Role peer 'stop()'                    # peers first, as always
+.\tools\xrr_test\repl.ps1 'stop()'
+```
+
+- A chunk runs inside the role's coroutine with `t` in scope, so it may block on
+  `t.wait` / `t.wait_until`. An expression's value is printed (tables to depth 3),
+  as are `print(...)` lines; locals die with the chunk, globals live until the VM does.
+- The channel is `<run folder>\repl\<role>\` (`cmd.lua` in, `reply.txt` out); `repl.ps1`
+  uses the newest run under `_build\_test` unless given `-Run`. Every command and its
+  status also lands in the role's log as `[xrr_test][<role>] repl #<id>`.
+- A chunk that rebuilds the VM (level change, save load, the peer's join) never replies:
+  `repl.ps1` times out saying the chunk was taken. The role restarts `repl.lua` in the
+  new world; wait for a fresh `READY` in its log. The chunk is not run twice.
+- Nothing answers on the main menu, a load screen, or while the game is paused.
+- `t.fail` inside a chunk replies `error` but counts toward the run's failures.
