@@ -680,8 +680,9 @@ active scheme's `update` for its own actor, because presentation schemes act on 
 
 **Section replication: `LOGIC_SECTION`.** The host writes it from the `switch_to_section` wrap and after
 `initialize`, only with peers. `xrr_world_send_logic_section` (`net/xrr_rpc_world.cpp`) sends it World
-from the host, and to the host from a peer (doors, written by any machine from `use_callback`,
-`xrr_patch_activatables.script`). `handle_logic_section` on the host refuses a restrictor section from a
+from the host, and to the host from a peer (doors, written by any machine in a session from a wrap of
+vanilla `ph_door.action_door:use_callback`, `xrr_patch_activatables.script`; an NPC's door use on the
+host reaches it through vanilla `try_to_open_door` / `try_to_close_door`). `handle_logic_section` on the host refuses a restrictor section from a
 peer, and applies and relays a door's. The peer applies through `OnLogicSection` →
 `_G.xrr_apply_logic_section` (`xrr_patch_logic_section.script`): it parks the section until the binder
 binds, refuses an unknown section, refuses `"nil"` for a door only (a save bakes it as deactivation), and

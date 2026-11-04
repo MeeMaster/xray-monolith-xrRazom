@@ -102,7 +102,10 @@ Registered verbs, by patch. Most patches register a verb only when the mod funct
 **Two messages stay what they are.** `INTERACT` carries symmetric state events only (campfire,
 button; `handle_interact`, `net/xrr_rpc_world.cpp`), relayed to everyone. A campfire is applied in C++
 (`xrr_world_apply_campfire`, a no-op when the flame already matches); a button goes to Lua
-`OnPlayerSwitchButton`. The host's own flame changes are sent from `CZoneCampfire::turn_on_script` /
+`OnPlayerSwitchButton`, which presses it with `try_switch`; the press is sent from a wrap of vanilla
+`ph_button:use_callback`, and a wrap of `__init` records `storage.button_action` for that lookup.
+Guitar and harmonica wrap vanilla `itms_manager.use_guitar` / `use_harmonica`, learn the track it picks
+by swapping `sound_object` for that one call, and send `SendPeerAnimLoopItem`. The host's own flame changes are sent from `CZoneCampfire::turn_on_script` /
 `turn_off_script` (`xrr_on_campfire_toggle`). A peer's are sent by `xrr_patch_activatables`, which
 wraps vanilla `bind_campfire.campfire_go_on` / `campfire_go_off` and calls them unchanged: it snapshots
 every campfire's flame, runs the vanilla call, and sends each campfire that changed, by the campfire's

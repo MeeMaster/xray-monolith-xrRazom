@@ -8,7 +8,7 @@
 local _applied = false
 
 function apply()
-    -- One-shot: a re-apply would double-register the actor_on_update poller.
+    -- One-shot: a re-apply would wrap every function twice.
     if _applied then return end
     _applied = true
 
@@ -34,82 +34,57 @@ function apply()
     bind_campfire.campfire_go_on  = relay_flame(bind_campfire.campfire_go_on)
     bind_campfire.campfire_go_off = relay_flame(bind_campfire.campfire_go_off)
 
-    -- Instruments
-    itms_manager.use_guitar = function(obj)
-        local n   = math.random(28)
-        local snd = sound_object("music\\guitar_" .. n)
-        if not snd then return end
-        local period = snd:length()
-        snd:play_no_feedback(db.actor, 0, 0, db.actor:position(), 1.0, 1.0)
-        actor_effects.play_continuous_effect(period)
-        XrrPlayers():SendPeerAnimLoopItem("guitar_0", period / 1000, "music\\guitar_" .. n, obj:section())
+    -- Instruments: vanilla picks the track, so sound_object is swapped for this one
+    -- call to learn it (as mod_patches/xrr_patch_guitar_anim does for the mod's player).
+    local function relay_track(vanilla, motion)
+        return function(obj, ...)
+            if not XrrSessionActive then return vanilla(obj, ...) end
+            local real = sound_object
+            local track, snd
+            _G.sound_object = function(name, ...)
+                track, snd = name, real(name, ...)
+                return snd
+            end
+            local ok, r = pcall(vanilla, obj, ...)
+            _G.sound_object = real
+            if not ok then error(r, 0) end
+            if snd then
+                XrrPlayers():SendPeerAnimLoopItem(motion, snd:length() / 1000, track, obj:section())
+            end
+            return r
+        end
     end
+    itms_manager.use_guitar    = relay_track(itms_manager.use_guitar, "guitar_0")
+    itms_manager.use_harmonica = relay_track(itms_manager.use_harmonica, "harmonica_0")
 
-    itms_manager.use_harmonica = function(obj)
-        local n   = math.random(5)
-        local snd = sound_object("music\\harmonica_" .. n)
-        if not snd then return end
-        local period = snd:length()
-        snd:play_no_feedback(db.actor, 0, 0, db.actor:position(), 1.0, 1.0)
-        actor_effects.play_continuous_effect(period)
-        XrrPlayers():SendPeerAnimLoopItem("harmonica_0", period / 1000, "music\\harmonica_" .. n, obj:section())
-    end
-
-    -- Button
-    function ph_button.ph_button:__init(obj, storage)
-        self.object = obj
-        self.st     = storage
+    -- Button: OnPlayerSwitchButton finds the action through storage.button_action, and
+    -- applies with try_switch, so a remote press is not sent back.
+    local button = ph_button.ph_button
+    local button_init, button_use = button.__init, button.use_callback
+    function button:__init(obj, storage)
+        button_init(self, obj, storage)
         storage.button_action = self
     end
-    function ph_button.ph_button:use_callback()
-        if not self.object then return end
-        XrrPlayers():SendPeerAnim("knopka_0", 1.7, "")
-        XrrWorld():SendInteract(self.object:id(), 2, true)
-        self:try_switch()
+    function button:use_callback(...)
+        local r = button_use(self, ...)
+        if XrrSessionActive then
+            XrrPlayers():SendPeerAnim("knopka_0", 1.7, "")
+            XrrWorld():SendInteract(self.object:id(), 2, true)
+        end
+        return r
     end
 
-    -- Door: sync the xr_logic active section, not a bool — zone-driven section
-    -- switches (on_actor_in_zone) would re-close the door on the next tick.
-    function ph_door.action_door:use_callback(door, actor)
-        if not self.object then return end
-        if self.st.locked and self.st.snd_open_start then
-            xr_sound.set_sound_play(self.object:id(), self.st.snd_open_start)
+    -- Door: the xr_logic active section, not a bool: zone-driven section switches
+    -- (on_actor_in_zone) would re-close the door on the next tick. NPC door use on
+    -- the host reaches this through vanilla try_to_open_door / try_to_close_door.
+    local door_use = ph_door.action_door.use_callback
+    function ph_door.action_door:use_callback(...)
+        local r = door_use(self, ...)
+        if XrrSessionActive then
+            local to = db.storage[self.object:id()]
+            XrrWorld():SendLogicSection(self.object:id(), (to and to.active_section) or "")
         end
-        self:try_switch()
-        local to = db.storage[self.object:id()]
-        XrrWorld():SendLogicSection(self.object:id(), (to and to.active_section) or "")
-    end
-
-    ph_door.try_to_open_door = function(npc, opened_doors)
-        local npos = npc:position()
-        for id, position in pairs(db.level_doors) do
-            local t = db.storage[id]
-            if t and t.ph_door and npos:distance_to_sqr(position) <= 3 then
-                local action = t.ph_door.door_action
-                if action.st.not_for_npc == false and action.st.closed == true then
-                    action:use_callback()
-                    opened_doors[id] = true
-                end
-            end
-        end
-    end
-
-    ph_door.try_to_close_door = function(npc, doors)
-        local npos = npc:position()
-        for id in pairs(doors) do
-            local t = db.storage[id]
-            if t and t.ph_door then
-                if npos:distance_to_sqr(db.level_doors[id]) > 3 then
-                    local action = t.ph_door.door_action
-                    if not action.st.not_for_npc and not action.st.closed then
-                        action:use_callback()
-                    end
-                    doors[id] = nil
-                end
-            else
-                doors[id] = nil
-            end
-        end
+        return r
     end
 end
 
