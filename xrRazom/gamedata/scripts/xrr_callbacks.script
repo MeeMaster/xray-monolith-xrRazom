@@ -134,7 +134,7 @@ local function heli_drop_stale(seen)
 end
 
 local function heli_sync_proxy_targets()
-    if not XrrIsHosted() then return end
+    if not XrrHosting then return end
     local now = time_global()
     if now - _heli_proxy_t < 1500 then return end
     _heli_proxy_t = now

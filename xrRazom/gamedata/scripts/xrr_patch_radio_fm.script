@@ -127,7 +127,7 @@ function on_channel_state(ch, kind, name)
 end
 
 local function on_update()
-    if _ready and XrrIsHosted() then host_tick() end
+    if _ready and XrrHosting then host_tick() end
 end
 
 function on_game_start()

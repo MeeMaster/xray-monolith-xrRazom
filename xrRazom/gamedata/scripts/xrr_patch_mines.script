@@ -102,7 +102,7 @@ function on_game_start()
 
     -- No update callback fires for a peer avatar; feed each one through by hand.
     RegisterScriptCallback("actor_on_update", function()
-        if not XrrIsHost() then return end
+        if not (XrrHosting and XrrPeerCount > 0) then return end
         if next(txr_mines._mines) == nil then return end
         local players = XrrPlayers()
         for i = 1, players:GetPeerCount() do

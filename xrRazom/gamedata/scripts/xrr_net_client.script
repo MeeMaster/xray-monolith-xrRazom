@@ -1063,11 +1063,10 @@ function OnPeerProgressRestore()
     game_statistics.check_for_reputation_change(true)
 end
 
--- C++ gates and sends. IsConnected() is the peer-only predicate.
+-- C++ gates and sends.
 local _xrr_stats_next_push = 0
 function xrr_stats_report_update()
-    local mgr = XrrNet and XrrNet()
-    if not (mgr and mgr:IsConnected()) then return end
+    if not XrrSessionActive or XrrHosting then return end
     local now = time_global()
     if now < _xrr_stats_next_push then return end
     _xrr_stats_next_push = now + 1000
@@ -1226,8 +1225,7 @@ end
 
 local _xrr_cond_next_push = 0
 function xrr_condition_report_update()
-    local mgr = XrrNet and XrrNet()
-    if not (mgr and mgr:IsConnected()) then return end
+    if not XrrSessionActive or XrrHosting then return end
     local now = time_global()
     if now < _xrr_cond_next_push then return end
     _xrr_cond_next_push = now + 5000
