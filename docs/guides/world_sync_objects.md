@@ -686,7 +686,8 @@ peer, and applies and relays a door's. The peer applies through `OnLogicSection`
 `_G.xrr_apply_logic_section` (`xrr_patch_logic_section.script`): it parks the section until the binder
 binds, refuses an unknown section, refuses `"nil"` for a door only (a save bakes it as deactivation), and
 skips a local restrictor. A joiner gets the current section from the row's `client_data`;
-`JOIN_INTERACTABLES` carries only campfires (`xrr_collect_interactable_states`).
+`JOIN_INTERACTABLES` carries only campfires (`xrr_collect_interactable_states`); the peer applies them
+in C++ (`handle_join_interactables` → `xrr_world_apply_campfire`).
 
 **Effects: `RESTRICTOR_EFFECT`** (host → peer: `u8 effect, u16 restrictor_id, str args`;
 `xrr_world_send_restrictor_effect`). The code is the row index of RL's `FX` table after `apply()` sorts it

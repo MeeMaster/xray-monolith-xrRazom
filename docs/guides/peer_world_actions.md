@@ -100,7 +100,9 @@ Registered verbs, by patch. Most patches register a verb only when the mod funct
 | `xrr_comp` | `xrr_patch_companions` (the one verb without a namespace; a rename would break mixed-version sessions, since verb names are outside the handshake fingerprint) |
 
 **Two messages stay what they are.** `INTERACT` carries symmetric state events only (campfire,
-button; `handle_interact`, `net/xrr_rpc_world.cpp`), relayed to everyone. `PEER_STASH_DEPLOY` serves
+button; `handle_interact`, `net/xrr_rpc_world.cpp`), relayed to everyone. A campfire is applied in C++
+(`xrr_world_apply_campfire`, a no-op when the flame already matches); a button goes to Lua
+`OnPlayerSwitchButton`. `PEER_STASH_DEPLOY` serves
 the vanilla stash and bed deploys only ([placed stashes](#placed-stashes), [beds](#beds)). Furniture
 placement and showcase mounts are verbs.
 
@@ -493,8 +495,8 @@ reconcile) runs on peers.
   its own `actor_on_item_use` before `xrr_patch_activatables` `apply` runs (registration order inferred
   from `axr_main`'s file order), and that function calls the patched `campfire_go_on` with the match as
   `obj`. The patched body no longer discharges the match. On a peer it lights the fire locally only and
-  sends `SendInteract` with the match's id, so the host's `OnPlayerInteracted` finds no campfire and
-  nothing lights there.
+  sends `SendInteract` with the match's id, so the host's `xrr_world_apply_campfire` finds no campfire
+  and nothing lights there.
 - **Quick Release still runs its own poll** instead of `xrr_use_intent.request`.
 - **A modded bed section** (`placeable_section`) needs adding to `is_bed_section`.
 - **Guide travel without Fair Fast Travel** is not covered by the time hooks.

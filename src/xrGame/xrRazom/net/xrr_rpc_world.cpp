@@ -16,6 +16,7 @@
 #include "CustomMonster.h"
 #include "sound_player.h"
 #include "space_restrictor.h"
+#include "ZoneCampfire.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "game_news.h"
 #include "script_engine.h"
@@ -89,9 +90,8 @@ void xrr_tick_pending_news()
     s_pending_news.clear();
 }
 
-// Campfire toggle seam
 // A peer can receive one toggle twice (dispatch relay and this seam);
-// OnPlayerInteracted is idempotent.
+// xrr_world_apply_campfire is idempotent.
 void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -246,6 +246,15 @@ void xrr_world_send_interact(XrrNetManager* mgr, u16 obj_id, u8 type, bool state
     mgr->send_up_or_fanout(XrrMsgType::INTERACT, w.buf);
 }
 
+void xrr_world_apply_campfire(u16 obj_id, bool on)
+{
+    if (!g_pGameLevel) return;
+    auto* cf = smart_cast<CZoneCampfire*>(Level().Objects.net_Find(obj_id));
+    if (!cf || cf->is_on() == on) return;
+    if (on) cf->turn_on_script();
+    else    cf->turn_off_script();
+}
+
 static void handle_interact(lua_State* L, XrrReader& rd)
 {
     u32  obj_id = rd.r_u32();
@@ -259,14 +268,8 @@ static void handle_interact(lua_State* L, XrrReader& rd)
         lua_pushboolean(L, state);
         xrr_lua_call_safe(L, "OnPlayerSwitchButton", 3);
     }
-    else
-    {
-        lua_pushnumber(L, 0);
-        lua_pushnumber(L, t);
-        lua_pushnumber(L, obj_id);
-        lua_pushboolean(L, state);
-        xrr_lua_call_safe(L, "OnPlayerInteracted", 4);
-    }
+    else if (t == 0)
+        xrr_world_apply_campfire(static_cast<u16>(obj_id), state);
 }
 
 void xrr_world_send_use_intent(XrrNetManager* mgr, pcstr verb, u32 obj_id, u8 state, pcstr args)

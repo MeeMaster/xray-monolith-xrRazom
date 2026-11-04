@@ -245,23 +245,6 @@ function OnForcedTaskState(player_netid, task_id, task_state)
     end
 end
 
-function OnPlayerInteracted(player_netid, typea, obj_id, state)
-    local obj = level.object_by_id(obj_id)
-    if not obj then return end
-    if typea == 0 then
-        local cf = obj.get_campfire and obj:get_campfire()
-        if cf then
-            if state and not cf:is_on() then
-                cf:turn_on()
-            elseif not state and cf:is_on() then
-                cf:turn_off()
-            end
-        end
-    elseif typea == 2 then
-        OnPlayerSwitchButton(player_netid, obj_id, state)
-    end
-end
-
 -- Not a raw open_door/close_door: that leaves active_section stale and can weld the door.
 function OnLogicSection(obj_id, section)
     if xrr_apply_logic_section then
@@ -720,18 +703,6 @@ function OnMcmAuthorityDelta(keys_csv)
     log("[xrRazom] mcm overlay: " .. n .. " keys changed — re-read callbacks fired")
 end
 
-function OnJoinInteractable(obj_id, typea, state)
-    if typea == 0 then
-        local obj = level.object_by_id(obj_id)
-        if not obj then return end
-        local cf = obj.get_campfire and obj:get_campfire()
-        if cf then
-            if state and not cf:is_on() then cf:turn_on()
-            elseif not state and cf:is_on() then cf:turn_off() end
-        end
-    end
-end
-
 -- A mirror's trade_init reads its spawn [logic], often trade_generic.ltx. XrrTraderProfiles
 -- keeps the peer trade_init wrap from clobbering the host's cfg.
 _G.XrrTraderProfiles = {}
@@ -925,7 +896,6 @@ _G.OnNameChanged            = OnNameChanged
 _G.OnNameRejected           = OnNameRejected
 _G.OnPlayerTask             = OnPlayerTask
 _G.OnForcedTaskState        = OnForcedTaskState
-_G.OnPlayerInteracted       = OnPlayerInteracted
 _G.OnLogicSection           = OnLogicSection
 _G.OnPlayerSwitchButton     = OnPlayerSwitchButton
 _G.OnPlaySound              = OnPlaySound
@@ -935,7 +905,6 @@ _G.OnJoinPreComplete        = OnJoinPreComplete
 _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinDifficulty         = OnJoinDifficulty
 _G.OnMcmAuthorityDelta      = OnMcmAuthorityDelta
-_G.OnJoinInteractable       = OnJoinInteractable
 _G.OnSessionEnd              = OnSessionEnd
 _G.OnSessionReset            = OnSessionReset
 _G.OnSessionLost             = OnSessionLost
