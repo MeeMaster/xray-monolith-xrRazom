@@ -81,8 +81,26 @@ Verified in GAMMA: a peer shoots, NPCs react, and they stand down on the actor's
 - `xr_danger`'s `npc_on_hear_callback` gunfire branch is dead for every player: it needs
   `WPN_hit`, and nothing emits `SOUND_TYPE_BULLET_HIT`.
 
+## 4. Its `is_enemy` and a peer
+
+`illish/patches/xr_combat_ignore.lua` replaces `xr_combat_ignore.is_enemy` outright, so in GAMMA it is
+the body `patch_combat_ignore_proxy_bypass` runs under a peer's identity
+([the Lua enemy filter](../../engine/actor-avatar-npc.md#the-lua-enemy-filter)). It names the player
+with literal `enemy:id() == 0` in four live tests: the bribe, the stale-enemy timeout, keep_when_attacked,
+and the NPC-only safe-zone branch (`~= 0`). The fifth is `DEV_DEBUG`-only and is left alone.
+
+**Symptom, before the fix.** With freshly spawned hostile stalkers 20–30 m from both players, none of which
+had perceived either, 8 of 13 counted the peer as an enemy and none the host
+(`is_enemy_peer_identity.lua`, `-Gamma -Save test_place`). A trace with `debug.sethook` showed the host
+leaving at the stale-enemy test (`time_global() > npc:memory_time(enemy) + cfg.memoryTime`), which the
+avatar's non-zero id skipped.
+
+**Fix.** Section `[illish.patches.xr_combat_ignore]` of `xrr_useful_idiots.ltx` rewrites the four tests
+to `XrrIsPlayerId`. After it, 0 of 11 differ, and all four sites logged as rewritten on both machines. †
+in live combat.
+
 ### Open
 
-The remaining literal-`0` sites (the `fighting_with_actor_npcs` write in
-`action_process_enemy:enemy_callback`, and the `is_enemy` realignment) are listed in the class
-guide: [player_sync.md](../../guides/player_sync.md#literal-player-ids).
+The remaining literal-`0` site (the `fighting_with_actor_npcs` write in
+`action_process_enemy:enemy_callback`) is listed in the class guide:
+[player_sync.md](../../guides/player_sync.md#literal-player-ids).
