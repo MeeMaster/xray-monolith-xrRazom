@@ -2,12 +2,56 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Module: Stealth Overhaul (xcvb, GAMMA) — avatar visibility parity.
+  Module: Stealth Overhaul (xcvb, GAMMA) — an avatar is seen as its own player.
 
-  Its visual_memory_manager.get_visible_value memory branch requires an
-  IsStalker/IsMonster `who`, so NPC vision memory never accumulates against
-  an avatar. Gated on stealth_mcm: the base-game version has no such gap.
+  get_visible_value reads the player through db.actor, IsMoveState and three file
+  locals it fills from the local actor's callbacks: outfit kind, camo, recent shot.
+  On the host, an avatar target runs under that peer's identity with those locals
+  swapped to the peer's. Gated on stealth_mcm: the base-game version has no such gap.
 ]]
+
+local SHOT_MULT, SHOT_MS = 7, 160   -- copied from the mod's actor_on_weapon_fired
+
+local i_jacket, i_camo, i_pew       -- the locals' upvalue slots in get_visible_value
+local gear = {}       -- [avatar id] = { outfit id or -1, jacketmult, get_camo_k }
+local last_shot = {}  -- [avatar id] = time_global() of the last unsilenced shot
+
+local function upvalue_index(fn, name)
+    local i = 1
+    while true do
+        local n = debug.getupvalue(fn, i)
+        if not n then return nil end
+        if n == name then return i end
+        i = i + 1
+    end
+end
+
+-- The mod's own slot_in_out computes an outfit's values; run under the avatar's identity,
+-- it writes them into the shared locals, which are read back and restored.
+local function gear_of(vmm, orig, avatar)
+    local outfit = avatar:item_in_slot(7)
+    local oid = outfit and outfit:id() or -1
+    local g = gear[avatar:id()]
+    if g and g[1] == oid then return g end
+    local _, jm = debug.getupvalue(orig, i_jacket)
+    local _, camo = debug.getupvalue(orig, i_camo)
+    local a_jm, a_camo = 1, 0
+    if outfit and pcall(XrrPlayerIdentityCall, avatar, vmm.slot_in_out, outfit) then
+        _, a_jm = debug.getupvalue(orig, i_jacket)
+        _, a_camo = debug.getupvalue(orig, i_camo)
+    end
+    debug.setupvalue(orig, i_jacket, jm)
+    debug.setupvalue(orig, i_camo, camo)
+    g = { oid, a_jm, a_camo }
+    gear[avatar:id()] = g
+    return g
+end
+
+local function on_avatar_weapon_fired(avatar, wpn)
+    if wpn and IsWeapon(wpn) and not IsMelee(wpn) and not wpn:weapon_is_silencer() then
+        last_shot[avatar:id()] = time_global()
+    end
+end
 
 function on_game_start()
     if not stealth_mcm then return end
@@ -15,14 +59,47 @@ function on_game_start()
     local orig = vmm and vmm.get_visible_value
     if type(orig) ~= "function" then return end
 
+    i_jacket = upvalue_index(orig, "jacketmult")
+    i_camo   = upvalue_index(orig, "get_camo_k")
+    i_pew    = upvalue_index(orig, "pewpewmult")
+    local swap = i_jacket and i_camo and i_pew and type(vmm.slot_in_out) == "function"
+    if not swap then
+        log("[xrRazom][stealth] INSTALL WARNING: get_visible_value changed shape; a peer is judged by the host's outfit and shots")
+    end
+    RegisterScriptCallback("avatar_on_weapon_fired", on_avatar_weapon_fired)
+
     -- The engine looks this functor up by name on every call; no re-registration.
     vmm.get_visible_value = function(npc, who, ...)
-        if who and XrrPlayers():IsPlayerDummy(who:id()) then
+        if not (who and XrrPeerCount > 0 and XrrPlayers():IsPlayerDummy(who:id())) then
+            return orig(npc, who, ...)
+        end
+        if not XrrIsHosted() then
+            -- A mirror's vision: only the memory branch's IsStalker gate matters here.
             local ok, result = XrrAvatarAwareCall(orig, npc, who, ...)
             if ok then return result end
-            -- fall through on error: the engine needs a float back
+            return orig(npc, who, ...)
         end
+
+        local _, jm, camo, pew
+        if swap then
+            local g = gear_of(vmm, orig, who)
+            local shot = last_shot[who:id()]
+            _, jm = debug.getupvalue(orig, i_jacket)
+            _, camo = debug.getupvalue(orig, i_camo)
+            _, pew = debug.getupvalue(orig, i_pew)
+            debug.setupvalue(orig, i_jacket, g[2])
+            debug.setupvalue(orig, i_camo, g[3])
+            debug.setupvalue(orig, i_pew, shot and time_global() - shot < SHOT_MS and SHOT_MULT or 0)
+        end
+        local ok, result = pcall(XrrPlayerIdentityCall, who, orig, npc, who, ...)
+        if swap then
+            debug.setupvalue(orig, i_jacket, jm)
+            debug.setupvalue(orig, i_camo, camo)
+            debug.setupvalue(orig, i_pew, pew)
+        end
+        if ok then return result end
+        -- the engine needs a float back
         return orig(npc, who, ...)
     end
-    log("[xrRazom][stealth] avatar visibility parity installed")
+    log("[xrRazom][stealth] avatar visibility judged per player")
 end
