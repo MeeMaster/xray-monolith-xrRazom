@@ -145,7 +145,6 @@ void CStateBloodsuckerVampireExecuteAbstract::cleanup()
 		const CEntityAlive* enemy = object->EnemyMan.get_enemy();
 		if (enemy)
 			xrr_on_vampire_end(enemy->ID(), object->ID());
-		object->EnemyMan.unforce_enemy();
 	}
 	else
 	{
@@ -155,6 +154,11 @@ void CStateBloodsuckerVampireExecuteAbstract::cleanup()
 			object->CControlledActor::release();
 
 		show_hud();
+	}
+	if (object->xrr_vampire_forced)
+	{
+		object->EnemyMan.unforce_enemy();
+		object->xrr_vampire_forced = false;
 	}
 
 	object->xrr_ability = MA_NONE;
@@ -175,11 +179,33 @@ void CStateBloodsuckerVampireExecuteAbstract::critical_finalize()
 	cleanup();
 }
 
+// xrRazom: the vanilla per-target vampire tests, asked of any player.
+template <typename _Object>
+bool xrr_vampire_can_grab(const CEntityAlive* e, void* ctx)
+{
+	_Object* object = static_cast<_Object*>(ctx);
+
+	u32 const vertex_id = ai().level_graph().check_position_in_direction(object->ai_location().level_vertex_id(),
+	                                                                     object->Position(),
+	                                                                     e->Position());
+	if (!ai().level_graph().valid_vertex_id(vertex_id))
+		return false;
+
+	if (!object->MeleeChecker.can_start_melee(e))
+		return false;
+
+	if (!object->control().direction().is_face_target(e, PI_DIV_2))
+		return false;
+
+	if (e == Actor() && Actor()->input_external_handler_installed())
+		return false;
+
+	return true;
+}
+
 TEMPLATE_SPECIALIZATION
 bool CStateBloodsuckerVampireExecuteAbstract::check_start_conditions()
 {
-	const CEntityAlive* enemy = object->EnemyMan.get_enemy();
-
 	if (!object->done_enough_hits_before_vampire())
 		return false;
 
@@ -189,49 +215,23 @@ bool CStateBloodsuckerVampireExecuteAbstract::check_start_conditions()
 	if (object->CControlledActor::is_controlling())
 		return false;
 
-	// xrRazom: identity, not type — a peer avatar is a CActor subtype too, and it
-	// must take the proxy path (xrr_on_vampire_start to its owner), never the
-	// local-actor path, whose initialize()/cleanup() hijack the HOST's own
-	// input/HUD/inventory.
-	bool is_actor = (enemy == Actor());
-	bool is_proxy = !is_actor && xrr_is_player_dummy(enemy->ID());
-
-	if (is_actor)
-	{
-		float actor_dist = object->Position().distance_to(enemy->Position());
-		CEntityAlive* proxy = xrr_find_nearest_proxy(object->Position(), actor_dist);
-		if (proxy)
-		{
-			object->EnemyMan.force_enemy(proxy);
-			enemy = proxy;
-			is_actor = false;
-			is_proxy = true;
-		}
-	}
-
-	if (!is_actor && !is_proxy)
+	// xrRazom: any player, the current enemy first. An avatar takes the proxy path
+	// (xrr_on_vampire_start to its owner): the local-actor path's initialize()/cleanup()
+	// hijack the host's own input, HUD and inventory.
+	const CEntityAlive* enemy = object->EnemyMan.get_enemy();
+	if (!smart_cast<const CActor*>(enemy))
+		return false;
+	const CEntityAlive* target = xrr_pick_player_target(enemy, object->Position(),
+	                                                    &xrr_vampire_can_grab<_Object>, object);
+	if (!target)
 		return false;
 
-	u32 const vertex_id = ai().level_graph().check_position_in_direction(object->ai_location().level_vertex_id(),
-	                                                                     object->Position(),
-	                                                                     enemy->Position());
-	if (!ai().level_graph().valid_vertex_id(vertex_id))
-		return false;
+	// Forced only once every check has passed: cleanup() is what unforces.
+	object->xrr_vampire_forced = (target != enemy);
+	if (object->xrr_vampire_forced)
+		object->EnemyMan.force_enemy(target);
 
-	if (!object->MeleeChecker.can_start_melee(enemy))
-		return false;
-
-	if (!object->control().direction().is_face_target(enemy, PI_DIV_2))
-		return false;
-
-	if (is_actor)
-	{
-		const CActor* actor = smart_cast<const CActor*>(enemy);
-		if (actor->input_external_handler_installed())
-			return false;
-	}
-
-	object->xrr_vampire_proxy = is_proxy;
+	object->xrr_vampire_proxy = (target != Actor());
 
 	return true;
 }

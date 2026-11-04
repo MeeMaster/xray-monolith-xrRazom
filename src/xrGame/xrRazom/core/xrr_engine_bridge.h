@@ -165,6 +165,16 @@ CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist);
 // Returns the count written (≤ cap); 0 in solo.
 u32 xrr_player_dummy_ids(u16* out, u32 cap);
 
+// The local actor or, on the host, any avatar sees obj now. In solo: the actor's own sight.
+class CGameObject;
+bool xrr_any_player_sees(const CGameObject* obj);
+
+// For an ability that targets "the player": current_enemy if it is a standing player that
+// qualifies, else the nearest qualifying standing player, else a downed one, else null.
+// The candidates are the local actor and, on the host, the live avatars.
+const CEntityAlive* xrr_pick_player_target(const CEntityAlive* current_enemy, const Fvector& from,
+                                           bool (*qualifies)(const CEntityAlive*, void*), void* ctx);
+
 // Peer: for a mirror destroyed locally without a host round-trip (psy-dog phantoms).
 void xrr_mirror_forget(u16 local_id);
 

@@ -272,6 +272,8 @@ class CPolterFlame : public CPolterSpecialAbility
 
 	float m_pmt_aura_radius;
 
+	// xrRazom: the vanilla flame conditions for one player (xrr_pick_player_target).
+	static bool flame_can_target(const CEntityAlive* e, void* ctx);
 
 	// Scanner
 	float m_scan_radius;

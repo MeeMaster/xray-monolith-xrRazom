@@ -1020,6 +1020,32 @@ shield tests `xrr_dummy_is_reloading_weapon` (`burer.cpp`, used in `burer_state_
 `anti_aim_ability::target` (burer, psy dog) aims with an avatar's eye camera, the dog's `can_use_agressive_jump` (`dog.cpp`) and the poltergeist's `Hit` and telekinesis
 (`poltergeist.cpp`, `poltergeist_telekinesis.cpp`) accept an avatar.
 
+**Where an ability chooses or weighs a player itself.** Most abilities act on `EnemyMan.get_enemy()` and
+treat an avatar like the host. Vanilla wrote six sites against `Actor()` alone (audited `Actor()` /
+`g_actor` / `CurrentEntity()` across `ai/monsters/`). xrRazom makes each ask about every player through
+two bridge helpers in `mirror/xrr_mirror_registry.cpp`:
+- `xrr_any_player_sees(obj)`: the local actor or, on the host, any avatar sees `obj`;
+- `xrr_pick_player_target(current_enemy, from, qualifies, ctx)`: the current enemy if it is a standing
+  player that passes the site's own vanilla test, else the nearest standing player that passes, else a
+  downed one.
+
+Both return the vanilla answer in solo, where the candidate list is the actor alone. On a peer the list
+is the local actor only, so a mirror never picks the host's avatar.
+
+| Site | Now |
+|---|---|
+| `CControllerPsyHit::check_start_conditions` (`controller/controller_psy_hit.cpp`) | the tube targets `xrr_pick_player_target` over vanilla's test (seen now, ≥ 3.5 m, no psy-hit effector already on the local actor); it used to take the host first |
+| `CPolterFlame::update_schedule` (`poltergeist/poltergeist_flame_thrower.cpp`) | one flame block with `xrr_pick_player_target` over vanilla's test (inside `flame_aura_radius`, accessible); the old avatar block shared the delay the host's flame had just reset |
+| `CMonsterEnemyMemory::update` (`monster_enemy_memory.cpp`) | an avatar joins memory under the actor's rule, when *it* sees the monster within `feel_enemy_max_distance` (50 m, `defines.ltx`); dangerous sounds count while `xrr_any_player_sees` the monster. Before, an avatar joined only when the monster saw it, and sounds only while the host did |
+| `CStateBloodsuckerVampireExecute::check_start_conditions` (`bloodsucker/bloodsucker_vampire_execute_inline.h`) | with a player as the current enemy, the grab takes `xrr_pick_player_target` over vanilla's per-target tests, and forces `EnemyMan` only once all have passed (`xrr_vampire_forced`, unforced in `cleanup`). Before, it forced a closer avatar ahead of the tests, so a failed test left the bloodsucker locked on that peer |
+| `CStateMonsterAttack::check_run_away_state` (`states/monster_state_attack_inline.h`) | a despondent monster flees from no player; vanilla's `!= Actor()` exempted the host only |
+| `CStateBloodsuckerPredator::check_start_conditions` (`bloodsucker/bloodsucker_predator_inline.h`) | predator stalking starts only while `xrr_any_player_sees` nothing; before, only the host's sight counted |
+
+All six are †. Not targeting: `CControlPathBuilder::can_use_distributed_computations` reads only the
+host's sight, for path-search scheduling. Per-machine effects, symmetric by construction:
+`monster_aura`, `CPsyDogAura`, the poltergeist's detection (host plus the nearest peer). Not audited: the
+bloodsucker's script-driven alien control, which installs `CControlledActor` on `Actor()` only.
+
 **xrRazom: confirm a control com fires on the host before porting it to a mirror.** For example, in
 vanilla
 `CControlRunAttack` almost never starts; the attack animations players see come from the state
@@ -1211,6 +1237,17 @@ the pick is pure distance. A hit only records the hitter (`HitSignal` → `HitMe
 within 1 s and `feel_enemy_who_just_hit_max_distance` (350 m for most species), adds it to enemy
 memory, where it competes on distance like any other. Enemy memory forgets after 20 s unseen
 (`EnemyMemory.init_external(this, 20000)`).
+
+**Vanilla: the "nearest" is to a remembered position, and home comes first.** `danger` measures to the
+enemy's last known position, which only moves while the monster sees, hears or feels it, and
+`find_best_enemy` only considers enemies outside the monster's home (40 m around its home point or
+patrol path by default) when none is inside it.
+
+**Vanilla: a controller's psy tube picks its own target.** `CControllerPsyHit::check_start_conditions`
+(`controller_psy_hit.cpp`) takes the player whenever they are alive, visible to it and at least
+`tube_condition_min_distance` (3.5 m) away, at most every `tube_condition_min_delay` (2 s, the same in
+GAMMA). In co-op it asks about every player, the controller's own enemy first
+([monster abilities](#monster-abilities-on-mirrors)). Its melee and `control_hit` use the current enemy.
 
 **xrRazom: both picks skip a downed player while any other enemy is known.** `xrr_is_player_downed`
 (`sync/xrr_wounded.cpp`) reads `m_xrr_wounded` for `g_actor` and `XRR_MSTATE_WOUNDED` in an avatar's

@@ -668,6 +668,8 @@ void xrr_send_peer_quicksave_request()
 }
 
 #include "entity_alive.h"
+#include "actor_memory.h"
+#include "visual_memory_manager.h"
 
 CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist)
 {
@@ -694,6 +696,67 @@ CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist)
         }
     }
     return best;
+}
+
+// The local actor, and on the host every live avatar: a peer's mirrors never pick the
+// host's avatar themselves.
+static u32 live_players(CEntityAlive** out, u32 cap)
+{
+    u32 n = 0;
+    if (g_actor && g_actor->g_Alive() && n < cap) out[n++] = g_actor;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return n;
+    for (u32 host_id : mgr->dummies().host_ids())
+    {
+        if (n >= cap) break;
+        CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(u16(host_id)));
+        if (ea && ea->g_Alive()) out[n++] = ea;
+    }
+    return n;
+}
+
+static const u32 XRR_MAX_PLAYERS = 17;
+
+bool xrr_any_player_sees(const CGameObject* obj)
+{
+    CEntityAlive* players[XRR_MAX_PLAYERS];
+    const u32 n = live_players(players, XRR_MAX_PLAYERS);
+    for (u32 i = 0; i < n; ++i)
+    {
+        const CActor* a = smart_cast<const CActor*>(players[i]);
+        if (a && a->memory().visual().visible_now(obj)) return true;
+    }
+    return false;
+}
+
+const CEntityAlive* xrr_pick_player_target(const CEntityAlive* current_enemy, const Fvector& from,
+                                           bool (*qualifies)(const CEntityAlive*, void*), void* ctx)
+{
+    CEntityAlive* players[XRR_MAX_PLAYERS];
+    const u32 n = live_players(players, XRR_MAX_PLAYERS);
+
+    for (u32 i = 0; i < n; ++i)
+        if (players[i] == current_enemy && !xrr_is_player_downed(players[i]) && qualifies(players[i], ctx))
+            return current_enemy;
+
+    const CEntityAlive* standing = nullptr;
+    const CEntityAlive* downed = nullptr;
+    float standing_d = flt_max, downed_d = flt_max;
+    for (u32 i = 0; i < n; ++i)
+    {
+        if (!qualifies(players[i], ctx)) continue;
+        const float d = from.distance_to_sqr(players[i]->Position());
+        if (xrr_is_player_downed(players[i]))
+        {
+            if (d < downed_d) { downed_d = d; downed = players[i]; }
+        }
+        else if (d < standing_d)
+        {
+            standing_d = d;
+            standing = players[i];
+        }
+    }
+    return standing ? standing : downed;
 }
 
 float xrr_nearest_peer_dist_sq(const Fvector& pos)

@@ -3,7 +3,7 @@
 -- (docs/designs/world/xrr_downed_player_targeting.md).
 -- The peer downs itself and holds its health under the entry threshold; the host spawns a
 -- dog and a stalker beside the peer, hits each, and watches who they target. Needs a spot
--- with no other NPCs near, so GAMMA's test_place: -Gamma (the Bar's guards join in).
+-- with no other NPCs near: test_place, vanilla or -Gamma (in the Bar the guards join in).
 local PHASE = "xrr_t_phase"   -- host -> peer: "down" | "end"
 local STATE = "xrr_t_state"   -- peer -> host: "downed"
 local HELD_HP = 0.08          -- under XRR_WND_ENTER_T, above death
@@ -48,6 +48,8 @@ return {
     timeout = 360,
 
     host = function(t)
+        -- God mode skips the condition tick, so a downed player could never get up.
+        t.cmd("g_god off")
         t.cmd("xrr_rescue 1")
         local p = XrrPlayers()
         local nick, av, idx
@@ -115,6 +117,7 @@ return {
     end,
 
     peer = function(t)
+        t.cmd("g_god off")
         local p = XrrPlayers()
         t.wait_until(function() return p:GetPeerVar(PHASE) == "down" end, 180, "the host's down phase")
         while true do

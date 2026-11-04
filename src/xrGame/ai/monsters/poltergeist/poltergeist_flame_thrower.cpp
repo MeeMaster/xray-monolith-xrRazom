@@ -222,37 +222,27 @@ void CPolterFlame::update_schedule()
 
 	bool const detected = m_object->get_current_detection_level() >= m_object->get_detection_success_level();
 
-	CEntityAlive const* enemy = Actor();
 	// check if we can create another flame
 	if (m_object->g_Alive() &&
-		enemy &&
 		m_flames.size() < m_count &&
-		!m_object->get_actor_ignore() &&
-		detected)
-	{
-		// check aura radius and accessibility
-		float dist = enemy->Position().distance_to(m_object->Position());
-		if ((dist < m_pmt_aura_radius) && m_object->control().path_builder().accessible(enemy->Position()))
-		{
-			// check timing
-			if (m_time_flame_started + m_delay < time())
-			{
-				create_flame(enemy);
-			}
-		}
-	}
-
-	// xrRazom: also target player proxies within aura radius
-	if (m_object->g_Alive() &&
 		!m_object->get_actor_ignore() &&
 		detected &&
-		m_flames.size() < m_count &&
 		m_time_flame_started + m_delay < time())
 	{
-		CEntityAlive* proxy = xrr_find_nearest_proxy(m_object->Position(), m_pmt_aura_radius);
-		if (proxy)
-			create_flame(proxy);
+		// xrRazom: aura radius and accessibility asked of any player, the poltergeist's
+		// own enemy first, instead of the host first.
+		CEntityAlive const* enemy = xrr_pick_player_target(m_object->EnemyMan.get_enemy(), m_object->Position(),
+		                                                   &flame_can_target, this);
+		if (enemy)
+			create_flame(enemy);
 	}
+}
+
+bool CPolterFlame::flame_can_target(const CEntityAlive* e, void* ctx)
+{
+	const CPolterFlame* self = static_cast<const CPolterFlame*>(ctx);
+	return e->Position().distance_to(self->m_object->Position()) < self->m_pmt_aura_radius &&
+		self->m_object->control().path_builder().accessible(e->Position());
 }
 
 void CPolterFlame::on_destroy()

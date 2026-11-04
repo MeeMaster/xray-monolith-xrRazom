@@ -298,6 +298,7 @@ void CAI_Bloodsucker::reinit()
 	CControlledActor::reinit();
 	m_visual_default = cNameVisual();
 	xrr_vampire_proxy = false;
+	xrr_vampire_forced = false;
 
 	if (CCustomMonster::use_simplified_visual()) return;
 

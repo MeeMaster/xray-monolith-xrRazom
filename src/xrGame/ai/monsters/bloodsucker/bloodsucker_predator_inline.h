@@ -10,6 +10,7 @@
 #include "../../../actor.h"
 #include "../../../actor_memory.h"
 #include "../../../visual_memory_manager.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_any_player_sees
 
 
 #define TEMPLATE_SPECIALIZATION template <\
@@ -93,7 +94,7 @@ void CStateBloodsuckerPredatorAbstract::critical_finalize()
 TEMPLATE_SPECIALIZATION
 bool CStateBloodsuckerPredatorAbstract::check_start_conditions()
 {
-	if (Actor()->memory().visual().visible_now(object)) return false;
+	if (xrr_any_player_sees(object)) return false;   // xrRazom: any player, not only the host
 	return true;
 }
 

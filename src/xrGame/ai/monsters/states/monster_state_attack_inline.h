@@ -1,6 +1,7 @@
 #pragma once
 
 #include "monster_state_attack_melee.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_player_dummy
 #include "monster_state_attack_run.h"
 #include "monster_state_attack_run_attack.h"
 #include "monster_state_attack_on_run.h"
@@ -193,8 +194,10 @@ bool CStateMonsterAttackAbstract::check_run_away_state()
 			return true;
 		else m_time_next_run_away = Device.dwTimeGlobal + 10000;
 	}
-	else if ((object->EnemyMan.get_enemy() != Actor()) && object->Morale.is_despondent() && (m_time_next_run_away <
-		Device.dwTimeGlobal))
+	// xrRazom: no player is fled from, an avatar included.
+	else if ((object->EnemyMan.get_enemy() != Actor()) &&
+		!(object->EnemyMan.get_enemy() && xrr_is_player_dummy(object->EnemyMan.get_enemy()->ID())) &&
+		object->Morale.is_despondent() && (m_time_next_run_away < Device.dwTimeGlobal))
 	{
 		return true;
 	}

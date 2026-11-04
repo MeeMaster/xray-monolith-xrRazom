@@ -63,8 +63,8 @@ void CMonsterEnemyMemory::update()
 		}
 	}
 
-	if (monster->SoundMemory.IsRememberSound() && g_actor
-		&& g_actor->memory().visual().visible_now(monster))
+	// xrRazom: watched by any player, not only the local actor.
+	if (monster->SoundMemory.IsRememberSound() && xrr_any_player_sees(monster))
 	{
 		SoundElem sound;
 		bool dangerous;
@@ -121,17 +121,7 @@ void CMonsterEnemyMemory::update()
 		}
 	}
 
-	// xrRazom: feel peer proxies the way the vanilla g_actor branch above feels the
-	// player, so host monsters acquire and engage them. The actor branch gates on
-	// RECIPROCAL sight (g_actor->memory().visual().visible_now(monster)); a proxy is
-	// a brain-suppressed CAI_Stalker dummy whose own visual memory never updates, so
-	// it can't report whether IT sees the monster. Substitute the monster's OWN sight
-	// of the proxy (visible_now — the same LOS-gated predicate the object loop above
-	// uses). Without this gate the block was a pure feel_enemy_max_distance (50 m
-	// from [monster_base]) proximity add with no line-of-sight test, which let
-	// mutants sense and chase proxies through walls. Once seen, the proxy persists in
-	// EnemyMemory exactly like the actor (remove_non_actual ages it out), so the
-	// brief chase-to-last-known-position behaviour is preserved.
+	// xrRazom: each avatar under the actor rule above, by its own sight of the monster.
 	{
 		u16 dummy_ids[16];
 		const u32 dummy_count = xrr_player_dummy_ids(dummy_ids, 16);
@@ -139,7 +129,7 @@ void CMonsterEnemyMemory::update()
 		{
 			CObject* obj = Level().Objects.net_Find(dummy_ids[i]);
 			if (!obj) continue;
-			CEntityAlive* proxy = smart_cast<CEntityAlive*>(obj);
+			CActor* proxy = smart_cast<CActor*>(obj);
 			if (!proxy || !proxy->g_Alive()) continue;
 
 			float const xz_dist = monster->Position().distance_to_xz(proxy->Position());
@@ -148,7 +138,7 @@ void CMonsterEnemyMemory::update()
 			if (xz_dist < feel_enemy_max_distance &&
 				y_dist < 10 &&
 				monster->memory().enemy().is_useful(proxy) &&
-				monster->memory().visual().visible_now(proxy))
+				proxy->memory().visual().visible_now(monster))
 			{
 				add_enemy(proxy);
 			}

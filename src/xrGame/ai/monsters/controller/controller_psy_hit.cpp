@@ -52,6 +52,20 @@ bool CControllerPsyHit::tube_ready() const
 	return m_time_last_tube + tube_condition_min_delay < time();
 }
 
+namespace
+{
+struct TubeQuery { CBaseMonster* monster; float min_dist; };
+
+// The vanilla tube conditions, asked of any player.
+bool tube_can_target(const CEntityAlive* e, void* ctx)
+{
+	const TubeQuery& q = *static_cast<const TubeQuery*>(ctx);
+	if (e == Actor() && Actor()->Cameras().GetCamEffector(eCEControllerPsyHit))
+		return false;
+	return q.monster->EnemyMan.see_enemy_now(e) && q.monster->Position().distance_to(e->Position()) >= q.min_dist;
+}
+}
+
 bool CControllerPsyHit::check_start_conditions()
 {
 	if (is_active())
@@ -63,40 +77,16 @@ bool CControllerPsyHit::check_start_conditions()
 	if (!tube_ready())
 		return false;
 
-	if (Actor() && Actor()->g_Alive()
-	    && !Actor()->Cameras().GetCamEffector(eCEControllerPsyHit)
-	    && m_object->EnemyMan.see_enemy_now(Actor())
-	    && m_object->Position().distance_to(Actor()->Position()) >= m_min_tube_dist)
-	{
-		m_target          = Actor();
-		m_target_is_proxy = false;
-		return true;
-	}
+	// xrRazom: the controller's own enemy first, then the nearest player, not the host first.
+	TubeQuery q{ m_object, m_min_tube_dist };
+	const CEntityAlive* target = xrr_pick_player_target(m_object->EnemyMan.get_enemy(), m_object->Position(),
+	                                                    &tube_can_target, &q);
+	if (!target)
+		return false;
 
-	// xrRazom: extend the tube-target scan to peer proxies (host side only —
-	// on a peer the dummy registry holds the HOST's avatar, which a mirror
-	// controller must never target locally).
-	if (xrr_is_host())
-	{
-		u16 dummy_ids[16];
-		const u32 dummy_count = xrr_player_dummy_ids(dummy_ids, 16);
-		for (u32 i = 0; i < dummy_count; ++i)
-		{
-			CObject* obj = Level().Objects.net_Find(dummy_ids[i]);
-			if (!obj) continue;
-			CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
-			if (!ea || !ea->g_Alive()) continue;
-			float dist = m_object->Position().distance_to(ea->Position());
-			if (dist < m_min_tube_dist) continue;
-			if (!m_object->EnemyMan.see_enemy_now(ea)) continue;
-
-			m_target          = ea;
-			m_target_is_proxy = true;
-			return true;
-		}
-	}
-
-	return false;
+	m_target          = const_cast<CEntityAlive*>(target);
+	m_target_is_proxy = (target != Actor());
+	return true;
 }
 
 void CControllerPsyHit::activate()

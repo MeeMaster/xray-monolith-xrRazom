@@ -95,6 +95,7 @@ public:
 	void SatisfyVampire();
 
 	bool xrr_vampire_proxy;
+	bool xrr_vampire_forced{ false };   // the vampire start forced EnemyMan onto its target
 
 	u32 get_last_critical_hit_tick() { return m_last_critical_hit_tick; }
 	void clear_last_critical_hit_tick() { m_last_critical_hit_tick = 0; }
