@@ -433,8 +433,9 @@ because only the host-owned families above ever go host → peer.
 | `SendTeleportRequest(...)` | same | Peer: ask the host to run the same teleport. While the host's own `xrr_sync_teleport` is off only the requester moves; otherwise the host gates it on its own `xrr_teleport_radius`. |
 
 The local actor is never moved by these calls directly — it moves when the
-host's teleport arrives and xrRazom calls the global
-`OnTeleportApply(x, y, z, heading, has_dir)` (in `xrr_patch_teleport.script`).
+host's teleport arrives and passes the level, radius and dedup gate
+(`xrr_teleport_apply_filtered`, `sync/xrr_teleport_sync.cpp`), which moves it in
+C++ with ±0.5 m of jitter and logs `[xrRazom][tp] applied`. No Lua callback fires.
 
 ### Publishing this machine's own state
 

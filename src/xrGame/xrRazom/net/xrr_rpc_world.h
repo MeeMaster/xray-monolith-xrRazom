@@ -37,6 +37,7 @@ bool xrr_news_share_scope_open();
 // Interactables, doors, radio
 
 void xrr_world_send_interact(XrrNetManager* mgr, u16 obj_id, u8 type, bool state);
+void xrr_world_apply_campfire(u16 obj_id, bool on);
 
 // No-op on the host, which releases directly.
 void xrr_world_request_entity_despawn(XrrNetManager* mgr, u16 se_id);

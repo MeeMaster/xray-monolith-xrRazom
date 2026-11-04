@@ -245,23 +245,6 @@ function OnForcedTaskState(player_netid, task_id, task_state)
     end
 end
 
-function OnPlayerInteracted(player_netid, typea, obj_id, state)
-    local obj = level.object_by_id(obj_id)
-    if not obj then return end
-    if typea == 0 then
-        local cf = obj.get_campfire and obj:get_campfire()
-        if cf then
-            if state and not cf:is_on() then
-                cf:turn_on()
-            elseif not state and cf:is_on() then
-                cf:turn_off()
-            end
-        end
-    elseif typea == 2 then
-        OnPlayerSwitchButton(player_netid, obj_id, state)
-    end
-end
-
 -- Not a raw open_door/close_door: that leaves active_section stale and can weld the door.
 function OnLogicSection(obj_id, section)
     if xrr_apply_logic_section then
@@ -720,18 +703,6 @@ function OnMcmAuthorityDelta(keys_csv)
     log("[xrRazom] mcm overlay: " .. n .. " keys changed — re-read callbacks fired")
 end
 
-function OnJoinInteractable(obj_id, typea, state)
-    if typea == 0 then
-        local obj = level.object_by_id(obj_id)
-        if not obj then return end
-        local cf = obj.get_campfire and obj:get_campfire()
-        if cf then
-            if state and not cf:is_on() then cf:turn_on()
-            elseif not state and cf:is_on() then cf:turn_off() end
-        end
-    end
-end
-
 -- A mirror's trade_init reads its spawn [logic], often trade_generic.ltx. XrrTraderProfiles
 -- keeps the peer trade_init wrap from clobbering the host's cfg.
 _G.XrrTraderProfiles = {}
@@ -925,7 +896,6 @@ _G.OnNameChanged            = OnNameChanged
 _G.OnNameRejected           = OnNameRejected
 _G.OnPlayerTask             = OnPlayerTask
 _G.OnForcedTaskState        = OnForcedTaskState
-_G.OnPlayerInteracted       = OnPlayerInteracted
 _G.OnLogicSection           = OnLogicSection
 _G.OnPlayerSwitchButton     = OnPlayerSwitchButton
 _G.OnPlaySound              = OnPlaySound
@@ -935,7 +905,6 @@ _G.OnJoinPreComplete        = OnJoinPreComplete
 _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinDifficulty         = OnJoinDifficulty
 _G.OnMcmAuthorityDelta      = OnMcmAuthorityDelta
-_G.OnJoinInteractable       = OnJoinInteractable
 _G.OnSessionEnd              = OnSessionEnd
 _G.OnSessionReset            = OnSessionReset
 _G.OnSessionLost             = OnSessionLost
@@ -943,11 +912,6 @@ _G.OnCoopBootLost            = OnCoopBootLost
 _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
 _G.xrr_apply_trader_profile  = xrr_apply_trader_profile
-_G.xrr_give_actor_item       = function(section)
-    if db.actor and section and section ~= "" then
-        alife_create_item(section, db.actor)
-    end
-end
 
 _G.xrr_treasure_boxes = {}
 _G.xrr_on_treasure_box_received = function(box_id)
@@ -1099,11 +1063,10 @@ function OnPeerProgressRestore()
     game_statistics.check_for_reputation_change(true)
 end
 
--- C++ gates and sends. IsConnected() is the peer-only predicate.
+-- C++ gates and sends.
 local _xrr_stats_next_push = 0
 function xrr_stats_report_update()
-    local mgr = XrrNet and XrrNet()
-    if not (mgr and mgr:IsConnected()) then return end
+    if not XrrSessionActive or XrrHosting then return end
     local now = time_global()
     if now < _xrr_stats_next_push then return end
     _xrr_stats_next_push = now + 1000
@@ -1262,8 +1225,7 @@ end
 
 local _xrr_cond_next_push = 0
 function xrr_condition_report_update()
-    local mgr = XrrNet and XrrNet()
-    if not (mgr and mgr:IsConnected()) then return end
+    if not XrrSessionActive or XrrHosting then return end
     local now = time_global()
     if now < _xrr_cond_next_push then return end
     _xrr_cond_next_push = now + 5000

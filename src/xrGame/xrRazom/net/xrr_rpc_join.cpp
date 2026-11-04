@@ -5,6 +5,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_rpc_join.h"
 #include "xrr_rpc_pda.h"
+#include "xrr_rpc_world.h"
 #include "xrr_info_filter.h"
 #include "xrr_host_transition.h"
 #include "xrr_world_entry.h"
@@ -939,7 +940,7 @@ static void handle_join_difficulty(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnJoinDifficulty", 3);
 }
 
-static void handle_join_interactables(lua_State* L, XrrReader& rd)
+static void handle_join_interactables(XrrReader& rd)
 {
     u16 count = rd.r_u16();
     for (u16 i = 0; i < count; ++i)
@@ -948,11 +949,7 @@ static void handle_join_interactables(lua_State* L, XrrReader& rd)
         u8   t      = rd.r_u8();
         bool on     = rd.r_bool();
         if (!rd.good()) break;
-
-        lua_pushnumber(L, obj_id);
-        lua_pushnumber(L, t);
-        lua_pushboolean(L, on ? 1 : 0);
-        xrr_lua_call_safe(L, "OnJoinInteractable", 3);
+        if (t == 0) xrr_world_apply_campfire(obj_id, on);
     }
 }
 
@@ -1249,7 +1246,7 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         return true;
 
     case XrrMsgType::JOIN_INTERACTABLES:
-        handle_join_interactables(L, rd);
+        handle_join_interactables(rd);
         return true;
 
     case XrrMsgType::JOIN_INFO_PORTIONS:

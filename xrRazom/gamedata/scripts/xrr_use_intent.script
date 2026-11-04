@@ -18,9 +18,8 @@ function register(verb, handler)
     registry[verb] = handler
 end
 
--- Whether the fixture must be online is each handler's concern.
+-- Called on the host only. Whether the fixture must be online is each handler's concern.
 function dispatch(verb, obj_id, state, args, sender_netid)
-    if not XrrIsHost() then return end
     local handler = registry[verb]
     if not handler then
         printe("![xrRazom][use] unknown verb '%s' (obj=%s) — dropped",

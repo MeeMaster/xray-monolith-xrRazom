@@ -6,6 +6,7 @@
 #include "../core/xrr_section_placement.h"
 #include "xrr_container_sync.h"
 #include "xrr_entity_release.h"
+#include "xrr_send_to_peer.h"
 #include "xrr_join_chunk.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -201,12 +202,10 @@ namespace
             // The backpack the host hands back to the initiator only.
             if (item_section && *item_section)
             {
-                luabind::functor<void> fn;
-                if (ai().script_engine().functor("xrr_give_actor_item", fn))
-                {
-                    fn(item_section);
+                if (xrr_spawn_section_into_actor(item_section) != -1)
                     Msg("[xrRazom][PDA] stash backpack returned: section=%s", item_section);
-                }
+                else
+                    Msg("![xrRazom][PDA] stash backpack return failed: section=%s", item_section);
             }
         }
     }

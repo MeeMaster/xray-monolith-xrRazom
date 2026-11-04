@@ -62,6 +62,9 @@ local function try_zone_layer(zone_id, layer_num)
     return false
 end
 
+local ZL_RETRY = "xrr_zone_layer_apply"
+local AF_RETRY = "xrr_af_path_apply"
+
 local function arm_retry(name, fn)
     ResetTimeEvent(0, name, 2)
     CreateTimeEvent(0, name, 2, fn)
@@ -93,6 +96,8 @@ local function apply_zl_pending()
     zl_pending = remaining
     if count > 0 then
         printf("[xrRazom][AnomalySync] PEER zone layers pending: %s waiting for binder", count)
+        -- A due event that returns false is re-run every frame until reset.
+        ResetTimeEvent(0, ZL_RETRY, 2)
         return false
     end
     return true
@@ -104,7 +109,7 @@ local function on_anomaly_zone_layer(zone_id, layer_num)
     if try_zone_layer(zone_id, layer_num) then return end
 
     zl_pending[#zl_pending + 1] = { zone_id = zone_id, layer = layer_num, tg = time_global() }
-    arm_retry("xrr_zone_layer_apply", apply_zl_pending)
+    arm_retry(ZL_RETRY, apply_zl_pending)
 end
 
 local function collect_artifact_paths()
@@ -178,6 +183,7 @@ local function apply_af_path_pending()
     af_path_pending = remaining
     if count > 0 then
         printf("[xrRazom][ArtifactSync] PEER path pending: %s waiting for online", count)
+        ResetTimeEvent(0, AF_RETRY, 2)
         return false
     end
     return true
@@ -203,7 +209,7 @@ local function on_artifact_path(local_id, path_name, waypoint_idx, force_xz, for
         id = local_id, path = path_name, wp = waypoint_idx,
         fxz = force_xz, fy = force_y, tg = time_global()
     }
-    arm_retry("xrr_af_path_apply", apply_af_path_pending)
+    arm_retry(AF_RETRY, apply_af_path_pending)
 end
 
 -- Vanilla measures its "don't switch a zone on top of the player" window from

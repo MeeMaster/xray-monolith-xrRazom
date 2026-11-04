@@ -4,12 +4,11 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
-#include "../core/xrr_lua_call.h"
 #include "../core/xrr_settings.h"
 #include "Actor.h"
+#include "../xrEngine/CameraBase.h"
 #include "ai_space.h"
 #include "game_graph.h"
-#include "script_engine.h"
 #include "ai_object_location.h"
 
 static constexpr u32   TELEPORT_DEDUP_MS   = 1500;  // ignore repeat applies to ~same dest
@@ -78,14 +77,14 @@ void xrr_teleport_apply_filtered(const XrrTeleportWire& tp)
     s_dedup.ms   = now;
     s_dedup.dest = dest;
 
-    lua_State* L = ai().script_engine().lua();
-    if (!L) return;
-    lua_pushnumber(L, dest.x);
-    lua_pushnumber(L, dest.y);
-    lua_pushnumber(L, dest.z);
-    lua_pushnumber(L, tp.heading);
-    lua_pushboolean(L, tp.has_dir ? 1 : 0);
-    xrr_lua_call_safe(L, "OnTeleportApply", 5);
+    // Spreads a stacked party; kept to ±0.5 m so a spot near a level changer
+    // is not nudged across it.
+    Fmatrix xf = actor->XFORM();
+    xf.c.set(dest.x + ::Random.randF(-0.5f, 0.5f), dest.y, dest.z + ::Random.randF(-0.5f, 0.5f));
+    actor->ForceTransform(xf);
+    if (tp.has_dir)
+        actor->cam_Active()->Set(tp.heading, 0.f, 0.f);
+    Msg("[xrRazom][tp] applied dest=(%.1f,%.1f,%.1f)", dest.x, dest.y, dest.z);
 }
 
 void xrr_teleport_send_all(XrrNetManager* mgr, const Fvector& dest, float heading,

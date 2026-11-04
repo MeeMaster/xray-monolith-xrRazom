@@ -56,23 +56,8 @@ local function teleport_actor_wrapper(actor, npc, p)
         XrrPlayers():SendTeleportRequest(dest.x, dest.y, dest.z, send_h,
                                             o.x, o.y, o.z, gvid)
     end
-    -- No _orig: the host's broadcast moves this actor too, via OnTeleportApply.
+    -- No _orig: the host's broadcast moves this actor too.
 end
-
--- No Lua caller: the engine calls this once its level / radius / dedup gate passed.
-function OnTeleportApply(x, y, z, heading, has_dir)
-    if not db.actor then return end
-    local pos = vector():set(x, y, z)
-    -- Spreads a stacked party; kept to ±0.5 m so a spot near a level changer
-    -- is not nudged across it.
-    pos.x = pos.x + (math.random() - 0.5) * 1.0
-    pos.z = pos.z + (math.random() - 0.5) * 1.0
-    db.actor:set_actor_position(pos)
-    if has_dir then
-        db.actor:set_actor_direction(heading)
-    end
-end
-_G.OnTeleportApply = OnTeleportApply
 
 function on_game_start()
     if not (xr_effects and type(xr_effects.teleport_actor) == "function") then

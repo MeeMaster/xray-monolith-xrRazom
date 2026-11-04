@@ -24,7 +24,7 @@ local function receiver_ok(sid, stage)
     return (sid == ASHOT and parity == 0) or (sid == YAR and parity == 1)
 end
 
--- Registered on every machine; xrr_use_intent.dispatch only runs it on the host.
+-- Registered on every machine; only the host dispatches use intents.
 local function host_advance(npc_id, _, args)
     local expected = tonumber(args)
     local tsk      = task_entry()

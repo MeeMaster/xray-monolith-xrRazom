@@ -28,7 +28,7 @@ local warned   = {}    -- undeclared inbound keys already named
 local _applied = false
 
 local function in_session()
-	return XrrIsHosted() or XrrIsConnected()
+	return XrrSessionActive
 end
 
 local function by_key(key)
@@ -210,7 +210,7 @@ function actor_on_update()
 
 	-- A listening host with nobody connected has nobody to voice to; the join
 	-- walk serves current blobs, so the first pass after a join rebuilds silently.
-	if XrrIsHost() and XrrPlayers():GetPeerCount() == 0 then
+	if XrrHosting and XrrPeerCount == 0 then
 		rebuild = true
 		return
 	end

@@ -589,12 +589,6 @@ function OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s, delta, aY, aM, aD, ah,
                        delta, aY, aM, aD, ah, ami, as)
 end
 
--- Join-time variant; netid is unused ("for us" by definition).
-function OnEmissionPsyTarget(netid, is_psy, active, Y, M, D, h, mi, s,
-                             delta, aY, aM, aD, ah, ami, as)
-    OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s, delta, aY, aM, aD, ah, ami, as)
-end
-
 -- Host-only: fires once per applied TIME_ADVANCE_REQUEST, args (minutes, reason).
 AddScriptCallback("xrr_on_time_advanced")
 
@@ -674,7 +668,6 @@ end
 _G.OnTimeChanged        = OnTimeChanged
 _G.OnWeatherChanged     = OnWeatherChanged
 _G.OnEmissionPsy        = OnEmissionPsy
-_G.OnEmissionPsyTarget  = OnEmissionPsyTarget
 _G.OnTimeAdvanced       = OnTimeAdvanced
 _G.OnPeerSleepRequest   = OnPeerSleepRequest
 _G.OnSleepBegin         = OnSleepBegin
