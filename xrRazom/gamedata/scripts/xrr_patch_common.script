@@ -292,20 +292,45 @@ local function patch_combat_ignore_proxy_bypass()
 
     local orig_ignore_overrides = xr_combat_ignore.ignore_enemy_by_overrides
     -- Per (NPC, candidate) per think, per frame in some mods: no C++ call without peers.
+    -- Under that avatar's identity the condlists judge it as the player; elsewhere
+    -- (heli, minigun) they would read the host's state, so the avatar stays unignored.
     xr_combat_ignore.ignore_enemy_by_overrides = function(obj, enemy, no_check_job)
-        if XrrPeerCount > 0 and enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
+        if XrrPeerCount > 0 and enemy and enemy:id() ~= AC_ID
+            and XrrPlayers():IsPlayerDummy(enemy:id()) then
             return false
         end
         return orig_ignore_overrides(obj, enemy, no_check_job)
     end
 
+    -- The vanilla body's own on_enemy_eval dispatch, skipped: the wrap below runs it
+    -- under the class swap only. Its GAMMA hooks gate the local player's own state
+    -- (PBA invisibility and medallion, Psy rework's death scene) on enemy:id() == AC_ID.
+    local real_send, send_depth = nil, 0
+    local function send_except_enemy_eval(name, ...)
+        if name == "on_enemy_eval" then return end
+        return real_send(name, ...)
+    end
+
     local orig_is_enemy = xr_combat_ignore.is_enemy
+    local function avatar_rules(obj, enemy, no_memory)
+        if send_depth == 0 then
+            if _G.SendScriptCallback ~= send_except_enemy_eval then real_send = _G.SendScriptCallback end
+            _G.SendScriptCallback = send_except_enemy_eval
+        end
+        send_depth = send_depth + 1
+        local ok, result = pcall(call_with_player_identity, enemy, orig_is_enemy, obj, enemy, no_memory)
+        send_depth = send_depth - 1
+        if send_depth == 0 then _G.SendScriptCallback = real_send end
+        if ok then return result end
+        log("[xrRazom][combat] is_enemy under peer identity crashed: " .. tostring(result))
+        return obj:alive() and enemy:alive() and obj:relation(enemy) >= 2
+    end
+
     xr_combat_ignore.is_enemy = function(obj, enemy, no_memory)
         if XrrPeerCount > 0 and obj and enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
-            -- The vanilla body skipped here is the SOLE dispatch point of
-            -- on_enemy_eval: dispatch it avatar-aware and honor overrides.
             local flags = {override = false, result = false}
-            local ok, err = call_with_proxy_isstalker(SendScriptCallback, "on_enemy_eval", obj, enemy, flags)
+            local send = send_depth > 0 and real_send or SendScriptCallback
+            local ok, err = call_with_proxy_isstalker(send, "on_enemy_eval", obj, enemy, flags)
             if not ok then
                 log("[xrRazom][combat] on_enemy_eval hook crashed: " .. tostring(err))
             elseif flags.override then
@@ -315,14 +340,31 @@ local function patch_combat_ignore_proxy_bypass()
                 end
                 return flags.result
             end
-            local result = obj:alive() and enemy:alive() and obj:relation(enemy) >= 2
-            if result then
-                local st = db.storage[obj:id()]
-                if st then st.enemy_id = enemy:id() end
-            end
-            return result
+            return avatar_rules(obj, enemy, no_memory)
         end
         return orig_is_enemy(obj, enemy, no_memory)
+    end
+
+    -- Condlists name the player "actor" (check_enemy_name(actor), ~580 base-game logic
+    -- sections); an avatar is named xrr_avatar<id>, so under its identity it takes the
+    -- player's name.
+    local orig_check_enemy_name = xr_conditions and xr_conditions.check_enemy_name
+    if orig_check_enemy_name then
+        local player_name
+        xr_conditions.check_enemy_name = function(enemy, npc, p)
+            if AC_ID == 0 or not enemy or enemy:id() ~= AC_ID then
+                return orig_check_enemy_name(enemy, npc, p)
+            end
+            if not enemy:alive() then return false end
+            -- The game object's: the actor CSE's name() is empty.
+            player_name = player_name or level.object_by_id(0):name()
+            for _, v in pairs(p) do
+                if string.find(player_name, v) then return true end
+            end
+            return false
+        end
+    else
+        log("[xrRazom][combat] INSTALL WARNING: xr_conditions.check_enemy_name missing; logic condlists ignore peers")
     end
 
     -- npc_on_fighting_actor fires only for ene_id == AC_ID; raised for an avatar

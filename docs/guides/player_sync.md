@@ -691,8 +691,10 @@ deduplicated) and `xrr_debug_log_npc_attitude` (once per NPC and avatar per 30 s
 ### Ceasefire (bribe)
 
 Vanilla's trader ceasefire (`xr_bribe.script`) stores the purchase where the dialog runs and enforces
-it only for `AC_ID` in `xr_combat_ignore.is_enemy`. The avatar path of that function skips the vanilla
-body, so a peer's purchase protected nobody. `xrr_patch_bribe.script` makes it per buyer:
+it only for `AC_ID` in `xr_combat_ignore.is_enemy`. That body runs for an avatar under the peer's
+identity, where it would apply the host's purchase to the peer and break it on the peer's approach, so
+`xrr_patch_bribe.script` returns false from `xr_bribe.at_peace` while `AC_ID ~= 0` and makes the
+ceasefire per buyer:
 - On a peer, `xr_bribe.set_bribe` and `cmd.bribes_reset` send `xrr_bribe_set` to the host instead of
   storing anything. Every caller is covered, including New Storylines' armistice. The money is taken
   on the peer by the dialog as usual.
@@ -1109,9 +1111,8 @@ Behaviour:
   empty-table readers (fast travel, sleep, combat music) mean "the host is in combat". An avatar's fights
   go to `xrr_patch_common`'s `fighting_players`, which `npc_on_fighting_actor` and
   `is_enemy_fighting_actor` see; the companion stealth test inside `xr_combat_ignore.is_enemy` and
-  `sim_squad_scripted`'s `can_help_actor` still miss NPCs fighting a peer. `xr_combat_ignore.is_enemy` and
-  `ignore_enemy_by_overrides` still give avatars a hand-rolled answer (`relation >= 2`) instead of the
-  mod body. The "any player" sites (tasks, bounty credit, companion assist, heli flags) are not fixed.
+  `sim_squad_scripted`'s `can_help_actor` still miss NPCs fighting a peer. `ignore_enemy_by_overrides`
+  outside `is_enemy` (`heli_combat`, `ph_minigun`) still never ignores an avatar. The "any player" sites (tasks, bounty credit, companion assist, heli flags) are not fixed.
 - **Vitals:** a host save and load after a peer died returns that peer alive at 1 % (the sidecar's 0.01
   floor; a fix needs a persisted died flag). A dropped connection loses the last report window of the
   condition blob, the stats blob and `PEER_PROGRESS` (5 s, 1 s, 0.5 s); a clean quit flushes them. A

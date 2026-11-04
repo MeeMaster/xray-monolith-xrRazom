@@ -146,12 +146,21 @@ function on_game_start()
     if installed then return end  -- a VM that outlives a load must not re-wrap
     if not (xr_bribe and type(xr_bribe.set_bribe) == "function"
         and xr_bribe.cmd and type(xr_bribe.cmd.bribes_reset) == "function"
-        and type(xr_bribe.announce_break) == "function") then
+        and type(xr_bribe.announce_break) == "function"
+        and type(xr_bribe.at_peace) == "function") then
         printe("![xrRazom][bribe] xr_bribe changed shape — peers' ceasefires stay unenforced")
         return
     end
     installed = true
     patch_peer_side()
+
+    -- is_enemy runs its vanilla body under a peer's identity, where this branch would
+    -- read the host's ceasefires and break them on the peer's approach.
+    local orig_at_peace = xr_bribe.at_peace
+    xr_bribe.at_peace = function(...)
+        if AC_ID ~= 0 then return false end
+        return orig_at_peace(...)
+    end
 
     xrr_script_event.register(EVT_SET, on_set)
     xrr_script_event.register(EVT_END, on_end)

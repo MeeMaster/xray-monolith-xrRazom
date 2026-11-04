@@ -1,6 +1,6 @@
 # NPCs treat a peer as they treat the host
 
-Status: in progress; 1 built, untested in-game †.
+Status: in progress; 1 built and committed, 2 built and passing its scripted test †.
 
 Testers report that NPCs target the host first, and that they shoot peers more accurately. Reading the
 host's AI found that both can happen. Each difference comes from a single-player site that asks "the
@@ -54,32 +54,35 @@ below). `aim_point_offset.lua` cannot see `aim_target` and does not check this.
 relation test, and `ignore_enemy_by_overrides` with false. That drops every player rule vanilla
 applies: forgetting after 120 s, the 100 m cap at night and in rain, the surge-job ignore, and the
 NPC's logic `combat_ignore_cond`. A hostile NPC keeps a peer as an enemy where it would drop the host.
-The bypass predates `XrrPlayerIdentityCall`. Its commit blamed `{!actor_enemy}` condlists for ignoring
-non-actors, but `actor_enemy(actor, npc)` tests its `actor` argument, which is already the avatar there.
-The 2026-05 failure was seen with the old proxy class, so re-run it before relying on this design †.
+The bypass predates `XrrPlayerIdentityCall`. Its real cause was `{=check_enemy_name(actor)} false, true`,
+the commonest `combat_ignore_cond` (~580 base sections), which matches the enemy's object name, and an
+avatar is named `xrr_avatar<id>`. (Its commit blamed `actor_enemy`, which reads the enemy passed in.)
 
-**Change.** For an avatar, call the original `is_enemy` under `XrrPlayerIdentityCall(enemy, ...)`, so
-the `ene_id == AC_ID` rules apply to that peer. Remove the `ignore_enemy_by_overrides` wrap, after
-checking which `combat_ignore_cond` condlists read `db.actor` or `AC_ID` (those the swap fixes) and which
-test a literal 0 or a stored id (those it does not). The `on_enemy_eval` dispatch moves back into the
-vanilla body, under the identity.
+**Built; scripted test passes, not yet seen in live combat †** (`xrr_patch_common.script`,
+`xrr_patch_bribe.script`; mechanism and test result in
+[the Lua enemy filter](../../engine/actor-avatar-npc.md#the-lua-enemy-filter)):
+- For an avatar, `is_enemy` dispatches `on_enemy_eval` under the class swap, then runs the vanilla body
+  under `XrrPlayerIdentityCall` with that body's own dispatch skipped.
+- `ignore_enemy_by_overrides` runs vanilla only under that avatar's identity.
+- `check_enemy_name` gives an avatar the real actor's name under its identity.
+- `xr_bribe.at_peace` returns false while `AC_ID ~= 0`.
 
-**Must also change.**
-- `xr_bribe.at_peace` would read the host's bribes (`M_DATA`) for the peer and break them when the peer
-  walks up (`announce_break`). `xrr_patch_bribe.script` already applies the peer's own bribe through
-  `on_enemy_eval`, so its vanilla branch must return false while the identity is a peer's (`AC_ID ~= 0`).
-- The `on_enemy_eval` hooks written for the class-only swap (`xrr_patch_bribe`, `xrr_patch_pba`,
-  `xrr_patch_rostok_peace_zone`) now see `db.actor` as the peer. Audit each for `db.actor` reads that
-  meant the host.
-- The companion stealth branch reads `fighting_with_actor_npcs`, the host's set. A peer's fights are
-  in xrRazom's separate `fighting_players` set
-  ([npc_mirror_sync.md](../../guides/npc_mirror_sync.md)), so under the identity it should read that one.
-- The 120 s memory rule tests the literal `ene_id == 0` on its negative branch, which no swap reaches;
-  that branch keeps the 60 s value.
+**Changed from the first draft: `on_enemy_eval` keeps the class-only dispatch.** Of the seven enabled
+GAMMA hooks (He is with me, Psy rework, peace zone, PBA, Phantoms, Sin allied, Guards Spawner), the three
+that test `enemy:id() == AC_ID` gate the local player's own state: PBA's invisibility perk and medallion,
+and Psy rework's death scene. Under the peer's identity the host's perk would hide or expose the peer.
+None needs the identity, and the per-peer patches (bribe, peace zone) key on the avatar themselves.
 
-**Check.** At night beyond 100 m, a hostile NPC drops the host; with the change it drops the peer as
-well. A quest NPC with `combat_ignore_cond` ignores both players. Neither player's bribe protects the
-other.
+**Still not reached.** The companion stealth branch reads `fighting_with_actor_npcs` (the host's set; a
+peer's fights are in `fighting_players`). The memory rule's negative branch tests the literal
+`ene_id == 0`. `heli_combat` and `ph_minigun` call `ignore_enemy_by_overrides` outside any identity, so
+they still never ignore an avatar.
+
+**Check.** `tools/xrr_test/tests/is_enemy_peer_identity.lua` (host + peer) checks the name rule, the
+bribe decline, a single `on_enemy_eval` dispatch and the restored globals, and logs every online stalker
+whose verdict on the avatar differs from its verdict on the host. In play: at night beyond 100 m a
+hostile NPC drops the peer as it drops the host; a quest NPC with `combat_ignore_cond = true` ignores
+both; neither player's ceasefire protects the other.
 
 ## 3. Stealth reads the target player's state (GAMMA)
 

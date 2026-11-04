@@ -438,8 +438,9 @@ named:
   `:RadioInHeli`. The manager registers `self`, so a class patch covers the GAMMA override too. On a peer
   both are stubbed out (`xrr_patch_client.script`).
 - `patch_combat_ignore_proxy_bypass` on `xr_combat_ignore.is_enemy`: for an avatar it dispatches
-  `on_enemy_eval` under the swap and honours `flags.override` before its relation check. The vanilla
-  body it skips is `on_enemy_eval`'s only dispatch point, so without this every mod hooking it (truce
+  `on_enemy_eval` under the class swap and honours `flags.override`, then runs the vanilla body under
+  the peer's identity with that body's own dispatch skipped
+  ([the Lua enemy filter](#the-lua-enemy-filter)). Without its own dispatch, every mod hooking it (truce
   zones, alliances, companion protection; e.g. `xrr_patch_rostok_peace_zone`, `xrr_patch_pba`) is inert
   for peers. On a peer the wrapper never runs ([What a mirror still runs](#what-a-mirror-still-runs)).
 - PDA rankings (`xrr_patch_pda.script`): vanilla `calculate_rankings` runs untouched; the
@@ -1217,22 +1218,56 @@ so a crouching peer's eye drops. `cam_Lookout` (the lean offset) runs only for
 ### The Lua enemy filter
 
 **Vanilla: `xr_combat_ignore.is_enemy` has player-only rules.** Keyed on `ene_id == AC_ID`, the actor:
-- is forgotten after 120 s out of memory (others after 60 s), for a stalker;
+- is forgotten after 120 s out of memory (others after 60 s), for a stalker; GAMMA's Stealth Overhaul
+  copy randomises that to 3–8 min, and also forgets an enemy ~134–182 m away that does not see the NPC;
 - is ignored by a bribed community (`xr_bribe.at_peace`);
 - is ignored beyond 100 m at night (before 4:00, after 19:00) or in rain ≥ 0.4;
 - is ignored beyond 100 m from a surge job's position during a surge;
-- passes through `ignore_enemy_by_overrides`: the NPC's logic `combat_ignore_cond` and job overrides.
-  Condlists there are typically `{!actor_enemy} true, false`.
+- passes through `ignore_enemy_by_overrides`: the NPC's logic `combat_ignore_cond` and job overrides
+  (GAMMA's copy adds the enemy's own `enemy_ignore_cond`).
 
-**xrRazom: the avatar skips all of them.** `patch_combat_ignore_proxy_bypass` (`xrr_patch_common.script`)
-returns `alive and alive and relation >= 2` for an avatar, after dispatching `on_enemy_eval` under the
-`IsStalker` swap, and makes `ignore_enemy_by_overrides` return false. It predates `XrrPlayerIdentityCall`;
-its commit blamed `{!actor_enemy}` condlists, but `xr_conditions.actor_enemy(actor, npc)` tests its
-`actor` argument, which `ignore_enemy_by_overrides` passes as the enemy, so that condlist alone does
-not ignore a hostile avatar. †. So a hostile NPC never forgets a
-peer, keeps it as an enemy beyond 100 m at night and in rain, and ignores a quest NPC's
-`combat_ignore_cond`. The bribe is restored per buyer through `on_enemy_eval` (`xrr_patch_bribe.script`,
-[player_sync.md](../guides/player_sync.md#ceasefire-bribe)).
+**Vanilla: logic condlists name the player "actor".** The commonest `combat_ignore_cond` in the base
+configs is `{=check_enemy_name(actor)} false, true` (~580 sections): ignore every enemy whose object
+name does not contain `actor`. `check_enemy_name` reads `enemy:name()`; others in use read the passed
+enemy (`dist_to_actor_ge`, `fighting_dist_ge`), `AC_ID` (`is_enemy_actor`), `db.actor`
+(`actor_in_zone`) or `alife():actor().id` (`check_enemy_smart`).
+
+**xrRazom: an avatar gets the player rules under its own identity.** `patch_combat_ignore_proxy_bypass`
+(`xrr_patch_common.script`), for an avatar enemy:
+1. dispatches `on_enemy_eval` under the `IsStalker` class swap only, and returns an override. The
+   class-only dispatch is deliberate: the GAMMA hooks that test `enemy:id() == AC_ID` gate the local
+   player's own state (PBA's invisibility and medallion, Psy rework's death scene), so under the
+   peer's identity the host's perk would hide or expose the peer;
+2. otherwise runs the vanilla body through `XrrPlayerIdentityCall`, with `_G.SendScriptCallback`
+   swapped for a preallocated function that drops `on_enemy_eval` (already dispatched), nesting by
+   depth. On an error it logs and falls back to `relation >= 2`.
+
+The pieces that make the identity answer correctly:
+- `ignore_enemy_by_overrides` runs vanilla only under that avatar's identity (`enemy:id() == AC_ID`).
+  For its other callers (`heli_combat`, `ph_minigun`), whose condlists would read the host's state, the
+  avatar stays unignored.
+- `xr_conditions.check_enemy_name` matches an avatar under its identity against the real actor's name
+  (`level.object_by_id(0):name()`, `actor`; the actor CSE's `name()` is empty), since an avatar is named
+  `xrr_avatar<id>`. This name rule, not `actor_enemy`, is why the old bypass existed.
+- `xrr_patch_bribe.script` makes `xr_bribe.at_peace` return false while `AC_ID ~= 0`: under the
+  identity it would read the host's ceasefires and break them when the peer came close. The peer's own
+  ceasefire is applied through `on_enemy_eval`
+  ([player_sync.md](../guides/player_sync.md#ceasefire-bribe)).
+
+Not reached: the companion stealth branch reads `fighting_with_actor_npcs`, the host's set; the memory
+rule's negative branch tests the literal `ene_id == 0`; `check_enemy_smart` compares with
+`alife():actor().id`.
+
+Checked by `tools/xrr_test/tests/is_enemy_peer_identity.lua` (vanilla save `29`, Bar, host + peer). With
+all 28 online stalkers forced hostile to both players for one sweep (11 with a `combat_ignore_cond`),
+21 counted the host as an enemy and 17 the peer. The 4 that differ stood 98–100 m from the host and
+100–102 m from the peer: the 100 m night/rain cap, now applied to both. Not yet seen in live combat. †
+
+Cost, `tools/xrr_test/tests/is_enemy_cost.lua` (same save, both clients on one machine at ~33 fps):
+- per call over 28 hostile stalkers: host as enemy 11.3 µs and 1150 B of garbage, avatar 10.4 µs and
+  1224 B, the old relation-only avatar path 2.2 µs and 344 B;
+- 25 s of live fighting with 4 hostile stalkers: 13.6 calls/s for the host (29.8 µs each, 0.41 ms/s)
+  and 12.9 for the avatar (56.5 µs each, 0.73 ms/s), i.e. ~0.02 ms per frame per peer.
 
 ### Where an NPC aims
 
