@@ -718,15 +718,11 @@ static void handle_weather_sync(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnWeatherChanged", 2);
 }
 
+// The netid names the receiver: this peer, by construction.
 static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
 {
-    u64 netid = rd.r_u64();
-    XrrEmissionWire e;
-    e.read(rd);
-
-    xrr_lua_push_u64_str(L, netid);
-    push_emission(L, e);
-    xrr_lua_call_safe(L, "OnEmissionPsyTarget", 16);
+    rd.r_u64();
+    handle_emission(L, rd);
 }
 
 static void handle_game_news(XrrReader& rd)
