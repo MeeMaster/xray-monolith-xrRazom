@@ -393,7 +393,6 @@ local function serve_stored_loot(obj)
 end
 
 function OnMutantLootRequest(host_id, peer_netid)
-    if not XrrIsHosted() then return 1 end
     local obj = level.object_by_id(host_id)
     if not obj then return 1 end
     local name = obj:name()
@@ -430,7 +429,6 @@ function OnMutantLootRequest(host_id, peer_netid)
 end
 
 function OnMutantLootClose(host_id, more_loot, tbl, peer_netid)
-    if not XrrIsHosted() then return end
     if mutant_loot_locks[host_id] ~= peer_netid then
         log("[xrRazom][Server] stale MUTANT_LOOT close id=" .. tostring(host_id))
         return
