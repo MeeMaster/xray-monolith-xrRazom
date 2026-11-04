@@ -27,6 +27,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
+| [designs/features/xrr_map_navigation.md](designs/features/xrr_map_navigation.md) | proposed | Fewer steps to a map arrow: one shared quick mark per player, follow existing map spots, a mark list, debug teleport to a mark |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 | [designs/world/xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; Noah oscillator first |
 | [designs/world/xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
@@ -50,6 +51,7 @@ When a doc's state changes, update its row here. The document's own header is no
 |---|---|---|
 | [party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
+| [xrr_map_navigation.md](designs/features/xrr_map_navigation.md) | proposed | Fewer steps to a map arrow: one shared quick mark per player, follow existing spots, a mark list, debug teleport |
 
 ## designs/ids/
 
