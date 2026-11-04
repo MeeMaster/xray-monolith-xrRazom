@@ -855,6 +855,10 @@ float xrr_wounded_move_scale();
 // way IsTalking() pins a conversation. False for every other actor.
 bool xrr_wounded_rescue_locks_input(CActor* actor);
 
+// The local actor or an avatar is downed: the AI's counterpart of a wounded stalker.
+class CEntityAlive;
+bool xrr_is_player_downed(const CEntityAlive* e);
+
 // Call last in cam_Update's HUD-FOV block; returns fov unchanged outside a hold.
 float xrr_wounded_rescue_hud_fov(CActor* actor, float fov);
 

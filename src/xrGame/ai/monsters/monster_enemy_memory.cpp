@@ -256,9 +256,22 @@ ENEMIES_MAP_IT CMonsterEnemyMemory::find_best_enemy()
 	ENEMIES_MAP_IT it = m_objects.end();
 	float max_value = 0.f;
 
+	// xrRazom: a downed player is picked only when no other enemy is remembered, as the
+	// stalker enemy manager treats a wounded stalker.
+	bool skip_downed = false;
+	for (ENEMIES_MAP_IT I = m_objects.begin(); I != m_objects.end(); I++)
+	{
+		if (!xrr_is_player_downed(I->first))
+		{
+			skip_downed = true;
+			break;
+		}
+	}
+
 	// find best at home first
 	for (ENEMIES_MAP_IT I = m_objects.begin(); I != m_objects.end(); I++)
 	{
+		if (skip_downed && xrr_is_player_downed(I->first)) continue;
 		if (!monster->Home->at_home(I->second.position)) continue;
 		if (I->second.danger > max_value)
 		{
@@ -274,6 +287,7 @@ ENEMIES_MAP_IT CMonsterEnemyMemory::find_best_enemy()
 		max_value = 0.f;
 		for (ENEMIES_MAP_IT I = m_objects.begin(); I != m_objects.end(); I++)
 		{
+			if (skip_downed && xrr_is_player_downed(I->first)) continue;
 			if (I->second.danger > max_value)
 			{
 				max_value = I->second.danger;

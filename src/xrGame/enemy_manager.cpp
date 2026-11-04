@@ -298,6 +298,10 @@ float CEnemyManager::max_ignore_monster_distance() const
 
 bool CEnemyManager::change_from_wounded(const CEntityAlive* current, const CEntityAlive* previous) const
 {
+	// xrRazom: leaving a downed player skips the hold, as leaving a wounded stalker does.
+	if (xrr_is_player_downed(previous) && !xrr_is_player_downed(current))
+		return (true);
+
 	const CAI_Stalker* current_stalker = smart_cast<const CAI_Stalker*>(current);
 	if (!current_stalker)
 		return (false);
@@ -369,6 +373,9 @@ void CEnemyManager::remove_wounded()
 	{
 		IC static bool predicate(const CEntityAlive* enemy)
 		{
+			if (xrr_is_player_downed(enemy)) // xrRazom
+				return (true);
+
 			const CAI_Stalker* stalker = smart_cast<const CAI_Stalker*>(enemy);
 			if (!stalker)
 				return (false);
@@ -398,7 +405,7 @@ void CEnemyManager::process_wounded(bool& only_wounded)
 	for (; I != E; ++I)
 	{
 		const CAI_Stalker* stalker = smart_cast<const CAI_Stalker*>(*I);
-		if (stalker && stalker->wounded())
+		if ((stalker && stalker->wounded()) || xrr_is_player_downed(*I)) // xrRazom: downed player
 			continue;
 
 		only_wounded = false;
@@ -435,7 +442,7 @@ bool CEnemyManager::need_update(const bool& only_wounded) const
 		return (false);
 
 	const CAI_Stalker* stalker = smart_cast<const CAI_Stalker*>(selected());
-	if (stalker && stalker->wounded())
+	if ((stalker && stalker->wounded()) || xrr_is_player_downed(selected())) // xrRazom: downed player
 		return (true);
 
 	u32 last_hit_time = m_object->memory().hit().last_hit_time();

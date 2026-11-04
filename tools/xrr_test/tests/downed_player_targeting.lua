@@ -1,0 +1,155 @@
+-- Host + peer: a downed player is left for any other enemy, by mutants and stalkers alike,
+-- and is attacked again once it is the only enemy left
+-- (docs/designs/world/xrr_downed_player_targeting.md).
+-- The peer downs itself and holds its health under the entry threshold; the host spawns a
+-- dog and a stalker beside the peer, hits each, and watches who they target. Needs a spot
+-- with no other NPCs near, so GAMMA's test_place: -Gamma (the Bar's guards join in).
+local PHASE = "xrr_t_phase"   -- host -> peer: "down" | "end"
+local STATE = "xrr_t_state"   -- peer -> host: "downed"
+local HELD_HP = 0.08          -- under XRR_WND_ENTER_T, above death
+
+local function peer_entry()
+    local p = XrrPlayers()
+    for i = 1, p:GetPeerCount() do
+        if not p:IsPeerHostAt(i) then
+            local obj = level.object_by_id(p:GetPeerLocalIdAt(i))
+            if obj then return p:GetPeerNicknameAt(i), obj, i end
+        end
+    end
+end
+
+local function spawn_beside(section, target)
+    local lvid = level.vertex_in_direction(target:level_vertex_id(), target:direction(), 3)
+    return alife_create(section, level.vertex_position(lvid), lvid, target:game_vertex_id())
+end
+
+local function wait_online(t, se, what)
+    t.wait_until(function() return level.object_by_id(se.id) ~= nil end, 60, what .. " online")
+    return level.object_by_id(se.id)
+end
+
+local function hit_from_host(obj)
+    local h = hit()
+    h.draftsman = db.actor
+    h.type = hit.fire_wound
+    h.power = 0.01
+    h.impulse = 1
+    h.direction = vector():sub(obj:position(), db.actor:position()):normalize()
+    obj:hit(h)
+end
+
+local function target_of(obj, stalker)
+    local e = stalker and obj:best_enemy() or obj:get_enemy()
+    return e and e:id()
+end
+
+return {
+    save    = "test_place",
+    timeout = 360,
+
+    host = function(t)
+        t.cmd("xrr_rescue 1")
+        local p = XrrPlayers()
+        local nick, av, idx
+        t.wait_until(function()
+            nick, av, idx = peer_entry()
+            return av and av:position():distance_to(db.actor:position()) < 30
+        end, 120, "the peer's avatar near the host")
+
+        p:SetPeerVarOf(nick, PHASE, "down")
+        t.wait_until(function() return p:IsPeerWoundedAt(idx) end, 30, "the peer downed")
+        t.wait(1)
+
+        local function refill() if db.actor:alive() then db.actor:set_health_ex(1) end end
+        -- want = an id to reach; avoid = an id the target must settle off (any other is fine).
+        local function watch(obj, stalker, want, avoid, sec, what)
+            local stop, got = time_global() + sec * 1000, nil
+            while time_global() < stop do
+                refill()
+                got = target_of(obj, stalker)
+                if (want and got == want) or (avoid and got and got ~= avoid) then break end
+                t.wait(0.1)
+            end
+            local ok = (want and got == want) or (avoid and got ~= nil and got ~= avoid)
+            t.check(ok, what, string.format("target %s (host 0, peer %d)", tostring(got), av:id()))
+        end
+
+        -- Mutant 3 m from the downed avatar; the host is further but hits it.
+        local dog_se = spawn_beside("dog_weak", av)
+        local dog = wait_online(t, dog_se, "the dog")
+        hit_from_host(dog)
+        watch(dog, false, nil, av:id(), 10, "dog: takes another enemy over the nearer downed peer")
+
+        -- Stalker hostile to both players, same check through best_enemy().
+        local st_se = spawn_beside("sim_default_bandit_0", av)
+        local st = wait_online(t, st_se, "the stalker")
+        st:force_set_goodwill(-5000, db.actor)
+        st:force_set_goodwill(-5000, av)
+        hit_from_host(st)
+        watch(st, true, nil, av:id(), 15, "stalker: takes another enemy over the downed peer")
+        alife_release_id(st_se.id)
+
+        -- Alone: the peer stands, walks off from the host, shoots a fresh dog (relayed, so the
+        -- dog knows it the way a fight would) and goes down again. The dog must stay on it.
+        alife_release_id(dog_se.id)
+        local function phase(name)
+            p:SetPeerVarOf(nick, PHASE, name)
+            t.wait_until(function() return p:GetPeerVarOf(nick, STATE) == name end, 60, "peer " .. name)
+        end
+        phase("up")
+        phase("far")
+        t.log(string.format("host now %.0f m from the peer", db.actor:position():distance_to(av:position())))
+        local lone_se = spawn_beside("dog_weak", av)
+        local lone = wait_online(t, lone_se, "the second dog")
+        t.wait(2)
+        phase("hit:" .. lone_se.id)
+        p:SetPeerVarOf(nick, PHASE, "down")
+        t.wait_until(function() return p:IsPeerWoundedAt(idx) end, 30, "the peer downed again")
+        watch(lone, false, av:id(), nil, 20, "dog: a lone downed peer is still its target")
+        alife_release_id(lone_se.id)
+        p:SetPeerVarOf(nick, PHASE, "end")
+        t.wait_until(function() return not p:IsPeerWoundedAt(idx) end, 30, "the peer back up")
+        t.wait(3)
+        p:SetPeerVarOf(nick, PHASE, "")
+        p:SetPeerVarOf(nick, STATE, "")
+    end,
+
+    peer = function(t)
+        local p = XrrPlayers()
+        t.wait_until(function() return p:GetPeerVar(PHASE) == "down" end, 180, "the host's down phase")
+        while true do
+            local ph = p:GetPeerVar(PHASE)
+            if ph == "end" then break end
+            if ph == "down" then
+                if db.actor:alive() then db.actor:set_health_ex(HELD_HP) end
+            elseif ph == "up" and p:GetPeerVar(STATE) ~= "up" then
+                db.actor:set_health_ex(1)
+                t.wait_until(function() return not p:IsLocalWounded() end, 20, "up again")
+                p:SetPeerVar(STATE, "up")
+            elseif ph == "far" and p:GetPeerVar(STATE) ~= "far" then
+                for _ = 1, 4 do
+                    local v = level.vertex_in_direction(db.actor:level_vertex_id(), db.actor:direction(), 100)
+                    db.actor:set_actor_position(level.vertex_position(v))
+                    t.wait(0.5)
+                end
+                p:SetPeerVar(STATE, "far")
+            elseif ph:find("^hit:") and p:GetPeerVar(STATE) ~= ph then
+                local dog = level.object_by_id(tonumber(ph:sub(5)))
+                if dog then
+                    local h = hit()
+                    h.draftsman = db.actor
+                    h.type = hit.fire_wound
+                    h.power = 0.01
+                    h.impulse = 1
+                    h.direction = vector():sub(dog:position(), db.actor:position()):normalize()
+                    dog:hit(h)
+                end
+                t.check(dog ~= nil, "the dog's mirror is here to shoot")
+                p:SetPeerVar(STATE, ph)
+            end
+            t.wait(0.1)
+        end
+        db.actor:set_health_ex(1)
+        t.wait(5)
+    end,
+}

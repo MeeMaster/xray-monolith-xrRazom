@@ -47,7 +47,8 @@ passive. Where files live:
 - [NPC refresh and interpolation](#npc-refresh-and-interpolation) — crows, the schedule interval, the
   50 ms buffer, the far-NPC crawl, underruns on a mirror, the host's bubbles around peers, bones on the
   host, NPC perception.
-- [NPCs against players](#npcs-against-players) — the enemy score, the avatar's vision camera, the Lua
+- [NPCs against players](#npcs-against-players) — the enemy score, how long a target holds and what a
+  hit changes, the avatar's vision camera, the Lua
   enemy filter, the aim point (measured), weapon spread, the actor-only hit roll, hit bones, GAMMA
   stealth visibility.
 
@@ -1188,6 +1189,37 @@ in `evaluate` and `enemy_inertia` matches it (the extra `xrr_is_player_dummy` te
 is redundant). The 900 term therefore reads the avatar's own vision, built on the host
 ([below](#what-the-avatar-sees)). `useful` refuses an avatar to a monster during the Bar arena walk-in
 (`xrr_arena_walkin_active`).
+
+### Holding and switching targets
+
+**Vanilla: a stalker re-picks on a fresh hit, but the hit barely counts.** `CEnemyManager::need_update`
+re-runs the pick when a hit from a hostile entity is newer than the last target change. In
+`evaluate` that hitter gains only 5 (under 30 m) or 100 points against the 1000 + 900 of mutual sight,
+and `on_enemy_change` reverts any switch away from a player within `ai_enemy_inertia_time_from_actor`
+(6 s) of the last change. `process_wounded` drops wounded *stalkers* from the pick while any other
+enemy remains; a downed player is a `CActor`, so it stays a full target.
+
+**Vanilla: a stalker forgets an unseen player after 90 s in GAMMA** (Useful Idiots'
+`mod_xr_combat_ignore_z_idiots.ltx`: `memory_time = 90000`, `memory_distance = 160`; base Anomaly 120 s
+in `is_enemy`). The rule tests the player literally; `xrr_useful_idiots.ltx` makes it reach a peer.
+
+**Vanilla: a monster attacks the nearest enemy it remembers, and a hit changes nothing.**
+`CMonsterEnemyMemory::find_best_enemy` takes the highest `danger = (1 + rel³) / (1 + distance to the
+last known position)`, preferring enemies inside its home. `rel` comes from the `species` table
+(`[monster_relations]`); `[xrr_avatar]` inherits `species = actor`, so host and peer rate the same and
+the pick is pure distance. A hit only records the hitter (`HitSignal` → `HitMemory`, kept 50 s) and,
+within 1 s and `feel_enemy_who_just_hit_max_distance` (350 m for most species), adds it to enemy
+memory, where it competes on distance like any other. Enemy memory forgets after 20 s unseen
+(`EnemyMemory.init_external(this, 20000)`).
+
+**xrRazom: both picks skip a downed player while any other enemy is known.** `xrr_is_player_downed`
+(`sync/xrr_wounded.cpp`) reads `m_xrr_wounded` for `g_actor` and `XRR_MSTATE_WOUNDED` in an avatar's
+`xrr_wire_mstate()`. `CEnemyManager` applies it wherever it tests a wounded stalker: `process_wounded`,
+`remove_wounded`, `need_update`, and `change_from_wounded`, so leaving a downed player skips the 6 s hold.
+`CMonsterEnemyMemory::find_best_enemy` skips downed players in both passes when any other enemy is
+remembered. A lone downed player is still attacked, and `evaluate`'s wounded branch (the stalkers'
+kill-wounded action) is not used for players. Without this, a monster standing over a downed player kept
+it as the nearest enemy while others shot it. †
 
 ### What the avatar sees
 

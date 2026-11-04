@@ -8,6 +8,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_rpc_player_sync.h"
 #include "../player/xrr_prop.h"
+#include "../player/xrr_peer_avatar.h"
 #include "../ai/xrr_ai_flags.h"
 #include "xrr_mcm_sync.h"
 
@@ -421,6 +422,15 @@ void stop_rescue_gesture(XrrNetManager* mgr)
 // Public API
 
 bool xrr_wounded_local() { return s_wounded; }
+
+bool xrr_is_player_downed(const CEntityAlive* e)
+{
+    const CActor* a = smart_cast<const CActor*>(e);
+    if (!a) return false;
+    if (a == g_actor) return a->m_xrr_wounded;
+    const CXrrPeerAvatar* av = smart_cast<const CXrrPeerAvatar*>(a);
+    return av && (av->xrr_wire_mstate() & XRR_MSTATE_WOUNDED) != 0;
+}
 
 bool xrr_wounded_is_netid(u64 netid) { return s_wounded_netids.count(netid) != 0; }
 
