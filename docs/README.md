@@ -24,6 +24,7 @@ When a doc's state changes, update its row here. The document's own header is no
 |---|---|---|
 | [designs/ids/xrr_deferred_queue_deadlines.md](designs/ids/xrr_deferred_queue_deadlines.md) | proposed | Wall-clock deadlines that still drop one-shot wire state in deferred queues (avatar materialize, grenade phase 2, PDA role, three parks to classify); the rule and the fixed queues: [engine/alife-objects-ids.md](engine/alife-objects-ids.md#deferred-and-id-keyed-queues) |
 | [designs/architecture/xrr_gns_lane_separation.md](designs/architecture/xrr_gns_lane_separation.md) | proposed | Split the single reliable FIFO into GNS lanes for QoS tiering, gated on a trigger condition |
+| [designs/architecture/xrr_packed_reliable.md](designs/architecture/xrr_packed_reliable.md) | proposed | One `PACKED` wrapper LZO-compresses any reliable payload over 4 KB, unwrapped at enqueue; why encode/send stay on the caller's thread |
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
@@ -43,6 +44,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [xrr_gns_lane_separation.md](designs/architecture/xrr_gns_lane_separation.md) | proposed | Split the single reliable FIFO into GNS lanes for QoS tiering, gated on a trigger condition |
+| [xrr_packed_reliable.md](designs/architecture/xrr_packed_reliable.md) | proposed | One `PACKED` wrapper LZO-compresses any reliable payload over 4 KB, unwrapped at enqueue; why encode/send stay on the caller's thread |
 | [xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
 
 ## designs/features/
