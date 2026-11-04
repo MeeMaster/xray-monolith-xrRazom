@@ -24,14 +24,20 @@ local function push_rules()
     SendScriptCallback("on_option_change")
 end
 
--- Counts every teleport the engine lets through its level / radius / dedup gate.
-local function count_applies()
-    local counter = { n = 0, orig = _G.OnTeleportApply }
-    _G.OnTeleportApply = function(...)
-        counter.n = counter.n + 1
-        return counter.orig(...)
+-- Teleports the engine let through its level / radius / dedup gate, as logged so far.
+-- flush() only asks the logger thread; the wait lets it write before the read. The
+-- file is named for the Windows user at startup; user_name() can change later.
+local function applied_count(t)
+    flush()
+    t.wait(1)
+    local f = io.open(getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log"), "r")
+    if not f then return 0 end
+    local n = 0
+    for l in f:lines() do
+        if l:find("[xrRazom][tp] applied", 1, true) then n = n + 1 end
     end
-    return counter
+    f:close()
+    return n
 end
 
 -- The roster calls are 1-based.
@@ -49,7 +55,7 @@ local function host_avatar()
     end
 end
 
--- Restores this machine's own variables and the apply hook even when a check aborts.
+-- Restores this machine's own variables even when a check aborts.
 local function guarded(body, restore)
     local ok, err = pcall(body)
     restore()
@@ -69,7 +75,7 @@ return {
         end, 90, "the peer's nick")
 
         local saved_sync, saved_radius = own_rules()
-        local applies = count_applies()
+        local base = applied_count(t)
 
         guarded(function()
             set_rules(t, false, RADIUS_OFF)
@@ -79,8 +85,9 @@ return {
                 onoff(get_console_cmd(1, "xrr_friendly_fire")),
                 onoff(get_console_cmd(1, "xrr_allow_peer_save_load"))))
             t.wait_until(function() return p:GetPeerVarOf(nick, ACK) == "1" end, 90, "the peer's phase 1")
-            t.check(applies.n == 0, "host stayed out of a request while its sync teleport is off",
-                    applies.n .. " applies")
+            local n = applied_count(t) - base
+            t.check(n == 0, "host stayed out of a request while its sync teleport is off",
+                    n .. " applies")
             local moved = db.actor:position():distance_to(before)
             t.check(moved < 0.5, "host did not move", string.format("moved %.2f m", moved))
 
@@ -88,11 +95,11 @@ return {
             push_rules()
             p:SetPeerVarOf(nick, PHASE, "2")
             t.wait_until(function() return p:GetPeerVarOf(nick, ACK) == "2" end, 90, "the peer's phase 2")
-            t.check(applies.n == 1, "host applied a request once its sync teleport is on",
-                    applies.n .. " applies")
+            n = applied_count(t) - base
+            t.check(n == 1, "host applied a request once its sync teleport is on",
+                    n .. " applies")
             p:SetPeerVarOf(nick, PHASE, "end")
         end, function()
-            _G.OnTeleportApply = applies.orig
             set_rules(t, saved_sync, saved_radius or 30)
             push_rules()
         end)
@@ -108,7 +115,7 @@ return {
         local saved_sync, saved_radius = own_rules()
         local saved_ff = get_console_cmd(1, "xrr_friendly_fire")
         local saved_sl = get_console_cmd(1, "xrr_allow_peer_save_load")
-        local applies = count_applies()
+        local base = applied_count(t)
 
         guarded(function()
             -- Contradicts the host on both rules: a gate on the peer's own values is caught.
@@ -155,8 +162,9 @@ return {
             p:SendTeleportRequest(here.x, here.y, here.z, TP_NO_DIR,
                                   o.x, o.y, o.z, db.actor:game_vertex_id())
             t.wait(3)
-            t.check(applies.n == 1, "the requester alone moved while the host's sync teleport is off",
-                    applies.n .. " applies")
+            local n = applied_count(t) - base
+            t.check(n == 1, "the requester alone moved while the host's sync teleport is off",
+                    n .. " applies")
             p:SetPeerVar(ACK, "1")
 
             t.wait_until(function() return p:GetPeerVar(PHASE) == "2" end, 90, "the host's phase 2")
@@ -166,12 +174,12 @@ return {
             o = host:position()
             p:SendTeleportRequest(o.x, o.y, o.z, TP_NO_DIR, o.x, o.y, o.z, db.actor:game_vertex_id())
             t.wait(3)
-            t.check(applies.n == 1, "host's radius gated the echo, not the peer's own 0",
-                    (applies.n - 1) .. " new applies")
+            n = applied_count(t) - base
+            t.check(n == 1, "host's radius gated the echo, not the peer's own 0",
+                    (n - 1) .. " new applies")
             p:SetPeerVar(ACK, "2")
             t.wait_until(function() return p:GetPeerVar(PHASE) == "end" end, 90, "the host's end")
         end, function()
-            _G.OnTeleportApply = applies.orig
             set_rules(t, saved_sync, saved_radius or 30)
             t.cmd("xrr_friendly_fire " .. onoff(saved_ff))
             t.cmd("xrr_allow_peer_save_load " .. onoff(saved_sl))

@@ -37,7 +37,7 @@ void xrr_teleport_send_request(XrrNetManager* mgr, const Fvector& dest, float he
 // xrr_sync_teleport is off the requester alone is moved: it skipped its local move.
 void xrr_teleport_handle_request(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender);
 
-// Moves the local actor (via Lua OnTeleportApply) only when dest is on this level,
+// Moves the local actor only when dest is on this level,
 // the actor is within radius of origin, and it is not a repeat of the last teleport.
 void xrr_teleport_apply_filtered(const XrrTeleportWire& tp);
 
