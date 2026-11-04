@@ -866,6 +866,14 @@ local function patch_arena_gear_ownership()
     end
 end
 
+-- Host. item_tent's tracking is saved and nothing frees it on release. Also called by
+-- handle_despawn_request for a peer's pack-up.
+_G.xrr_forget_bed = function(id, sec)
+    local tracked = item_tent and (sec == "ph_tent" and item_tent.get_spawned_tents
+        or sec == "ph_sleepbag" and item_tent.get_spawned_sleepbags)
+    if tracked then tracked()[id] = nil end
+end
+
 -- Teardown rides the stash spot-removal seam, but vanilla releases the prop without
 -- removing its spot through the Lua binding: hence the reimplemented pack-up.
 local function patch_sleepbag_packup()
@@ -891,16 +899,18 @@ local function patch_sleepbag_packup()
     end
 
     -- One named prop: vanilla's pairs-order pick may release another one in range.
-    local function host_packup(prop_id, used_obj, give_section, tracking_tbl)
-        level.map_remove_object_spot(prop_id, SLEEP_SPOT)
+    local function host_packup(prop_id, used_obj, give_section)
         local se = alife_object(prop_id)
-        if se then alife_release(se) end
+        if se then
+            level.map_remove_object_spot(prop_id, SLEEP_SPOT)
+            xrr_forget_bed(prop_id, se:section_name())
+            alife_release(se)
+        end
         alife_create_item(give_section, db.actor)            -- return the deployable
         if used_obj then
             local su = alife_object(used_obj:id())
             if su then alife_release(su) end                 -- consume the bag
         end
-        if tracking_tbl then tracking_tbl[prop_id] = nil end
     end
 
     local _orig_comp = item_tent.use_compression_bag
@@ -914,8 +924,7 @@ local function patch_sleepbag_packup()
         if XrrIsHosted() then
             local bed = nearest_deployed("ph_sleepbag", dist or 1.5)
             if not bed then return end
-            host_packup(bed:id(), obj_c, "itm_sleepbag",
-                item_tent.get_spawned_sleepbags and item_tent.get_spawned_sleepbags())
+            host_packup(bed:id(), obj_c, "itm_sleepbag")
             return
         end
         _orig_comp(obj_c, dist)
@@ -943,8 +952,7 @@ local function patch_sleepbag_packup()
         if XrrIsHosted() then
             local id = item_tent.get_nearby_tent(3.5, true)
             if not id then return end
-            host_packup(id, bag, "itm_tent",
-                item_tent.get_spawned_tents and item_tent.get_spawned_tents())
+            host_packup(id, bag, "itm_tent")
             return
         end
         _orig_tent_bag()

@@ -435,7 +435,8 @@ squad once per member, for example during a host load's unregister pass. `xrr::s
   `on_register` skips the simulation board and the story id registration; `on_unregister` repeats the
   register's choice through a field on the squad, because a shadow is forgotten before its unregister.
 - **`_G.alife_release`** (`xrr_core.script`) refuses a host-owned squad and never forwards it, even inside
-  `PeerChainWindow`: the host's `OnEntityDespawnRequest` would `alife_release` it and run `remove_squad`.
+  `PeerChainWindow`. The host's `handle_despawn_request` (`net/xrr_rpc_world.cpp`) refuses a squad too:
+  it releases through `xrr_release_entity`, which would skip `remove_squad`.
 - **At the end of the peer's world** vanilla teardown runs: `xrr_peer_world()` ends in
   `CLevel::remove_objects` (`Level_network.cpp`) before the a-life is deleted, so the engine and Lua gates
   are off; `unregister_member`'s re-adds of members already registered are dropped by

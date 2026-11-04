@@ -73,6 +73,7 @@ namespace XrrPdaSync
     // Stash spots (treasure / tent / sleepbag), shadow-anchored.
 
     bool is_stash_spot(pcstr spot_type);
+    bool is_bed_section(pcstr section);   // a deployed tent or sleeping bag
 
     // Peer: one stash spot from the join bulk or a live STASH_ADD.
     void recv_stash_add         (u32 host_id, pcstr spot, pcstr section, pcstr hint);

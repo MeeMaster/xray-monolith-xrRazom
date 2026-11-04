@@ -768,10 +768,10 @@ condition. On a peer these writes would stay local. So:
    - a host-owned release is forwarded to the host instead of refused (`alife_release`,
      `xrr_core.script` → `XrrAlife():RequestEntityDespawn`), except for a creature or a squad, which
      stay refused. The forward bypasses the C++ release gate (`xrr_peer_release_blocked`). The host's
-     `OnEntityDespawnRequest` (`xrr_net_server.script`) refuses id 0 or 65535, a missing entity, a
-     creature and a player avatar, then releases. Before it, `handle_despawn_request`
-     (`net/xrr_rpc_world.cpp`) refuses an id whose section differs from the one the peer read off its own
-     CSE: a stale id must not release the id's successor †;
+     `handle_despawn_request` (`net/xrr_rpc_world.cpp`) refuses a missing entity, an id whose section
+     differs from the one the peer read off its own CSE (a stale id must not release the id's
+     successor), the actor, any creature, a squad and a player avatar †, then releases with
+     `xrr_release_entity`;
    - a write to a container-held item is forwarded (`xrr_peer_container_mutate_parent`).
 3. **The forward is a report, not a request:** `CONTAINER_MUTATE` (`xrr_send_container_mutate`,
    `sync/xrr_container_intent.cpp`) with condition, remaining uses or se data. The peer's

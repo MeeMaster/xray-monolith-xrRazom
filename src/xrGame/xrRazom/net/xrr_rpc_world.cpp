@@ -25,6 +25,9 @@
 #include "../sync/xrr_level_music_sync.h"
 #include "../sync/xrr_entity_release.h"
 #include "xrServer_Objects_ALife.h"
+#include "xrServer_Objects_ALife_Monsters.h"
+#include "map_manager.h"
+#include "../sync/xrr_pda_sync.h"
 #include "../player/xrr_player_manager.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -490,6 +493,8 @@ void xrr_world_request_entity_despawn(XrrNetManager* mgr, u16 se_id)
 }
 
 // The section fingerprints the id: a stale one must not release the id's successor.
+// The actor (id 0) passes that check on every machine, hence its own refusal. A squad
+// needs Lua's remove_squad, which xrr_release_entity skips.
 static void handle_despawn_request(lua_State* L, XrrReader& rd)
 {
     const u16 server_id = rd.r_u16();
@@ -497,6 +502,8 @@ static void handle_despawn_request(lua_State* L, XrrReader& rd)
     xrr_copy_strview(section, rd.r_str());
     if (!rd.good()) return;
 
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
     const CSE_Abstract* se = xrr_server_entity(server_id);
     if (!se) return;
     if (xr_strcmp(se->s_name.c_str(), section) != 0)
@@ -505,8 +512,24 @@ static void handle_despawn_request(lua_State* L, XrrReader& rd)
             u32(server_id), se->s_name.c_str(), section);
         return;
     }
-    lua_pushnumber(L, server_id);
-    xrr_lua_call_safe(L, "OnEntityDespawnRequest", 1);
+    if (server_id == 0 || smart_cast<const CSE_ALifeCreatureAbstract*>(se)
+        || smart_cast<const CSE_ALifeOnlineOfflineGroup*>(se) || xrr_is_player_dummy(server_id))
+    {
+        Msg("![xrRazom] despawn request refused: id %u [%s] is a creature, a squad or a player",
+            u32(server_id), section);
+        return;
+    }
+    // The spot leaves first: its removal seam is what tears the bed down on peers.
+    if (XrrPdaSync::is_bed_section(section))
+    {
+        static const shared_str sleep_spot("ui_pda2_actor_sleep_location");
+        Level().MapManager().RemoveMapLocation(sleep_spot, server_id);
+        xrr_on_lua_spot_removed(server_id, sleep_spot.c_str());
+        lua_pushnumber(L, server_id);
+        lua_pushstring(L, section);
+        xrr_lua_call_safe(L, "xrr_forget_bed", 2);
+    }
+    xrr_release_entity(server_id);
 }
 
 void xrr_world_send_time_changed(XrrNetManager* mgr)

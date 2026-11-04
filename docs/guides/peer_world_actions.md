@@ -290,10 +290,11 @@ Sleeping bags (`ph_sleepbag`) and tents (`ph_tent`), from vanilla `item_tent.scr
 **Pack up** (`patch_sleepbag_packup`, `xrr_patch_common.script`, both roles):
 - **Peer:** `XrrAlife():StashHostId` finds the bed's host id (only once its spot has linked), sends
   `RequestEntityDespawn`, and swaps the item locally.
-- **Host:** removes the map spot *first*, then releases the bed. Vanilla releases the bed without
-  removing its spot through Lua, so the stash seam would never fire and peers would keep the bed.
-- **Host, for a peer's request:** `OnEntityDespawnRequest` (`xrr_net_server.script`) removes the spot,
-  clears `item_tent`'s tables and releases the bed.
+- **Host:** removes the map spot *first*, clears `item_tent`'s tables (`xrr_forget_bed`), then
+  releases the bed. Vanilla releases the bed without removing its spot through Lua, so the stash
+  seam would never fire and peers would keep the bed. For a peer's request `handle_despawn_request`
+  (`net/xrr_rpc_world.cpp`) does the same in C++: `RemoveMapLocation` + `xrr_on_lua_spot_removed`,
+  then `xrr_forget_bed`, then `xrr_release_entity` †.
 - The peer overrides `get_nearby_tent` to look for the physical tent, because it never fills
   vanilla's `spawned_tents`.
 

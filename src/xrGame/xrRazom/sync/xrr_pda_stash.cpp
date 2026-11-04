@@ -27,6 +27,14 @@
 
 namespace XrrPdaSync
 {
+// The sleep-location spot also marks ~14 static sleep zones; only beds may
+// sync, or a static zone gets a duplicate marker.
+bool is_bed_section(pcstr sec)
+{
+    return sec && (0 == std::strcmp(sec, "ph_sleepbag")
+                || 0 == std::strcmp(sec, "ph_tent"));
+}
+
 namespace
 {
     constexpr const char* TREASURE_SPOTS[] = {
@@ -40,14 +48,6 @@ namespace
         // Deployed tents/sleeping bags.
         "ui_pda2_actor_sleep_location",
     };
-
-    // The sleep-location spot also marks ~14 static sleep zones; only beds may
-    // sync, or a static zone gets a duplicate marker.
-    bool is_bed_section(pcstr sec)
-    {
-        return sec && (0 == std::strcmp(sec, "ph_sleepbag")
-                    || 0 == std::strcmp(sec, "ph_tent"));
-    }
 
     bool sleep_spot_on_nonbed(pcstr spot, u16 id)
     {

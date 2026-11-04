@@ -125,34 +125,6 @@ function OnJoinNotice(nick, stage, arg)
     deferred_tip(nick .. "_" .. tostring(stage), text)
 end
 
-function OnEntityDespawnRequest(server_id)
-    if not XrrIsHosted() then return end  -- host-side peer-request handler (XrrIsHost is true in solo)
-    if not server_id or server_id == 0 or server_id == 65535 then return end
-    local se = alife_object(server_id)
-    if not se then return end
-    -- A stale bare id could name a creature or an avatar: refuse loudly.
-    local cls = se:clsid()
-    if IsStalker(nil, cls) or IsMonster(nil, cls) then
-        printf("![xrRazom] despawn request refused: id=%s (%s) is a creature", server_id, se:section_name())
-        return
-    end
-    if XrrPlayers and XrrPlayers():IsPlayerDummy(server_id) then
-        printf("![xrRazom] despawn request refused: id=%s is a player avatar", server_id)
-        return
-    end
-    -- Before the release, via the Lua binding: only that fires the STASH_REMOVE seam.
-    local sec = se:section_name()
-    if sec == "ph_sleepbag" or sec == "ph_tent" then
-        level.map_remove_object_spot(server_id, "ui_pda2_actor_sleep_location")
-        if sec == "ph_sleepbag" and item_tent and item_tent.get_spawned_sleepbags then
-            item_tent.get_spawned_sleepbags()[server_id] = nil
-        elseif sec == "ph_tent" and item_tent and item_tent.get_spawned_tents then
-            item_tent.get_spawned_tents()[server_id] = nil
-        end
-    end
-    alife_release(se)
-end
-
 -- The host's on_before_save_input chain is a second gate after the peer's own.
 function OnPeerQuicksaveRequest(requester_netid)
     if not (db.actor and db.actor:alive()) then return end
@@ -633,7 +605,6 @@ _G.OnPlayerDisconnected     = OnPlayerDisconnected
 _G.OnClientReady            = OnClientReady
 _G.OnJoinNotice             = OnJoinNotice
 _G.OnPeerStashDeploy        = OnPeerStashDeploy
-_G.OnEntityDespawnRequest   = OnEntityDespawnRequest
 _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
 _G.xrr_is_treasure_box      = xrr_is_treasure_box
