@@ -245,6 +245,14 @@ static const char* lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
     return buf;
 }
 
+// The player's own mstate_real as it last arrived: IsMoveState's word for an avatar. 0 if not one.
+static u32 lua_players_avatar_move_state(XrrPlayersFacade*, u32 local_id)
+{
+    if (!g_pGameLevel) return 0;
+    const CXrrPeerAvatar* a = smart_cast<CXrrPeerAvatar*>(Level().Objects.net_Find(static_cast<u16>(local_id)));
+    return a ? a->xrr_wire_mstate() : 0;
+}
+
 static int lua_players_peer_avatar_id(XrrPlayersFacade*, pcstr netid_str)
 {
     const u32 id = M()->dummies().host_id(xrr_str_to_u64(netid_str));
@@ -1232,6 +1240,7 @@ void xrr_script_register(lua_State* L)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("PeerAvatarId",                 &lua_players_peer_avatar_id)
+            .def("AvatarMoveState",              &lua_players_avatar_move_state)
             .def("PeerNickByNetid",              &lua_players_peer_nick_by_netid)
             .def("PeerNickByConn",               &lua_players_peer_nick_by_conn)
             .def("DeclareHitScale",              &lua_players_declare_hit_scale)

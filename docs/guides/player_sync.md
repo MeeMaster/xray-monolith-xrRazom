@@ -433,7 +433,9 @@ literal, and `obj:id()` is also the key scripts store and look up by, so no shim
 - **Identity sites** run inside a scoped surface (before-hit, danger). The literal is rewritten to
   `XrrIsPlayerId(...)`, and the surface's identity swap does the rest. The danger surface is the
   `xr_danger.evaluator_danger:evaluate` wrap, keyed on the danger's source
-  ([the identity swap](../engine/actor-avatar-npc.md#the-identity-swap)).
+  ([the identity swap](../engine/actor-avatar-npc.md#the-identity-swap)); the enemy surface is
+  `xr_combat_ignore.is_enemy` for an avatar enemy
+  ([the Lua enemy filter](../engine/actor-avatar-npc.md#the-lua-enemy-filter)).
 - **"Any player" sites** have no acting player to swap to: polling loops, task conditions, companion
   updates, `npc_on_death_callback` readers (`tasks_*` `best_enemy():id() == 0`, `parent_id == 0`
   quest-item checks, `axr_task_manager` bounty credit, `axr_companions` assist). Each is fixed per task

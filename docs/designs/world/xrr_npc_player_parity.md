@@ -1,6 +1,7 @@
 # NPCs treat a peer as they treat the host
 
-Status: in progress; 1 built and committed, 2 built and passing its scripted test †.
+Status: in progress; 1 and 2 built and committed, 3 built and passing its scripted tests in vanilla and
+GAMMA †.
 
 Testers report that NPCs target the host first, and that they shoot peers more accurately. Reading the
 host's AI found that both can happen. Each difference comes from a single-player site that asks "the
@@ -86,46 +87,46 @@ both; neither player's ceasefire protects the other.
 
 ## 3. Stealth reads the target player's state (GAMMA)
 
-Per the triage rule, this is one gap fix and one mod patch.
+Per the triage rule, this is two gap fixes (3a, 3b) and one mod patch (3c). Built; scripted tests pass
+in vanilla and GAMMA (results in
+[GAMMA stealth visibility](../../engine/actor-avatar-npc.md#gamma-stealth-visibility)) †.
 
-**3a. Gap: the identity also answers stance (Lua + one accessor, structural).** `IsMoveState` defaults to
-`level.actor_moving_state()`, the host's `mstate_real`, so no identity swap reaches any mod's stance test.
-- Add `XrrPlayers():AvatarMoveState(id)`, returning the avatar's `m_xrr_wire_mstate` (the peer's
-  `mstate_real` from `PLAYER_STATE`). It must be a free function in `player/` (no manager-private
-  state).
+**3a. Gap: the identity also answers stance.** `IsMoveState` defaults to `level.actor_moving_state()`,
+the host's `mstate_real`, so no identity swap reached any mod's stance test.
+- `XrrPlayers():AvatarMoveState(id)` (`net/xrr_net_script.cpp`) returns the avatar's
+  `xrr_wire_mstate()`, the peer's `mstate_real` as it last arrived; 0 for a non-avatar.
 - `call_with_player_identity` also swaps `level.actor_moving_state` for one preallocated function that
-  returns a module-local value, which the swap sets, and restores it with the other globals. No closure
-  per call: `is_enemy` and `get_visible_value` run per NPC per think.
+  asks `AvatarMoveState(AC_ID)` when called, so an identity call that never reads stance costs nothing.
 
 This covers every mod that reads stance through `IsMoveState` or `actor_moving_state` under the identity.
 
-**3b. Gap: an avatar fire event (Lua, structural).** The engine already raises `eOnWeaponFired` on the
-avatar (`CWeaponMagazined::OnShot`). `xrr_core.bind_avatar` should set that callback and raise
-`avatar_on_weapon_fired(avatar, wpn, ammo_elapsed)` in the `avatar_on_*` family
-(`xrr_callbacks.script`). Any mod that reacts to the player's shots can then be patched per avatar.
+**3b. Gap: an avatar fire event.** The engine raises `eOnWeaponFired` on the avatar
+(`CWeaponMagazined::OnShot`, `EXTENDED_WEAPON_CALLBACKS`). `CXrrPeerAvatar::net_Spawn` sets that callback
+to `xrr_callbacks.xrr_avatar_on_weapon_fired`, which raises `avatar_on_weapon_fired(avatar, wpn,
+ammo_elapsed)`. Not from `bind_avatar`: `CGameObject::net_Spawn` runs the script binding before
+`reinit()`, which clears every callback, and a Lua binder object would cost a Lua `update` per frame.
 
-**3c. Mod patch: `xrr_patch_stealth.script`.**
-- Call `get_visible_value` for an avatar `who` under `XrrPlayerIdentityCall` instead of
-  `XrrAvatarAwareCall`. That fixes the flashlight (avatar slots, `who == db.actor`) and, with 3a, crouch.
-- Keep per-avatar `pewpewmult` (from 3b, as the mod does: 7 for 0.16 s), `jacketmult` and `get_camo_k` (from the
-  avatar's worn outfit, `item_in_slot(7)`, with the mod's `jacket_t` and `npc_blindness_koeff`). Swap
-  them into the mod's file locals around the call with `debug.setupvalue`. The indices are resolved by
-  name once at install (`debug.getupvalue`), not per call. A missing name skips the swap and logs once,
-  so a changed mod falls back to today's behaviour.
-- Leave `marked`: it already fires for peer hits, and being per NPC is the mod's own design.
+**3c. Mod patch: `xrr_patch_stealth.script`.** On the host, `get_visible_value` for an avatar `who`:
+- runs under `XrrPlayerIdentityCall`, so the flashlight slots, `who == db.actor`, the carried weight
+  and (with 3a) crouch are the peer's;
+- swaps the mod's file locals `jacketmult`, `get_camo_k` and `pewpewmult` to that peer's around the
+  call (`debug.setupvalue`, slots found by name once at install). The outfit values come from the mod's
+  own `slot_in_out`, run under the avatar's identity and cached per outfit id; the shot value copies
+  the mod's rule (7 for 0.16 s after an unsilenced shot), fed by `avatar_on_weapon_fired`;
+- falls back to the identity alone, with a log line, when a local is missing.
 
-**Decision needed: carried weight.** Under the identity, `get_total_weight()` reads the avatar's
-inventory, which holds only the gear it shows, so a peer would read far lighter than it is. Options:
-- (a) accept the avatar's weight: a peer is stealthier than it should be;
-- (b) put the peer's total weight on the wire: a `PLAYER_STATE` payload change and a protocol bump;
-- (c) swap `db.actor` but keep the host's weight: today's value.
+On a peer the old class-only call stays: a mirror's vision decides nothing. `marked` and
+`vision_memory` need nothing here: `xrr_gamma_ai.ltx` already keys them by NPC and player.
 
-(b) is the only correct one. It is not worth a protocol bump on its own; fold it into the next
-`PLAYER_STATE` change.
+**Carried weight needs no wire change.** The first draft assumed the avatar holds only its visible
+gear. On the host it holds the peer's real, full inventory
+([what the avatar carries](../../engine/actor-avatar-npc.md#what-the-avatar-carries)), so under the
+identity `get_total_weight()` is the peer's.
 
-**Check.** In GAMMA with stealth debug (`debugx`): a crouching peer's step increment falls and a standing
-one's does not change when the host crouches. A peer's flashlight raises it. A peer's shot raises
-`shot_mult` for NPCs judging that peer only.
+**Check.** Vanilla: `tools/xrr_test/tests/avatar_state_identity.lua` (host + peer) checks stance under the
+identity and that a peer's shot raises `avatar_on_weapon_fired`. GAMMA, with stealth debug (`debugx`): a
+crouching peer's step increment falls, and a standing one's does not change when the host crouches. A
+peer's flashlight raises it. A peer's shot raises `shot_mult` only for NPCs judging that peer.
 
 ## Measuring before and after
 

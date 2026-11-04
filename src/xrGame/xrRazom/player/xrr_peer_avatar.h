@@ -29,6 +29,8 @@ public:
     // the buffers carry arrival times, so they cannot order samples themselves.
     bool accept_state_seq(u16 seq);
 
+    u32 xrr_wire_mstate() const { return m_xrr_wire_mstate; }
+
     void UpdateCL() override;
 
     // CActor::net_Destroy drops m_holder without detaching, leaving the car's Owner() dangling.

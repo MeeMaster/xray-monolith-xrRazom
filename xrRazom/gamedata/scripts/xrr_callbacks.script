@@ -232,6 +232,7 @@ end
 AddScriptCallback("avatar_on_footstep")
 AddScriptCallback("avatar_on_jump")
 AddScriptCallback("avatar_on_land")
+AddScriptCallback("avatar_on_weapon_fired")  -- (avatar, weapon, ammo_elapsed)
 
 function xrr_avatar_on_footstep(avatar, material, power, mstate)
     SendScriptCallback("avatar_on_footstep", avatar, material, power, mstate)
@@ -243,6 +244,11 @@ end
 
 function xrr_avatar_on_land(avatar, speed)
     SendScriptCallback("avatar_on_land", avatar, speed)
+end
+
+-- The avatar's eOnWeaponFired, set in CXrrPeerAvatar::net_Spawn.
+function xrr_avatar_on_weapon_fired(avatar, wpn, ammo_elapsed)
+    SendScriptCallback("avatar_on_weapon_fired", avatar, wpn, ammo_elapsed)
 end
 
 _G.xrr_avatar_on_footstep = xrr_avatar_on_footstep

@@ -203,12 +203,17 @@ end
 -- Client objects only: the avatar CSE has no stalker luabind surface (no alive()).
 _G.XrrAvatarAwareCall = call_with_proxy_isstalker
 
+-- IsMoveState's default word, read only when asked: AC_ID is the avatar inside the swap.
+local function identity_moving_state()
+    return XrrPlayers():AvatarMoveState(AC_ID)
+end
+
 -- No pcall: call_with_proxy_isstalker already returns (ok, result).
 local function call_with_player_identity(avatar, fn, ...)
-    local saved_actor, saved_ac_id = db.actor, _G.AC_ID
-    db.actor, _G.AC_ID = avatar, avatar:id()
+    local saved_actor, saved_ac_id, saved_mstate = db.actor, _G.AC_ID, level.actor_moving_state
+    db.actor, _G.AC_ID, level.actor_moving_state = avatar, avatar:id(), identity_moving_state
     local ok, result = call_with_proxy_isstalker(fn, ...)
-    db.actor, _G.AC_ID = saved_actor, saved_ac_id
+    db.actor, _G.AC_ID, level.actor_moving_state = saved_actor, saved_ac_id, saved_mstate
     if not ok then error(result) end
     return result
 end

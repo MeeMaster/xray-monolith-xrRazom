@@ -57,6 +57,12 @@ BOOL CXrrPeerAvatar::net_Spawn(CSE_Abstract* DC)
     // kick the avatar shows the bind pose until then.
     g_SetAnimation(mstate_real);
 
+    // Set here, not in the script binding: CGameObject::net_Spawn's reinit() clears
+    // callbacks after the binding runs, and a Lua binder would cost a Lua update a frame.
+    ::luabind::functor<void> fired;
+    if (ai().script_engine().functor("xrr_callbacks.xrr_avatar_on_weapon_fired", fired))
+        callback(GameObject::eOnWeaponFired).set(fired);
+
     return TRUE;
 }
 

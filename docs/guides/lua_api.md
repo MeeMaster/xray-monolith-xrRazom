@@ -357,6 +357,7 @@ only for the duration of one UI build, and key persistent state on netid.
 | `GetPeerLocalIdByConn(conn)` | `number` | `number` | Host-side: resolve an inbound handler's `conn` to the acting peer's avatar id. `0` if unresolved. Use this in host-side dialog-delegation handlers so relation changes aim at the *acting* peer rather than the host actor. |
 | `PlayerDummyPeerNetid(host_id)` | `number` | `string` | Avatar entity id → owning peer's netid. `"0"` when the id is not an avatar. |
 | `PeerAvatarId(netid)` | `string` | `number` | The reverse: a peer's avatar entity id, `-1` when that peer has no avatar. |
+| `AvatarMoveState(id)` | `number` | `number` | That player's movement word (`mstate_real`) as it last arrived, for `IsMoveState(state, word)`; `0` for a non-avatar. Under `XrrPlayerIdentityCall`, `IsMoveState(state)` reads it on its own. |
 | `IsPlayerDummy(local_id)` | `number` | `bool` | Is this object a peer avatar? **Pass `obj:id()`** — this is a local id, not a host id. |
 | `MyColor()` | — | `number` | This player's colour as ARGB, from [`map_marks.palette()`](#map_marks--map-marks). Solo and the host get the first entry; a peer gets `0` until the host's roster arrives. Every player keeps its colour across rejoins. |
 
@@ -895,6 +896,7 @@ None of them fires solo, so register unconditionally.
 | `avatar_on_land` | `avatar, speed` | Same. |
 | `avatar_on_attach_vehicle` | `avatar, car, seat` | Same; `seat` 0 is the driver's, k passenger seat k. |
 | `avatar_on_detach_vehicle` | `avatar, car, seat` | Same. |
+| `avatar_on_weapon_fired` | `avatar, weapon, ammo_elapsed` | Same; the avatar's counterpart of `actor_on_weapon_fired`. |
 
 Two more fire solo too, for the map-mark menu on the PDA map:
 

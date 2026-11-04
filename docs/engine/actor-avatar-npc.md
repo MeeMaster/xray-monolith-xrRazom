@@ -233,14 +233,16 @@ from the avatar's real inventory:
 
 Known gap: belt and backpack placement keep their join-time state.
 
-**xrRazom: some player state is not inventory and has no Lua accessor on the avatar.**
+**xrRazom: some player state is not inventory; each has its own reach.**
 - Stance (`mcCrouch` and the rest) lives in `mstate_real`. It arrives through `AI_FLAGS` and
-  `PLAYER_STATE`'s trailing movement word (`m_xrr_wire_mstate`).
-- "Recently fired" arrives as `ACTOR_SHOTS`.
-- `IsMoveState(...)` (`_g.script`) reads `level.actor_moving_state()`, which is the local player's
-  state whatever `db.actor` points at.
-
-`XrrPlayers()` does expose `IsProxySafemode` and `IsProxyWeaponStrapped`.
+  `PLAYER_STATE`'s trailing movement word (`m_xrr_wire_mstate`), readable as
+  `XrrPlayers():AvatarMoveState(id)`. `IsMoveState(...)` (`_g.script`) reads
+  `level.actor_moving_state()`, the local player's state; the identity swap redirects it to the avatar.
+- "Recently fired" arrives as `ACTOR_SHOTS`; the avatar's weapon then raises `eOnWeaponFired`, which
+  `CXrrPeerAvatar::net_Spawn` routes to the `avatar_on_weapon_fired(avatar, wpn, ammo_elapsed)` callback.
+  It is set there, not in `bind_avatar`: `CGameObject::net_Spawn` runs the script binding before
+  `reinit()`, which clears every callback. †
+- `XrrPlayers()` also exposes `IsProxySafemode` and `IsProxyWeaponStrapped`.
 
 ### Info portions
 
@@ -536,7 +538,8 @@ are base-game scripts. "repo-root" means the engine's companion `gamedata/script
 
 **xrRazom: `XrrPlayerIdentityCall` runs a function as if the avatar were the player.**
 `call_with_player_identity(avatar, fn, ...)` (`xrr_patch_common.script`) sets `db.actor` and `AC_ID` to
-the avatar and runs `fn` inside the `IsStalker` swap. All three are needed: `AC_ID` alone misses every
+the avatar, points `level.actor_moving_state` at the avatar's movement word (so `IsMoveState` answers
+with the peer's stance), and runs `fn` inside the `IsStalker` swap. The first three are needed: `AC_ID` alone misses every
 `db.actor:id()` gate and leaves code that passes its gate reading the host's `db.actor`; `db.actor`
 alone misses the `AC_ID` tests; without `IsStalker` the stand-in fails a test the real actor passes. It
 saves the values it finds rather than vanilla's, so it nests. It takes the swap's `(ok, result)` pair
@@ -1218,13 +1221,22 @@ so a crouching peer's eye drops. `cam_Lookout` (the lean offset) runs only for
 ### The Lua enemy filter
 
 **Vanilla: `xr_combat_ignore.is_enemy` has player-only rules.** Keyed on `ene_id == AC_ID`, the actor:
-- is forgotten after 120 s out of memory (others after 60 s), for a stalker; GAMMA's Stealth Overhaul
-  copy randomises that to 3–8 min, and also forgets an enemy ~134–182 m away that does not see the NPC;
+- is forgotten after 120 s out of memory (others after 60 s), for a stalker;
 - is ignored by a bribed community (`xr_bribe.at_peace`);
 - is ignored beyond 100 m at night (before 4:00, after 19:00) or in rain ≥ 0.4;
 - is ignored beyond 100 m from a surge job's position during a surge;
 - passes through `ignore_enemy_by_overrides`: the NPC's logic `combat_ignore_cond` and job overrides
-  (GAMMA's copy adds the enemy's own `enemy_ignore_cond`).
+  (GAMMA's Stealth Overhaul copy adds the enemy's own `enemy_ignore_cond`).
+
+**Vanilla (GAMMA): the live `is_enemy` is Useful Idiots'.** Its `illish/patches/xr_combat_ignore.lua`
+overwrites `xr_combat_ignore.is_enemy` when `z_idiots_patches` requires it, on top of Stealth Overhaul's
+file copy; `patch_combat_ignore_proxy_bypass` wraps the result. Its rules are configured in
+`ai_tweaks\xr_combat_ignore.ltx` (memory time and distance, ranges scaled by night, rain and surge), and
+it names the player with literal `enemy:id() == 0`. Notably, a player this NPC has never perceived counts
+as stale and is not an enemy. `xrr_useful_idiots.ltx` rewrites the four player tests to `XrrIsPlayerId`
+(bribe, stale timeout, keep_when_attacked, the NPC-only safe-zone branch). Without that, a peer was an
+enemy to NPCs that had never seen it while the host was not
+([gamma/mods/useful_idiots.md](../gamma/mods/useful_idiots.md)).
 
 **Vanilla: logic condlists name the player "actor".** The commonest `combat_ignore_cond` in the base
 configs is `{=check_enemy_name(actor)} false, true` (~580 sections): ignore every enemy whose object
@@ -1268,6 +1280,10 @@ Cost, `tools/xrr_test/tests/is_enemy_cost.lua` (same save, both clients on one m
   1224 B, the old relation-only avatar path 2.2 µs and 344 B;
 - 25 s of live fighting with 4 hostile stalkers: 13.6 calls/s for the host (29.8 µs each, 0.41 ms/s)
   and 12.9 for the avatar (56.5 µs each, 0.73 ms/s), i.e. ~0.02 ms per frame per peer.
+- GAMMA (`-Gamma -Save test_place`, 5 online stalkers): host 201 µs and 18.6 KB per call, avatar
+  154 µs and 19.7 KB, old path 63 µs and 11.1 KB. GAMMA's own `on_enemy_eval` hooks and Stealth
+  Overhaul's body cost this for every player; the avatar now pays what the host always did. No live
+  numbers: the fixture's stalkers were too far to engage. †
 
 ### Where an NPC aims
 
@@ -1358,17 +1374,28 @@ included.
 | Input | Source | For an avatar target |
 |---|---|---|
 | brightness, speed | `who:get_luminocity()`, the engine's `velocity` | the avatar's own (`CActor::net_Spawn` forces `TRACE_ALL` for every actor) |
-| flashlight | `db.actor` slots 9–10, only when `who:id() == db.actor:id()` | never counts |
-| carried weight | `db.actor:get_total_weight()` | the host's |
-| crouch | `IsMoveState` → `level.actor_moving_state()` (`g_actor->mstate_real`) | the host's |
-| outfit, camo | file locals `jacketmult`, `get_camo_k`, set from the host's `actor_item_to_slot` | the host's |
-| recent shot | file local `pewpewmult`, set by `actor_on_weapon_fired` | the host's shots |
-| NPC already shot at (+50000) | file local `marked`, set by `npc_on_before_hit` when `draftsman == db.actor` | set by either player |
+| flashlight | `db.actor` slots 9–10, only when `who:id() == db.actor:id()` | the peer's, under the identity |
+| carried weight | `db.actor:get_total_weight()` | the peer's real inventory, under the identity |
+| crouch | `IsMoveState` → `level.actor_moving_state()` (`g_actor->mstate_real`) | the peer's, under the identity |
+| outfit, camo | file locals `jacketmult`, `get_camo_k`, set from the host's `actor_item_to_slot` | swapped to the peer's |
+| recent shot | file local `pewpewmult`, set by `actor_on_weapon_fired` | swapped to the peer's |
+| NPC already shot at (+50000) | file local `marked`, set by `npc_on_before_hit` when `draftsman == db.actor` | keyed by NPC and shooter (`xrr_gamma_ai.ltx`) |
 
-`marked` works for a peer because the before-hit dispatch runs under the peer's identity
-([the identity swap](#the-identity-swap)); `marked` is per NPC, not per player, so once either player
-shoots an NPC it spots everyone. `xrr_patch_stealth.script` only makes the memory branch accept an
-avatar (`XrrAvatarAwareCall`). The engine already raises `eOnWeaponFired` on the avatar when its weapon
-fires (`CWeaponMagazined::OnShot`), but `xrr_core.bind_avatar` sets no callback, so no `avatar_on_*`
-event carries it.
+The right column is with `xrr_patch_stealth.script`, on the host. For an avatar `who` it runs the
+function under `XrrPlayerIdentityCall`, and swaps the three file locals to that peer's around the call
+(`debug.setupvalue`, slots found by name at install). The outfit values come from the mod's own
+`slot_in_out`, run under the avatar's identity and cached per outfit id. The shot value copies the mod's
+rule (7 for 0.16 s after an unsilenced shot) from `avatar_on_weapon_fired`. On a peer it keeps the
+class-only call.
+
+Checked by `tools/xrr_test/tests/gamma_stealth_per_player.lua` (GAMMA, host + peer, one NPC at 320 m,
+fixed engine inputs): the host's crouch moved its own value 0.458 → 0.184 and left the peer's at 0.458;
+the peer's crouch moved the peer's to 0.185; a silenced burst (4 shot events) left it unchanged; the
+outfit locals held the host's values afterwards. Not exercised: an unsilenced shot (the fixture peer
+carries only silenced guns) and the outfit term (at 320 m the mod's distance factor floors it to 1). †
+
+`marked` and `vision_memory` were keyed by the observing NPC alone. `xrr_gamma_ai.ltx` rewrites them to
+key by NPC and player while peers are present, so an NPC one player shot lights up only that player.
+A peer's hit sets its own mark because the before-hit dispatch runs under the peer's identity
+([the identity swap](#the-identity-swap)).
 
