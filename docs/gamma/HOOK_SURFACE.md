@@ -175,7 +175,8 @@ Shared answers exist; use them before writing a new one:
 
 ## Tier 4 — monkey-patched world/interaction surface
 
-- `xrr_patch_activatables.script` → `bind_campfire.*`, `itms_manager.use_guitar/use_harmonica`,
+- `xrr_patch_activatables.script` → `bind_campfire.campfire_go_on/off` (wrapped, vanilla still runs),
+  `itms_manager.use_guitar/use_harmonica`,
   `ph_door.try_to_open/close_door`
 - `xrr_patch_anomalies.script` → `bind_anomaly_zone.anomaly_zone_binder.net_spawn` (dynamic-anomaly
   mods in GAMMA touch this binder)

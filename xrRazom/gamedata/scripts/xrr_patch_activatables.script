@@ -12,56 +12,27 @@ function apply()
     if _applied then return end
     _applied = true
 
-    -- Campfire: the host broadcasts engine-side; Lua sends only the peer→host toggle.
-    bind_campfire.campfire_go_off = function(cf, obj)
-        cf = cf or bind_campfire.get_nearby_campfire(2, true)
-        if cf and cf:is_on() then
-            actor_effects.play_item_fx("matches_script")
-            cf:turn_off()
-            if not XrrIsHost() then
-                XrrWorld():SendInteract(obj:id(), 0, false)
+    -- Campfire: the host's flame reaches peers from the engine (xrr_on_campfire_toggle).
+    -- A peer sends what the player's vanilla call changed, keyed on the campfire: its
+    -- callers pass the match, or nothing, as the object.
+    local function relay_flame(vanilla)
+        return function(...)
+            if not XrrIsConnected() then return vanilla(...) end
+            local was_on = {}
+            for id, binder in pairs(bind_campfire.campfires_all) do
+                if binder.campfire then was_on[id] = binder.campfire:is_on() end
             end
-        end
-    end
-
-    bind_campfire.campfire_go_on = function(obj, cf)
-        cf = cf or bind_campfire.get_nearby_campfire(2, true)
-        if not cf or cf:is_on() then return end
-        if bind_campfire.rain_pass() then
-            actor_effects.play_item_fx("matches_script")
-            xr_sound.set_sound_play(AC_ID, "inv_matches")
-            cf:turn_on()
-            if not XrrIsHost() then
-                XrrWorld():SendInteract(obj:id(), 0, true)
+            local r = vanilla(...)
+            for id, on_before in pairs(was_on) do
+                local binder = bind_campfire.campfires_all[id]
+                local on = binder and binder.campfire and binder.campfire:is_on()
+                if binder and on ~= on_before then XrrWorld():SendInteract(id, 0, on) end
             end
-        else
-            actor_effects.play_item_fx("matches_script")
-            actor_menu.set_msg(1, game.translate_string("st_fail"), 3)
+            return r
         end
     end
-
-    bind_campfire.actor_on_item_use = function(obj, cfo, cf)
-        local sec = obj:section()
-        if sec == "matches" or sec == "box_matches" then
-            bind_campfire.campfire_go_on(cfo, cf)
-            utils_item.discharge(obj)
-        end
-    end
-
-    bind_campfire.use_campfire = function()
-        local pos = db.actor:position()
-        for _, binder in pairs(bind_campfire.campfires_all) do
-            if binder and binder.campfire and pos:distance_to_sqr(binder.object:position()) <= 2 then
-                if binder.campfire:is_on() then
-                    bind_campfire.campfire_go_off(binder.campfire, binder.object)
-                else
-                    local m = db.actor:object("matches") or db.actor:object("box_matches")
-                    if m then bind_campfire.actor_on_item_use(m, binder.object, binder.campfire)
-                    else actor_menu.set_msg(1, game.translate_string("st_ui_campfire_prereq"), 3) end
-                end
-            end
-        end
-    end
+    bind_campfire.campfire_go_on  = relay_flame(bind_campfire.campfire_go_on)
+    bind_campfire.campfire_go_off = relay_flame(bind_campfire.campfire_go_off)
 
     -- Instruments
     itms_manager.use_guitar = function(obj)

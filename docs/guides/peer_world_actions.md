@@ -102,7 +102,12 @@ Registered verbs, by patch. Most patches register a verb only when the mod funct
 **Two messages stay what they are.** `INTERACT` carries symmetric state events only (campfire,
 button; `handle_interact`, `net/xrr_rpc_world.cpp`), relayed to everyone. A campfire is applied in C++
 (`xrr_world_apply_campfire`, a no-op when the flame already matches); a button goes to Lua
-`OnPlayerSwitchButton`. `PEER_STASH_DEPLOY` serves
+`OnPlayerSwitchButton`. The host's own flame changes are sent from `CZoneCampfire::turn_on_script` /
+`turn_off_script` (`xrr_on_campfire_toggle`). A peer's are sent by `xrr_patch_activatables`, which
+wraps vanilla `bind_campfire.campfire_go_on` / `campfire_go_off` and calls them unchanged: it snapshots
+every campfire's flame, runs the vanilla call, and sends each campfire that changed, by the campfire's
+id. Vanilla's own functions, and every mod that wraps them or `actor_on_item_use` / `use_campfire`,
+run as in single player. `PEER_STASH_DEPLOY` serves
 the vanilla stash and bed deploys only ([placed stashes](#placed-stashes), [beds](#beds)). Furniture
 placement and showcase mounts are verbs.
 
@@ -491,12 +496,6 @@ reconcile) runs on peers.
   no id wraps; a handler still checks ids itself (`xrr_patch_pba` `creature` refuses 0 and anything
   ≥ 65535), and one that calls `level.object_by_id(0)` gets the host's actor. A bound must let 65535
   through: `xrr_patch_companions` sends it as its "all" sentinel.
-- **"Use matches" from the inventory is broken on every machine** †. Vanilla `bind_campfire` registers
-  its own `actor_on_item_use` before `xrr_patch_activatables` `apply` runs (registration order inferred
-  from `axr_main`'s file order), and that function calls the patched `campfire_go_on` with the match as
-  `obj`. The patched body no longer discharges the match. On a peer it lights the fire locally only and
-  sends `SendInteract` with the match's id, so the host's `xrr_world_apply_campfire` finds no campfire
-  and nothing lights there.
 - **Quick Release still runs its own poll** instead of `xrr_use_intent.request`.
 - **A modded bed section** (`placeable_section`) needs adding to `is_bed_section`.
 - **Guide travel without Fair Fast Travel** is not covered by the time hooks.
