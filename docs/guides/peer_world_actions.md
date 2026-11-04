@@ -110,7 +110,8 @@ by swapping `sound_object` for that one call, and send `SendPeerAnimLoopItem`. T
 wraps vanilla `bind_campfire.campfire_go_on` / `campfire_go_off` and calls them unchanged: it snapshots
 every campfire's flame, runs the vanilla call, and sends each campfire that changed, by the campfire's
 id. Vanilla's own functions, and every mod that wraps them or `actor_on_item_use` / `use_campfire`,
-run as in single player. `PEER_STASH_DEPLOY` serves
+run as in single player, but only a flame changed inside that call is sent: a mod that lights later
+(a deferred time event) or calls `turn_on()` directly, like Placeable Campfires, stays local to the peer. `PEER_STASH_DEPLOY` serves
 the vanilla stash and bed deploys only ([placed stashes](#placed-stashes), [beds](#beds)). Furniture
 placement and showcase mounts are verbs.
 
