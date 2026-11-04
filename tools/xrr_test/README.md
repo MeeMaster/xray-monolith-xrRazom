@@ -8,6 +8,9 @@ Dev-only. Nothing under `tools\` is staged, so none of this reaches a release or
 .\test.ps1 -Test tools\xrr_test\tests\squad_rows.lua -Peer -Gamma   # GAMMA host via MO2 + flattened peer
 ```
 
+`-Save <name>` loads that host save instead of the test file's `save`, e.g.
+`-Gamma -Save test_place` for a test written against vanilla's `29`.
+
 `-Gamma` takes the host from `$XrrGammaEnvs` (`-GammaEnv <name>`, default the Default row),
 launched with `ModOrganizer.exe -p <$XrrGammaProfile> run <exe> -a <args>`, and the peer from
 `$XrrGammaPeerRoot`. Deploy with `build_gamma.ps1` first; the test's `save` must exist in the

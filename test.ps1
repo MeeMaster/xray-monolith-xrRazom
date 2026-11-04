@@ -41,6 +41,10 @@
 .PARAMETER TimeoutSec
     Wall-clock limit for the whole run, load screens included; stragglers are killed.
 
+.PARAMETER Save
+    Host save to load instead of the test file's own, e.g. the GAMMA fixture for a
+    test written against a vanilla one.
+
 .EXAMPLE
     .\test.ps1 -Test tools\xrr_test\tests\smoke.lua
     .\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer
@@ -54,7 +58,8 @@ param(
     [switch] $Gamma,
     [string] $GammaEnv = '',
     [string] $Exe = 'AnomalyDX11AVX.exe',
-    [int] $TimeoutSec = 600
+    [int] $TimeoutSec = 600,
+    [string] $Save = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -124,6 +129,7 @@ function Start-Role($r) {
     New-Item -ItemType Directory -Path $repl -Force | Out-Null
 
     $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_test `"$Test`" -xrr_repl `"$repl`""
+    if ($Save) { $argLine += " -xrr_save `"$Save`"" }
     Write-Host "[$($r.Role)] $($r.ExePath) $argLine" -ForegroundColor Cyan
     if ($r.Install.Mo2) {
         Start-Mo2Game $r $argLine

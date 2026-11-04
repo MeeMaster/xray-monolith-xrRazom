@@ -15,6 +15,7 @@ end
 local PATH = cli_arg("xrr_test")
 local ROLE = cli_arg("xrr_role") or "host"
 local PEERS = tonumber(cli_arg("xrr_peers")) or 0
+local SAVE = cli_arg("xrr_save")   -- test.ps1 -Save: overrides the test file's save
 
 local spec, co, wake_at, deadline
 local failures = 0
@@ -149,11 +150,12 @@ local function on_menu()
     if level.present() or not load_spec() then return end
     out("menu: test " .. PATH)
     if ROLE == "host" then
-        if not spec.save then
+        local save = SAVE or spec.save
+        if not save then
             out("ERROR test file has no save")
             return finish("error")
         end
-        exec_console_cmd("start server(" .. spec.save .. "/single/alife/load) client(localhost)")
+        exec_console_cmd("start server(" .. save .. "/single/alife/load) client(localhost)")
     elseif not XrrNet():IsConnected() then
         -- A same-level rebuild (a host save load's DETACH) passes through the menu on a
         -- live link; reconnecting there would restart the join under the boot.

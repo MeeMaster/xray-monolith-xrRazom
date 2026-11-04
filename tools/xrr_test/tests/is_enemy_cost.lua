@@ -20,6 +20,44 @@ local function peer_entry()
     end
 end
 
+-- A fixture with few stalkers near the players (GAMMA's test_place) gets two squads in
+-- front of the host, friendly until the live phase makes the nearest hostile.
+local SQUAD_SECTION = "monolith_sim_squad_novice"
+local function spawn_nearby(t, av)
+    local near = 0
+    for i = 1, 65534 do
+        local o = level.object_by_id(i)
+        if o and IsStalker(o) and o:alive() and i ~= av:id()
+            and o:position():distance_to(av:position()) < 60 then near = near + 1 end
+    end
+    if near >= FIGHTERS then return {} end
+    local a, squads = db.actor, {}
+    for k = 1, 2 do
+        local lvid = level.vertex_in_direction(a:level_vertex_id(), a:direction(), 15 + 10 * k)
+        local sq = alife_create(SQUAD_SECTION, level.vertex_position(lvid), lvid, a:game_vertex_id())
+        if sq then
+            sq:create_npc(nil, level.vertex_position(lvid), lvid, a:game_vertex_id())
+            squads[#squads + 1] = sq
+        end
+    end
+    t.wait_until(function()
+        for _, sq in ipairs(squads) do
+            if not sq.online then return false end
+            for m in sq:squad_members() do if not level.object_by_id(m.id) then return false end end
+        end
+        return true
+    end, 60, "the nearby squads online")
+    for _, sq in ipairs(squads) do
+        for m in sq:squad_members() do
+            local o = level.object_by_id(m.id)
+            o:force_set_goodwill(5000, db.actor)
+            o:force_set_goodwill(5000, av)
+        end
+    end
+    t.log(string.format("%d stalkers within 60 m: spawned %d squads", near, #squads))
+    return squads
+end
+
 local function stalkers(av)
     local out = {}
     for i = 1, 65534 do
@@ -81,6 +119,7 @@ return {
     host = function(t)
         local nick, av
         t.wait_until(function() nick, av = peer_entry() return av ~= nil end, 90, "the peer's avatar")
+        local squads = spawn_nearby(t, av)
         local all = stalkers(av)
         local is_enemy = xr_combat_ignore.is_enemy
 
@@ -120,6 +159,13 @@ return {
             t.wait(0.02)
         end
         xr_combat_ignore.is_enemy = inner
+        for _, o in ipairs(fighters) do
+            local be = o:alive() and o:best_enemy()
+            t.log(string.format("fighter %s: alive=%s sees host=%s peer=%s best_enemy=%s rel host=%d peer=%d",
+                o:name(), tostring(o:alive()), tostring(o:alive() and o:see(db.actor)),
+                tostring(o:alive() and o:see(av)), be and be:name() or "none",
+                o:relation(db.actor), o:relation(av)))
+        end
         restore(fighters, av, fsaved)
 
         for _, k in ipairs({ "host", "avatar", "other" }) do
@@ -128,6 +174,11 @@ return {
                 .. "  %.2f us/call  %.3f ms/s", LIVE_SEC, #fighters, frames, k, n, n / LIVE_SEC, tm,
                 n > 0 and tm / n or 0, tm / 1000 / LIVE_SEC))
         end
+        for _, sq in ipairs(squads) do sq:remove_squad() end
+        t.wait_until(function()
+            for _, sq in ipairs(squads) do if alife_object(sq.id) then return false end end
+            return true
+        end, 30, "the spawned squads released")
         XrrPlayers():SetPeerVarOf(nick, DONE, "1")
         t.wait(3)
         XrrPlayers():SetPeerVarOf(nick, DONE, "")

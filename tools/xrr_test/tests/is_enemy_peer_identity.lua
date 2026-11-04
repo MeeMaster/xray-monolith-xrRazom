@@ -13,6 +13,57 @@ local function peer_avatar()
     end
 end
 
+-- A fixture with few stalkers near the players (GAMMA's test_place) gets two squads in
+-- front of the host, friendly until a check makes them hostile.
+local SQUAD_SECTION = "monolith_sim_squad_novice"
+local function spawn_nearby(t, av)
+    local near = 0
+    for i = 1, 65534 do
+        local o = level.object_by_id(i)
+        if o and IsStalker(o) and o:alive() and i ~= av:id()
+            and o:position():distance_to(av:position()) < 60 then near = near + 1 end
+    end
+    if near >= 4 then return {} end
+    local a, squads = db.actor, {}
+    for k = 1, 2 do
+        local lvid = level.vertex_in_direction(a:level_vertex_id(), a:direction(), 15 + 10 * k)
+        local sq = alife_create(SQUAD_SECTION, level.vertex_position(lvid), lvid, a:game_vertex_id())
+        if sq then
+            sq:create_npc(nil, level.vertex_position(lvid), lvid, a:game_vertex_id())
+            squads[#squads + 1] = sq
+        end
+    end
+    t.wait_until(function()
+        for _, sq in ipairs(squads) do
+            if not sq.online then return false end
+            for m in sq:squad_members() do if not level.object_by_id(m.id) then return false end end
+        end
+        return true
+    end, 60, "the nearby squads online")
+    for _, sq in ipairs(squads) do
+        for m in sq:squad_members() do
+            local o = level.object_by_id(m.id)
+            o:force_set_goodwill(5000, db.actor)
+            o:force_set_goodwill(5000, av)
+        end
+    end
+    t.log(string.format("%d stalkers within 60 m: spawned %d squads", near, #squads))
+    return squads
+end
+
+-- Logged, not judged: release timing is not this test's business.
+local function remove_squads(t, squads)
+    for _, sq in ipairs(squads) do sq:remove_squad() end
+    local stop = time_global() + 30000
+    local left
+    repeat
+        left = 0
+        for _, sq in ipairs(squads) do if alife_object(sq.id) then left = left + 1 end end
+        if left > 0 then t.wait(0.5) end
+    until left == 0 or time_global() > stop
+    if left > 0 then t.log(left .. " spawned squad(s) still registered after 30 s") end
+end
+
 local function first_stalker()
     for i = 1, 65534 do
         local o = level.object_by_id(i)
@@ -22,11 +73,12 @@ end
 
 return {
     save    = "29",
-    timeout = 240,
+    timeout = 300,
 
     host = function(t)
         local av
         t.wait_until(function() av = peer_avatar() return av ~= nil end, 90, "the peer's avatar")
+        local squads = spawn_nearby(t, av)
         local npc = first_stalker()
         if not npc then t.fail("no online stalker") end
 
@@ -70,9 +122,13 @@ return {
                 peer_true = peer_true + (on_peer and 1 or 0)
                 if on_host ~= on_peer then
                     differ = differ + 1
-                    t.log(string.format("differs: %s host=%s (%.0f m) peer=%s (%.0f m) combat_ignore=%s",
+                    local now = time_global()
+                    t.log(string.format("differs: %s host=%s (%.0f m, sees %s, mem %ds) peer=%s (%.0f m, sees %s, mem %ds)"
+                        .. " combat_ignore=%s",
                         o:name(), tostring(on_host), o:position():distance_to(db.actor:position()),
+                        tostring(o:see(db.actor)), (now - o:memory_time(db.actor)) / 1000,
                         tostring(on_peer), o:position():distance_to(av:position()),
+                        tostring(o:see(av)), (now - o:memory_time(av)) / 1000,
                         tostring(st and st.combat_ignore and true or false)))
                 end
             end
@@ -82,6 +138,7 @@ return {
         t.check(differ * 4 <= total, "verdicts mostly agree between host and peer",
                 differ .. " of " .. total)
         t.check(_G.SendScriptCallback == send_before and AC_ID == 0, "globals intact after the sweep")
+        remove_squads(t, squads)
     end,
 
     peer = function(t)
