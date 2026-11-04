@@ -912,11 +912,6 @@ _G.OnCoopBootLost            = OnCoopBootLost
 _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
 _G.xrr_apply_trader_profile  = xrr_apply_trader_profile
-_G.xrr_give_actor_item       = function(section)
-    if db.actor and section and section ~= "" then
-        alife_create_item(section, db.actor)
-    end
-end
 
 _G.xrr_treasure_boxes = {}
 _G.xrr_on_treasure_box_received = function(box_id)
