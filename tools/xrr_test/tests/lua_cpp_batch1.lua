@@ -71,6 +71,7 @@ return {
             t.check(verdict == "ok", "peer: " .. phase, verdict)
         end
 
+        t.check(not schedule():find("nil", 1, true), "host has both emission schedules", schedule())
         say("emission", schedule())
         acked("emission")
 
@@ -138,7 +139,8 @@ return {
         end
 
         local host_sched = wait_go("emission")
-        ack("emission", schedule() == host_sched, schedule() .. " vs host " .. host_sched)
+        ack("emission", schedule() == host_sched and not host_sched:find("nil", 1, true),
+            schedule() .. " vs host " .. host_sched)
 
         -- The host skips the campfire phase on a level without one.
         local cf_payload
