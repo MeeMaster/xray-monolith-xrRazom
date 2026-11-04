@@ -47,6 +47,9 @@ passive. Where files live:
 - [NPC refresh and interpolation](#npc-refresh-and-interpolation) — crows, the schedule interval, the
   50 ms buffer, the far-NPC crawl, underruns on a mirror, the host's bubbles around peers, bones on the
   host, NPC perception.
+- [NPCs against players](#npcs-against-players) — the enemy score, the avatar's vision camera, the Lua
+  enemy filter, the aim point (measured), weapon spread, the actor-only hit roll, hit bones, GAMMA
+  stealth visibility.
 
 ## The actor
 
@@ -1150,4 +1153,187 @@ fast visibility accrues. With `ai_enhanced_vision` (default 0), `Feel::Vision::f
 **Vanilla: the Lua enemy check is cached per target.** `CEnemyManager::useful` (`enemy_manager.cpp`)
 keeps the result of the Lua `useful` callback for `g_enemy_manager_useful_cache_time` ms (200, jittered
 by target id; -1 disables). A change in what the callback returns reaches the NPC up to that late.
+
+## NPCs against players
+
+How a host NPC picks, sees, aims at and shoots a player, and where the host's actor and a peer's
+avatar are treated differently. Everything here runs on the host; a mirror never targets anyone
+([What a mirror still runs](#what-a-mirror-still-runs)). Fixes for the differences are proposed in
+[xrr_npc_player_parity.md](../designs/world/xrr_npc_player_parity.md).
+
+### Choosing an enemy
+
+**Vanilla: the lowest `CEnemyManager::evaluate` score wins** (`enemy_manager.cpp`). A non-wounded target
+scores `10000 + d²/100`, minus:
+- 1000 when this NPC sees the target (`memory().visual().visible_now`);
+- for a `CActor` target, 900 when the target sees this NPC (`actor->memory().visual().visible_now`,
+  `m_visible_enemy_bias_actor`); for a creature target, 300 (`m_visible_enemy_bias_npc`);
+- for the last hitter, 5 under 30 m and 100 beyond, or the `set_hit_redirect` bonus when one is set.
+
+`d²/100` is 9 at 30 m and 100 at 100 m, so the two visibility terms decide the pick and distance only
+breaks ties. A wounded stalker target scores `d²` alone. Lua can change the biases
+(`set_visible_enemy_bias`, `set_hit_redirect`); in GAMMA only Xlib's `xcombat.script` wraps them, and
+nothing calls the wrappers.
+
+**Vanilla: switching to a player is immediate, away from one takes 6 s.** `enemy_inertia` uses
+`ai_enemy_inertia_time_to_actor` (0 ms) when the selected enemy is a `CActor`,
+`ai_enemy_inertia_time_from_actor` (6000 ms) when the previous one was, and 3000 ms otherwise.
+
+**xrRazom: the avatar scores as an actor.** `CXrrPeerAvatar` is a `CActor`, so every `smart_cast<CActor*>`
+in `evaluate` and `enemy_inertia` matches it (the extra `xrr_is_player_dummy` test in `enemy_inertia`
+is redundant). The 900 term therefore reads the avatar's own vision, built on the host
+([below](#what-the-avatar-sees)). `useful` refuses an avatar to a monster during the Bar arena walk-in
+(`xrr_arena_walkin_active`).
+
+### What the avatar sees
+
+**Vanilla: an actor's vision comes from its active camera.** `CActorMemory::camera` (`actor_memory.cpp`)
+reads `cam_Active()`: position, direction, `f_fov` and `f_aspect` (1.0 for every camera,
+`CCameraBase`). `vision_client` (`vision_client.cpp`) runs every 100 ms, alternating the frustum query
+and the asynchronous ray trace ([NPC perception](#npc-perception)). `CActor::cam_Update` gives the
+active camera `currentFOV()`: `g_fov`, or the zoomed FOV while the actor aims in first person.
+
+**xrRazom: the avatar sees from its first-person camera, not its active one.**
+`CXrrPeerAvatar::cam_Set` pins `cam_active = eacLookAt` so the body renders. `CCameraLook2::Update`
+(`CameraLook.cpp`) places that camera at the eye point plus `[actor_look_cam_psp] offset = 0.5,0.2,-1.1`
+(0.5 m right, 0.2 m up, 1.1 m back, in the yaw frame; GAMMA keeps the value) and never clips it against
+walls (`UpdateDistance` is not called). Seen from there, a peer with its back to a wall would see nothing
+and lose the 900 term. So `CActorMemory::camera` reads `cam_FirstEye()` for `xrr_is_remote_actor`. †
+Still different from the host:
+- The FOV is always the host's `g_fov`: `currentFOV` zooms only when `cam_active == eacFirstEye`.
+  The host's own view narrows while aiming; the peer's never does.
+- `CCameraLook2::Update` polls the host's `kCAM_AUTOAIM` key and reads the host `Actor()`'s memory;
+  it only moves the third-person camera.
+
+**xrRazom: the avatar's first-person camera is kept current.** `apply_player_state` writes the
+synced torso yaw and pitch into `cam_FirstEye()`, and `CActor::cam_Update` (`ActorCameras.cpp`, from
+`UpdateCL`) updates `cameras[eacFirstEye]` whenever it is not the active camera. Its point is
+`XFORM().c + (0, CameraHeight(), 0)` in the torso-yaw frame. `CameraHeight` follows the movement box, and
+the remote branch of `CActor::shedule_Update` sets the box from `NET_Last.mstate` (`set_state_box`),
+so a crouching peer's eye drops. `cam_Lookout` (the lean offset) runs only for
+`Level().CurrentControlEntity()`, so the avatar's eye does not lean; roll still tilts it through
+`r_torso.roll`. Vision, NPC aim and the knife ray in `CXrrPeerAvatar::g_fireParams` read this camera.
+
+### The Lua enemy filter
+
+**Vanilla: `xr_combat_ignore.is_enemy` has player-only rules.** Keyed on `ene_id == AC_ID`, the actor:
+- is forgotten after 120 s out of memory (others after 60 s), for a stalker;
+- is ignored by a bribed community (`xr_bribe.at_peace`);
+- is ignored beyond 100 m at night (before 4:00, after 19:00) or in rain ≥ 0.4;
+- is ignored beyond 100 m from a surge job's position during a surge;
+- passes through `ignore_enemy_by_overrides`: the NPC's logic `combat_ignore_cond` and job overrides.
+  Condlists there are typically `{!actor_enemy} true, false`.
+
+**xrRazom: the avatar skips all of them.** `patch_combat_ignore_proxy_bypass` (`xrr_patch_common.script`)
+returns `alive and alive and relation >= 2` for an avatar, after dispatching `on_enemy_eval` under the
+`IsStalker` swap, and makes `ignore_enemy_by_overrides` return false. It predates `XrrPlayerIdentityCall`;
+its commit blamed `{!actor_enemy}` condlists, but `xr_conditions.actor_enemy(actor, npc)` tests its
+`actor` argument, which `ignore_enemy_by_overrides` passes as the enemy, so that condlist alone does
+not ignore a hostile avatar. †. So a hostile NPC never forgets a
+peer, keeps it as an enemy beyond 100 m at night and in rain, and ignores a quest NPC's
+`combat_ignore_cond`. The bribe is restored per buyer through `on_enemy_eval` (`xrr_patch_bribe.script`,
+[player_sync.md](../guides/player_sync.md#ceasefire-bribe)).
+
+### Where an NPC aims
+
+**Vanilla: a first-person player is aimed at its eye camera, anyone else at the head bone.**
+`CSightManager::aim_target` (`sight_manager_target.cpp`), after the NPC's own `aim_bone_id` (unset in
+GAMMA):
+- a live `CActor` with `HUDview()` (focused, first-person camera): `cam_Active()->vPosition`;
+- any other live actor or stalker: the world position of `bip01_head`.
+
+The "20cm shift" comment further down shifts the shooting NPC's own `Center()`, on the branch for other
+targets; it is not about the player model.
+
+**xrRazom: the avatar is aimed at its first-person camera.** `HUDview()` needs `IsFocused()`, which an
+avatar never is, so `aim_target` takes `cam_FirstEye()->vPosition` for `xrr_is_remote_actor` before the
+head-bone branch. † A host in third person still gets the head bone.
+
+**Measured: the head bone was up to ~20 cm off the eye camera once a weapon is out.** The numbers
+below are why the avatar no longer takes the head-bone branch. `aim_point_offset.lua`
+(`tools/xrr_test/tests/`, vanilla save `29`, host + one peer). It averages 20 frames per pose of the eye
+camera (`device().cam_pos`), `bip01_head` and `eye_right`, relative to the body origin in the body frame
+(fwd, right, up, in metres). Peer rows: the peer's own eye camera against its avatar's head bone on the
+host.
+
+| Pose | Eye camera | Avatar `bip01_head` | Avatar `eye_right` | Eye − head, 3D |
+|---|---|---|---|---|
+| stand, no weapon | 0, 0, 1.656 | −0.005, −0.002, 1.649 | 0.067, 0.038, 1.730 | 0.009 |
+| stand, weapon drawn | 0, 0, 1.656 | 0.112, 0.058, 1.574 | 0.202, 0.109, 1.624 | 0.150 |
+| aiming | 0, 0, 1.656 | 0.162, 0.067, 1.550 | 0.248, 0.136, 1.584 | 0.205 |
+
+- The eye camera stays on the body's vertical axis; holding a weapon pushes the model's head 11–16 cm
+  forward, 6–7 cm right and 8–11 cm down. The real eyes (`eye_right`) are another 9 cm forward.
+- Seen by a shooter in front, the part of the offset across the line of fire is 10–13 cm (right and up);
+  from the side, 14–19 cm (forward and up). The host's aim point is 8–11 cm above and 11–16 cm behind
+  its `bip01_head` origin and ~20–30 cm behind `eye_right`; whether it lies inside the head's hit shape
+  was not measured.
+- Against NPC spread ([below](#npc-weapon-spread)), σ ≈ 0.5–1° is 9–17 cm at 10 m and 26–52 cm at
+  30 m: the offset is about one σ at close range and small past 30 m.
+- The host's own head bone matched the same poses within 2 cm, and the avatar's head bone matched
+  the peer's own within 0.7 cm, so standing poses replicate exactly.
+- Crouch rows are left out: the test's synthetic crouch (`level.hold_action`) lowered the camera to
+  1.44 m while `actor_moving_state()` read 0, and the local bodies' heads stayed at 1.50–1.52 m against the
+  avatar's 1.31–1.35 m. Re-measure with a real key press. †
+- `device().cam_pos` includes camera effectors; standing still they were below 1 mm (eye fwd and right
+  read 0.000).
+
+### NPC weapon spread
+
+**Vanilla: spread is the weapon's plus the shooter's, and nothing depends on the target.**
+`CWeapon::GetFireDispersion` (`WeaponDispersion.cpp`) adds:
+- the weapon's: `fire_dispersion_base` × silencer factor × the cartridge's `k_disp` × the condition factor;
+- the owner's `GetWeaponAccuracy`. For a stalker (`CAI_Stalker::GetWeaponAccuracy`,
+  `ai/stalker/ai_stalker_fire.cpp`): `1° × m_fRankDisperison × (disp_<move>_<body> × g_dispersion_factor +
+  g_dispersion_base)`. The rank factor runs from `dispersion_novice_k` (1.0) to
+  `dispersion_experienced_k` (0.8, `[ranks_properties]`); GAMMA's stalker sections (`m_stalker.ltx`, Dux's
+  `spawn_sections_general.ltx`) set `disp_stand_stand` 0.75–2, `disp_walk_stand` 2.5–5.1 and
+  `disp_run_stand` 3.1–6.3. The Lua hook
+  `CAI_Stalker__GetWeaponAccuracy` is not defined in GAMMA.
+
+`random_dir` (`WeaponFire.cpp`) draws the deflection from a normal distribution with σ = spread/3,
+clamped to the full spread. A standing GAMMA stalker's own term is 1.4–3°.
+
+### The actor-only hit roll
+
+**Vanilla: a bullet entering an actor's bounding sphere may be turned into a miss.**
+`CBulletManager::test_callback` (`Level_bullet_manager_firetrace.cpp`) rolls
+`Random > ahp × hpf` for any `CActor`, host and avatar alike; a stalker target gets the geometry test only.
+`hpf` is the shooting stalker's `hit_probability_factor` (1.0 unless a profile sets it). `ahp` blends 1.0
+into the weapon's `hit_probability()` over `hit_probability_max_dist` (3 m). `CWeapon::hit_probability`
+always returns the novice value, `hit_probability_gd_novice`, which is 1.0 in all but two of vanilla's
+weapon configs (0.80 and 0.55); GAMMA's weapon packs were not tallied. In practice the roll almost never
+misses, and it treats both players the same.
+
+### Hits on the avatar
+
+**xrRazom: a head hit on the avatar is a head hit on the peer.** `CXrrPeerAvatar::Hit` relays the `SHit`
+(`xrr_relay_npc_hit_to_peer`) with the raw `boneID` (`XrrHitWire::from`). The avatar wears the visual the
+peer's actor reports (`cNameVisual()` in `xrr_player_sync.cpp`, applied in `apply_equipped`), so the bone
+indices are the same model's. During one round trip after an outfit change the avatar still has the old
+model; a hit then carries its indices, which matters only for a model with a different bone order.
+
+### GAMMA stealth visibility
+
+**Vanilla (GAMMA): the winning `visual_memory_manager.get_visible_value` reads the host's state for
+every target.** The live copy is Hippobot's "Atmospherics Shaders Weathers and Reshade Latest" (above
+both Stealth mods in `modlist.txt`). The engine calls it for every NPC-target pair, NPC against NPC
+included.
+
+| Input | Source | For an avatar target |
+|---|---|---|
+| brightness, speed | `who:get_luminocity()`, the engine's `velocity` | the avatar's own (`CActor::net_Spawn` forces `TRACE_ALL` for every actor) |
+| flashlight | `db.actor` slots 9–10, only when `who:id() == db.actor:id()` | never counts |
+| carried weight | `db.actor:get_total_weight()` | the host's |
+| crouch | `IsMoveState` → `level.actor_moving_state()` (`g_actor->mstate_real`) | the host's |
+| outfit, camo | file locals `jacketmult`, `get_camo_k`, set from the host's `actor_item_to_slot` | the host's |
+| recent shot | file local `pewpewmult`, set by `actor_on_weapon_fired` | the host's shots |
+| NPC already shot at (+50000) | file local `marked`, set by `npc_on_before_hit` when `draftsman == db.actor` | set by either player |
+
+`marked` works for a peer because the before-hit dispatch runs under the peer's identity
+([the identity swap](#the-identity-swap)); `marked` is per NPC, not per player, so once either player
+shoots an NPC it spots everyone. `xrr_patch_stealth.script` only makes the memory branch accept an
+avatar (`XrrAvatarAwareCall`). The engine already raises `eOnWeaponFired` on the avatar when its weapon
+fires (`CWeaponMagazined::OnShot`), but `xrr_core.bind_avatar` sets no callback, so no `avatar_on_*`
+event carries it.
 

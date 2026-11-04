@@ -11,6 +11,7 @@
 #include "actor.h"
 #include "../xrEngine/camerabase.h"
 #include "gamepersistent.h"
+#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_is_remote_actor
 
 CActorMemory::CActorMemory(CActor* actor) :
 	inherited(
@@ -41,7 +42,9 @@ void CActorMemory::camera(
 	float& far_plane
 )
 {
-	CCameraBase& camera = *m_actor->cam_Active();
+	// xrRazom: an avatar's active camera is the third-person one it renders with; it sees
+	// from its first-person eye, which cam_Update keeps current.
+	CCameraBase& camera = xrr_is_remote_actor(m_actor) ? *m_actor->cam_FirstEye() : *m_actor->cam_Active();
 	camera.Get(position, direction, normal);
 	field_of_view = deg2rad(camera.f_fov);
 	aspect_ratio = camera.f_aspect;

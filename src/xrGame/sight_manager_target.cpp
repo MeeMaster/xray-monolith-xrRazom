@@ -38,6 +38,7 @@ void CSightManager::SetPointLookAngles(const Fvector& tPosition, float& yaw, flo
 
 #include "actor.h"
 #include "../xrEngine/CameraBase.h"
+#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_is_remote_actor
 
 bool CSightManager::aim_target(Fvector& my_position, Fvector& aim_target, const CGameObject* object) const
 {
@@ -56,6 +57,9 @@ bool CSightManager::aim_target(Fvector& my_position, Fvector& aim_target, const 
 	{
 		if (GO->cast_actor() && GO->cast_actor()->HUDview())
 			aim_target = GO->cast_actor()->cam_Active()->vPosition;
+		// xrRazom: a peer plays in first person too; its avatar never passes HUDview().
+		else if (GO->cast_actor() && xrr_is_remote_actor(GO->cast_actor()))
+			aim_target = GO->cast_actor()->cam_FirstEye()->vPosition;
 		else
 		{
 			IKinematics* kinematics = PKinematics(object->Visual());
