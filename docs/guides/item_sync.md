@@ -1252,9 +1252,14 @@ Actions and loot:
 - **The chain window is one flag**, so a chain nested inside another closes it early.
 - **A forwarded release is not gone at once**: a mod that re-reads the item right after the release
   still finds it until the host's `ITEM_REMOVE` lands.
-- **A create parented to a host-owned box inside the chain window** (a partial-ammo remainder,
-  `alife_create_item(section, stash_obj)`) may make a peer-local entity that no channel announces: a
-  loss, not a dupe. Unconfirmed.
+- **A create parented to a host-owned box inside the chain window** makes a peer-local entity at a
+  leased id that no channel announces: a loss, not a dupe. Seen with Craft From Stashes'
+  `zz_ui_workshop_keep_crafting_window_open` `Craft`, whose partial-ammo remainder is
+  `alife_create_item(section, stash_obj, {ammo = n})` into the Hideout Furniture `workshop_stash`: the
+  peer's parts resync then reports each remainder (`xrr_tick_pending_parts_resync` →
+  `xrr_send_container_mutate`, `INV_F_SE_DATA`) and the host, holding no entity at that id, logs
+  `container_mutate: refused item=<leased id> cont=<stash>`. The avatar promotion covers only creates
+  into the peer's own inventory.
 - **Ground unload discards the rounds on the host** and relies on the calling script to mint them; a
   mod that unloads a ground weapon without minting loses them.
 - **A credit to a machine with no local actor is lost** (`credit: no local actor — … lost`): a money
