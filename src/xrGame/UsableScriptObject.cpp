@@ -6,6 +6,7 @@
 #include "game_object_space.h"
 #include "doors_door.h"
 #include "doors.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 
 
@@ -36,6 +37,8 @@ bool CUsableScriptObject::use(CGameObject* who_use)
 			                                                                                                door_state_closed)
 	))
 		return false;
+
+	xrr_on_object_use(pThis, who_use);	// xrRazom: a peer asks the host for box/corpse contents
 
 	pThis->callback(GameObject::eUseObject)(pThis->lua_game_object(), who_use->lua_game_object());
 

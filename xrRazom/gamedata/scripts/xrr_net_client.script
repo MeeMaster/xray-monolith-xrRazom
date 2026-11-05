@@ -252,23 +252,6 @@ function OnPlayerSwitchButton(player_netid, button_id, state)
     button:try_switch()
 end
 
-function OnPlaySound(sound_name, position, np_id)
-    if not getFS():exist("$game_sounds$", sound_name .. ".ogg") then
-        return
-    end
-    local snd = sound_object(sound_name)
-    if not snd then
-        return
-    end
-    -- Never to the local actor: a sound it owns raises a local AI-hearing event.
-    local anchor = level.object_by_id(np_id)
-    if anchor and db.actor and anchor:id() == db.actor:id() then
-        anchor = nil
-    end
-    local pos = vector():set(position.x, position.y, position.z)
-    snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
-end
-
 -- No new_game_faction here: it would re-run vanilla character setup, which is host-synced.
 function xrr_change_level(x, y, z, lvid, gvid, yaw)
     -- Everyone's already reloading — suppress the TRANSITION_PENDING notice.
@@ -877,7 +860,6 @@ _G.OnPlayerTask             = OnPlayerTask
 _G.OnForcedTaskState        = OnForcedTaskState
 _G.OnLogicSection           = OnLogicSection
 _G.OnPlayerSwitchButton     = OnPlayerSwitchButton
-_G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
 _G.OnTaskEnemySpot          = OnTaskEnemySpot
 _G.OnJoinPreComplete        = OnJoinPreComplete
@@ -1052,11 +1034,10 @@ function xrr_stats_report_update()
     XrrPlayers():SetLocalStatsBlob(xrr_collect_stats_blob())
 end
 
--- Registered after game_statistics' on_level_changing (alphabetical load order), so the
--- push includes this transition's level_changes.
+-- on_level_changing only; session end collects from C++. Callback order is unspecified, so this
+-- push may precede game_statistics' count of the transition; the next periodic push carries it.
 function xrr_stats_report_flush()
-    local mgr = XrrNet and XrrNet()
-    if not (mgr and mgr:IsConnected()) then return end
+    if not XrrSessionActive or XrrHosting then return end
     _xrr_stats_next_push = time_global() + 1000
     XrrPlayers():SetLocalStatsBlob(xrr_collect_stats_blob())
 end
@@ -1213,8 +1194,7 @@ end
 
 -- Force a push before a level transition tears the Lua VM down.
 function xrr_condition_report_flush()
-    local mgr = XrrNet and XrrNet()
-    if not (mgr and mgr:IsConnected()) then return end
+    if not XrrSessionActive or XrrHosting then return end
     _xrr_cond_next_push = time_global() + 5000
     XrrPlayers():SetLocalConditionBlob(xrr_collect_condition_blob())
 end
@@ -1246,7 +1226,9 @@ _G.OnPeerStatsRestore      = OnPeerStatsRestore
 _G.OnPeerProgressRestore   = OnPeerProgressRestore
 _G.xrr_stats_report_update = xrr_stats_report_update
 _G.xrr_stats_report_flush  = xrr_stats_report_flush
+_G.xrr_collect_stats_blob  = xrr_collect_stats_blob
 
 _G.OnPeerConditionRestore      = OnPeerConditionRestore
 _G.xrr_condition_report_update = xrr_condition_report_update
 _G.xrr_condition_report_flush  = xrr_condition_report_flush
+_G.xrr_collect_condition_blob  = xrr_collect_condition_blob

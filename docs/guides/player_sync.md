@@ -493,9 +493,13 @@ because the allocator can reuse the old address; the session reset disarms too
 first-time joiner.
 
 **A clean session end sends each report's last window.** `XrrNetManager::send_final_peer_reports`
-runs the Lua `xrr_condition_report_flush` and `xrr_stats_report_flush` and `xrr_peer_progress_flush`
-before the link closes, only while the peer's actor exists: the collectors read `db.actor`, and
-without one they would ship defaults. A dropped link keeps the host's last periodic report.
+calls `xrr_peer_reports_final_flush` (`sync/xrr_peer_report.cpp`) before the link closes, only while
+the peer's actor exists: the collectors read `db.actor`, and without one they would ship defaults. It
+takes the blobs as the return values of the Lua collectors `xrr_collect_condition_blob` and
+`xrr_collect_stats_blob`, passes them to the same change-gated setters the periodic push uses, and
+flushes `PEER_PROGRESS`. A level change is Lua's own: `xrr_condition_report_flush` and
+`xrr_stats_report_flush` run from `on_level_changing`. A dropped link keeps the host's last periodic
+report.
 
 ### Health and vitals
 
@@ -888,8 +892,9 @@ to `REVIVE_HP` if lower, clears wounds (else the bleed eats the revive), caps ra
 The rescuer (`rescuer_handle_result`) accepts a result only from the target it last asked
 (`s_request_target`, kept past the 5 s reply timeout so a late grant still pays; a new request to
 someone else drops it, and that late grant is then free). It pays the section it asked with
-(`s_request_medkit`), not the one the reply names: `xrr_wounded.on_rescue_granted(sect)` runs only
-for a grant with a section, removes it, or any rescue medkit as a fallback, and logs if none is left.
+(`s_request_medkit`), not the one the reply names. For a grant with a section, `medkit_to_consume`
+picks that section if still carried, else the first carried entry of `XRR_RESCUE_MEDKITS`, and logs
+if none is left; `xrr_wounded.on_rescue_granted(sect)` then removes the section it is given.
 
 ### The messages
 
@@ -967,8 +972,8 @@ start); a peer whose overlay has not arrived yet reads its local flag.
 - **`xrr_rescue` off:** `armed()` is false, a lethal hit kills, and a player already down exits with
   `GATE` at current health. `xrr_wounded_debug` still overrides.
 - **`xrr_rescue_medkit` off:** the hold runs with `""`, so the need-medkit prompt stays hidden; the
-  owner skips `ApplyItemEffects`, and the rescuer skips `on_rescue_granted`, whose fallback would
-  consume a medkit nobody committed. `xrr_on_actor_revived(0, "")` can fire.
+  owner skips `ApplyItemEffects`, and the rescuer skips the consume, whose fallback would spend a
+  medkit nobody committed. `xrr_on_actor_revived(0, "")` can fire.
 
 **Debug:** `xrr_wounded_debug <on|off|enter|exit>` (`CCC_XrrWoundedDebug`) arms the feature solo and
 forces entry or exit.
@@ -1213,6 +1218,6 @@ Code:
 - `[xrRazom][wounded] ENTER cause=… hp=… rad=…`, `EXIT reason=…`, `RESCUE_REQUEST -> …`,
   `RESCUE_REQUEST from … -> granted|denied`, `REVIVE hp=… rad … -> …`, `RESCUE_RESULT …`,
   `peer … is DOWN`, `peer … is UP (reason=…)`. `local actor recreated — …`: an actor respawn forgot
-  the state; `on_rescue_granted: no medkit left to consume` (rescuer): a grant with nothing to spend.
+  the state; `rescue granted but no medkit left to consume` (rescuer): a grant with nothing to spend.
 - `PLAYER_STATE: no avatar` while a join bulk applies is noise: the host's avatar spawns a few seconds
   after the peer's world is ready. It logs once per sender and message until that avatar resolves.

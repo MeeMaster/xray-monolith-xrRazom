@@ -94,19 +94,11 @@ function on_peer_recovered(nick, rescuer_nick, reason)
     news_manager.send_tip(db.actor, msg, nil, nil, 8000)
 end
 
--- Granted rescue: consume the promised medkit (picked cheapest at request
--- time); fall back to any rescue medkit if that section vanished meanwhile.
+-- Granted rescue: C++ names a medkit the actor carries (the promised one, else a fallback).
 function on_rescue_granted(section)
-    if not db.actor then return end
-    local candidates = { section, "medkit", "medkit_army", "medkit_scientic" }
-    for i = 1, #candidates do
-        local s = candidates[i]
-        if s and s ~= "" and db.actor:object(s) then
-            itms_manager.relocate_item_from_actor(db.actor, nil, s)
-            return
-        end
+    if db.actor and section and db.actor:object(section) then
+        itms_manager.relocate_item_from_actor(db.actor, nil, section)
     end
-    printf("![xrRazom][wounded] on_rescue_granted: no medkit left to consume (%s)", tostring(section))
 end
 
 function on_game_start()

@@ -734,7 +734,7 @@ host's authoritative result states the outcome as fact.
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `RequestContainerContents(id, kind)` | `number(u16), number(u8)` | Peer → host on open. `kind`: `0` = box, `1` = corpse. Self-gates (session active, not host) and debounces on the synced-container TTL. Needed because Anomaly's inventory UI opens boxes straight from the use callback, never through the engine path where the C++ request hook lives. |
+| `RequestContainerContents(id, kind)` | `number(u16), number(u8)` | Peer → host on open. `kind`: `0` = box, `1` = corpse. Self-gates (session active, not host) and debounces on the synced-container TTL. A `use` (the key or `obj:use(db.actor)`) already sends it from C++; call it only for a box your own UI opens without `use`, including one opened by raising `physic_object_on_use_callback` yourself. |
 | `SendContainerDetach(cont_id, wpn_id, typ)` | `number, number, number(u8)` | Peer → host: detach an addon from a weapon inside a container. `typ`: `0` scope, `1` silencer, `2` grenade launcher. |
 | `SendContainerUnload(cont_id, wpn_id)` | `number, number` | Peer → host: unload a weapon inside a container. |
 | `SendContainerDisassemble(cont_id, item_id, tool_section)` | `number, number, string` | Peer → host: disassemble inside a container. The peer's local half is tool wear + statistic + animation only; the parts arrive via the host's facts. |

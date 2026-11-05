@@ -48,6 +48,10 @@ void xrr_send_peer_condition_restore(XrrNetManager* mgr, u64 peer_netid, pcstr b
 
 void xrr_peer_condition_set(XrrNetManager* mgr, pcstr blob);
 
+// Session end: the condition and stats windows' last push, from the Lua collectors'
+// return values. The caller ensures a live actor.
+void xrr_peer_reports_final_flush(XrrNetManager* mgr, lua_State* L);
+
 // Re-arms the three reporters and clears the PEER_VAR local mirror. Session
 // boundary only (end_session) — it discards live peer vars.
 void xrr_peer_report_session_reset();

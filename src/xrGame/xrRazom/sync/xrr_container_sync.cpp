@@ -14,6 +14,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
+#include "Actor.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "InventoryBox.h"
 #include "Inventory_item.h"
@@ -470,6 +471,24 @@ void xrr_request_container_open(u16 container_local_id, bool is_corpse)
     xrr_request_container_contents(container_local_id, is_corpse ? 1 : 0);
 }
 
+void xrr_on_object_use(CGameObject* target, CGameObject* who_use)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!target || !who_use || who_use != Actor()) return;
+
+    bool is_corpse;
+    if (target->cast_inventory_box())
+        is_corpse = false;
+    else if (target->cast_stalker() && !target->cast_entity_alive()->g_Alive())
+        is_corpse = true;
+    else
+        return;
+
+    Msg("[xrRazom] object use -> container request id=%u kind=%u", target->ID(), is_corpse ? 1 : 0);
+    xrr_request_container_open(target->ID(), is_corpse);
+}
+
 void xrr_request_container_contents(u16 id, u8 kind)
 {
     Msg("[xrRazom] request_container_contents ENTER: id=%u kind=%u", id, kind);
@@ -492,8 +511,8 @@ void xrr_request_container_contents(u16 id, u8 kind)
     w.w_u32(id);
     mgr->send_to_host_reliable(XrrMsgType::CONTAINER_OPEN, w.buf);
 
-    // At request time too: one open can arrive through both StartCarBody and the
-    // Lua physic_object_on_use seam.
+    // At request time too: one open can arrive through both StartCarBody and
+    // xrr_on_object_use.
     xrr_mark_container_synced(id);
 }
 

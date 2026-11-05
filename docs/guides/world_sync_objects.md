@@ -565,7 +565,10 @@ loot generated on first open, a trader's resupply, treasure, money.
 
 1. **Peer → host: `CONTAINER_OPEN`**, with a kind (box, corpse, trader). `xrr_request_container_contents`
    marks the container synced as it sends, because one open can arrive through both `StartCarBody` and
-   the Lua `physic_object_on_use` seam (`xrr_callbacks.script`, the only Lua caller).
+   `xrr_on_object_use`. That second seam sits in `CUsableScriptObject::use`, before the use callback
+   from which `ui_inventory` opens a box or a corpse; the use key and a script's `obj:use(db.actor)`
+   both pass through it, and `StartCarBody` returns early once that UI is up. It asks for a
+   `CInventoryBox` or a dead `CAI_Stalker` used by the local actor.
 2. **Host** (`handle_container_open`, `net/xrr_rpc_npc_trade.cpp`):
    - **Box:** `xrr_host_dispatch_box_open(box, avatar)` spawns planned treasure (`try_spawn_treasure`
      when `treasure_manager.caches[id]` is a string), then fires `physic_object_on_use_callback` with

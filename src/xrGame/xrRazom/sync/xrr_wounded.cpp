@@ -270,6 +270,17 @@ void owner_handle_rescue_request(XrrNetManager* mgr, u64 rescuer, pcstr medkit_s
     exit_wounded(g_actor, XRR_WREASON_RESCUED, rescuer, medkit_sect);
 }
 
+bool actor_carries(pcstr sect);
+
+// The promised medkit, else the first rescue medkit still carried; "" when none is.
+pcstr medkit_to_consume(pcstr promised)
+{
+    if (actor_carries(promised)) return promised;
+    for (const RescueMedkit& mk : XRR_RESCUE_MEDKITS)
+        if (actor_carries(mk.section)) return mk.section;
+    return "";
+}
+
 // The medkit is consumed only on a grant, so a rescuer who lost a race keeps it.
 void rescuer_handle_result(u64 owner, u8 granted)
 {
@@ -285,7 +296,13 @@ void rescuer_handle_result(u64 owner, u8 granted)
     Msg("[xrRazom][wounded] RESCUE_RESULT %s (%s)", granted ? "granted" : "denied", medkit_sect);
     // No section = a medkit-less rescue: nothing was promised, nothing is consumed.
     if (!granted || !medkit_sect[0]) return;
-    lua_notify("xrr_wounded.on_rescue_granted", medkit_sect);
+    const pcstr consume = medkit_to_consume(medkit_sect);
+    if (!consume[0])
+    {
+        Msg("![xrRazom][wounded] rescue granted but no medkit left to consume (%s)", medkit_sect);
+        return;
+    }
+    lua_notify("xrr_wounded.on_rescue_granted", consume);
 }
 
 // News only: the wounded set rides PLAYER_STATE, so a lost edge costs one toast.

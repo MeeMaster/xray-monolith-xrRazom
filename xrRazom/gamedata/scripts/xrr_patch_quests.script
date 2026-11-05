@@ -1772,17 +1772,6 @@ local function peer_measure_update()
 end
 
 function on_game_start()
-    RegisterScriptCallback("GUI_on_show", function(name)
-        if name ~= "Dialog" or XrrIsHost() then return end
-        local host_id = xrr_pending_npc_lock_host_id()
-        if host_id and host_id > 0 then
-            printf("[xrRazom][quest] GUI_on_show Dialog -> SendQuestListRequest npc=%s", tostring(host_id))
-            XrrAlife():SendQuestListRequest(host_id)
-        else
-            printf("[xrRazom][quest] GUI_on_show Dialog but no lock host_id=%s", tostring(host_id))
-        end
-    end)
-
     RegisterScriptCallback("actor_on_update", peer_measure_update)
 
     xrr_register_cleanup(function()
