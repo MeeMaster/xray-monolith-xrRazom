@@ -1150,6 +1150,11 @@ xrr_item_mdata.declare("my_key", {
 The hook runs after the entry is stored, and `value` is `nil` on a delete —
 which is exactly what your own code passes when it clears an entry.
 
+A `get = function(item_id, stored) … end` hook replaces the table read on the
+sending side (the capture and the change poll); `stored` is what the table
+holds for that id. Use it when the outgoing value is derived from your mod's
+state rather than kept in `m_data` under this key.
+
 Check what your setter does with `nil` before you name it here. Some mint a default
 instead of deleting (Powered Exos' `set_data(id, nil)` stores `{ power = 0 }`), which
 turns every delete into a reset. Pass no hook in that case; the entry is written for you
@@ -1159,6 +1164,14 @@ Rules:
 
 - **The table must be keyed by item id and nothing else.** A key that mixes item
   ids with section names or global flags is not per-item; split it.
+- **The value must describe the item, not its holder.** A table that means "in
+  *my* vest" or "on *my* hotbar" (Mags Redux's `carried_mags`) is per-player state
+  keyed by item id: declared as itself, the riders write each player's entries
+  into the other's table. Declare your own key instead, with a `get` hook that
+  derives the outgoing value for the local actor's items, an `apply` that acts
+  only on the holding machine, and your own pruning in
+  `server_entity_on_unregister` (nobody else clears a table you own) —
+  `xrr_patch_mags_redux.script` (`xrr_vested`) is the example.
 - **Plain data, up to 8 levels**, same as the other two manifests.
 - **Never also list the key in the per-player manifest** (5.2). That blob is
   assigned whole at world creation, over the entries the peer's own gear has just

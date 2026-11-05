@@ -5,16 +5,25 @@
 
 -- Per-ITEM m_data keys, filled at on_game_start. `apply(id, value)` runs after
 -- the entry is stored, for a setter with side effects; value is nil on a delete.
+-- `get(id, stored)` replaces the table read on the sending side, for a key whose
+-- outgoing value is derived rather than kept in m_data.
 manifest = {}
 
 function declare(key, opts)
 	for _, d in ipairs(manifest) do
 		if d.key == key then
 			d.apply = (opts and opts.apply) or d.apply
+			d.get   = (opts and opts.get) or d.get
 			return
 		end
 	end
-	manifest[#manifest + 1] = { key = key, apply = opts and opts.apply }
+	manifest[#manifest + 1] = { key = key, apply = opts and opts.apply, get = opts and opts.get }
+end
+
+local function outgoing(d, tbl, id)
+	local stored = tbl and tbl[id]
+	if d.get then return d.get(id, stored) end
+	return stored
 end
 
 local MAX_DEPTH = 8      -- matches the C++ writer and the sibling codecs
@@ -147,8 +156,7 @@ function xrr_item_mdata_capture(id, for_cut)
 	local out = {}
 	local any = false
 	for _, d in ipairs(manifest) do
-		local tbl = src[d.key]
-		local v = tbl and tbl[id]
+		local v = outgoing(d, src[d.key], id)
 		if v ~= nil then out[d.key] = v; any = true end
 	end
 	if for_cut and not any then return nil end
@@ -185,8 +193,7 @@ local function poll(m)
 		if not b then b = {}; baseline[id] = b end
 		local changed = false
 		for _, d in ipairs(manifest) do
-			local tbl = m[d.key]
-			local s = sig(tbl and tbl[id], MAX_DEPTH)
+			local s = sig(outgoing(d, m[d.key], id), MAX_DEPTH)
 			if b[d.key] ~= s then
 				b[d.key] = s
 				changed = true
