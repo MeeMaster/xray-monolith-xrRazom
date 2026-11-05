@@ -832,8 +832,11 @@ once health is above `ENTER_T`. The state is not in PeerDb; it is re-derived fro
 - The camera is third person. `xrr_wounded.script` swallows `kINVENTORY kARTEFACT kNEXT_SLOT
   kPREV_SLOT kUSE kDROP kACTIVE_JOBS kCAM_1..3 kWPN_1..6 kQUICK_USE_1..4`; movement, mouse-look, torch,
   night vision and crouch stay live. `on_wounded_enter` closes the inventory, the PDA and any dialogue.
-- On `m_xrr_wounded`, `CActor::g_cl_CheckControls` scales the accel by `XRR_WND_MOVE_SCALE`, and
-  `CanAccelerate` and `CanJump` return false. The own screen shows `st_xrr_wounded_hint`.
+- On `m_xrr_wounded`, `CActor::g_cl_CheckControls` scales the accel by `XRR_WND_MOVE_SCALE` and skips
+  the crouch factors, and `CanAccelerate` and `CanJump` return false. Crouch on top of the crawl scale
+  would put the crawl under `g_cl_ValidateMState`'s 0.2 m/s still-gate, which clears `mcAnyMove`, so
+  the body (and the movement word every avatar copy reads) would idle while it moves. The own screen
+  shows `st_xrr_wounded_hint`.
 - `xrr_wounded_scale_staged_hit` (in `CActorCondition::ConditionHit`) scales the staged
   `m_fDeltaHealth` increment by `DMG_SCALE`; never a heal, never the shared `m_fHealthHitPart`.
   `xrr_wounded_clamp_bleed` (in `CEntityCondition::UpdateHealth`) scales bleeding by the same factor,
@@ -1064,7 +1067,7 @@ Wounded and rescue:
 - **The bleed-out cap is in real seconds:** the window is a teammate's run, which `time_factor` must not
   shrink.
 - **Torch, night vision and crouch are deliberately not blocked while wounded;** crouch shows nothing,
-  since the crawl overrides the pose.
+  since the crawl overrides the pose, and changes nothing, since the crawl ignores its speed factors.
 - **"Disable rescue" means no wounded state at all;** a crawl without a rescue would only delay death.
 - **A rule flipped mid-hold is not re-validated;** a free revive or a spent medkit are both harmless.
 - **Both rules are phrased positively and default on,** so an old install behaves as before and no

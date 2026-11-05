@@ -303,12 +303,15 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector& vControlAccel, float& Ju
 					scale *= m_fWalkBackFactor;
 
 
-				if (mstate_real & mcCrouch) scale *= m_fCrouchFactor;
+				// xrRazom: the wounded crawl is one gait, crouched or not; crouch on top of
+				// the crawl scale falls under the 0.2 m/s still-gate above and drops mcAnyMove.
+				const bool crouch_gait = (mstate_real & mcCrouch) && !m_xrr_wounded;
+				if (crouch_gait) scale *= m_fCrouchFactor;
 				if (mstate_real & mcClimb) scale *= m_fClimbFactor;
 				if (mstate_real & mcSprint) scale *= m_fSprintFactor;
 				if (m_xrr_wounded) scale *= xrr_wounded_move_scale();	// xrRazom: wounded crawl
 
-				if (mstate_real & (mcLStrafe | mcRStrafe) && !(mstate_real & mcCrouch))
+				if (mstate_real & (mcLStrafe | mcRStrafe) && !crouch_gait)
 				{
 					if (mstate_real & mcSprint)
 						scale *= m_fSprint_StrafeFactor;
