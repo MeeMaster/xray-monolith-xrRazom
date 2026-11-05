@@ -410,6 +410,10 @@ or are local by design:
   `s_pending_rejects`, and `xrr_item_facts_host_tick` re-tests it a frame later: if it is free-standing
   then, it goes out as a ground `ITEM_SPAWN` (World), because the rows skip creature subtrees and the
   item is new to a joiner. An offline item leaving a player is skipped, since the offline hook stated it.
+  An item with no registry row is looked up as a server entity when it leaves a holder, because its
+  creation fact put it there on every peer (Painter of the Zone's `painter_debris_physics_*` gore, a
+  promoted bolt). A thrown missile's fake leaves the in-hand missile, which is no holder, so the throw
+  relay stays its only announcement.
   The seam is host-only: a peer leaves its mirror's ejected copy where the engine put it, and the host's
   next fact re-homes it.
 

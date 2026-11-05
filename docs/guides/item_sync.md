@@ -864,9 +864,13 @@ in its `m_data`. So a peer's bolts need their own rules.
   This also covers an NPC's bolt on the ground. `xrr_transfer_item` does not warn about `flCanSave` on a
   thrown missile still waiting to expire.
 - **Expiry.** A free-standing destroy goes out as `ITEM_REMOVE DESTROY`
-  (`xrr_on_world_item_destroy`, `sync/xrr_item_facts_host.cpp`); for the host's thrown bolt
-  (`is_thrown_bolt_expiring`) that is the only thing that ends the peers' copies. A thrown grenade
-  detonating is not sent: every machine runs its own fuse.
+  (`xrr_on_world_item_destroy`, `sync/xrr_item_facts_host.cpp`), looked up as a server entity so an
+  unregistered item counts: for the host's thrown bolt or dropped gore debris it is the only thing
+  that ends the peers' copies. A thrown grenade detonating is not sent: every machine runs its own fuse.
+- **Leaving a holder.** A bolt-class item with no registry row that is rejected by a holder (a
+  corpse's gore debris, an avatar's promoted bolt) goes out as a ground `ITEM_SPAWN` like any other
+  reject (`xrr_on_world_item_reject` falls back to the server entity). A throw is not such a reject: the
+  fake missile leaves the in-hand missile, not a holder.
 - **An NPC's bolt is client-only** (`m_bALifeControl` false, no simulator pointer): vanilla's
   `remove_online` drops it rather than filing it offline. So a parented bolt fact for a holder that
   is offline here waits for the holder's online, even when this machine already holds a bolt at the

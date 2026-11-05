@@ -127,14 +127,6 @@ bool xrr_item_rides_world_channel(CSE_Abstract* se)
     return true;
 }
 
-static bool is_thrown_bolt_expiring(u16 item_id)
-{
-    CObject* obj = Level().Objects.net_Find(item_id);
-    if (!smart_cast<CMissile*>(obj) || smart_cast<CExplosive*>(obj)) return false;
-    CSE_Abstract* se = xrr_server_entity(item_id);
-    return se && smart_cast<CSE_ALifeItem*>(se) != nullptr;
-}
-
 // flCanSave is the engine's thrown-vs-lootable test.
 static bool is_thrown_grenade_detonating(CSE_Abstract* se)
 {
@@ -511,7 +503,11 @@ void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
+    // An unsaved item (bolt class) has no registry row; peers know it from its creation
+    // fact, which only a holder parent gets. A thrown fake missile leaves a missile, no holder.
     CSE_Abstract* se = alife->objects().object(item_id, true);
+    if (!se && holder_takes_item_facts(xrr_classify_holder(parent_id)))
+        se = xrr_server_entity(item_id);
     if (!xrr_item_rides_world_channel(se)) return;
 
     // Offline limbo on its way to release; the offline hook already stated the removal.
@@ -593,21 +589,18 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    CSE_Abstract* se = alife->objects().object(item_id, true);
-
     if (parent_at_destroy == u16(-1))
     {
-        if (xrr_item_rides_world_channel(se))
-        {
-            if (!is_thrown_grenade_detonating(se))       // every machine runs its own fuse
-                broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
-        }
-        // The host's thrown bolt has no alife record; its expiry is the only thing
-        // that ends the peers' adopted copy.
-        else if (is_thrown_bolt_expiring(item_id))
-            broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
+        // Not the registry: a thrown bolt or a dropped unsaved item has no row, and its
+        // destroy is the only thing that ends the peers' copy.
+        CSE_Abstract* ground = xrr_server_entity(item_id);
+        if (xrr_item_rides_world_channel(ground) && !is_thrown_grenade_detonating(ground))
+            broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);   // a fuse runs everywhere
+        return;
     }
-    else if (se && smart_cast<CSE_ALifeItem*>(se)
+
+    CSE_Abstract* se = alife->objects().object(item_id, true);
+    if (se && smart_cast<CSE_ALifeItem*>(se)
              && holder_takes_item_facts(xrr_classify_holder(parent_at_destroy)))
         state_held_item_removal(item_id, parent_at_destroy);
 }
@@ -782,8 +775,8 @@ void xrr_item_facts_host_tick()
     xrr_drain_deferred(s_pending_rejects, "ItemSpawn(reject)",
         [](PendingReject& r, bool /*last*/)
     {
-        const CALifeSimulator* alife = ai().get_alife();
-        CSE_Abstract* se = alife ? alife->objects().object(r.id, true) : nullptr;
+        // Not the registry: the enqueue admitted unsaved items too.
+        CSE_Abstract* se = xrr_server_entity(r.id);
         // World: the rows drop creature subtrees, so an item leaving one is new to a joiner.
         if (se && xrr_item_rides_world_channel(se))
             broadcast_item_spawn(se, XrrReach::World);
