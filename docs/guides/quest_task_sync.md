@@ -211,7 +211,9 @@ A peer hand-in goes up:
 Every handler is idempotent, so the duplicate is harmless.
 
 Fail and cancel take the same path: `set_task_failed` sends 1, `set_task_cancelled` sends 3
-(`cancelled_by_actor`, for the `on_cancel` condlist and the stat).
+(`cancelled_by_actor`, for the `on_cancel` condlist and the stat). All three
+(`relay_forced_state`) wrap the installed originals, so another mod's wraps of them (RPG-XP-Redux)
+run again †.
 
 ## What a peer never runs
 
@@ -221,7 +223,7 @@ Fail and cancel take the same path: `set_task_failed` sends 1, `set_task_cancell
 | The status functor and condlists | `CGeneralTask:check_task` wrap on a client. A [local task](#local-tasks) keeps its condlists, never its status functor | A peer's own verdict could latch `fail` on a giver it holds no record of. Verdicts come only from `FORCED_TASK` |
 | `give_reward` | `CGeneralTask:give_reward` returns on a client | Peers are paid by `QUEST_REWARD` |
 | `on_complete` | Cleared on `FORCED_TASK` complete and on the peer's own hand-in | The host consumes the items wherever they are; a local strip would race it. This also skips vanilla's `save_var(id, nil)`, so the peer keeps `pstor[tid]` |
-| Host-only functors | `HOST_ONLY` in `xrr_patch_task_guards.script`: each returns a fixed value on a peer | Setup effects, spawns and status functors that read host caches |
+| Host-only functors | `HOST_ONLY` in `xrr_patch_task_guards.script`: each returns a fixed value on a peer | Setup effects, spawns and status functors that read host caches. They also cover the stash and pump-station tasks (`drx_sl_create_quest_stash`, the pump-station status functor), with the `check_task` cut, `PASS_FUNCTORS` and `wrap_task_functors`: xrRazom ships no `tasks_stash.script` or `tasks_pump_station_defense.script`, so GAMMA's own versions (Tasks QoL Pack, Quests Rebalance) apply † |
 | Target and text functors | `wrap_task_functors` | Answered from the host's data ([text](#task-text), [targets](#targets-and-shadows)) |
 
 **Why verdicts come only from `FORCED_TASK`.** Dynamic tasks carry a
@@ -269,9 +271,9 @@ four-argument wrap broke the multifetch preview on both machines.
 
 The wrap's peer branch is skipped on the host and for a [local task](#local-tasks). `XrrIsHost()` is
 true in solo, so solo play never enters it. `wrap_task_functors` wraps the `task_functor` table once
-per VM, from `xrr_patch_task_guards.apply()`; an entry assigned after that is not wrapped.
-`xrr_patch_quest_story_dialogs.script` does this on purpose for `yan_ecolog_semenov_task_target_1`,
-which carries its own `XrrIsHost()` branch.
+per VM, from `xrr_patch_task_guards.apply()`; an entry assigned after that is not wrapped. No patch
+assigns one today: `yan_ecolog_semenov_task_target_1` runs vanilla's functor on the host, and a peer
+takes the synced target †.
 
 An entry is dropped only by `xrr_session_cleanup` or by an update that carries no text, never when
 a task ends. Each give is preceded by a
@@ -407,11 +409,16 @@ read the party.
 
 **Counting.** `XrrAlife():PartyItemCount(sec)` sums the connected peers' holdings of a section from
 PeerDb, the host's own excluded. A disconnected peer's items do not count, and return when it rejoins
-(PeerDb keeps its inventory). The `xr_conditions.actor_has_item*` family adds the party count.
+(PeerDb keeps its inventory). `xr_conditions.actor_has_item`, `_amount` and `_count` wrap the installed
+originals (`apply` in `xrr_patch_quests.script`): the original runs first, and only when it returns
+false while hosting with peers is the party count added (`_amount` and `_count` compare host plus party
+against the threshold) †.
 
 **The team pass.** For a presence functor (`actor_has_fetch_item`, the DRX retrieve and stash
 functors, multifetch's required items), `task_watch_entry` records the sections and counts it needs.
-After the original `check_task`, which resets the stage to 0 every tick the host lacks the items, the
+The watch sets are built lazily by the hosted `check_task` (solo never builds them) and reset by
+`give_task` and the session cleanup; there is no first-update rebuild †. After the original
+`check_task`, which resets the stage to 0 every tick the host lacks the items, the
 wrap raises the stage to 1 when the party together has them. The raise sticks, because
 `stage_complete` is read lazily by the dialog and completion queries, not inside `check_task`.
 
@@ -481,7 +488,12 @@ A completed task sends one combined `QUEST_REWARD` (`xrr_quest_reward.broadcast`
 when it is a fetch task (below). It merges three sources:
 
 1. **The task's fields.** `reward_money` and `reward_item` (`xrr_quest_reward.extract`), which vanilla
-   pays through `give_reward` and not through an effect.
+   pays through `give_reward` and not through an effect. `extract` splits `reward_item` like vanilla's
+   `parse_names` (any punctuation separates, a repeated name is one more copy). While hosted, a wrap of
+   `task_objects.CGeneralTask.give_reward` records vanilla's own condlist picks by swapping
+   `pick_section_from_condlist` for the duration of the call, so peers get the host's pick and a
+   `%effect%` in the pick runs once †. Any item section that does not exist is logged and dropped on the
+   host (`append_spawnable`), since a peer asserts on spawning it †.
 2. **The `on_complete` effects.** The reward effects with a `REWARD_CAPTURE` entry in
    `xrr_patch_quest_story_effects.script` capture when they fire from a condlist on the host. While
    `_G.xrr_completing_task_id` is set, the capture goes into an accumulator, which the broadcast
@@ -555,6 +567,11 @@ host's A-Life or creates a world object. Such an action is sent to the host as a
 Older routes register their own: the DRX gives below, the Yantar psi helmets (`__yan_*`), the barrier
 hand-in (`__barrier_<variant>_done`) and the arena payout (`__arena_give_reward`).
 
+`dialogs_yantar.give_player_bad_psi_helmet` / `give_player_good_psi_helmet` wrap the installed original
+(so GAMMA's Economy price stays); the wrap then shares the helmet and, for a peer, sends the
+`__yan_*` pseudo-id. The host's copy runs the original with `relocate_money_from_actor` stubbed, since
+the peer already paid †.
+
 ### DRX questlines
 
 DRX keeps its storyline state in the actor pstor (`drx_sl_current_honcho`, `drx_sl_current_task_number`)
@@ -584,10 +601,16 @@ while it is set. The host owns meet generation and the task counter. Vanilla als
 one pointer (`drx_sl_current_honcho`); with two meet tasks live, the wrong one's info portion is disabled
 and the right one never completes.
 
-On the peer, `xrr_drx_task_received` writes `drx_sl_current_task` and `drx_sl_current_honcho` from each
-received DRX task, and `xrr_drx_on_task_complete` disables the gate info portions that hide stale
-dialog options. A change-factions task is attributed to its requester (`_G.xrr_cf_task_owner`), so
-its faction change goes to that peer (`SendFactionSet`) and not to the host's actor.
+On the peer, `xrr_drx_task_received` writes `drx_sl_current_honcho` from each received meet task, and
+`xrr_drx_on_task_complete` disables the gate info portions that hide stale
+dialog options. A change-factions task is attributed to its requester: the host stores
+`{ netid, nick }` per task id in its actor pstor key `xrr_local_cf_task_owner` (the `xrr_local_` prefix
+keeps it off the wire; it survives a save load and a level change). On completion the faction change
+goes to that netid (`SendFactionSetTo`, to the peer's current connection) only if
+`PeerNickByNetid(netid)` is not empty; otherwise it is dropped with a log and never applied to the
+host's actor †.
+Known gap: a peer that is offline at completion still loses the change; one that reconnected in between
+gets it †.
 
 ### The host is not talking
 
@@ -597,7 +620,9 @@ While the host serves a peer's dialog, its own actor is in no dialog. Vanilla ge
 to peers).
 
 `set_peer_dialog_npc(entry)` opens and closes the peer-dialog window, always both halves together:
-- `mob_trade.GetTalkingNpc` returns the peer's NPC;
+- `_G.get_speaker` and `mob_trade.GetTalkingNpc` are wraps of the originals: they return the peer's NPC
+  only while the host serves a peer's dialog, and the original answer otherwise (so another mod's wrap
+  of either chains) †;
 - `XrrAlife():SetPeerDialogActive(true)` → `xrr_set_peer_dialog_active` makes
   `CScriptGameObject::IsTalking()` return true for the actor.
 
@@ -719,8 +744,9 @@ unlock bit; each recipient then replays the reward that belongs to its own actor
    progress.
 2. **Host, from a peer:** `handle_earned` calls `OnPeerAchievementEarned` inside
    `AchievementApplyScope`, which mutes re-sending, then forwards the name to every other peer.
-3. **Recipient:** `OnAchievementEarned` sets the bit and runs `apply_local_rewards`. Every handler
-   returns early if the bit is already set.
+3. **Recipient:** `OnAchievementEarned` (the host: `OnPeerAchievementEarned`) runs the installed
+   `game_achievements.<name>_rewards()` inside the C++ `AchievementApplyScope`, then sets the bit
+   (`apply_earn`). Every handler returns early if the bit is already set †.
 4. **Join:** Phase B sends `JOIN_ACHIEVEMENTS`. `OnAchievementBulk` sets the bits only: a joiner gets
    no retroactive money.
 
@@ -729,12 +755,11 @@ Rewards fall into three kinds:
 | Kind | Replayed on | Achievements |
 |---|---|---|
 | A passive check (`has_achievement`) | nobody; the bit is enough | most, e.g. `heavy_pockets` (trader stock) |
-| A one-shot on the actor | every recipient, `apply_local_rewards` | `iron_curtain` (40000), `wishful_thinking`, `absolver`, `collaborator` (faction unlocks) |
-| A world spawn | the host only, `apply_host_rewards` | `tourist` (three random stashes; the stash sync carries them) |
+| A one-shot on the actor | every recipient, the installed `<name>_rewards` | `iron_curtain` (40000), `wishful_thinking`, `absolver`, `collaborator` (faction unlocks) |
+| A world spawn | every recipient runs it, but a peer's stash spawns are NOPs, so the host's alone take effect | `tourist` (three random stashes; the stash sync carries them) |
 
-Vanilla hardcodes each unlock string in its functor, so `unlock_msg` lists them for the receive path.
-A new achievement needs an `unlock_msg` entry and, if its reward is not a passive check, an entry in
-the matching apply function. The unlock line is local news, so it appears once on each machine.
+An achievement with no `<name>_rewards` function only gets its unlocked bit; a new achievement needs
+no entry in xrRazom. The unlock line is local news, so it appears once on each machine †.
 
 ## The actor pstor
 
@@ -884,6 +909,10 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   if this ever matters.
 - A `task_functor` entry assigned after `xrr_patch_task_guards.apply()` escapes the text and target
   guards.
+- The var blob of `QUEST_LIST_RESPONSE` carries only scalar pstor values, so vanilla's per-task table
+  stored under `<task_id>` never travels (`collect_task_variables` in `xrr_quest_serialize.script`
+  also skips `xrr_local_tasks` entries). Moving that section onto `pstor_write_value` /
+  `xrr_pstor_apply_host_value` would close it †.
 - A pstor change inside a stage (e.g. `tasks_fate` writing `var.item_2_id` as the host nears the body)
   reaches the peer only with the next broadcast.
 - The peer still gives a task locally on its own accept, before the host's `TASK_UPDATE`. Letting the
@@ -919,8 +948,9 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
 **Rewards**
 - The DRX change-factions tasks (`drx_sl_*_cf_task_1`) charge a fee through
   `drx_sl_money_task_payment`, which is in `SUPPRESS_ON_PEER` with no capture, so the host pays it even
-  when a peer did the task. `_G.xrr_cf_task_owner[tid]` already names the requester for the faction
-  change and is still set when the payment runs; routing the fee by it is the fix.
+  when a peer did the task. The host's `xrr_local_cf_task_owner` record names the requester for the faction
+  change; `drx_sl_change_factions` removes it when it runs, so routing the fee by it works only if the
+  payment runs first (not checked).
 - If frar finds no fetch item, nobody is paid.
 - Vanilla frar keys every pay timer `delay_reward`, so two completions inside one second pay once,
   for the first task, on every machine.

@@ -527,4 +527,5 @@ These are the project owner's decisions. Do not reverse them unprompted.
     rebuild from the hint seam, throttled per smart. That is a payload change and needs a protocol bump.
   - **PDA ranking:** each entry's `name` travels literal (`pack_ranking_response`,
     `xrr_patch_pda.script`); `rank_name` and `rep_name` already travel as ids.
-  - **`PDA_INFO`:** the contact name and topic titles are written as host strings (`pack_pda_info`).
+  - **PDA info:** the contact name and topic titles travel as the host stored them, in the item's
+    `se_object` `info` key (item sync's SE_DATA path, `docs/guides/item_sync.md`) †.

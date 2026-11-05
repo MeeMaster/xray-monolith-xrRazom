@@ -317,8 +317,10 @@ otherwise a peer would grow an anchor at every safe house.
 
 Proximity mines (`txr_mines`) are host-authoritative (`xrr_patch_mines.script`).
 
-1. **Plant.** A peer's plant sends `PEER_MINE_PLANT` (`XrrWorld():SendPeerMinePlant`); the host
-   creates the mine (`host_create_planted_mine`).
+1. **Plant.** The host and solo run vanilla `txr_mines.plant_bomb`. A peer's wrap plays the FX and
+   sends `PEER_MINE_PLANT` (`XrrWorld():SendPeerMinePlant`); the host creates the mine
+   (`host_create_planted_mine`). The peer releases the source item on vanilla's own 0 s time event
+   (`release_planted_mine`) †.
 2. **Trigger.** `txr_mines.trigger_mine` and `mine_killer` do nothing on a peer. Vanilla's trigger loop
    runs from `npc_on_update`, which peer avatars never fire, because they have their own binder. So a
    host `actor_on_update` hook feeds each avatar (`XrrPlayers():GetPeerLocalIdAt`, 1-based) through
@@ -410,9 +412,13 @@ own stash frequencies (`RF_stashes`), and quest targets (`RF_targets`) would nev
 `xrr_patch_radio.script` makes the host own both tables and keeps the vanilla scanner:
 1. **Host:** wraps `item_radio.add_target` and `add_stash` and sends each change as an `RF_BIND`
    delta. It sends the whole table, as a replace, at each join. C++ carries the blob unread
-   (`xrr_pda_send_rf_bind`, `net/xrr_rpc_pda.cpp`); its format is Lua's.
-2. **Peer:** writes the vanilla globals directly. A target whose object the peer does not hold yet is
-   parked and re-checked every 2 s.
+   (`xrr_pda_send_rf_bind`, `net/xrr_rpc_pda.cpp`); its format is Lua's. It also wraps
+   `item_radio.clear_stash` and resends the full table (`pack_rf(true, …)`), since the delta form has
+   no stash removal. A peer's loot clears the host's entry through `xrr_patch_radio.host_clear_stash`,
+   called from `xrr_on_stash_cleaned` †.
+2. **Peer:** writes the vanilla globals directly. Ids are shared host ids; there is no translation. A
+   target whose object the peer does not hold yet waits in `_pending`, is re-checked every 2 s, and
+   leaves `_pending` once its object exists †.
 3. **Removals.** A carried item is reparented, not unregistered, so vanilla would beep at it forever.
    The host clears a target when a player takes it (`host_clear_pocketed_target`, on both
    `actor_on_item_take` and `xrr_on_peer_item_take`), and drops targets whose object is gone. It does

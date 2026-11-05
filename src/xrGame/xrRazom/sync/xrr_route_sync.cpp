@@ -85,13 +85,14 @@ void handle_join_bulk(XrrReader& rd, lua_State* L)
             opened ? 1 : 0, count);
 }
 
-void send_opened(XrrNetManager* mgr, pcstr map1, pcstr map2, HSteamNetConnection originator)
+void send_opened(XrrNetManager* mgr, pcstr map1, pcstr map2, bool no_msg, HSteamNetConnection originator)
 {
     if (!map1 || !*map1 || !map2 || !*map2) return;
     XrrWriter w;
     w.w_u16(1);          // count
     w.w_str(map1);
     w.w_str(map2);
+    w.w_bool(no_msg);
     mgr->route_any_to_any(XrrMsgType::ROUTE_OPENED, w.buf, originator);
 }
 
@@ -102,7 +103,7 @@ void handle_opened(XrrReader& rd, lua_State* L, HSteamNetConnection sender)
     if (count == 0) return;
 
     // XrrStrView points into the inbound packet: valid for this frame only.
-    struct Pair { XrrStrView a, b; };
+    struct Pair { XrrStrView a, b; bool no_msg; };
     xr_vector<Pair> pairs;
     pairs.reserve(count);
 
@@ -110,11 +111,13 @@ void handle_opened(XrrReader& rd, lua_State* L, HSteamNetConnection sender)
     {
         XrrStrView a = rd.r_str();
         XrrStrView b = rd.r_str();
-        pairs.push_back({ a, b });
+        const bool no_msg = rd.r_bool();
+        pairs.push_back({ a, b, no_msg });
 
         lua_pushlstring(L, a.ptr, a.len);
         lua_pushlstring(L, b.ptr, b.len);
-        if (!xrr_lua_call_safe(L, "OnRouteOpened", 2))
+        lua_pushboolean(L, no_msg ? 1 : 0);
+        if (!xrr_lua_call_safe(L, "OnRouteOpened", 3))
             Msg("![xrRazom] OnRouteOpened: Lua call failed (handler missing?)");
     }
 
@@ -125,7 +128,7 @@ void handle_opened(XrrReader& rd, lua_State* L, HSteamNetConnection sender)
             char a[64], b[64];
             xrr_copy_strview(a, pr.a);
             xrr_copy_strview(b, pr.b);
-            send_opened(mgr, a, b, sender);
+            send_opened(mgr, a, b, pr.no_msg, sender);
         }
     }
 

@@ -26,6 +26,16 @@ end
 -- No Lua caller: the engine's kXRR_CHAT bind handler calls this global by name.
 _G.xrr_open_chat = function() open_close() end
 
+-- The engine keeps its input-open flag across a level unload; only session end clears it.
+local function close_on_unload()
+    if _box and _box:IsShown() then _box:Close() end
+    if XrrSessionActive then XrrPlayers():SetChatInputOpen(false) end
+end
+
+function on_game_start()
+    RegisterScriptCallback("actor_on_net_destroy", close_on_unload)
+end
+
 class "ChatBox" (CUIScriptWnd)
 
 function ChatBox:__init() super()

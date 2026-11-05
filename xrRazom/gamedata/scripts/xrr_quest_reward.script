@@ -39,36 +39,60 @@ end
 
 -- Reward extraction
 
-function extract(tsk)
-    local money = 0
-    local items = {}
+-- The reward condlist picks of the host's last give_reward: { id = task_id, [cond] = pick or false }.
+local picked
 
-    if tsk.reward_money then
-        local cond = tsk.reward_money
-        if type(cond) == "table" then
-            local m = xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
-            money = money + (tonumber(m) or 0)
-        end
-    end
-
-    if tsk.reward_item then
-        local cond = tsk.reward_item
-        if type(cond) == "table" then
-            local itm = xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
-            if itm and itm ~= "" then
-                for section in itm:gmatch("[^,]+") do
-                    local sec, cnt = section:match("^(.+):(%d+)$")
-                    if sec then
-                        for _ = 1, tonumber(cnt) do items[#items + 1] = sec end
-                    else
-                        items[#items + 1] = section
-                    end
-                end
+function on_game_start()
+    local orig = task_objects.CGeneralTask.give_reward
+    -- Records vanilla's own picks, so peers get the host's pick and %effects% run once.
+    function task_objects.CGeneralTask:give_reward()
+        if not XrrIsHosted() then return orig(self) end
+        local pick = xr_logic.pick_section_from_condlist
+        local rec = { id = self.id }
+        xr_logic.pick_section_from_condlist = function(obj, npc, cond)
+            local r = pick(obj, npc, cond)
+            if cond and (cond == self.reward_money or cond == self.reward_item) and rec[cond] == nil then
+                rec[cond] = r or false
             end
+            return r
         end
+        local ok, err = pcall(orig, self)
+        xr_logic.pick_section_from_condlist = pick
+        picked = rec
+        if not ok then error(err, 0) end
+    end
+end
+
+function extract(tsk)
+    local rec = picked and picked.id == tsk.id and picked
+    picked = nil
+    local function pick(cond)
+        if not cond then return nil end
+        if rec and rec[cond] ~= nil then return rec[cond] or nil end
+        return xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
     end
 
+    local money = tonumber(pick(tsk.reward_money)) or 0
+    local items = {}
+    -- Vanilla give_reward's split: any punctuation separates, a repeat is one more copy.
+    local itm = pick(tsk.reward_item)
+    if itm and itm ~= "" then
+        for _, sec in ipairs(parse_names(itm)) do items[#items + 1] = sec end
+    end
     return money, items
+end
+
+-- A peer spawns every plain entry into its actor, and a missing section asserts there.
+local function append_spawnable(parts, blob, task_id)
+    for entry in blob:gmatch("[^,]+") do
+        local base = entry:match("^(.+)__%d$")
+        if entry:sub(1, 1) == "@" or ini_sys:section_exist(entry)
+           or (base and ini_sys:section_exist(base)) then
+            parts[#parts + 1] = entry
+        else
+            printf("![xrRazom][quest] reward of %s: no section [%s], not sent", tostring(task_id), entry)
+        end
+    end
 end
 
 -- Broadcast
@@ -83,15 +107,15 @@ function broadcast(tsk)
     end
     local money, items = extract(tsk)
     local item_parts = {}
-    for _, sec in ipairs(items) do item_parts[#item_parts + 1] = sec end
+    append_spawnable(item_parts, table.concat(items, ","), tsk.id)
 
     money = money + accum.money
-    for _, blob in ipairs(accum.items) do item_parts[#item_parts + 1] = blob end
+    for _, blob in ipairs(accum.items) do append_spawnable(item_parts, blob, tsk.id) end
     accum_reset()
 
     if pend then
         money = money + pend.money
-        for _, sec in ipairs(pend.items) do item_parts[#item_parts + 1] = sec end
+        append_spawnable(item_parts, table.concat(pend.items, ","), tsk.id)
     end
 
     local items_blob = table.concat(item_parts, ",")
@@ -102,9 +126,11 @@ end
 
 -- On-fail penalties: only the on_fail effect captures, no reward fields.
 function broadcast_fail(task_id)
-    local money, item_parts = accum.money, accum.items
+    local money, blobs = accum.money, accum.items
     accum_reset()
     if not XrrIsHosted() then return end
+    local item_parts = {}
+    for _, blob in ipairs(blobs) do append_spawnable(item_parts, blob, task_id) end
     if money == 0 and #item_parts == 0 then return end
     local items_blob = table.concat(item_parts, ",")
     printf("[xrRazom][quest] broadcast_quest_fail_penalty id=%s money=%s items=[%s]",

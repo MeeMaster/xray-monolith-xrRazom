@@ -52,8 +52,6 @@ void xrr_pda_send_ranking_request(XrrNetManager* mgr, u32 actor_rank);
 void xrr_pda_send_ranking_response(XrrNetManager* mgr, HSteamNetConnection conn,
                                    const char* blob, size_t blob_len);
 
-void xrr_pda_send_info(XrrNetManager* mgr, const char* blob, size_t blob_len);
-
 // box_id is a static all.spawn invbox: the same id on both machines.
 void xrr_pda_send_stash_reveal(XrrNetManager* mgr, u32 box_id, pcstr spot_type, pcstr hint);
 

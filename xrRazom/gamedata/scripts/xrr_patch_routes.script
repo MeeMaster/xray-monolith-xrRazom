@@ -8,19 +8,31 @@
 
 local _orig_open_route = nil
 
+-- open_route's own test for a new route: one of its map spots is still missing.
+local function route_has_closed_spot(map1, map2)
+    local a = txr_routes.get_route(map1, map2)
+    if not a then return false end
+    for i = 1, #a do
+        if txr_routes.check_spot(txr_routes.get_route_info(a[i])) == false then return true end
+    end
+    return false
+end
+
 local function open_route_wrapper(map1, map2, no_msg)
+    local xpda = map1 and map2 and (XrrIsHosted() or XrrIsConnected()) and XrrPda()
+    local opens = xpda and route_has_closed_spot(map1, map2)
     _orig_open_route(map1, map2, no_msg)
-    if map1 and map2 and XrrPda() and (XrrIsHosted() or XrrIsConnected()) then
-        XrrPda():SendRouteOpened(tostring(map1), tostring(map2))
+    if opens then
+        xpda:SendRouteOpened(tostring(map1), tostring(map2), no_msg == true)
     end
 end
 
 -- C++ → Lua handlers
 
 -- The saved original, not the wrapper: an inbound route must not re-announce.
-function OnRouteOpened(map1, map2)
+function OnRouteOpened(map1, map2, no_msg)
     if not (_orig_open_route and map1 and map2) then return end
-    _orig_open_route(map1, map2, false)
+    _orig_open_route(map1, map2, no_msg == true)
     log("[xrRazom][routes] OnRouteOpened applied: "
         .. tostring(map1) .. " <-> " .. tostring(map2))
 end

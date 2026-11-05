@@ -146,13 +146,13 @@ void xrr_handle_peer_faction_change(XrrReader& rd, HSteamNetConnection sender)
     }
 }
 
-void xrr_send_host_faction_set(XrrNetManager* mgr, HSteamNetConnection conn, pcstr community)
+void xrr_send_host_faction_set(XrrNetManager* mgr, u64 peer_netid, pcstr community)
 {
     if (!mgr->is_host()) return;
 
     XrrWriter w;
     w.w_str(community ? community : "");
-    mgr->send_rpc_to_conn(conn, XrrMsgType::HOST_FACTION_SET, w.buf);
+    mgr->send_rpc_to(peer_netid, XrrMsgType::HOST_FACTION_SET, w.buf);
 }
 
 void xrr_handle_host_faction_set(XrrReader& rd, lua_State* L)
@@ -192,13 +192,11 @@ void xrr_handle_peer_disguise_input(XrrReader& rd, HSteamNetConnection sender)
 void xrr_handle_disguise_expose(XrrReader& rd, lua_State* L)
 {
     const u8   is_enem = rd.r_u8();
-    const s32  rep_hit = rd.r_s32();
     XrrStrView comm    = rd.r_str();
 
     lua_pushboolean(L, is_enem ? 1 : 0);
-    lua_pushinteger(L, rep_hit);
     lua_pushlstring(L, comm.ptr, comm.len);
-    xrr_lua_call_safe(L, "OnDisguiseExpose", 3);
+    xrr_lua_call_safe(L, "OnDisguiseExpose", 2);
 }
 
 void xrr_send_disguise_restore(XrrNetManager* mgr, u64 peer_netid, pcstr community)
@@ -242,16 +240,15 @@ u8 xrr_proxy_disguise_spike(u32 proxy_id)
 }
 
 static void send_disguise_expose(XrrNetManager* mgr, u64 peer_netid, u8 is_enem,
-                                 s32 rep_hit, pcstr npc_community)
+                                 pcstr npc_community)
 {
     XrrWriter w;
     w.w_u8(is_enem);
-    w.w_s32(rep_hit);
     w.w_str(npc_community ? npc_community : "");
     mgr->send_rpc_to(peer_netid, XrrMsgType::DISGUISE_EXPOSE, w.buf);
 }
 
-void xrr_expose_proxy(u16 proxy_id, u8 is_enem, s32 rep_hit, const char* npc_community)
+void xrr_expose_proxy(u16 proxy_id, u8 is_enem, const char* npc_community)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
@@ -269,8 +266,7 @@ void xrr_expose_proxy(u16 proxy_id, u8 is_enem, s32 rep_hit, const char* npc_com
 
     const u64 netid = mgr->dummies().peer_netid(proxy_id);
     if (netid != 0)
-        send_disguise_expose(mgr, netid, is_enem, rep_hit,
-                             npc_community ? npc_community : "");
+        send_disguise_expose(mgr, netid, is_enem, npc_community ? npc_community : "");
 }
 
 static u8 g_peer_disguise_suspicion = 0;
@@ -455,27 +451,23 @@ namespace
         }
     }
 
-    // In Lua because the faction-matrix hits need the game_relations tables; returns
-    // the reputation hit forwarded to the owning peer.
-    s32 disg_lua_expose_penalty(pcstr comm, pcstr true_faction, bool is_enem)
+    // In Lua because the faction-matrix hit needs the game_relations tables.
+    void disg_lua_expose_penalty(pcstr comm, pcstr true_faction, bool is_enem)
     {
         lua_State* L = ai().script_engine().lua();
-        if (!L) return 0;
+        if (!L) return;
         lua_getglobal(L, "XrrDisguiseExposePenalty");
-        if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return 0; }
+        if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
         lua_pushstring(L, comm ? comm : "");
         lua_pushstring(L, true_faction ? true_faction : "");
         lua_pushboolean(L, is_enem ? 1 : 0);
-        if (!xrr_lua_pcall(L, 3, 1, "XrrDisguiseExposePenalty")) return 0;
-        const s32 rep_hit = static_cast<s32>(lua_tonumber(L, -1));
-        lua_pop(L, 1);
-        return rep_hit;
+        xrr_lua_pcall(L, 3, 0, "XrrDisguiseExposePenalty");
     }
 
     void disg_host_expose(u16 proxy_id, pcstr comm, bool is_enem, pcstr true_faction,
                           DisguiseProxyMem& mem)
     {
-        const s32 rep_hit = disg_lua_expose_penalty(comm, true_faction, is_enem);
+        disg_lua_expose_penalty(comm, true_faction, is_enem);
 
         // Capped at 24h: repeated exposes compound the growth and would overflow the
         // float→u32 cast.
@@ -488,9 +480,9 @@ namespace
         mem.highest_id    = u16(-1);
         disg_push_suspicion(proxy_id, mem);
 
-        xrr_expose_proxy(proxy_id, is_enem ? 1 : 0, rep_hit, comm);
-        Msg("[xrRazom] disguise expose: proxy=%u caught-by-comm=%s is_enem=%d rep_hit=%d",
-            static_cast<u32>(proxy_id), comm ? comm : "", is_enem ? 1 : 0, rep_hit);
+        xrr_expose_proxy(proxy_id, is_enem ? 1 : 0, comm);
+        Msg("[xrRazom] disguise expose: proxy=%u caught-by-comm=%s is_enem=%d",
+            static_cast<u32>(proxy_id), comm ? comm : "", is_enem ? 1 : 0);
     }
 
     void disg_cool_and_expire(XrrNetManager* mgr, u16 proxy_id, DisguiseProxyMem& mem, u32 now_ms)

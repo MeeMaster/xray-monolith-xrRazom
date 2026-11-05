@@ -559,7 +559,11 @@ Two rules follow:
 `pda.calculate_rankings` with a `RANKING_REQUEST` carrying the actor's rank (5 s cooldown, plus a
 prefetch 3 s after `actor_on_first_update`). The host's `on_ranking_request` builds the list and the
 peer's place and answers `RANKING_RESPONSE`. On the host, vanilla's sweep filters on `IsStalker`, so
-avatars are inserted afterwards by rank, read through their client objects (`avatar_entry_obj`).
+avatars are inserted afterwards by rank, read through their client objects (`avatar_entry_obj`). They
+enter the list vanilla refilled in place, fetched once with `pda.get_coc_ranking_list()`. The host's
+own row is named by `coc_rankings_set_name` for `AC_ID` rows: the natural place plus the avatars of
+strictly higher rank, since vanilla's place is a local the insert cannot shift †. The response blob
+carries no `is_actor` flag.
 
 **A row renders once, so a rising rank needs a forced refresh.** `CUIRankingsCoC::Update` calls
 `set_name` / `set_description` only when a row enters the list. `coc_rankings_can_show` hides the
@@ -593,9 +597,11 @@ own count of it. `disg_count_watched_minute` (`sync/xrr_disguise_sync.cpp`) cred
 is vanilla's `increment_disguise_statistic`. These credits send rank and reputation 0, so the peer's own
 `game_statistics` values apply (`OnStatIncrement` turns 0 into nil).
 
-**A shared encyclopedia unlock does not count `articles`.** Vanilla `unlock_article` increments the
-stat, so `xrr_patch_encyclopedia.script` mutes `increment_statistic` during an inbound apply. Only the
-player who found the entry gets the count and its rank.
+**A shared encyclopedia unlock does not count `notes` or `articles`.** Vanilla `unlock_note` and
+`unlock_article` increment the stat, so `xrr_patch_encyclopedia.script` mutes `increment_statistic`
+around every remote apply (`apply_muted`). Only the player who found the entry gets the count and its
+rank. A single note applied mid-game keeps its notification; the notification mutes apply to articles
+and to the join bulk †.
 
 **`OnPeerStatsRestore` sets counts; it never increments them.** It writes `actor_statistics[k].count`
 as `game_statistics.load_state` does (`xrr_net_client.script`). `increment_statistic` would award the
@@ -715,18 +721,20 @@ ticks on a peer, so vanilla's suspicion in `npc_on_update` is dead there. Hostil
 anyway. So:
 1. **Peer:** a 1 Hz poll (`peer_report`, armed by the restore) reports a community change
    (`PEER_DISGUISE`) and, while disguised, its half of the suspicion formula (`PEER_DISGUISE_INPUT`):
-   the item factor and the spike, from its own MCM weights.
+   the item factor and the spike, from its own MCM weights. The spike also includes vanilla's
+   equipment-slot-change spike (a scan of the actor's slots in the same poll, outside a disguise zone;
+   the first scan only seeds) †.
 2. **Host:** `xrr_disguise_host_tick` (`sync/xrr_disguise_sync.cpp`) runs vanilla's formula, ported
    to C++, at 4 Hz: awareness, distance, stay time, the best-enemy discount, and speed from the
    avatar's own movement. The weights come from Lua `refresh_host_config` (`xrr_patch_disguise.script`).
 3. **Host:** at the break point it calls `XrrDisguiseExposePenalty` (through
-   `disg_lua_expose_penalty`), which runs vanilla's `expose_actor` lines (the faction-relation hit
-   under dynamic relations, `change_faction_relations`, and the goodwill hit,
-   `change_factions_community_num`) and returns the reputation hit; an enemy catch, or one by the true
-   faction, returns 0 and changes nothing. It reverts the
-   avatar's community and sends `DISGUISE_EXPOSE` with that hit.
-4. **Peer:** `OnDisguiseExpose` runs the local half: `set_comm(default)`, the reputation hit, the
-   banner.
+   `disg_lua_expose_penalty`), which applies only the faction-relation hit under dynamic relations
+   (`change_faction_relations`) and returns nothing (the goodwill and reputation lines of vanilla's
+   `expose_actor` error and never apply, see the known gaps); an enemy catch, or one by the true
+   faction, changes nothing. It reverts the
+   avatar's community and sends `DISGUISE_EXPOSE` (a `u8` is-enemy flag and the catching community),
+   which carries no reputation hit †.
+4. **Peer:** `OnDisguiseExpose()` runs the local half: `set_comm(default)` and the banner †.
 5. **Host → peer:** `DISGUISE_SUSPICION` feeds the vanilla suspicion bar. The peer overrides
    `gameplay_disguise.hud_update` only while `XrrIsConnected()`.
 6. **Host → others:** `DISGUISE_MIRROR` puts a player's community on every other copy of its body.
@@ -1138,8 +1146,8 @@ Behaviour:
 - **An exposure costs no goodwill or reputation, as solo.** Vanilla `expose_actor` passes a faction
   name to `change_factions_community_num`, whose `change_community_goodwill` binding takes an int, so
   it errors before its goodwill and reputation hits; only the relation hit lands.
-  `XrrDisguiseExposePenalty` applies that one hit and returns 0, and `DISGUISE_EXPOSE` keeps its
-  `rep_hit` field, always 0.
+  `XrrDisguiseExposePenalty` applies that one hit and returns nothing, and `DISGUISE_EXPOSE` carries no
+  reputation field †.
 - **Disguise:** the peer's re-disguise block after an exposure checks `anybody_see` (what mirrors
   perceive), not the host's `anybody_remember`, so the host can expose it again at once. Per-NPC
   suspicion memory resets on save and load, which errs in the player's favour. Another player's

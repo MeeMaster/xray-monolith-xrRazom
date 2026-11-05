@@ -250,10 +250,9 @@ local function dyn_update_peer_aware()
 end
 
 local function on_emission_end_sync(typ, _, name)
-    if not XrrIsHost() then return end
+    if not XrrHosting then return end
     if typ ~= "anomalies" then return end
     if name ~= "emission_end" and name ~= "psi_storm_end" then return end
-    if not XrrNet() then return end
 
     printf("[xrRazom][AnomalySync] HOST emission_end detected, scheduling sync broadcast (3s)")
 
@@ -288,7 +287,11 @@ end
 -- artefact_ways_by_id still empty; the zone assigns the paths once it spawns.
 local orig_az_net_spawn = bind_anomaly_zone.anomaly_zone_binder.net_spawn
 
+-- XrrWillHost: the host's zones spawn at load, before its socket opens.
 local function patched_az_net_spawn(self, se_abstract)
+    if not (XrrSessionActive or XrrWillHost()) then
+        return orig_az_net_spawn(self, se_abstract)
+    end
     local ok = orig_az_net_spawn(self, se_abstract)
     if not ok then return false end
 
@@ -461,7 +464,7 @@ local pa_tg    = 0
 
 -- Reimplements vanilla's pulse update so the chosen strike position can be broadcast.
 local function pulse_update_wrapper()
-    if not (XrrNet() and (XrrIsHosted() or XrrIsConnected())) then
+    if not XrrSessionActive then
         if _orig_pulse_update then return _orig_pulse_update() end
         return
     end

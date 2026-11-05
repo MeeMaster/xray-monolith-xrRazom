@@ -32,8 +32,9 @@ The board is a headless dialog, run once per nearby NPC (`478/pda_taskboard.scri
 
 The mod's `create_overrides` rewires `get_speaker`, `mob_trade.GetTalkingNpc` and `db.actor:is_talking`
 game-wide while that id is set: [ui-dxml-fonts.md](../../engine/ui-dxml-fonts.md#the-pda-taskboard).
-Its `GetTalkingNpc` wrap is installed from `on_game_load`, after our `apply()`, so it wraps ours
-([HOOK_SURFACE.md](../HOOK_SURFACE.md#capture-timing-audit), "Refuted, do not re-flag").
+Its `GetTalkingNpc` wrap is installed from `on_game_load`, after our `apply()`. Our `GetTalkingNpc` and
+`get_speaker` wrap the installed originals, so the order no longer matters and both wraps chain †
+([HOOK_SURFACE.md](../HOOK_SURFACE.md#capture-timing-audit)).
 
 ## What xrRazom proper provides
 

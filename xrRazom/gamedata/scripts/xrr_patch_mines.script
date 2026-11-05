@@ -64,24 +64,20 @@ function on_game_start()
         return
     end
 
+    -- A peer plants on the host; the source item goes as in vanilla, on a 0 s
+    -- time event after the plant.
+    local vanilla_plant_bomb = txr_mines.plant_bomb
     function txr_mines.plant_bomb(obj, mode, delay)
+        if XrrIsHost() then return vanilla_plant_bomb(obj, mode, delay) end
+
         local section = obj:section()
         local sfx     = FX_BY_SECTION[section]
         if sfx then actor_effects.play_item_fx(sfx) end
 
-        local pos  = db.actor:position()
-        local lvid = db.actor:level_vertex_id()
-        local gvid = db.actor:game_vertex_id()
-
-        -- Vanilla releases the source item before planting.
-        alife_release(obj)
-
-        if XrrIsHost() then
-            host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
-        else
-            XrrWorld():SendPeerMinePlant(section, mode, delay or FUSE_TIME,
-                                         pos.x, pos.y, pos.z, lvid, gvid)
-        end
+        local pos = db.actor:position()
+        XrrWorld():SendPeerMinePlant(section, mode, delay or FUSE_TIME, pos.x, pos.y, pos.z,
+                                     db.actor:level_vertex_id(), db.actor:game_vertex_id())
+        CreateTimeEvent(0, "release_planted_mine", 0, txr_mines.release_item, obj:id())
     end
 
     -- Vanilla looks trigger_mine up by name at call time, so a field wrap lands.

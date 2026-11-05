@@ -630,11 +630,12 @@ talking depends on, `use` and `snd_on_use`, per player. `player_faction` reads t
 `character_community()` and strips an `actor_` prefix; it never calls the `character_community` global.
 Known gaps:
 - Greeting and animation keep the profile baked against the host.
-- While the host has peers (`meet_sync_active()`), `eva_evaluate` (`xrr_patch_meet.script`)
-  re-implements `xr_meet.evaluator_contact.evaluate` and never calls the captured original, so a mod's
-  wrap of it is skipped: GAMMA Perk-Based Artefacts' Phantom Pacifist (`af_star_phantom` /
-  `af_moh_invisibility`) stops working on the host. The `process_npc_usability` wrap calls the original
-  first, so PBA's wrap of that survives.
+- While the host has peers (`meet_sync_active()`), `eva_evaluate` (`xrr_patch_meet.script`) calls the
+  captured `xr_meet.evaluator_contact.evaluate` first, so a mod's veto in it is honoured: GAMMA
+  Perk-Based Artefacts' Phantom Pacifist (`af_star_phantom` / `af_moh_invisibility`) applies per NPC, and
+  so also suppresses the NPC's reaction to peers. Only when the original reached `update()` does the
+  wrap add vanilla's remaining gates (the `gtfo` and commander-threat checks) per peer †. The
+  `process_npc_usability` wrap calls the original first as well.
 
 ### Helicopters
 

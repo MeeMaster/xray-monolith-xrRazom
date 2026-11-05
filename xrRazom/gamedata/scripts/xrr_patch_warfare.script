@@ -41,10 +41,9 @@ end
 -- Mirrors vanilla process_manual_capture 1:1; only the two actor-distance
 -- checks and the message routing differ.
 local function process_manual_capture_mp(smart)
-    local stw     = smart_terrain_warfare
-    local players = XrrPlayers()
+    local stw = smart_terrain_warfare
 
-    if not (XrrIsHost and XrrIsHost() and players and players:GetPeerCount() > 0) then
+    if not (XrrHosting and XrrPeerCount > 0) then
         return _orig(smart)
     end
 

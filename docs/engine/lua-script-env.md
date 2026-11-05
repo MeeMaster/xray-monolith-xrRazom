@@ -533,9 +533,7 @@ delegates to nothing, with no error and no log line. The tell is a split by role
 - On the peer it works, because the peer path runs xrRazom's own code and never calls the original.
 
 **xrRazom: a wrapper that computes its own answer instead of calling its captured original also drops
-every wrap installed before the capture.** Example: `eva_evaluate` (`xrr_patch_meet.script`)
-re-implements `evaluator_contact.evaluate` while the host has peers and never calls the original, so
-GAMMA Perk-Based Artefacts' wrap of it does not run then. Suppressing in a role (`NOP`, `RETURN_*`, an
+every wrap installed before the capture.** Suppressing in a role (`NOP`, `RETURN_*`, an
 empty body) is the sanctioned shape; a substitute body is the defect class.
 
 **Vanilla: a class is a field of its module.** `class "heli_combat"` in `heli_combat.script` is

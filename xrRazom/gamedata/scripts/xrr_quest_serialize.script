@@ -7,23 +7,21 @@
 
 -- Pstor variable collection
 
+-- The task's own var and its "<task_id>_*" vars; x_task_1 must not pick up x_task_10's.
 function collect_task_variables(task_id, out)
     if not (task_id and db.actor) then return end
+    if _G.xrr_local_tasks and _G.xrr_local_tasks[task_id] then return end
     local actor_st = db.storage[db.actor:id()]
-    if actor_st and actor_st.pstor then
-        for var_name, val in pairs(actor_st.pstor) do
-            if string.find(tostring(var_name), "^" .. task_id) then
-                local mtype = type(val)
-                if mtype ~= "function" and mtype ~= "userdata" then
-                    out[var_name] = val
-                end
+    if not (actor_st and actor_st.pstor) then return end
+    local prefix = task_id .. "_"
+    for var_name, val in pairs(actor_st.pstor) do
+        local name = tostring(var_name)
+        if name == task_id or name:sub(1, #prefix) == prefix then
+            local mtype = type(val)
+            if mtype ~= "function" and mtype ~= "userdata" then
+                out[var_name] = val
             end
         end
-    end
-    local sec = utils_data.load_var(db.actor, task_id .. "_fetch")
-    if sec then
-        out[task_id .. "_fetch"]       = sec
-        out[task_id .. "_fetch_count"] = utils_data.load_var(db.actor, task_id .. "_fetch_count")
     end
 end
 
@@ -35,7 +33,12 @@ function serialize_quest_vars(vars)
     for k, v in pairs(vars) do
         local t = type(v)
         if t == "string" then
-            parts[#parts + 1] = tostring(k) .. "\ts\t" .. v
+            -- A newline would split the line, a \3 the whole quest blob.
+            if v:find("[\n\3]") then
+                printf("![xrRazom][quest] quest var %s holds a line break, not sent", tostring(k))
+            else
+                parts[#parts + 1] = tostring(k) .. "\ts\t" .. v
+            end
         elseif t == "number" then
             parts[#parts + 1] = tostring(k) .. "\tn\t" .. tostring(v)
         elseif t == "boolean" then

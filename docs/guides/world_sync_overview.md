@@ -198,6 +198,10 @@ measured against the host's clock.
   while connected. `start` runs only when forced by the host's `EMISSION`, and `kill_objects_at_pos` is held
   (`hold_npc_sweep`, on `XrrIsClient()` so the orphaned frames after a host drop hold too): NPC deaths are
   the host's.
+- A `WEATHER_SYNC` that arrives while the peer's own surge or psi storm runs is stored (the latest one
+  wins) and applied at that emission's end, from the wraps of `end_surge` and the psi `finish`
+  (`apply_deferred_weather`). The old empty-name branch, which re-selected weather on the peer, is
+  gone †.
 - `peer_init_emission_managers` (on `on_game_load`) creates and initializes both managers at world entry,
   surge first (psi's `initialize()` reads `surge_manager.SurgeManager.ini`). A peer's m_data holds no
   manager state, so without it both stay nil until the first `main_loop` tick, and

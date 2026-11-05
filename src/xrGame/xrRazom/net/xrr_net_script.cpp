@@ -181,8 +181,8 @@ static bool   lua_pda_is_applying_remote_achievement(XrrPdaFacade*)
 static bool   lua_pda_is_applying_remote_info(XrrPdaFacade*)
                                                   { return xrr_applying_remote_info_portion(); }
 
-static void   lua_pda_send_route_opened(XrrPdaFacade*, pcstr map1, pcstr map2)
-                                                  { XrrRouteSync::send_opened(M(), map1, map2); }
+static void   lua_pda_send_route_opened(XrrPdaFacade*, pcstr map1, pcstr map2, bool no_msg)
+                                                  { XrrRouteSync::send_opened(M(), map1, map2, no_msg); }
 
 static void   lua_pda_send_encyclopedia_unlocked(XrrPdaFacade*, pcstr section)
                                                   { XrrEncyclopediaSync::send_unlocked(M(), section); }
@@ -206,11 +206,6 @@ static void lua_pda_send_ranking_request(XrrPdaFacade*, u32 actor_rank)
 
 static void lua_pda_send_ranking_response(XrrPdaFacade*, u32 conn, pcstr blob, u32 blob_len)
 { xrr_pda_send_ranking_response(M(), conn, blob ? blob : "", blob_len); }
-
-static void lua_pda_send_info(XrrPdaFacade*, pcstr blob, u32 blob_len)
-{
-    xrr_pda_send_info(M(), blob ? blob : "", blob_len);
-}
 
 static void lua_pda_send_stash_reveal(XrrPdaFacade*, u32 box_id, pcstr spot_type, pcstr hint)
 { xrr_pda_send_stash_reveal(M(), box_id, spot_type, hint); }
@@ -275,6 +270,16 @@ static const char* lua_players_peer_nick_by_conn(XrrPlayersFacade*, u32 conn)
     const XrrPlayerManager* pm = M()->get_player_manager();
     nick = pm ? pm->peer_nickname_by_conn(static_cast<HSteamNetConnection>(conn)) : xr_string();
     return nick.c_str();
+}
+
+// "0" when the connection names no peer.
+static const char* lua_players_peer_netid_by_conn(XrrPlayersFacade*, u32 conn)
+{
+    static char buf[32];
+    const XrrPlayerManager* pm = M()->get_player_manager();
+    const u64 netid = pm ? pm->netid_by_conn(static_cast<HSteamNetConnection>(conn)) : 0;
+    snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(netid));
+    return buf;
 }
 
 void  xrr_hit_scale_declare(pcstr key, float factor);
@@ -905,8 +910,9 @@ static void lua_alife_send_quest_accept_fetch(XrrAlifeFacade*, pcstr task_id, u3
 static void lua_alife_send_quest_skip(XrrAlifeFacade*, u32 npc_host_id)
 { xrr_pda_send_quest_skip(M(), npc_host_id); }
 
-static void lua_alife_send_faction_set(XrrAlifeFacade*, u32 conn, pcstr community)
-{ xrr_send_host_faction_set(M(), conn, community ? community : ""); }
+// By netid: a connection handle names no one after its peer reconnects.
+static void lua_alife_send_faction_set_to(XrrAlifeFacade*, pcstr netid_str, pcstr community)
+{ xrr_send_host_faction_set(M(), xrr_str_to_u64(netid_str), community ? community : ""); }
 
 static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 money,
                                         pcstr items_blob)
@@ -1243,6 +1249,7 @@ void xrr_script_register(lua_State* L)
             .def("AvatarMoveState",              &lua_players_avatar_move_state)
             .def("PeerNickByNetid",              &lua_players_peer_nick_by_netid)
             .def("PeerNickByConn",               &lua_players_peer_nick_by_conn)
+            .def("PeerNetidByConn",              &lua_players_peer_netid_by_conn)
             .def("DeclareHitScale",              &lua_players_declare_hit_scale)
             .def("RelayedHitScale",              &lua_players_relayed_hit_scale)
             .def("HasPeerData",                  &lua_players_has_peer_data)
@@ -1333,7 +1340,7 @@ void xrr_script_register(lua_State* L)
             .def("SendQuestAccept",          &lua_alife_send_quest_accept)
             .def("SendQuestAcceptFetch",     &lua_alife_send_quest_accept_fetch)
             .def("SendQuestSkip",            &lua_alife_send_quest_skip)
-            .def("SendFactionSet",           &lua_alife_send_faction_set)
+            .def("SendFactionSetTo",         &lua_alife_send_faction_set_to)
             .def("SendQuestReward",          &lua_alife_send_quest_reward)
             .def("PartyItemCount",           &lua_alife_party_item_count)
             .def("PeerRecordHolds",          &lua_alife_peer_record_holds)
@@ -1387,7 +1394,6 @@ void xrr_script_register(lua_State* L)
             .def("SendStatIncrementAll",        &lua_pda_send_stat_increment_all)
             .def("SendRankingRequest",          &lua_pda_send_ranking_request)
             .def("SendRankingResponse",         &lua_pda_send_ranking_response)
-            .def("SendPdaInfo",                 &lua_pda_send_info)
             .def("SendPdaStashReveal",          &lua_pda_send_stash_reveal)
             .def("RegisterMapSpot",             &lua_pda_register_map_spot),
 
