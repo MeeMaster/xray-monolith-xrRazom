@@ -10,6 +10,7 @@ local last_sent_comm = nil
 local last_sent_true = nil   -- last reported TRUE faction (PEER_FACTION_CHANGE)
 local next_peer_tg   = 0
 local peer_spike     = 0   -- re-tracked locally (vanilla's gameplay_disguise spike is a file-local)
+local peer_equipment = {}
 
 -- Disarmed until the host's restore arrives, or a rejoin reports its TRUE faction
 -- over the disguise. The restore waits for the update tick: is_disguised needs
@@ -78,6 +79,20 @@ local function peer_report()
     end
     peer_spike = 0   -- vanilla resets spike every actor-update window
 
+    -- Vanilla's actor_on_update slot scan; its disguise_equipment is a file-local too.
+    if not (gd and gd.inside_disguise_zone and gd.inside_disguise_zone()) then
+        for i = 1, 13 do
+            if i ~= 10 and i ~= 11 then
+                local item = db.actor:item_in_slot(i)
+                local id = item and item:id() or 0
+                if id ~= peer_equipment[i] then
+                    if peer_equipment[i] then peer_spike = 15 end   -- the first scan only seeds
+                    peer_equipment[i] = id
+                end
+            end
+        end
+    end
+
     -- The vanilla "default" community, NOT the live one a disguise swaps.
     local true_comm = get_actor_true_community and get_actor_true_community()
     if true_comm and true_comm ~= "" then
@@ -111,16 +126,13 @@ function OnDisguiseRestore(community)
 end
 
 -- DISGUISE_EXPOSE (host → peer): run the LOCAL half of vanilla expose_actor.
-function OnDisguiseExpose(is_enem, rep_hit, npc_community)
+function OnDisguiseExpose()
     local gd = gameplay_disguise
     if not (gd and db.actor) then return end
     local def = (gd.get_default_comm and gd.get_default_comm())
                 or (character_community(db.actor):sub(7)) or "stalker"
     if gd.set_msg  then gd.set_msg("st_disguse_actor_exposed", def) end
     if gd.set_comm then gd.set_comm(def) end                 -- revert community; clears is_disguised
-    if rep_hit and rep_hit ~= 0 then
-        game_statistics.increment_reputation(rep_hit)        -- peer owns its reputation (PEER_PROGRESS)
-    end
     last_sent_comm = nil   -- force an immediate community re-report so host + peer agree
 end
 
@@ -217,16 +229,15 @@ end
 
 -- No Lua caller: the engine's evaluator calls this on break_point. Applies the one hit
 -- vanilla expose_actor lands: its goodwill call passes a faction name for an id and
--- errors, so neither that nor its reputation hit ever applies. Returns that reputation hit.
+-- errors, so neither that nor its reputation hit ever applies.
 function XrrDisguiseExposePenalty(comm, true_faction, is_enem)
-    if is_enem or comm == true_faction then return 0 end
+    if is_enem or comm == true_faction then return end
     if (ui_options.get("alife/general/dynamic_relations") == true)
        and (not game_relations.is_faction_unaffected(comm))
        and (not game_relations.is_faction_unaffected(true_faction))
        and (not game_relations.is_faction_pair_unaffected(comm, true_faction)) then
         game_relations.change_faction_relations(comm, true_faction, relation_hit)
     end
-    return 0
 end
 
 -- Dispatch + callback registration

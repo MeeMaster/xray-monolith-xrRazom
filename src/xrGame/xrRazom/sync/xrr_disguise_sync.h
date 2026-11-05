@@ -32,7 +32,7 @@ void xrr_send_peer_faction_change(XrrNetManager* mgr, pcstr community);
 
 void xrr_handle_host_faction_set(XrrReader& rd, lua_State* L);
 
-void xrr_send_host_faction_set(XrrNetManager* mgr, HSteamNetConnection conn, pcstr community);
+void xrr_send_host_faction_set(XrrNetManager* mgr, u64 peer_netid, pcstr community);
 
 // Host-authoritative suspicion and exposure
 
@@ -57,7 +57,7 @@ u8          xrr_proxy_disguise_item_factor(u32 proxy_id);
 u8          xrr_proxy_disguise_spike(u32 proxy_id);
 
 // The relation/goodwill penalty is not applied here; the evaluator runs it in Lua first.
-void xrr_expose_proxy(u16 proxy_id, u8 is_enem, s32 rep_hit, const char* npc_community);
+void xrr_expose_proxy(u16 proxy_id, u8 is_enem, const char* npc_community);
 
 // Suspicion meter, 0..100.
 void xrr_handle_disguise_suspicion(XrrReader& rd);

@@ -130,6 +130,15 @@ exists where it used to.
 changes. `xrr_peer_mdata.dump_keys` is gone; set the flag
 `xrr_peer_mdata.dump_sends = true` to log the keys each send carries.
 
+## Changes since 1.4
+
+**Removed:**
+
+| 1.4 | What to do instead |
+| --- | --- |
+| `XrrPda():SendPdaInfo(blob, len)` | nothing — a PDA's `info` reaches peers through item sync's `se_object` `info` key † |
+| `XrrAlife():SendFactionSet(conn, community)` | `XrrAlife():SendFactionSetTo(netid_str, community)`; `XrrPlayers():PeerNetidByConn(conn)` maps a connection to its netid † |
+
 ---
 
 ## Conventions used throughout
@@ -353,6 +362,7 @@ only for the duration of one UI build, and key persistent state on netid.
 | `GetPeerFaction(nickname)` | `string` | `string` | Host-only: true faction from `peer_db`, keyed by nickname. `""` off the host. |
 | `PeerNickByNetid(netid)` | `string` | `string` | Host: a connected peer's nickname — the key `GetPeerFaction`, `HasPeerData` and `…PeerVarOf` take — from its netid. Needs no live avatar. `""` when unknown. |
 | `PeerNickByConn(conn)` | `number` | `string` | Host: the same, from an inbound handler's `conn`. |
+| `PeerNetidByConn(conn)` | `number` | `string` | Host: the peer's netid (decimal string) from an inbound handler's `conn`; `"0"` when unknown †. |
 | `HasPeerData(nickname)` | `string` | `bool` | Host-only: a `peer_db` record with a created character exists for this nickname. |
 | `GetPeerLocalIdByConn(conn)` | `number` | `number` | Host-side: resolve an inbound handler's `conn` to the acting peer's avatar id. `0` if unresolved. Use this in host-side dialog-delegation handlers so relation changes aim at the *acting* peer rather than the host actor. |
 | `PlayerDummyPeerNetid(host_id)` | `number` | `string` | Avatar entity id → owning peer's netid. `"0"` when the id is not an avatar. |
@@ -602,7 +612,7 @@ reward.
 | `SendQuestAcceptFetch(task_id, npc_host_id, fetch_sec, fetch_count)` | `string, number, string, number` | Same, but carries the peer's randomly-chosen fetch item so the host adopts it instead of re-rolling — both journals then agree on the item. |
 | `SendQuestSkip(npc_host_id)` | `number` | Peer declined. |
 | `SendQuestReward(task_id, money, items_blob)` | `string, number(s32), string` | Host → party: money and items. Goodwill is not part of it — faction goodwill follows the host's own changes. (1.3 took a fourth `gw_blob` argument.) |
-| `SendFactionSet(conn, community)` | `number, string` | Host commands **one** peer (by the `conn` from its accept) to change its true faction locally. Used by the DRX cf-task redirect so the host's own actor stays unchanged. Host-only. |
+| `SendFactionSetTo(netid_str, community)` | `string, string` | Host commands **one** peer (by netid) to change its true faction locally. Goes to the peer's current connection; dropped with a log if it is not connected. Used by the DRX cf-task redirect so the host's own actor stays unchanged. Host-only †. |
 
 ### Party-wide fetch items
 
@@ -658,7 +668,6 @@ original, never the wrapper that calls these.
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SendPdaInfo(blob, blob_len)` | `string, number` | Push a serialized PDA-info payload. |
 | `SendPdaStashReveal(box_id, spot_type, hint)` | `number, string, string` | Reveal a stash on the party's maps. |
 
 ### Map markers
@@ -716,7 +725,7 @@ see the [modding guide](modding_guide.md#49-cutscenes-and-restrictor-effects-reg
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SendWorldEffector(kind, name, id, loop, param)` | `number(u8), string, number(u16), number(u8), float` | Post-process / camera / sound / particle effects. `kind`: `0` stop-cam, `1` cam, `2` add pp, `3` remove pp, `4` add complex, `5` remove complex, `6` sound, `7` particle, `8` set pp factor. `loop` is `0`/`1`. The C++ relay is kind-agnostic — it forwards the tuple to the `OnWorldEffector` Lua handler in `xrr_patch_effects.script`, which owns the meaning. Peers apply relayed effectors in a separate id space so they cannot collide with peer-local handles. A mod patch calls `xrr_patch_effects.relay_sound` / `relay_cam` / `relay_stop_cam` rather than this. |
+| `SendWorldEffector(kind, name, id, loop, param)` | `number(u8), string, number(u16), number(u8), float` | Post-process / camera / sound / particle effects. `kind`: `0` stop-cam, `1` cam, `2` add pp, `3` remove pp, `4` add complex, `5` remove complex, `6` sound, `7` particle, `8` set pp factor. `loop` is `0`/`1`. The C++ relay is kind-agnostic — it forwards the tuple to the `OnWorldEffector` Lua handler in `xrr_patch_effects.script`, which owns the meaning. Peers apply relayed effectors in a separate id space so they cannot collide with peer-local handles. A mod patch calls `xrr_patch_effects.relay_sound` / `relay_cam` / `relay_stop_cam` rather than this. The host relays an add once per id; for a non-looped pp or camera effector that dedup entry expires after the effector's length, so a re-add reaches peers again, and the tables reset at session end †. |
 
 ### Containers (boxes / corpses)
 

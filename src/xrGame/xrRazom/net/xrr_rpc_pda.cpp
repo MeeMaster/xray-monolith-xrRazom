@@ -479,14 +479,6 @@ void xrr_pda_send_ranking_response(XrrNetManager* mgr, HSteamNetConnection conn,
     mgr->send_rpc_to_conn(conn, XrrMsgType::RANKING_RESPONSE, w.buf);
 }
 
-void xrr_pda_send_info(XrrNetManager* mgr, const char* blob, size_t blob_len)
-{
-    XrrWriter w;
-    const auto* b = reinterpret_cast<const u8*>(blob);
-    w.buf.insert(w.buf.end(), b, b + blob_len);
-    mgr->send_rpc_all(XrrMsgType::PDA_INFO, w.buf);
-}
-
 void xrr_pda_send_stash_reveal(XrrNetManager* mgr, u32 box_id, pcstr spot_type, pcstr hint)
 {
     XrrWriter w;
@@ -520,15 +512,6 @@ static void handle_ranking_response(lua_State* L, XrrReader& rd)
     rd.p = rd.end;
     lua_pushlstring(L, blob, blob_len);
     xrr_lua_call_safe(L, "OnRankingResponse", 1);
-}
-
-static void handle_pda_info(lua_State* L, XrrReader& rd)
-{
-    size_t blob_len = rd.end - rd.p;
-    const char* blob = reinterpret_cast<const char*>(rd.p);
-    rd.p = rd.end;
-    lua_pushlstring(L, blob, blob_len);
-    xrr_lua_call_safe(L, "OnPdaInfo", 1);
 }
 
 static void handle_pda_stash_reveal(lua_State* L, XrrReader& rd)
@@ -573,7 +556,6 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::STAT_INCREMENT:       handle_stat_increment(L, rd); return true;
     case XrrMsgType::RANKING_REQUEST:      handle_ranking_request(L, rd, sender); return true;
     case XrrMsgType::RANKING_RESPONSE:     handle_ranking_response(L, rd); return true;
-    case XrrMsgType::PDA_INFO:             handle_pda_info(L, rd); return true;
     case XrrMsgType::PDA_STASH_REVEAL:     handle_pda_stash_reveal(L, rd); return true;
     case XrrMsgType::RF_BIND:              handle_rf_bind(L, rd); return true;
     default: return false;

@@ -165,7 +165,6 @@ XRR_MSG( SCRIPT_EVENT,            0, "SCRIPT_EVT"    )  // any↔any: a named mo
 XRR_MSG( STAT_INCREMENT,          0, "STAT_INC"      )
 XRR_MSG( RANKING_REQUEST,         0, "RANK_REQ"      )
 XRR_MSG( RANKING_RESPONSE,        0, "RANK_RESP"     )  // opaque Lua blob
-XRR_MSG( PDA_INFO,                0, "PDA_INFO"      )
 XRR_MSG( PDA_STASH_REVEAL,        0, "PDA_STASH_RV"  )  // from a looted NPC PDA
 XRR_MSG( RF_BIND,                 0, "RF_BIND"       )  // RF-receiver frequency tables; the host owns the roll
 XRR_MSG( RADIO_CHANNEL_STATE,     0, "RADIO_CH"      )  // one channel-clock transition, keyed by filename

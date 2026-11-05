@@ -14,7 +14,7 @@ local _orig_coc_set_hint  = pda.coc_rankings_set_hint
 local _orig_coc_set_icon  = pda.coc_rankings_set_icon
 local _orig_coc_show_brd  = pda.coc_rankings_show_border
 
-local _ranking_cache = {}   -- { [index] = { name, rank, comm, rep, icon, rank_name, rep_name, is_actor } }
+local _ranking_cache = {}   -- { [index] = { name, rank, comm, rep, icon, rank_name, rep_name } }
 local _ranking_place = 9999
 local _ranking_count = 0
 local _ranking_last_request = 0
@@ -23,6 +23,16 @@ local RANKING_COOLDOWN_MS = 5000
 -- refresh lever is can_show. _forced_dirty drops the actor row for one frame so it re-renders.
 local _ranking_got_reply = false
 local _forced_dirty = false
+
+-- Host ranking state. calculate_rankings refills vanilla's list in place
+-- (iempty_table), so one fetch holds; the getter logs ten lines per call.
+local _host_list = nil
+local _host_actor_place = nil   -- vanilla's place plus the avatars ranked above the host
+
+local function host_ranking_list()
+    if not _host_list then _host_list = pda.get_coc_ranking_list() end
+    return _host_list
+end
 
 -- Avatar rows go through the CLIENT object: the avatar CSE serves none of the
 -- trader/creature luabind methods (rank/character_name resolve nil and crash).
@@ -33,13 +43,8 @@ local function avatar_entry_obj(id)
     return level.object_by_id(id)
 end
 
--- NPC PDA state (peer-side cache)
-local _orig_register_pda = ui_pda_npc_tab and ui_pda_npc_tab.register_pda
-local _orig_use_view     = ui_pda_npc_tab and ui_pda_npc_tab.use_view
 local _orig_on_select_msg = ui_pda_npc_tab and ui_pda_npc_tab.pda_npc_tab
     and ui_pda_npc_tab.pda_npc_tab.OnSelectMessage
-
-local _pda_cache = {} -- [host_item_id] = info table
 
 -- Binary blob helpers
 local function blob_w_u8(t, v)   t[#t+1] = string.char(v) end
@@ -111,7 +116,6 @@ local function pack_ranking_response(actor_place, entries)
         blob_w_str(t, e.icon)
         blob_w_str(t, e.rank_name)
         blob_w_str(t, e.rep_name)
-        blob_w_u8(t, e.is_actor and 1 or 0)
     end
     return table.concat(t)
 end
@@ -130,128 +134,9 @@ local function unpack_ranking_response(blob)
             icon      = blob_r_str(),
             rank_name = blob_r_str(),
             rep_name  = blob_r_str(),
-            is_actor  = (blob_r_u8() == 1),
         }
     end
     return actor_place, entries
-end
-
-local function pack_pda_info(host_item_id, info)
-    local t = {}
-    blob_w_u32(t, host_item_id)
-    blob_w_str(t, info.state or "default")
-
-    local c = info.contact or {}
-    blob_w_str(t, c.name or "")
-    blob_w_str(t, c.comm or "stalker")
-    blob_w_str(t, c.icon or "ui\\ui_noise")
-    blob_w_str(t, c.rank or "novice")
-    blob_w_i16(t, c.repu or 0)
-
-    local msgs = info.msg or {}
-    blob_w_u8(t, #msgs)
-    for i = 1, #msgs do
-        local m = msgs[i]
-        blob_w_str(t, m.topic_title or "")
-        blob_w_str(t, m.pic or "")
-
-        local parts = m.topic or {}
-        blob_w_u8(t, #parts)
-        for j = 1, #parts do
-            blob_w_str(t, parts[j])
-        end
-
-        local flags = 0
-        if m.stash then flags = flags + 1 end
-        if m.route then flags = flags + 2 end
-        if m.rf_freq then flags = flags + 4 end
-        blob_w_u8(t, flags)
-
-        if m.stash then blob_w_u32(t, m.stash) end
-        if m.route then
-            blob_w_str(t, m.route[1] or "")
-            blob_w_str(t, m.route[2] or "")
-        end
-        if m.rf_freq then
-            blob_w_str(t, m.rf_map or "")
-            blob_w_u32(t, m.rf_freq)
-        end
-
-        blob_w_str(t, m.msg_date or "")
-        blob_w_str(t, m.fname or "")
-        blob_w_str(t, m.lname or "")
-        blob_w_str(t, m.c1_fname or "")
-        blob_w_str(t, m.c1_lname or "")
-        blob_w_str(t, m.c2_fname or "")
-        blob_w_str(t, m.c2_lname or "")
-        blob_w_str(t, m.base or "")
-        blob_w_str(t, m.leader or "")
-        blob_w_str(t, m.trader or "")
-        blob_w_str(t, m.mechanic or "")
-        blob_w_str(t, m.map or "")
-        blob_w_str(t, m.pointer or "")
-        blob_w_str(t, m.directional or "")
-        blob_w_str(t, m.enemy or "")
-    end
-    return table.concat(t)
-end
-
-local function unpack_pda_info(blob)
-    blob_r_init(blob)
-    local host_item_id = blob_r_u32()
-    local state = blob_r_str()
-
-    local contact = {
-        name = blob_r_str(),
-        comm = blob_r_str(),
-        icon = blob_r_str(),
-        rank = blob_r_str(),
-        repu = blob_r_i16(),
-    }
-
-    local msg_count = blob_r_u8()
-    local msgs = {}
-    for i = 1, msg_count do
-        local m = {}
-        m.topic_title = blob_r_str()
-        m.pic = blob_r_str()
-
-        local part_count = blob_r_u8()
-        m.topic = {}
-        for j = 1, part_count do
-            m.topic[j] = blob_r_str()
-        end
-
-        local flags = blob_r_u8()
-        if flags % 2 >= 1 then m.stash = blob_r_u32() end
-        if math.floor(flags / 2) % 2 >= 1 then
-            m.route = { blob_r_str(), blob_r_str() }
-        end
-        if math.floor(flags / 4) % 2 >= 1 then
-            m.rf_map  = blob_r_str()
-            m.rf_freq = blob_r_u32()
-        end
-
-        m.msg_date    = blob_r_str()
-        m.fname       = blob_r_str()
-        m.lname       = blob_r_str()
-        m.c1_fname    = blob_r_str()
-        m.c1_lname    = blob_r_str()
-        m.c2_fname    = blob_r_str()
-        m.c2_lname    = blob_r_str()
-        m.base        = blob_r_str()
-        m.leader      = blob_r_str()
-        m.trader      = blob_r_str()
-        m.mechanic    = blob_r_str()
-        m.map         = blob_r_str()
-        m.pointer     = blob_r_str()
-        m.directional = blob_r_str()
-        m.enemy       = blob_r_str()
-
-        msgs[i] = m
-    end
-
-    return host_item_id, { state = state, contact = contact, msg = msgs }
 end
 
 function on_game_start()
@@ -261,10 +146,11 @@ function on_game_start()
     local vanilla_calculate_rankings = _orig_calculate_rankings
     _orig_calculate_rankings = function()
         vanilla_calculate_rankings()
+        _host_actor_place = nil
         local players = XrrPlayers()
         local n = players and players:GetPeerCount() or 0
         if n == 0 then return end
-        local list = pda.coc_ranking_list
+        local list = host_ranking_list()
         if type(list) ~= "table" then return end
         local size = pda.get_rankings_array_size() or 100
 
@@ -276,6 +162,16 @@ function on_game_start()
             return se and se:rank() or 0
         end
 
+        -- The list holds every ranked stalker; size+1 is overwritten with the actor.
+        local actor_place = size + 1
+        local k = 1
+        while list[k] ~= nil do
+            if k ~= size + 1 and list[k] == AC_ID then actor_place = k break end
+            k = k + 1
+        end
+
+        local actor_rank = rank_of(AC_ID)
+        local above = 0
         local ids = {}
         for k = 1, size do
             if list[k] == nil then break end
@@ -286,19 +182,16 @@ function on_game_start()
             local obj = cid and cid > 0 and cid ~= 65535 and level.object_by_id(cid) or nil
             if obj and obj:alive() then
                 local r = obj:character_rank() or 0
+                if r > actor_rank then above = above + 1 end
                 local pos = #ids + 1
                 for k = 1, #ids do
                     if r > rank_of(ids[k]) then pos = k break end
                 end
-                if pos <= size then
-                    table.insert(ids, pos, cid)
-                    if pda.actor_rank_place and pos <= pda.actor_rank_place then
-                        pda.actor_rank_place = pda.actor_rank_place + 1
-                    end
-                end
+                if pos <= size then table.insert(ids, pos, cid) end
             end
         end
         for k = 1, size do list[k] = ids[k] end
+        if above > 0 then _host_actor_place = actor_place + above end
     end
 
     pda.calculate_rankings = function()
@@ -336,13 +229,17 @@ function on_game_start()
 
     -- Non-nil for a row the vanilla renderers can't serve off the CSE.
     local function host_avatar_row(index)
-        return avatar_entry_obj(pda.coc_ranking_list and pda.coc_ranking_list[index])
+        return _host_list and avatar_entry_obj(_host_list[index])
     end
 
     pda.coc_rankings_set_name = function(index)
         if XrrIsHost() then
             local av = host_avatar_row(index)
             if av then return strformat("%s. %s", index, av:character_name()) end
+            -- Vanilla's place lives in a pda.script local the avatar insert cannot shift.
+            if _host_actor_place and db.actor and _host_list[index] == AC_ID then
+                return strformat("%s. %s", _host_actor_place, db.actor:character_name())
+            end
             return _orig_coc_set_name(index)
         end
         local max_top = pda.get_rankings_array_size()
@@ -351,7 +248,7 @@ function on_game_start()
         end
         local e = _ranking_cache[index]
         if not e then return "" end
-        return strformat("%s. %s", e.is_actor and _ranking_place or index, e.name)
+        return strformat("%s. %s", index, e.name)
     end
 
     pda.coc_rankings_set_description = function(index)
@@ -416,55 +313,12 @@ function on_game_start()
             return db.actor and db.actor:character_icon() or "ui\\ui_noise"
         end
         local e = _ranking_cache[index]
-        if e and e.is_actor then
-            return db.actor and db.actor:character_icon() or "ui\\ui_noise"
-        end
         return e and e.icon or "ui\\ui_noise"
     end
 
     pda.coc_rankings_show_border = function(index)
         if XrrIsHost() then return _orig_coc_show_brd(index) end
-        local max_top = pda.get_rankings_array_size()
-        if index == max_top + 1 then return true end
-        local e = _ranking_cache[index]
-        return e and e.is_actor or false
-    end
-
-    -- NPC PDA messages
-    if ui_pda_npc_tab and _orig_register_pda then
-        ui_pda_npc_tab.register_pda = function(npc, pda_sec, pda_id)
-            _orig_register_pda(npc, pda_sec, pda_id)
-            if not XrrIsHost() then return end
-            local info = se_load_var(pda_id, nil, "info")
-            if not info then return end
-            local xpda = XrrPda()
-            if not xpda then return end
-            local blob = pack_pda_info(pda_id, info)
-            xpda:SendPdaInfo(blob, #blob)
-            _pda_cache[pda_id] = info
-        end
-    end
-
-    if ui_pda_npc_tab and _orig_use_view then
-        ui_pda_npc_tab.use_view = function(obj)
-            if obj and not XrrIsHost() then
-                local id = obj:id()
-                local info = se_load_var(id, nil, "info")
-                if not info then
-                    local cached = _pda_cache[id]
-                    if cached then
-                        se_save_var(id, nil, "info", cached)
-                    else
-                        local contact = {
-                            name = game.translate_string("st_dyn_news_unknown_contact"),
-                            comm = "stalker", icon = "ui\\ui_noise", rank = "novice", repu = 0
-                        }
-                        se_save_var(id, nil, "info", { state = "default", contact = contact, msg = {} })
-                    end
-                end
-            end
-            _orig_use_view(obj)
-        end
+        return index == pda.get_rankings_array_size() + 1
     end
 
     -- Peer: relay a PDA stash reveal so the host assigns the box's content. The
@@ -507,7 +361,7 @@ end
 function on_ranking_request(conn, actor_rank)
     if not XrrIsHost() then return end
     _orig_calculate_rankings()
-    local list = pda.get_coc_ranking_list()
+    local list = host_ranking_list()
     local max_top = pda.get_rankings_array_size() or 100
     local sim = alife()
     if not sim then return end
@@ -526,7 +380,6 @@ function on_ranking_request(conn, actor_rank)
                 icon      = av:character_icon() or "ui\\ui_noise",
                 rank_name = ranks.get_obj_rank_name(av),
                 rep_name  = string.gsub(utils_obj.get_reputation_name(av:character_reputation()), "st_reputation_", ""),
-                is_actor  = false,
             }
         else
             local se = (id == 0) and sim:actor() or sim:object(id)
@@ -541,7 +394,6 @@ function on_ranking_request(conn, actor_rank)
                     rank_name = is_me and ranks.get_obj_rank_name(db.actor) or ranks.get_se_obj_rank_name(se),
                     rep_name  = string.gsub(utils_obj.get_reputation_name(
                         is_me and db.actor:character_reputation() or se:reputation()), "st_reputation_", ""),
-                    is_actor  = false,
                 }
             end
         end
@@ -586,16 +438,6 @@ function on_ranking_response(blob)
     -- Arm the forced-slot row: it may show now, and re-render once with this data.
     _ranking_got_reply = true
     _forced_dirty = true
-end
-
-function on_pda_info(blob)
-    if XrrIsHost() then return end
-    local host_item_id, info = unpack_pda_info(blob)
-    _pda_cache[host_item_id] = info
-    local se = alife_object(host_item_id)
-    if se then
-        se_save_var(host_item_id, nil, "info", info)
-    end
 end
 
 -- Host half of a peer's stash reveal: assigns the authoritative content.
