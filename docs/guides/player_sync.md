@@ -933,11 +933,27 @@ if shown and remembers it, plays the left-hand clip (`script_anim_play(1, hud_se
 push-fronted zoom runs first. The HUD section follows the medkit (`rescue_hud_section`): `medkit` →
 `xrr_rescue_hud`, `medkit_army` → `xrr_rescue_hud_army`, `medkit_scientic` →
 `xrr_rescue_hud_scientific`, none → `xrr_rescue_hud`.
-- **The zoom** eases in over 1.0 s and out over 0.5 s with smoothstep `t²(3−2t)`, so a reversal does
-  not snap. It moves the camera along its view by `clamp(pick_range − 0.6, 0, 3)` and pitches it up
-  25°, relative to the current camera, so it composes with bobbing, hits and the `.anm`. Its state is in
-  module statics, cleared by its destructor and by `xrr_wounded_view_forget` on actor respawn
+- **The zoom tracks the downed body.** `pick_rescue_target` stores the crosshair hit in the target's
+  own frame (the inverse of its `XFORM`), and `begin_hold` hands it to the view with the target's
+  local id. Each frame `CXrrRescueZoom` re-projects that anchor through the target's `XFORM`, turns
+  the view toward it, moves the camera along the turned view by `clamp(distance − gap, 0, max_dist)`
+  and pitches it up, all scaled by the phase. The mouse is locked during a hold, so this is what keeps
+  a crawling body in frame; the ease-out turns back to the player's own view by the same phase. A
+  target that disappears leaves its last anchor, so the ease-out still runs. It reads the avatar's
+  interpolated `XFORM`, not a bone: no lock against `CalculateBonesThread` and no crawl-cycle wobble.
+- **The zoom** eases in and out with smoothstep `t²(3−2t)`, so a reversal does not snap. It is relative
+  to the current camera, so it composes with bobbing, hits and the `.anm`. Its state is in module
+  statics, cleared by its destructor and by `xrr_wounded_view_forget` on actor respawn
   ([first-person camera](../engine/render-physics-anim.md#first-person-camera-and-hud)).
+- **The zoom tunables** are keys of the HUD section, read at each arm (the army and scientific
+  sections inherit them):
+
+  | Key | Default | Meaning |
+  |---|---|---|
+  | `rescue_zoom_max_dist` | 3.0 | Furthest the camera moves, metres |
+  | `rescue_zoom_gap` | 0.6 | Distance kept to the anchor, metres |
+  | `rescue_zoom_pitch` | 25 | Upward tilt when fully in, degrees |
+  | `rescue_zoom_in_time` / `rescue_zoom_out_time` | 1.0 / 0.5 | Ease-in / ease-out, seconds |
 - **The HUD FOV** blends toward the section's `hud_fov` (0.5) by the same phase
   (`xrr_wounded_rescue_hud_fov`, last in `CActor::cam_Update`'s HUD-FOV block); the user's `hud_fov` is
   never written.

@@ -7,6 +7,7 @@
 #include "ActorEffector.h"
 #include "CustomDevice.h"
 #include "Inventory.h"
+#include "Level.h"
 #include "player_hud.h"
 #include "../../xrSound/Sound.h"
 
@@ -19,11 +20,26 @@ constexpr pcstr XRR_RESCUE_HANDS_ANM = "anm_rescue";
 constexpr pcstr XRR_RESCUE_SHAKE_ANM = "camera_effects\\xrr_leer_rescue_cam.anm";
 constexpr pcstr XRR_RESCUE_SOUND     = "xrr_rescue\\xrr_rescue";
 
-constexpr float XRR_ZOOM_MAX_DIST = 3.f;
-constexpr float XRR_ZOOM_GAP      = 0.6f;   // kept between the camera and the crosshair hit
-const float     XRR_ZOOM_PITCH    = deg2rad(25.f);
-constexpr float XRR_ZOOM_IN_S     = 1.f;
-constexpr float XRR_ZOOM_OUT_S    = 0.5f;
+// Defaults for the rescue_zoom_* keys of the HUD section.
+struct ZoomTuning
+{
+    float max_dist  = 3.f;
+    float gap       = 0.6f;   // kept between the camera and the anchor
+    float pitch_deg = 25.f;
+    float in_s      = 1.f;
+    float out_s     = 0.5f;
+};
+
+ZoomTuning read_tuning(pcstr sect)
+{
+    ZoomTuning t;
+    t.max_dist  = READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_max_dist", t.max_dist);
+    t.gap       = READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_gap", t.gap);
+    t.pitch_deg = READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_pitch", t.pitch_deg);
+    t.in_s  = _max(READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_in_time", t.in_s), EPS_L);
+    t.out_s = _max(READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_out_time", t.out_s), EPS_L);
+    return t;
+}
 
 bool  s_active       = false;
 bool  s_hid_detector = false;
@@ -31,10 +47,13 @@ bool  s_hid_detector = false;
 // The zoom effector is owned and deleted by the camera manager; it shares its state
 // through these instead of being looked up, since GetCamEffector misses one still
 // in the deferred list.
-bool  s_zoom_alive   = false;
-float s_zoom_dist    = 0.f;
-float s_phase        = 0.f;   // 0..1, linear in time
-float s_hud_fov      = 0.f;   // 0 = the section sets none
+bool       s_zoom_alive   = false;
+ZoomTuning s_tune;
+u16        s_target_id    = u16(-1);
+Fvector    s_anchor_local = {};
+Fvector    s_anchor_world = {};   // last seen: the ease-out outlives the target
+float      s_phase        = 0.f;  // 0..1, linear in time
+float      s_hud_fov      = 0.f;  // 0 = the section sets none
 
 ref_sound s_snd;
 bool      s_snd_loaded = false;
@@ -46,8 +65,15 @@ CCustomDevice* detector(CActor* actor)
     return smart_cast<CCustomDevice*>(actor->inventory().ItemFromSlot(DETECTOR_SLOT));
 }
 
+void track_anchor()
+{
+    if (const CObject* target = Level().Objects.net_Find(s_target_id))
+        target->XFORM().transform_tiny(s_anchor_world, s_anchor_local);
+}
+
 // Relative to whatever the camera already is, so bobbing, hit shakes and the
-// rescue .anm compose with it.
+// rescue .anm compose with it. The mouse is locked during a hold, so the view
+// turns toward the anchor by itself, and back by the same phase on ease-out.
 class CXrrRescueZoom : public CEffectorCam
 {
 public:
@@ -61,18 +87,34 @@ public:
     BOOL ProcessCam(SCamEffectorInfo& info) override
     {
         const float dt = Device.fTimeDelta;
-        s_phase = s_active ? _min(s_phase + dt / XRR_ZOOM_IN_S, 1.f)
-                           : _max(s_phase - dt / XRR_ZOOM_OUT_S, 0.f);
+        s_phase = s_active ? _min(s_phase + dt / s_tune.in_s, 1.f)
+                           : _max(s_phase - dt / s_tune.out_s, 0.f);
         if (!s_active && s_phase <= 0.f) return FALSE;
 
+        track_anchor();
         const float k = smooth(s_phase);
-        info.p.mad(info.d, s_zoom_dist * k);
+        Fvector to_anchor = Fvector().sub(s_anchor_world, info.p);
+        const float dist = to_anchor.magnitude();
+
+        Fvector d = info.d;
+        Fvector n = info.n;
+        if (dist > EPS_L)
+        {
+            Fvector aim = Fvector().lerp(info.d, to_anchor.div(dist), k);
+            Fvector right = Fvector().crossproduct(info.n, aim);
+            if (right.square_magnitude() > EPS)
+            {
+                d = aim.normalize();
+                info.r = right.normalize();
+                n.crossproduct(d, info.r);
+            }
+        }
+        info.p.mad(d, clampr(dist - s_tune.gap, 0.f, s_tune.max_dist) * k);
 
         // Pitch up about the camera's right axis.
-        const float c = _cos(XRR_ZOOM_PITCH * k);
-        const float s = _sin(XRR_ZOOM_PITCH * k);
-        const Fvector d = info.d;
-        const Fvector n = info.n;
+        const float a = deg2rad(s_tune.pitch_deg) * k;
+        const float c = _cos(a);
+        const float s = _sin(a);
         info.d.mul(d, c).mad(n, s);
         info.n.mul(n, c).mad(d, -s);
         return TRUE;
@@ -94,7 +136,7 @@ bool xrr_wounded_view_can_start()
     return g_player_hud && g_player_hud->allow_script_anim();
 }
 
-void xrr_wounded_view_start(pcstr hud_section, float pick_range)
+void xrr_wounded_view_start(pcstr hud_section, u16 target_id, const Fvector& anchor)
 {
     CActor* actor = g_actor;
     if (!actor || !g_player_hud || s_active) return;
@@ -128,7 +170,12 @@ void xrr_wounded_view_start(pcstr hud_section, float pick_range)
     // Added after the shake: relative effectors are push-fronted, so the zoom runs
     // first and the shake lands on the zoomed camera. A re-arm during the ease-out
     // keeps the live one, so the camera climbs back from where it is.
-    s_zoom_dist = clampr(pick_range - XRR_ZOOM_GAP, 0.f, XRR_ZOOM_MAX_DIST);
+    s_tune         = read_tuning(hud_section);
+    s_target_id    = target_id;
+    s_anchor_local = anchor;
+    // Without a target, an anchor at the gap aims straight ahead and pushes nothing.
+    s_anchor_world.mad(Device.vCameraPosition, Device.vCameraDirection, s_tune.gap);
+    track_anchor();
     if (!s_zoom_alive)
         actor->Cameras().AddCamEffector(xr_new<CXrrRescueZoom>());
 }
@@ -156,6 +203,7 @@ void xrr_wounded_view_forget()
     s_active       = false;
     s_hid_detector = false;
     s_zoom_alive   = false;
+    s_target_id    = u16(-1);
     s_phase        = 0.f;
 }
 

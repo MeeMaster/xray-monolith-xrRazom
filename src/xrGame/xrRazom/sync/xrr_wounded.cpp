@@ -87,7 +87,7 @@ pcstr s_request_medkit      = "";  // what that grant costs, whatever the reply 
 u32   s_request_deadline_ms = 0;
 u64   s_pick_target         = 0;   // last successful crosshair pick …
 u32   s_pick_ok_ms          = 0;   // … and when (XRR_RESCUE_PICK_GRACE_MS)
-float s_pick_range          = 0.f; // … and how far away
+Fvector s_pick_anchor       = {};  // … and the crosshair hit, in the target's frame
 bool  s_entry_check_pending = false;
 XrrRescueHud s_hud;
 
@@ -332,7 +332,8 @@ u64 pick_rescue_target()
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return 0;
 
-    collide::rq_result& RQ = HUD().GetPick().result;
+    const SPickParam& pick = HUD().GetPick();
+    const collide::rq_result& RQ = pick.result;
     if (!RQ.O || RQ.range > XRR_RESCUE_DIST) return 0;
     CGameObject* go = static_cast<CGameObject*>(RQ.O);
     if (!mgr->dummies().is_dummy_local(go->ID())) return 0;
@@ -340,7 +341,9 @@ u64 pick_rescue_target()
     if (!netid || !s_wounded_netids.count(netid)) return 0;
     CEntityAlive* ea = smart_cast<CEntityAlive*>(go);
     if (!ea || !ea->g_Alive()) return 0;
-    s_pick_range = RQ.range;
+    Fmatrix to_local;
+    to_local.invert(go->XFORM());
+    to_local.transform_tiny(s_pick_anchor, Fvector().mad(pick.defs.start, pick.defs.dir, RQ.range));
     return netid;
 }
 
@@ -408,7 +411,8 @@ void begin_hold(XrrNetManager* mgr, u64 target, pcstr medkit, bool first_person)
     if (g_actor)
         xrr_attach_prop(g_actor, XRR_RESCUE_PROP);
     if (first_person)
-        xrr_wounded_view_start(rescue_hud_section(medkit), s_pick_range);
+        xrr_wounded_view_start(rescue_hud_section(medkit),
+                               mgr->dummies().client_id(target), s_pick_anchor);
 }
 
 void end_hold()
