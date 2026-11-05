@@ -437,7 +437,8 @@ end
 
 -- HOST: what a completion removes, [sec] = units; nil for nothing.
 local function completion_need_by_sec(id)
-    local watch = task_watch and task_watch[id]
+    if not task_watch then rebuild_watch_sets() end
+    local watch = task_watch[id]
     local need_by_sec
     if watch and watch.pass then
         need_by_sec = {}

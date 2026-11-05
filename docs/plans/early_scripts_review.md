@@ -66,7 +66,12 @@ Lines are counted with `git blame -w -C -C`, leaving out blank and `--` comment 
 
 ## Approach: copies instead of wraps (they clobber mods)
 
-- **`tasks_stash.script`, `tasks_pump_station_defense.script`:** every gate in them is now covered by general mechanisms (`HOST_ONLY`, the `check_task` cut, `wrap_task_functors`). In GAMMA they undo QoL Pack's stash reroll / roubles / taskboard argument, and Quests Rebalance's reward artefacts. Their nil-guards also change solo. **Delete both, once confirmed.** Confirmed so far: `drx_sl_create_quest_stash` is in `HOST_ONLY`. Not yet checked: that the `check_task` peer cut covers both status functors. This would overturn the audit's "rejected: only host gates" row.
+- **`tasks_stash.script`, `tasks_pump_station_defense.script`:** every gate in them is now covered by general mechanisms (`HOST_ONLY`, the `check_task` cut, `wrap_task_functors`). In GAMMA they undo QoL Pack's stash reroll / roubles / taskboard argument, and Quests Rebalance's reward artefacts. Their nil-guards also change solo. **Deleted, after confirming the cover:**
+  - `drx_sl_create_quest_stash` and the pump-station status functor are in `HOST_ONLY`.
+  - On a peer, `xrr_patch_quests` `CGeneralTask:check_task` nils `status_functor` for every task not in `xrr_local_tasks`.
+  - `wrap_task_functors` answers the target functors.
+
+  This overturns the audit's "rejected: only host gates" row.
 - `xrr_patch_meet` `eva_evaluate` / `act_execute` are full copies that run when peers are present. They bypass PBA's wrap, so phantom-star / invisibility artefacts stop working on the host. Call `_orig` and add only the per-player part.
 - `xrr_achievement_sync` `apply_local_rewards` / `unlock_msg` hand-copy vanilla's listener and 24 strings. The reason given for the copy (re-entry) went stale once `AchievementApplyScope` existed. Inside that scope, call `game_achievements[name.."_rewards"]()` instead.
 - `xrr_patch_anomalies` `pulse_update_wrapper` re-implements vanilla. Its drift is already known (code issues S4).
@@ -125,6 +130,10 @@ The following had no findings: `xrr_ui_peer_faction` (strings complete in eng/ru
 - **`actor_has_item*` are wraps.** They add the party count only when the original fails.
 - **B11 fixed:** the owner is stored by netid and sent with `SendFactionSetTo`. A peer that is offline at completion still loses the change; that is logged. `SendFactionSet(conn)` is removed outright.
 - **`xrr_quest_serialize` stays on `save_var`.** Routing it through the applier changes nothing for scalars, and vanilla's per-task tables never travel. The real fix moves that section onto `pstor_write_value`, which is open. Local-task keys are now skipped.
+- **PR review round:**
+  - `completion_need_by_sec` rebuilds the lazy watch sets.
+  - The `xrr_core` `alife_object` / `alife_create` copies are deleted, so vanilla `_g` and its GAMMA overrides ("Log spam remover", "No logs") apply. The `alife()` guard's caller, `OnLoadLevel`, no longer exists.
+  - The hidden HUD `distance` field stays: `slot_width` measures it.
 - **Remaining:** `_G.xrr_quest_accept_conn` should become a netid (5 consumers). The phantom design (B7) is in `docs/designs/world/xrr_psy_phantoms.md`.
 
 **Corrected:**
