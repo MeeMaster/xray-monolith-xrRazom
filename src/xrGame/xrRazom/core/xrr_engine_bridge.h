@@ -612,6 +612,13 @@ bool xrr_trade_acquire_lock(u16 npc_local_id);
 // Call before the loot UI opens.
 void xrr_request_container_open(u16 container_local_id, bool is_corpse);
 
+// CUsableScriptObject::use, before the use callback: the F-press and Lua obj:use(actor)
+// both pass there, and ui_inventory opens a box or corpse from that callback.
+void xrr_on_object_use(CGameObject* target, CGameObject* who_use);
+
+// After the talk window's "Dialog" GUI registers. A peer holding an NPC lock asks
+// the host for that NPC's quest list.
+void xrr_on_talk_dialog_opened();
 void xrr_on_talk_dialog_closed(u16 npc_local_id);
 
 // Call BEFORE the engine trade events are sent.

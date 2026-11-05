@@ -94,8 +94,9 @@ afterwards, because the vars change while the task runs.
 
 ### Offer
 
-1. **Peer:** the dialog window opens on an NPC the peer has locked. `GUI_on_show` sends
-   `QUEST_LIST_REQUEST` with the NPC's host id (`xrr_pending_npc_lock_host_id`, `sync/xrr_npc_lock.cpp`).
+1. **Peer:** the dialog window opens on an NPC the peer has locked. `xrr_on_talk_dialog_opened`
+   (`sync/xrr_npc_lock.cpp`, called from `CUITalkWnd::InitTalkDialog` where the "Dialog" GUI
+   registers) sends `QUEST_LIST_REQUEST` with the NPC's host id (`xrr_pending_npc_lock_host_id`).
 2. **Host:** `OnQuestListRequest` opens the [peer-dialog window](#the-host-is-not-talking) and runs
    vanilla `generate_available_tasks` and `generate_ongoing_tasks` for that NPC.
 3. **Host:** for each available task, `capture_offer_message` renders its offer preview and

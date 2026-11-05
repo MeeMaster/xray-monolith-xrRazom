@@ -189,6 +189,23 @@ static void xrr_seed_peer_condition_baseline(pcstr blob)
     s_pr.condition.seed();
 }
 
+static void push_collected_blob(XrrNetManager* mgr, lua_State* L, pcstr collector,
+                                void (*set)(XrrNetManager*, pcstr))
+{
+    lua_getglobal(L, collector);
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    if (!xrr_lua_pcall(L, 0, 1, collector)) return;
+    if (lua_isstring(L, -1)) set(mgr, lua_tostring(L, -1));
+    lua_pop(L, 1);
+}
+
+void xrr_peer_reports_final_flush(XrrNetManager* mgr, lua_State* L)
+{
+    push_collected_blob(mgr, L, "xrr_collect_condition_blob", &xrr_peer_condition_set);
+    push_collected_blob(mgr, L, "xrr_collect_stats_blob", &xrr_peer_stats_set);
+    xrr_peer_progress_flush(mgr);
+}
+
 static std::map<xr_string, xr_string> s_local_peer_vars;
 
 void xrr_local_peer_var_store(pcstr key, pcstr value)

@@ -15,6 +15,7 @@
 #include "Level.h"
 #include "CustomMonster.h"
 #include "sound_player.h"
+#include "script_sound.h"
 #include "space_restrictor.h"
 #include "ZoneCampfire.h"
 #include "../../xrEngine/xr_object_list.h"
@@ -411,7 +412,7 @@ static void handle_radio_channel_state(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnRadioChannelState", 3);
 }
 
-static void handle_sound(lua_State* L, XrrReader& rd)
+static void handle_sound(XrrReader& rd)
 {
     XrrStrView name  = rd.r_str();
     float      x     = rd.r_f32();
@@ -420,6 +421,9 @@ static void handle_sound(lua_State* L, XrrReader& rd)
     u32        se_id = rd.r_u32();
     u32        synchro_mask = rd.r_u32();
     XrrStrView bone  = rd.r_str();
+    if (!rd.good()) return;
+
+    const xr_string file_name(name.ptr, name.len);
 
     // Through the mirror's own sound player, which is what picks the talking head animation.
     CObject* source = g_pGameLevel ? Level().Objects.net_Find(static_cast<u16>(se_id)) : nullptr;
@@ -427,20 +431,31 @@ static void handle_sound(lua_State* L, XrrReader& rd)
     {
         if (CCustomMonster* monster = smart_cast<CCustomMonster*>(source))
         {
-            const xr_string file_name(name.ptr, name.len);
             const xr_string bone_name(bone.ptr, bone.len);
             if (monster->sound().play_replicated(file_name.c_str(), synchro_mask, bone_name.c_str()))
                 return;
         }
     }
 
-    lua_pushlstring(L, name.ptr, name.len);
-    lua_createtable(L, 0, 3);
-    lua_pushnumber(L, x); lua_setfield(L, -2, "x");
-    lua_pushnumber(L, y); lua_setfield(L, -2, "y");
-    lua_pushnumber(L, z); lua_setfield(L, -2, "z");
-    lua_pushnumber(L, se_id);
-    xrr_lua_call_safe(L, "OnPlaySound", 3);
+    xrr_world_play_sound_at(file_name.c_str(), Fvector().set(x, y, z), static_cast<u16>(se_id));
+}
+
+// CScriptSound, not a bare ref_sound: PlayNoFeedback runs the COnBeforePlayScriptSound
+// hook mods use to attenuate or veto. The emitter keeps its own copy of the sound data,
+// so the sound outlives this function.
+void xrr_world_play_sound_at(pcstr file_name, const Fvector& pos, u16 anchor_id)
+{
+    string_path path;
+    if (!file_name || !*file_name || !FS.exist(path, "$game_sounds$", file_name, ".ogg"))
+        return;
+
+    // Never the local actor: a sound it owns raises a local AI-hearing event.
+    CGameObject* anchor = g_pGameLevel ? smart_cast<CGameObject*>(Level().Objects.net_Find(anchor_id)) : nullptr;
+    if (anchor && anchor == Actor())
+        anchor = nullptr;
+
+    CScriptSound snd(file_name);
+    snd.PlayNoFeedback(anchor ? anchor->lua_game_object() : nullptr, 0, 0.f, pos, 1.f, 1.f);
 }
 
 void xrr_world_send_emission_psy(XrrNetManager* mgr, bool is_psy, bool active,
@@ -1111,7 +1126,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         return true;
     case XrrMsgType::RESTRICTOR_EFFECT: handle_restrictor_effect(L, rd); return true;
     case XrrMsgType::WORLD_USE_INTENT:  handle_use_intent(L, rd, sender); return true;
-    case XrrMsgType::SOUND:             handle_sound(L, rd); return true;
+    case XrrMsgType::SOUND:             handle_sound(rd); return true;
     case XrrMsgType::RADIO_CHANNEL_STATE: handle_radio_channel_state(L, rd); return true;
     case XrrMsgType::EMISSION:          handle_emission(L, rd); return true;
     case XrrMsgType::DESPAWN_REQUEST:   handle_despawn_request(L, rd); return true;

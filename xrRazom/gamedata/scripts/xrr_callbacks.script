@@ -68,24 +68,6 @@ local function wrap_item_use_gate()
     end
 end
 
--- ui_inventory opens boxes straight from this callback, so CUIGameSP::StartCarBody
--- and its engine-side contents request never run for them.
-local function physic_object_on_use(obj, who)
-    if not XrrIsConnected() then return end
-    if who and who:id() == AC_ID and IsInvbox(obj) then
-        XrrWorld():RequestContainerContents(obj:id(), 0)
-    end
-end
-
--- Corpse half of the request above: the loot UI is already up by the time
--- StartCarBody runs, so its hook returns at the top.
-local function npc_on_use(obj, who)
-    if not XrrIsConnected() then return end
-    if who and who:id() == AC_ID and IsStalker(obj) and not obj:alive() then
-        XrrWorld():RequestContainerContents(obj:id(), 1)
-    end
-end
-
 -- 2 = trade, 0 = closed. Close keys on the menu closing, not on leaving trade:
 -- a mechanic's window can go trade → repair without passing through 0.
 local function on_actor_menu_mode(mode)
@@ -342,8 +324,6 @@ function on_game_start()
     RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
     RegisterScriptCallback("on_game_load",          on_game_load)
     RegisterScriptCallback("actor_on_sleep",        actor_on_sleep)
-    RegisterScriptCallback("physic_object_on_use_callback", physic_object_on_use)
-    RegisterScriptCallback("npc_on_use",                    npc_on_use)
     RegisterScriptCallback("ActorMenu_on_item_before_move", on_item_before_move)
     RegisterScriptCallback("ActorMenu_on_mode_changed",     on_actor_menu_mode)
 

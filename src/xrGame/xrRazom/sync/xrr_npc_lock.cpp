@@ -6,6 +6,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_rpc_pda.h"
 #include "../../HUDManager.h"
 #include "entity_alive.h"
 #include "Level.h"
@@ -259,6 +260,21 @@ void xrr_send_npc_unlock(u32 npc_host_id)
         mgr->send_rpc_all(XrrMsgType::NPC_UNLOCK, w.buf);
     else
         mgr->send_to_host_reliable(XrrMsgType::NPC_UNLOCK, w.buf);
+}
+
+void xrr_on_talk_dialog_opened()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+
+    const u32 host_id = xrr_pending_npc_lock_host_id();
+    if (!host_id)
+    {
+        Msg("[xrRazom][quest] talk dialog opened without an NPC lock");
+        return;
+    }
+    Msg("[xrRazom][quest] talk dialog opened -> quest list request npc=%u", host_id);
+    xrr_pda_send_quest_list_request(mgr, host_id);
 }
 
 void xrr_on_talk_dialog_closed(u16 npc_local_id)

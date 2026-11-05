@@ -3,6 +3,7 @@
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "xrr_rpc_player_sync.h"
+#include "xrr_rpc_world.h"
 #include "../core/xrr_buf.h"
 #include "../player/xrr_player_manager.h"
 #include "../mirror/xrr_mirror_helpers.h"
@@ -877,7 +878,7 @@ void xrr_player_send_phased(XrrNetManager* mgr, pcstr base, XrrGestureEdge edge)
     send_peer_anim(mgr, base, xrr_phased_flags(edge), 0.f, "", "");
 }
 
-static void handle_peer_anim(lua_State* L, XrrReader& rd, HSteamNetConnection sender,
+static void handle_peer_anim(XrrReader& rd, HSteamNetConnection sender,
                              const xr_vector<u8>& raw)
 {
     u64        sender_netid = rd.r_u64();
@@ -909,14 +910,8 @@ static void handle_peer_anim(lua_State* L, XrrReader& rd, HSteamNetConnection se
 
     if (sound.len > 0)
     {
-        lua_pushlstring(L, sound.ptr, sound.len);
-        Fvector p = avatar->Position();
-        lua_createtable(L, 0, 3);
-        lua_pushnumber(L, p.x); lua_setfield(L, -2, "x");
-        lua_pushnumber(L, p.y); lua_setfield(L, -2, "y");
-        lua_pushnumber(L, p.z); lua_setfield(L, -2, "z");
-        lua_pushnumber(L, avatar->ID());
-        xrr_lua_call_safe(L, "OnPlaySound", 3);
+        const xr_string sound_name(sound.ptr, sound.len);
+        xrr_world_play_sound_at(sound_name.c_str(), avatar->Position(), avatar->ID());
     }
 
     if (mgr->is_host())
@@ -1236,7 +1231,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::PLAYER_INVENTORY:      handle_player_inventory(rd, sender);     return true;
     case XrrMsgType::REQUEST_INVENTORY:     handle_request_inventory();              return true;
     case XrrMsgType::PLAYER_QUICKSLOTS:     handle_player_quickslots(rd, sender);    return true;
-    case XrrMsgType::PEER_ANIM:             handle_peer_anim(L, rd, sender, raw);    return true;
+    case XrrMsgType::PEER_ANIM:             handle_peer_anim(rd, sender, raw);       return true;
     case XrrMsgType::PEER_PUSH:             handle_peer_push(rd);                    return true;
     case XrrMsgType::MONEY_TRANSFER:        handle_money_transfer(L, rd, sender);    return true;
     case XrrMsgType::ACTOR_SHOTS:           handle_actor_shots(rd, sender, raw);     return true;

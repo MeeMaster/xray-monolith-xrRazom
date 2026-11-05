@@ -59,6 +59,10 @@ void xrr_world_send_restrictor_effect_to(XrrNetManager* mgr, u64 netid, u16 rest
 
 void xrr_world_send_radio_channel_state(XrrNetManager* mgr, u8 channel, u8 kind, pcstr name);
 
+// A replicated $game_sounds$ file, played once at pos and attached to anchor_id unless
+// that is the local actor. A missing file is skipped.
+void xrr_world_play_sound_at(pcstr file_name, const Fvector& pos, u16 anchor_id);
+
 // Emissions, anomalies, the pulse
 
 void xrr_world_send_emission_psy(XrrNetManager* mgr, bool is_psy, bool active,

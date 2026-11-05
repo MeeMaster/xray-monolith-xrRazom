@@ -1659,9 +1659,10 @@ local id = xrr_spawn_actor_item("bandage")   -- the new item's id, or -1
 if id ~= -1 then ... end                      -- never `if id then`: -1 is true in Lua
 ```
 
-**A peer opening a container your mod added?** A box the player `use`s
-already asks the host for fresh contents. If your mod opens inventory boxes
-through its own UI path, without that use callback, ask first:
+**A peer opening a container your mod added?** A box the player `use`s, by
+the use key or a script's `box:use(db.actor)`, already asks the host for fresh
+contents. If your mod opens inventory boxes through its own UI path, without
+`use`, ask first:
 `XrrWorld():RequestContainerContents(box_id, 0)` (`0` = box, `1` = corpse; it
 does nothing except on a peer).
 

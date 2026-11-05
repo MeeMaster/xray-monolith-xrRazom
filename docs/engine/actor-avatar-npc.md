@@ -918,9 +918,10 @@ torch follows its torch slot instead (`reconcile_worn_gear`).
 (`Actor_Feel.cpp`) raises `m_snd_noise`, the HUD noise meter, for sounds the actor owns. So replaying a
 remote NPC's sound anchored to `db.actor` spikes the local noise meter.
 
-**xrRazom: a replayed NPC sound is never anchored to the local actor.** `OnPlaySound`
-(`xrRazom/gamedata/scripts/xrr_net_client.script`) anchors it to the NPC's object, or to nil (an
-anonymous world sound).
+**xrRazom: a replayed NPC sound is never anchored to the local actor.** `xrr_world_play_sound_at`
+(`xrRazom/net/xrr_rpc_world.cpp`), the `SOUND` path for a sound no mirror can play (no mirror, or `play_replicated` refused it) and the
+`PEER_ANIM` sound, anchors it to the object, or to nil (an anonymous world sound). It plays through
+`CScriptSound::PlayNoFeedback`, so the `COnBeforePlayScriptSound` hook still sees it.
 
 ### Anomaly gates for AI stalkers
 
