@@ -6,8 +6,8 @@ Investigated 2026-09-02. Mod source read from the GAMMA MO2 root
 **disabled** in our `G.A.M.M.A` profile — the reporting tester enables one of them, plus the
 third-party `MAGS BONE HIDER QAW` / `QAW MAGS AMMO DISPLAY` addons, which are not present here).
 As of the current profile every magazine-overhaul folder (the three above, `GAMMA.Mags.Reloaded-1.05`,
-`ATHI's Mags Redux Mod Madness`) is disabled: the patch has never run in-game †. Enable one on both
-machines before testing.
+`ATHI's Mags Redux Mod Madness`) is disabled here; the patch has run only on testers' machines
+(GAMMA Mags Reloaded 1.05, §7 `carried_mags`). Enable one on both machines before testing locally.
 
 Evidence: peer log `xray_wildj (2).log` (`C:\Anomaly`, `xrr_host_session off`), crash at line 8981.
 The tester's own earlier host session is `xray_wildj (1).log`; there is **no matching host log**
@@ -197,10 +197,22 @@ Two deliberate behaviour changes:
 
 ### 5.2 Magazine contents → the per-item `m_data` carrier
 
-Magazine contents (`mags_storage`) and the vest loadout (`carried_mags`) are declared keys on the
+Magazine contents (`mags_storage`) and the vest flag (`xrr_vested`) are declared keys on the
 per-item `m_data` carrier, in `install`: `mags_storage` applies through the mod's own
-`magazine_binder.set_data` (which re-aliases `carried_mags[id]`), `carried_mags` through a reconcile
-loop (§7). Mags Reloaded's `pouches` and `speed_loaders` are declared from `xrr_item_mdata`'s own
+`magazine_binder.set_data` (which re-aliases `carried_mags[id]`). The mod's `carried_mags` is never
+declared itself, because it means "in this machine's vest" (§7). `xrr_vested` is a boolean:
+On a peer, `vested_get` sends the mod's `is_carried_mag` for its own magazines, the received flag
+while a target is still pending (so the change poll never voices a half-restored vest back), and
+the stored flag otherwise. On the host it returns the stored flag only while a peer avatar holds the
+item and clears it otherwise, so a flag never follows a magazine into a box, onto the ground or to
+another player; the host sends none of its own. `vested_apply` queues a target on a peer for a
+received `true` only — a peer's vest starts empty, so a nil has nothing to restore — and
+`reconcile_carried_targets` vests magazines in that peer's own inventory, holding each target 10 s
+and then dropping it whether or not it matched. `xrr_vested` is xrRazom's table, so the patch prunes
+it itself: per id at `server_entity_on_unregister` (Mags Reloaded releases a magazine when it is
+loaded into a weapon), and on the host's first update for ids with no server entity (avatar items
+are never saved). The peer's rejoin restore reads its own blob from its PeerDb record; the host's
+copy feeds the host-side recaptures into that record. Mags Reloaded's `pouches` and `speed_loaders` are declared from `xrr_item_mdata`'s own
 presence-gated built-ins, not from here: one patch per mod. How the carrier works:
 [item_sync.md](../../guides/item_sync.md#lua-item-data-se-data-and-m_data-riders).
 `mags_storage` must not go in `xrr_peer_mdata`'s manifest: it is keyed by item id, and per-item state
@@ -237,9 +249,37 @@ A peer never runs `new_game_equippment`, where the mod grants its default mags. 
 - **Id pressure from `refund_ammo`.** Every peer reload mints an ammo box from the peer's lease
   pool. Three adopt refusals in one join in the evidence log. This is an id-space sizing question
   (`xrr_id_space.h`, lease refill), not a Mags-Redux bug — the mod only makes it visible.
-- **`carried_mags` rider: five suspected cases, from code reading only †.** The rider is declared and a
-  peer reconciles its vest from it (`reconcile_carried_targets`, every 500 ms, holding a target 10 s
-  after it matches).
+- **`carried_mags` rider: the model is wrong — the key is per-owner, not per-item.** The rider is
+  declared and a peer reconciles its vest from it (`reconcile_carried_targets`, every 500 ms, holding a
+  target 10 s after it matches). But `carried_mags[id]` means "in **this machine's** actor's vest", so
+  carrying it with the item puts each player's vest into the other's. Cases 1–4 below were read from
+  code first and are now seen in a tester run (GAMMA Mags Reloaded 1.05, host + 1 peer, build
+  2db542162; logs `xray_ianni (5).log` host, `xray_steamuser (6).log` peer). Tester report: *"Mags
+  sometimes unequipping from Loadouts when reloading … not a full unequip, just some of them."*
+
+  What the peer log shows. Every mag the reconcile fights over is the **host's**: `mag_svd` 31941 and
+  the `mag_nato_5.56x45_drum`s 64138 / 35979 / 34121 / 37529 / 39169 sit in, and are finally destroyed
+  inside, `xrr_avatar` objects whose `PlayerDummySpawn` owner is the host's netid. ~3 s after each
+  rejoin's `Deferred equip`, the same three host ids log `regressed after landing` every 500 ms for
+  the whole 10 s window (3 × 20 per rejoin, 260 lines), and every rejoin logs
+  `carried target stuck … carried s=0/6 m=4/4 l=1/1`. The capacity is right — the ecolog suit's
+  `sspm_base` 4/2/0 plus `equ_tourist_pack` 2/2/1 — the count is not.
+
+  The chain, all in the mod's own code (`magazine_binder.script`):
+  - `get_total_carried` counts every `carried_mags` entry with no ownership test, so the host's
+    mags fill the peer's pouches.
+  - `validate_loadout` runs from `actor_item_to_slot` for any outfit/backpack/belt item once
+    `past_first_update` is set — and our join-time `Deferred equip` slots exactly those. With the
+    count inflated it sheds entries in `pairs()` order, the peer's **own** mags among them: the
+    tester's "just some of them".
+  - `room_in_pouch` first purges every entry not in the local inventory. Each reconcile toggle calls
+    it, so reasserting host mag A evicts host mags B and C, which are reasserted next tick and evict
+    A: the 10 s flap.
+  - Host side (inferred, no host log line): the host's own `room_in_pouch` purges the peer's entries
+    from the host's `m_data` — the only copy a peer rejoin is served from — so a rejoin can bring the
+    peer's mags back un-vested.
+
+  The five cases as first read:
   1. *Host contamination (likely blocking).* `xrr_item_mdata` stores an inbound rider into primed
      `m_data`, which is the mod's own `carried_mags`, so a peer's vested mags enter the host's vest
      table: the host's `find_magazine` can reload from a magazine in a peer avatar, its HUD and
@@ -254,9 +294,15 @@ A peer never runs `new_game_equippment`, where the mod grants its default mags. 
   5. *The peer's vest entry is a decoded copy*, not aliased to `mags_storage[id]`, until the mod's next
      `set_data`; `find_magazine` reads `.loaded` from it.
 
-  Proposed fix (not built): an xrRazom-owned rider key the mod never aliases; the peer mirrors
-  `is_carried_mag(id)` for its own inventory into it; reconcile runs on the peer only and only for
-  items in its inventory; the host stores it and never acts on it. Test: host + peer with the mod
+  Fix built, not run in-game †: the owner-scoped `xrr_vested` key (§5.2), through the `get` hook
+  `xrr_item_mdata.declare` now takes. It closes cases 1–3 (no foreign entry reaches either vest, a
+  flag dies when its magazine leaves an avatar, the host no longer reconciles, a target is dropped
+  after 10 s whether or not it matched). Reviewed (code reading); not run. Case 4 stays
+  by design: a regression inside the 10 s hold is still reasserted, own sheds and manual un-vests
+  alike. A host save made before the fix still holds peer ids in its `carried_mags`; the mod's own
+  `room_in_pouch` purge removes them at the host's first vest toggle, and a `validate_loadout` before
+  that can shed some of the host's own mags once. A peer's first rejoin after the update comes back
+  un-vested, since the host has no `xrr_vested` for it yet. Test: host + peer with the mod
   enabled on both, host reloads while the peer holds vested mags, toggle a host vest mag, rejoin the
   peer, check its vest; grep `[xrRazom][mags] carried target`. Cases 1–4 are rows in
   `docs/plans/code_issues_to_revalidate.md`.

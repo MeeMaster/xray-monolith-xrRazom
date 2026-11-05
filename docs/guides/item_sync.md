@@ -436,7 +436,7 @@ item can carry it without any `se_object` entry. Declaring a key, its rules and 
 | `expiration_table` | Meat Spoiling | `declare_builtins` |
 | `pouches`, `speed_loaders` | GAMMA Mags Reloaded | `declare_builtins` |
 | `saved_lasers_id` | BaS / GAMMA Laser Settings | `declare_builtins` |
-| `mags_storage`, `carried_mags` | Mags Redux | `xrr_patch_mags_redux` |
+| `mags_storage`, `xrr_vested` | Mags Redux | `xrr_patch_mags_redux` |
 | `filters`, `tanks`, `tank_cond`, `suit_tanks` | Toxic Air | `xrr_patch_toxic_air` |
 
 Each built-in is declared only when its mod's module is loaded.
@@ -461,7 +461,11 @@ hooks never run inside it.
 
 **Capture** returns nothing (no pair, which is no statement) when no key is declared, outside a session,
 or before the prime; otherwise the entries the item has, possibly none, and an empty map deletes
-everything. A world cut (`xrr_capture_item_se_blob(id, true)`) can run inside the host's save load,
+everything. A declaration's `get(id, stored)` hook, when present, supplies the outgoing value for both
+the capture and the poll: Mags Redux's `xrr_vested` derives it from the mod's vest for a peer's own
+items, and on the host keeps it only while a peer avatar holds the item, because `carried_mags`
+describes the holder, not the item. A key the mod does not own is the patch's to prune
+(`server_entity_on_unregister`); the carrier clears only its baseline. A world cut (`xrr_capture_item_se_blob(id, true)`) can run inside the host's save load,
 before the prime, so it reads the loaded `m_data` directly.
 
 Four timing rules keep the riders correct:

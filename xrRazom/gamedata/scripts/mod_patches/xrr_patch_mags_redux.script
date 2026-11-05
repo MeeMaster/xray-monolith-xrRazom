@@ -221,60 +221,102 @@ local CARRIED_RETRY_MS = 10000
 local RECONCILE_MS     = 500
 
 local carried_target = {}
-local carried_warned = {}
 local next_reconcile = 0
 
--- Retries a target until magazine_binder.is_carried_mag(id) actually matches.
--- carried_warned logs a still-stuck id once instead of every tick.
+local function in_own_inventory(id)
+	local obj = level.object_by_id(id)
+	local p = obj and obj:parent()
+	return p ~= nil and p:id() == AC_ID
+end
+
+local function vested_table()
+	local m = alife_storage_manager.get_state()
+	return m and m.xrr_vested
+end
+
+-- The mod's carried_mags means "in THIS machine's vest", so it never rides as
+-- itself: a peer voices its own vest as xrr_vested, and only the holder applies
+-- it. The host keeps a flag only while a peer avatar holds the item, so it never
+-- follows a magazine into a box, onto the ground or to another player.
+-- A pending target answers with the received flag, so the poll cannot voice the
+-- not-yet-restored vest back to the host.
+local function vested_get(id, stored)
+	if XrrHosting then
+		local obj = level.object_by_id(id)
+		local p = obj and obj:parent()
+		if p and p:id() ~= AC_ID and XrrPlayers():IsPlayerDummy(p:id()) then return stored end
+		if stored ~= nil then vested_table()[id] = nil end
+		return nil
+	end
+	if carried_target[id] or not in_own_inventory(id) then return stored end
+	return magazine_binder.is_carried_mag(id) or nil
+end
+
+-- A received nil has nothing to restore: a peer's vest starts empty and is its own.
+local function vested_apply(id, v)
+	if v and not XrrHosting then carried_target[id] = {} end
+end
+
+-- Holds each target for CARRIED_RETRY_MS, then drops it matched or not: the
+-- mod's own sheds (validate_loadout) can still land after the first match.
 local function reconcile_carried_targets()
 	local tg = time_global()
 	for id, target in pairs(carried_target) do
 		if not target.expires then target.expires = tg + CARRIED_RETRY_MS end
 
-		local matches = magazine_binder.is_carried_mag(id) == target.want
-		if not matches then
+		local own = in_own_inventory(id)
+		local matches = own and magazine_binder.is_carried_mag(id)
+		if own and not matches then
 			if target.achieved then
-				printf("[xrRazom][mags] carried target for id %s regressed after landing (want=%s) — reasserting",
-					id, tostring(target.want))
+				printf("[xrRazom][mags] carried target for id %s regressed after landing — reasserting", id)
 				target.achieved = false
 			end
 			magazine_binder.toggle_carried_mag(id)
-			matches = magazine_binder.is_carried_mag(id) == target.want
+			matches = magazine_binder.is_carried_mag(id)
 		end
+		if matches then target.achieved = true end
 
-		if matches then
-			target.achieved = true
-			carried_warned[id] = nil
-			if tg > target.expires then carried_target[id] = nil end
-		elseif not carried_warned[id] then
-			carried_warned[id] = true
-			local totals = magazine_binder.get_total_carried()
-			local slots  = magazine_binder.get_loadout_size()
-			printf("[xrRazom][mags] carried target stuck — id=%s size=%s want=%s carried s=%s/%s m=%s/%s l=%s/%s",
-				id, tostring(magazine_binder.get_size(id)), tostring(target.want),
-				totals.small,  slots.small,
-				totals.medium, slots.medium,
-				totals.large,  slots.large)
+		if tg > target.expires then
+			carried_target[id] = nil
+			if own and not matches then
+				local totals = magazine_binder.get_total_carried()
+				local slots  = magazine_binder.get_loadout_size()
+				printf("[xrRazom][mags] carried target given up — id=%s size=%s carried s=%s/%s m=%s/%s l=%s/%s",
+					id, tostring(magazine_binder.get_size(id)),
+					totals.small,  slots.small,
+					totals.medium, slots.medium,
+					totals.large,  slots.large)
+			end
 		end
 	end
 end
 
 local function peer_on_update()
+	if not XrrSessionActive or XrrHosting then return end
 	local tg = time_global()
 	if tg < next_reconcile then return end
 	next_reconcile = tg + RECONCILE_MS
-
-	if not (XrrIsConnected() and XrrNet():JoinSettling()) then
-		reconcile_carried_targets()
-	end
+	if XrrNet():JoinSettling() then return end
+	reconcile_carried_targets()
 end
 
--- Ids recycle.
+-- Ids recycle. The mod prunes its own carried_mags here; xrr_vested is ours.
 local function mags_server_entity_on_unregister(se_obj)
 	local id = se_obj and se_obj.id
-	if type(id) == "number" then
-		carried_target[id] = nil
-		carried_warned[id] = nil
+	if type(id) ~= "number" then return end
+	carried_target[id] = nil
+	local t = vested_table()
+	if t then t[id] = nil end
+end
+
+-- Avatar items are never saved, so a host save keeps flags with no entity behind
+-- them and no unregister coming.
+local function prune_vested()
+	if XrrSessionActive and not XrrHosting then return end   -- a peer's flags arrive with its join
+	local t = vested_table()
+	if not t then return end
+	for id in pairs(t) do
+		if not alife_object(id) then t[id] = nil end
 	end
 end
 
@@ -322,10 +364,8 @@ local function install()
 		apply = function(id, v) magazine_binder.set_data(id, v) end,
 	})
 
-	-- carried_mags: id-keyed, so it travels per item, not as a one-shot
-	xrr_item_mdata.declare("carried_mags", {
-		apply = function(id, v) carried_target[id] = { want = v ~= nil } end,
-	})
+	xrr_item_mdata.declare("xrr_vested", { get = vested_get, apply = vested_apply })
+	xrr_register_cleanup(function() carried_target = {} end)
 end
 
 function on_game_start()
@@ -346,4 +386,5 @@ function on_game_start()
 	RegisterScriptCallback("xrr_on_peer_new_character", host_starter_mags)
 	RegisterScriptCallback("actor_on_update", peer_on_update)
 	RegisterScriptCallback("server_entity_on_unregister", mags_server_entity_on_unregister)
+	RegisterScriptCallback("actor_on_first_update", prune_vested)
 end
