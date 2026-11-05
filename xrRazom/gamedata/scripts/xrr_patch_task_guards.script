@@ -9,6 +9,12 @@
 -- "Return nil", as distinct from "no entry".
 local NIL = {}
 
+-- XrrIsClient() without the luabind calls: an orphaned peer world stays a peer's
+-- until its disconnect lands.
+local function is_peer()
+    return (XrrSessionActive and not XrrHosting) or XrrPeerWorldOrphaned
+end
+
 -- Per table: functor name -> peer return value (a literal, or the NIL sentinel).
 local HOST_ONLY = {
     xr_conditions = {
@@ -54,7 +60,7 @@ local function apply_host_only_guards()
                 if type(orig) == "function" then
                     local peer_ret = (ret == NIL) and nil or ret
                     tbl[fn_name] = function(...)
-                        if not XrrIsHost() then return peer_ret end
+                        if is_peer() then return peer_ret end
                         return orig(...)
                     end
                 end
@@ -79,7 +85,7 @@ local function wrap_task_functors()
         task_functor[k] = function(task_id, field, p, tsk, ...)
             -- A local task was given here, so this machine's functors are the authority.
             local local_tasks = _G.xrr_local_tasks
-            if not XrrIsHost() and not (local_tasks and local_tasks[task_id]) then
+            if is_peer() and not (local_tasks and local_tasks[task_id]) then
                 if field == "target" then
                     -- Every host update carries its target; none means the host shows no marker.
                     local synced = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
@@ -138,7 +144,7 @@ local function install_host_after_hooks()
     local _orig_bounty = xr_effects.setup_bounty_task
     if type(_orig_bounty) == "function" then
         xr_effects.setup_bounty_task = function(actor, npc, p)
-            if not XrrIsHost() then return true end
+            if is_peer() then return true end
             _orig_bounty(actor, npc, p)
             if p and p[1] and axr_task_manager and axr_task_manager.bounties_by_id then
                 local tid = axr_task_manager.bounties_by_id[p[1]]
@@ -154,7 +160,7 @@ local function install_host_after_hooks()
     local _orig_mf_remove = xr_effects.multifetch_remove
     if type(_orig_mf_remove) == "function" then
         xr_effects.multifetch_remove = function(a, b, c)
-            if not (XrrIsHosted() and _G.xrr_completing_task_id) then
+            if not (XrrHosting and _G.xrr_completing_task_id) then
                 return _orig_mf_remove(a, b, c)
             end
             local before = db.actor:money()
@@ -203,7 +209,7 @@ local function install_enemy_spot_relay()
     if type(inner) ~= "function" then return end
     task_functor.assault_task_target_functor = function(task_id, field, p, tsk, ...)
         local r = inner(task_id, field, p, tsk, ...)
-        if field == "target" and XrrIsHosted() then
+        if field == "target" and XrrHosting then
             local ok, err = pcall(enemy_spot_tick, task_id)
             if not ok then
                 printf("[xrRazom][quest] enemy_spot_tick error task=%s err=%s",
@@ -245,7 +251,7 @@ end
 local function install_barrier_party_distance()
     if type(xr_conditions.distance_to_barrier) ~= "function" then return end
     xr_conditions.distance_to_barrier = function(actor, npc, p)
-        if not XrrIsHost() then return false end
+        if is_peer() then return false end
         if not (p and p[1] and p[2] and tonumber(p[2])) then
             printf("![xrRazom] distance_to_barrier: bad args, expected (le|ge:number)")
             return false

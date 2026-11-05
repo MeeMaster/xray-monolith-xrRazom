@@ -49,7 +49,8 @@ every capture in `xrr_patch_*.script` against the GAMMA mod set found one real e
 - **Refuted, do not re-flag.** `z_surge_crow_killer_fix.script` patches only
   `kill_crows_at_pos`, not `CSurgeManager.start`; real `surge_manager` overrides replace the whole
   file and load before us. Every `z_taskboard_overrides.script` installs its `mob_trade.GetTalkingNpc`
-  wrap from `on_game_load`, which runs after our `apply()`, so it wraps ours.
+  wrap from `on_game_load`, which runs after our `apply()`. Order no longer matters: our
+  `GetTalkingNpc` and `get_speaker` wrap the installed originals, so both wraps chain †.
 - **Empty stubs.** Only Serious Workshop optimization's `ui_workshop.script` ships
   `--MONKEY PATCHED` empty bodies in all of GAMMA. Don't test for stubs by grepping that comment:
   read the winning body in the flattened peer install's `gamedata\scripts\` (`$XrrGammaPeerRoot`),
@@ -101,8 +102,6 @@ Files in `xrRazom/gamedata/scripts/` that replace vanilla scripts wholesale:
 | File | Why we override | Collision likelihood in GAMMA |
 | --- | --- | --- |
 | `ui_main_menu.script` | Host/Join UI + `PendingError()` polling in `Update` | **High** — menu rework mods are common |
-| `tasks_stash.script` | Stash-task functor sync | Medium — task mods may ship it |
-| `tasks_pump_station_defense.script` | Defense-mission sync | Low |
 
 For each: determine whether any GAMMA mod ships the same file, which copy wins under the actual
 deployment model (xrRazom deploys loose into `gamedata/`; GAMMA runs through MO2's VFS — resolve

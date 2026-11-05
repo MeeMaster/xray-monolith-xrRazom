@@ -477,7 +477,9 @@ pstor var. That check runs locally on the peer, before any request reaches the h
 replicate (`sync/xrr_route_sync.*`, `xrr_patch_routes.script`):
 - `JOIN_ROUTES` in Phase B carries the `opened_routes` flag and the discovered pairs;
 - `ROUTE_OPENED` relays each newly opened pair any to any; `xrr_patch_routes` wraps
-  `txr_routes.open_route` to send it.
+  `txr_routes.open_route` to send it. The message carries a per-pair `no_msg` flag, and the receiver
+  honours the silence. The wrap sends only when `open_route` will add a missing spot
+  (`route_has_closed_spot`), so a re-open of a known route is not relayed †.
 
 Two details:
 - A route's PDA spot is added by `se_restrictor:on_register` at the peer's game load, before the flag
@@ -1133,9 +1135,8 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 - **The host's `load_last_save` runs no load chain.** The peer's own load-gating mods do veto its F9.
 - **A nickname rejected for a `%`, `"` or stray space reads "already in use"**: it reuses
   `ui_xrr_nickname_taken`, since a new string needs all three locales.
-- **Four whole-file overrides still ship,** each replacing a GAMMA mod's copy: `ea_prefetcher.script`,
-  `tasks_stash.script`, `tasks_pump_station_defense.script` and `configs/text/{eng,rus,ukr}/st_items_money.xml`
-  (a dxml edit would skip `ukr`).
+- **Two whole-file overrides still ship,** each replacing a GAMMA mod's copy: `ea_prefetcher.script` and
+  `configs/text/{eng,rus,ukr}/st_items_money.xml` (a dxml edit would skip `ukr`).
 
 **Accepted limits**
 - **A refused scripted `change_level_now` is lost,** not replayed.

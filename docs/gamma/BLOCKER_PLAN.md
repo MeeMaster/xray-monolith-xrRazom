@@ -25,8 +25,8 @@ All claims below were checked against the live install (MO2 `gamePath=D:\Anomaly
 | --- | --- | --- | --- | --- |
 | B0 | MO2 USVFS shadows loose xrRazom files | Deployment | Yes | Ship xrRazom as top-priority MO2 mod |
 | B1 | `ui_main_menu.script` ← MCM | Tier-1 shadow | Yes | Rebase our override onto MCM's copy |
-| B2 | `tasks_stash.script` ← Tasks QoL Pack | Tier-1 shadow | Yes | Rebase stash-sync onto QoL's copy |
-| B3 | `tasks_pump_station_defense.script` ← Quests Rebalance | Tier-1 shadow | Yes | Re-apply delta onto Rebalance's copy |
+| B2 | `tasks_stash.script` ← Tasks QoL Pack | Tier-1 shadow | Resolved † | xrRazom's copy deleted; GAMMA's applies |
+| B3 | `tasks_pump_station_defense.script` ← Quests Rebalance | Tier-1 shadow | Resolved † | xrRazom's copy deleted; GAMMA's applies |
 | B4 | Peer-side `alife():release`/`create` sweeps | Runtime CTD | Yes (exemplar) | One host-only structural guard |
 
 B0 is foundational: until it is solved, B1–B3 don't manifest (our files never load) and can't be
@@ -91,10 +91,13 @@ confirm the reason string surfaces via the message box.
 
 ## B2 — `tasks_stash.script` shadowed by Tasks QoL Pack
 
-`463- Tasks QoL Pack - Serious` ships `tasks_stash.script` (212 lines). Ours is 143 lines with a
+`463- Tasks QoL Pack - Serious` ships `tasks_stash.script` (212 lines). Ours was 143 lines with a
 light xrRazom delta (stash-task functor sync). Shadowed under B0 → stash-task sync override lost.
 
-**Fix.** Rebase our stash-sync delta onto QoL's 212-line copy.
+**Fix (done †).** xrRazom's `tasks_stash.script` is deleted, so QoL's copy applies. Its co-op duties
+live in the `check_task` peer status-functor cut, `HOST_ONLY` (`drx_sl_create_quest_stash`),
+`PASS_FUNCTORS` and `wrap_task_functors`
+([quest_task_sync.md](../guides/quest_task_sync.md#what-a-peer-never-runs)).
 
 **Sub-risks to close during rebase (not separate blockers, but ride this file):**
 
@@ -109,12 +112,11 @@ light xrRazom delta (stash-task functor sync). Shadowed under B0 → stash-task 
 
 ## B3 — `tasks_pump_station_defense.script` shadowed by Quests Rebalance
 
-`G.A.M.M.A. Quests Rebalance` ships `tasks_pump_station_defense.script` (491 lines). Ours is 480 —
-near-identical, so our override very likely already derives from a GAMMA copy. Shadowed under B0.
+`G.A.M.M.A. Quests Rebalance` ships `tasks_pump_station_defense.script` (491 lines). Ours was 480 —
+near-identical, so our override very likely derived from a GAMMA copy. Shadowed under B0.
 
-**Fix.** Diff to confirm ours is a delta over this exact copy, then re-apply the ~11-line xrRazom
-delta onto the 491-line version. Lowest-effort of the three; the risk is that Rebalance changed the
-base out from under our older copy — the diff settles it.
+**Fix (done †).** xrRazom's copy is deleted, so Rebalance's applies. The pump-station status functor
+is covered by `HOST_ONLY` and the `check_task` peer cut, as for B2.
 
 **Verification.** Run the pump-station defense mission co-op; state replicates to the peer.
 
@@ -194,8 +196,7 @@ peer that left it enabled can't join). Revisit post-MVP as its own design task.
    Gate: Host/Join buttons visible in-menu under GAMMA.
 2. **B1** — rebase `ui_main_menu.script` onto MCM's copy. Gate: Host/Join + MCM button both work;
    fingerprint-reject surfaces.
-3. **B2 / B3** (parallel) — rebase `tasks_stash.script` (+ close serialize/id-space sub-risks) and
-   `tasks_pump_station_defense.script` (diff-confirm base first).
+3. **B2 / B3** — resolved by deleting xrRazom's two copies (close the B2 serialize/id-space sub-risks).
 4. **B4** — host-only guard on peer-side alife server-object mutation. Gate: peer survives a session
    with Snipers Remover enabled.
 5. Disable Soulslike in the synced profile; confirm fingerprint parity across the install pair.
