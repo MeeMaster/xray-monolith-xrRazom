@@ -66,7 +66,8 @@ function New-XrrFomod {
 
         GAMMA is a question to the user because MO2 cannot answer it: its file
         conditions ignore non-plugin files unless a setting is changed. The
-        answer switches off the options marked NoGamma.
+        answer switches off the options marked NoGamma and installs the stage's
+        gamma\gamedata, so the question is asked whenever either exists.
     #>
     param(
         [Parameter(Mandatory = $true)][string] $Stage,
@@ -98,11 +99,14 @@ function New-XrrFomod {
         '</visible>') -Plugins @(
         Get-XrrFomodPlugin -Item $s.missing.item -Inner @((& $flag 'engine_missing' 'On'), (& $type 'Required')))
 
-    if ($Options.Count) {
+    $hasGamma = Test-Path -LiteralPath (Join-Path $Stage 'gamma\gamedata')
+    if ($Options.Count -or $hasGamma) {
         $steps += Get-XrrFomodStep -Page $s.install -GroupType 'SelectExactlyOne' -Plugins @(
             Get-XrrFomodPlugin -Item $s.install.anomaly -Inner @((& $flag 'gamma' 'Off'), (& $type 'Recommended'))
             Get-XrrFomodPlugin -Item $s.install.gamma   -Inner @((& $flag 'gamma' 'On'),  (& $type 'Optional')))
+    }
 
+    if ($Options.Count) {
         $plugins = foreach ($o in $Options) {
             $item = $s.addons.options.PSObject.Properties[$o.Name]
             if (-not $item) { throw "No installer text for option '$($o.Name)' in $XrrFomodStrings" }
@@ -150,6 +154,15 @@ function New-XrrFomod {
         '  <installSteps order="Explicit">'
         $steps
         '  </installSteps>'
+        $(if ($hasGamma) { @(
+            '  <conditionalFileInstalls>'
+            '    <patterns>'
+            '      <pattern>'
+            '        <dependencies><flagDependency flag="gamma" value="On"/></dependencies>'
+            '        <files><folder source="gamma\gamedata" destination="gamedata"/></files>'
+            '      </pattern>'
+            '    </patterns>'
+            '  </conditionalFileInstalls>') })
         '</config>')
 
     $info = @(

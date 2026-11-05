@@ -162,6 +162,8 @@ function Get-XrrMod {
     )
     $mod = $XrrMods | Where-Object { $_.Key -eq $Key }
     if (-not $mod) { throw "Unknown mod '$Key'. Known: $(($XrrMods.Key) -join ', ')" }
+    # <Dir>\gamma\gamedata, when present, overlays the mod on GAMMA installs only.
+    $gamma = Join-Path $Xrr.ThirdPartyMods "$($mod.Dir)\gamma\gamedata"
     return [pscustomobject]@{
         Key         = $mod.Key
         Dir         = $mod.Dir
@@ -171,6 +173,7 @@ function Get-XrrMod {
         Mo2Name     = $mod.Mo2Name
         NoGamma     = $mod.NoGamma
         Gamedata    = (Join-Path $Xrr.ThirdPartyMods "$($mod.Dir)\gamedata")
+        Gamma       = $(if (Test-Path -LiteralPath $gamma) { $gamma } else { '' })
     }
 }
 

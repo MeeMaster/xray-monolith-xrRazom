@@ -174,7 +174,8 @@ if ($MCM) {
 
 $stagePath = if ($Stage) { $Stage } else { Join-Path $xrr.Root '_build\_stage' }
 Write-Host "`nStaging -> $stagePath" -ForegroundColor Cyan
-$null = New-XrrStage -Xrr $xrr -Dest $stagePath -Configs $configs -GamedataDirs $gamedataDirs -Db0Paths $db0
+$gammaDirs = @($mods | Where-Object { $_.Gamma } | ForEach-Object { $_.Gamma })
+$null = New-XrrStage -Xrr $xrr -Dest $stagePath -Configs $configs -GamedataDirs $gamedataDirs -Db0Paths $db0 -GammaDirs $gammaDirs
 Write-Host "  $(@(Get-ChildItem $stagePath -Recurse -File).Count) files" -ForegroundColor Gray
 
 # ── Deploy ───────────────────────────────────────────────────────────────────

@@ -64,6 +64,7 @@ gamedata\                       xrRazom over the xrMPE animations (required)
 options\MCM\gamedata\                                            Full only
 options\FDDA\db\mods\10_fdda_gamedata.db0                        Full only
 options\UA localization\db\mods\11_ua_localization_gamedata.db0  Full only
+gamma\gamedata\                 Slim mods' GAMMA-only overlays    (G.A.M.M.A. answer)
 fomod\info.xml
 fomod\ModuleConfig.xml
 ```
@@ -82,14 +83,20 @@ contents of whichever `options\<name>\` it wants.
    to copy and where.
 2. **Engine files not copied** - shown only when a box on page 1 was left
    unticked: go back, or continue knowing co-op will not work yet.
-3. **Your install** - Anomaly / G.A.M.M.A. Sets a flag; installs nothing.
+3. **Your install** - Anomaly / G.A.M.M.A. Sets the `gamma` flag. On
+   G.A.M.M.A. a `conditionalFileInstalls` pattern installs `gamma\gamedata`
+   into `gamedata`; today that is xAGNA's GFY weapon-placement fix (its
+   README says why it must not reach vanilla). The answer changes the config
+   fingerprint, so a host and peer must answer alike.
 4. **Add-ons** - checkboxes, ticked by default. On G.A.M.M.A. all three are
    not usable today: GAMMA ships its own MCM and FDDA, and the UA translation
    is not safe there yet.
 5. **Last step** - after the installer closes, enable the mod and send it to
    the highest priority (right-click -> Send to... -> Highest priority).
 
-A Slim zip has no options, so it skips pages 3 and 4.
+A Slim zip has no options, so it skips page 4, and page 3 too when no Slim mod
+has a `<Dir>\gamma\gamedata` overlay. Only Slim mods may carry one: the pattern
+keys on the GAMMA answer alone, not on an option's checkbox.
 
 Page 1 cannot hard-block. MO2 turns a must-select group with one option into a
 ticked, greyed item, and pre-ticks the first option of one with several, so the
@@ -119,6 +126,9 @@ the mod table in `lib\xrr-common.ps1`.
    FDDA and UA; not for xrMPE, hence the above.
 
 ## Not verified
+
+- That MO2 runs `conditionalFileInstalls` on a `flagDependency` and puts
+  `gamma\gamedata` in the mod on a G.A.M.M.A. answer, and not on Anomaly.
 
 - That the warning page disappears after going back and ticking both boxes.
 - What the installed mod folder holds after the wizard (expected: `gamedata`

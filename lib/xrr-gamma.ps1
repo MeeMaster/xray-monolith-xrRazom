@@ -164,7 +164,10 @@ function Deploy-XrrGammaEnv {
         if (-not (Test-Path -LiteralPath $mod.Gamedata)) { throw "$($mod.Mo2Name) requested but source missing: $($mod.Gamedata)" }
         Copy-XrrRobocopy -Source $mod.Gamedata -Dest (Join-Path $Env.Mods "$($mod.Mo2Name)\gamedata") `
                          -What $mod.Mo2Name -ExtraArgs @('/MIR')
-        Write-Host "  [$($Env.Name)] MO2 mod: $($mod.Mo2Name)" -ForegroundColor Gray
+        if ($mod.Gamma) {
+            Copy-XrrRobocopy -Source $mod.Gamma -Dest (Join-Path $Env.Mods "$($mod.Mo2Name)\gamedata") -What "$($mod.Mo2Name) gamma overlay"
+        }
+        Write-Host "  [$($Env.Name)] MO2 mod: $($mod.Mo2Name)$(if ($mod.Gamma) { ' + gamma overlay' })" -ForegroundColor Gray
     }
 
     $obsolete = Join-Path $Env.Mods $XrrObsoleteModName

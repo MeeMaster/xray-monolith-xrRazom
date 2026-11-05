@@ -155,6 +155,7 @@ function Get-XrrReleaseMods {
             Dir      = $mod.Dir
             NoGamma  = $mod.NoGamma
             Gamedata = $mod.Gamedata
+            Gamma    = $mod.Gamma
             Path     = $(if ($mod.Db) { Get-XrrDb0 -Xrr $Xrr -Source $mod.Gamedata -Name $mod.Db -Label $mod.Key -Force:$Force } else { '' })
         }
     }

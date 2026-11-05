@@ -24,6 +24,9 @@ function New-XrrStage {
         install copies by hand. An option carries Name plus Gamedata (a folder)
         or Db0 (an archive path); the unused one is empty.
 
+        GammaDirs merge into gamma\gamedata, which only the installer's GAMMA
+        answer installs; deploy never reads it.
+
         Everything missing is an error rather than a warning. A deployable that is
         silently short an exe or a db0 is the failure that looks valid and answers
         a different question.
@@ -34,7 +37,8 @@ function New-XrrStage {
         [Parameter(Mandatory = $true)][string[]] $Configs,
         [Parameter(Mandatory = $true)][string[]] $GamedataDirs,
         [string[]] $Db0Paths = @(),
-        [object[]] $Options = @()
+        [object[]] $Options = @(),
+        [string[]] $GammaDirs = @()
     )
 
     if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
@@ -80,6 +84,12 @@ function New-XrrStage {
         New-Item -Path $sub -ItemType Directory -Force | Out-Null
         if ($o.Gamedata) { Copy-Item (Join-Path $src '*') $sub -Recurse -Force }
         else             { Copy-Item $src $sub -Force }
+    }
+
+    foreach ($dir in $GammaDirs) {
+        $sub = Join-Path $Dest 'gamma\gamedata'
+        New-Item -Path $sub -ItemType Directory -Force | Out-Null
+        Copy-Item (Join-Path $dir '*') $sub -Recurse -Force
     }
 
     return $Dest

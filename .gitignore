@@ -82,6 +82,7 @@ xrRazom/tools/_*.png
 # xAGNA (xrMPE NPC animations, successor of the above) — keep only the README.
 3rd party mods/xAGNA/*
 !3rd party mods/xAGNA/README.md
+!3rd party mods/xAGNA/gamma/
 #
 # UA localization — keep the README + our own scripts (ui_options adds "ukr" to
 # the language dropdown; xrr_ua_voices maps NPC voices); ignore the verbatim

@@ -16,6 +16,23 @@ The ~136 MB payload is gitignored, like FDDA; only this README is tracked. To
 restore it, unzip the package and copy `xAGNA\gamedata` and `fomod` here. The
 payload is used **unmodified**.
 
+## GAMMA overlay (`gamma/`, tracked)
+
+`gamma/gamedata/configs/mod_system_zzzzzzzzzzzzzzzzzz_gfy_v2_world_position_fixes.ltx`
+is a community fix shared in the xAGNA Discord ("GFY v2"): third-person hold
+and strap offsets tuned for xAGNA's clips on GAMMA's weapon models, for 420
+weapon sections. It is not part of `xAGNA_1.05.zip`, so it is tracked here.
+
+It must never reach a vanilla install: 173 of its sections are base Anomaly
+weapons that `_base_anomaly_wpn_pos.ltx` already tunes for vanilla models, and
+its name sorts after that file, so it would win. It also outranks GAMMA's own
+`*_gamma_world_position_fixes.ltx` (3DSS, Frosty's NPC Weapons Reposition),
+which is the point. A mod's `gamma/gamedata` is staged only for GAMMA: the
+release FOMOD installs it when the player answers G.A.M.M.A., and
+`build_gamma.ps1` overlays it on the mod's MO2 entry. It changes the config
+fingerprint, so every player in a session must give the installer the same
+answer.
+
 ## What changed from VOL1.2
 
 1.05 is no longer only animation data.

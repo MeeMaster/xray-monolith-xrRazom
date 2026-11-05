@@ -33,8 +33,8 @@
     "gamma": {
       "name": { "en": "G.A.M.M.A.", "uk": "" },
       "text": {
-        "en": "Add-ons are switched off for GAMMA.",
-        "uk": "Для GAMMA доповнення вимкнені."
+        "en": "Add-ons are switched off for GAMMA, and the weapon placement fix for GAMMA's guns is installed.\n\nEveryone in a session must give the same answer here.",
+        "uk": "Для GAMMA доповнення вимкнені, і встановлюється виправлення розташування зброї GAMMA в руках.\n\nУсі гравці сесії мають обрати тут однаково."
       }
     }
   },

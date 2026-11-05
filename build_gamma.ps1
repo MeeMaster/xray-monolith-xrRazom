@@ -191,6 +191,7 @@ if ($Zip) {
     foreach ($k in $Mod) {
         $m = Get-XrrMod -Key $k -Xrr $xrr
         Copy-XrrRobocopy -Source $m.Gamedata -Dest (Join-Path $stgMod "$($m.Mo2Name)\gamedata") -What "zip $($m.Mo2Name)"
+        if ($m.Gamma) { Copy-XrrRobocopy -Source $m.Gamma -Dest (Join-Path $stgMod "$($m.Mo2Name)\gamedata") -What "zip $($m.Mo2Name) gamma overlay" }
     }
 
     [System.IO.File]::WriteAllText((Join-Path $stage 'README.txt'), @"

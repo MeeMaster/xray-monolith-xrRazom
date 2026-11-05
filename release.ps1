@@ -132,6 +132,10 @@ function New-Bundle([string]$name, [string]$tier) {
     $slim    = @($mods | Where-Object { $_.Bundle -eq 'Slim' })
     $loose   = @($slim | Where-Object { -not $_.Path } | ForEach-Object { $_.Gamedata })
     $db0     = @($slim | Where-Object { $_.Path } | ForEach-Object { $_.Path })
+    $gamma   = @($slim | Where-Object { $_.Gamma } | ForEach-Object { $_.Gamma })
+    # The installer keys a gamma overlay on the GAMMA answer alone, not on an option's box.
+    $optGamma = @($mods | Where-Object { $_.Bundle -ne 'Slim' -and $_.Gamma })
+    if ($optGamma.Count) { throw "A gamma overlay is supported only on Slim mods: $(($optGamma | ForEach-Object { $_.Key }) -join ', ')" }
     $options = @()
     if ($tier -eq 'Full') {
         $options += [pscustomobject]@{ Name = $XrrMcmDir; NoGamma = $true; Gamedata = $mcm; Db0 = '' }
@@ -142,11 +146,12 @@ function New-Bundle([string]$name, [string]$tier) {
     }
 
     $dest = New-XrrStage -Xrr $xrr -Dest (Join-Path $work $name) -Configs $configs `
-                         -GamedataDirs ($loose + (Get-XrrFlatGamedata -Xrr $xrr)) -Db0Paths $db0 -Options $options
+                         -GamedataDirs ($loose + (Get-XrrFlatGamedata -Xrr $xrr)) -Db0Paths $db0 -Options $options -GammaDirs $gamma
     New-XrrFomod -Stage $dest -Version $Version -Options $options
 
     $included = ($slim | ForEach-Object { $_.Key }) -join ', '
     if ($options.Count) { $included += "; options: $(($options | ForEach-Object { $_.Name }) -join ', ')" }
+    if ($gamma.Count)   { $included += "; GAMMA-only: $(($slim | Where-Object { $_.Gamma } | ForEach-Object { $_.Key }) -join ', ')" }
     Write-Host "  $included" -ForegroundColor Gray
 
     # Describe the bundle, not the request: a reused build tree can hold fewer
