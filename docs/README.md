@@ -35,6 +35,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/world/xrr_npc_player_parity.md](designs/world/xrr_npc_player_parity.md) | in-progress † | NPCs treat a peer as the host: the avatar's eye camera for vision and aim, vanilla `is_enemy` under the identity, stealth stance/shots/outfit per player; findings: [engine/actor-avatar-npc.md](engine/actor-avatar-npc.md#npcs-against-players) |
 | [designs/world/xrr_downed_player_targeting.md](designs/world/xrr_downed_player_targeting.md) | in-progress † | Stalkers and mutants leave a downed player for any other enemy: vanilla's wounded-stalker rule applied to downed players; a lone downed player is still attacked |
 | [designs/world/xrr_monster_player_parity.md](designs/world/xrr_monster_player_parity.md) | in-progress † | Six monster abilities that put the host first or read only the host's view (controller tube, poltergeist flame, noticing, bloodsucker vampire and predator, fleeing) ask about every player |
+| [designs/world/xrr_psy_phantoms.md](designs/world/xrr_psy_phantoms.md) | proposed | Psy phantoms per player: host-side fight cue over `SCRIPT_EVENT`, vanilla's antenna and cap tests on the peer; replaces the peer's `xrr_peer_phantoms` loop (review row B7) |
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [guides/hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
 | [plans/code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects from the docs cleanup, to revalidate and fix |
@@ -71,6 +72,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_downed_player_targeting.md](designs/world/xrr_downed_player_targeting.md) | in-progress † | Stalkers and mutants leave a downed player for any other enemy |
 | [xrr_monster_player_parity.md](designs/world/xrr_monster_player_parity.md) | in-progress † | Six monster abilities ask about every player instead of the host first |
 | [xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; fix the Noah oscillator first. The built restrictor model: [guides/world_sync_objects.md](guides/world_sync_objects.md#restrictors-and-doors) |
+| [xrr_psy_phantoms.md](designs/world/xrr_psy_phantoms.md) | proposed | Psy phantoms per player: the host cues a peer when a monster fights its avatar, the peer runs vanilla's antenna and cap tests and spawns its own phantom |
 
 ## journeys/
 
