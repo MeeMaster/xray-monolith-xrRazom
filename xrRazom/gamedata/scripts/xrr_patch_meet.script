@@ -285,7 +285,7 @@ local function act_execute(self)
     end
     local npc = self.object
     local target = nearest_player(npc:position())
-    if target == db.actor then
+    if target:id() == AC_ID then
         return _orig_act_execute(self)
     end
 
