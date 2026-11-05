@@ -151,7 +151,8 @@ function apply()
         end
         -- Gated: only the local actor may be a parent; a host object's contents arrive as rows.
         if id then
-            return alife():create(sec, pos, lid, gid, id, state)
+            if state ~= nil then return alife():create(sec, pos, lid, gid, id, state) end
+            return alife():create(sec, pos, lid, gid, id)
         end
     end
 
@@ -432,9 +433,6 @@ function apply()
     sim_squad_bounty.state_timer  = RETURN_TRUE
     sim_squad_bounty.on_game_start = NOP
     tasks_chimera_scan.spawn_on_squad_member = NOP
-
-
-    alife_storage_manager.get_state().stop_respawns = true
 
     function sim_board.simulation_board:create_squad()             return nil end
     function sim_board.simulation_board:create_squad_at_named_location() return nil end

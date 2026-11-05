@@ -80,9 +80,20 @@ local function cam_whitelisted(anm)
     return CAM_SYNC[bare] == true
 end
 
--- ids actually relayed: factor / remove follow only these.
-local _relayed_pp  = {}
+-- ids actually relayed: factor / remove follow only these. The dedup keeps a
+-- per-tick re-add from restarting the peer's copy; a non-looped one ends with no
+-- remove, so its entry holds the time it ends and a later re-add relays again.
+local _relayed_pp  = {}   -- [id] = true (looped) | end time_global
 local _relayed_cam = {}
+
+local function relay_live(relayed, id)
+    local v = relayed[id]
+    return v == true or (v and time_global() < v)
+end
+
+local function mark_relayed(relayed, id, looped, length_s)
+    relayed[id] = looped and true or (time_global() + (length_s or 0) * 1000)
+end
 
 local function send_fx(kind, name, id, loop, param)
     if XrrWorld() then
@@ -92,7 +103,7 @@ local function send_fx(kind, name, id, loop, param)
 end
 
 local function bcast(kind, name, id, loop, param)
-    if XrrIsHosted() then send_fx(kind, name, id, loop, param) end
+    if XrrHosting then send_fx(kind, name, id, loop, param) end
 end
 
 -- For a mod patch whose effect reaches neither tier below.
@@ -101,6 +112,10 @@ function relay_cam(anm, id, loop)   bcast(K_CAM, anm, id, loop) end
 function relay_stop_cam(id)         bcast(K_STOPCAM, "", id) end
 
 local function run_orig(orig, a, b, c)
+    if not XrrHosting then
+        orig(a, b, c)
+        return
+    end
     _in_wrap = true
     local ok, err = pcall(orig, a, b, c)
     _in_wrap = false
@@ -221,10 +236,10 @@ local function apply_level_hooks()
     local _add_cam = level.add_cam_effector
     level.add_cam_effector = function(...)
         local length = _add_cam(...)
-        if XrrIsHosted() and not _in_wrap and relay_window() then
+        if XrrHosting and not _in_wrap and relay_window() then
             local anm, id, looped, cb, fov = ...
-            if cam_whitelisted(anm) and not _relayed_cam[id] then
-                _relayed_cam[id] = true
+            if cam_whitelisted(anm) and not relay_live(_relayed_cam, id) then
+                mark_relayed(_relayed_cam, id, looped, length)
                 send_fx(K_CAM, anm, id, looped, fov or 0)
             end
         end
@@ -234,7 +249,7 @@ local function apply_level_hooks()
     local _rem_cam = level.remove_cam_effector
     level.remove_cam_effector = function(...)
         _rem_cam(...)
-        if XrrIsHosted() and not _in_wrap then
+        if XrrHosting and not _in_wrap then
             local id = ...
             if _relayed_cam[id] then
                 _relayed_cam[id] = nil
@@ -246,10 +261,10 @@ local function apply_level_hooks()
     local _add_pp = level.add_pp_effector
     level.add_pp_effector = function(...)
         _add_pp(...)
-        if XrrIsHosted() and not _in_wrap and relay_window() then
+        if XrrHosting and not _in_wrap and relay_window() then
             local name, id, looped = ...
-            if name and PP_SYNC[name] and not _relayed_pp[id] then
-                _relayed_pp[id] = true
+            if name and PP_SYNC[name] and not relay_live(_relayed_pp, id) then
+                mark_relayed(_relayed_pp, id, looped, level.get_pp_effector_length(id))
                 send_fx(K_PP, name, id, looped, 0)
             end
         end
@@ -258,7 +273,7 @@ local function apply_level_hooks()
     local _rem_pp = level.remove_pp_effector
     level.remove_pp_effector = function(...)
         _rem_pp(...)
-        if XrrIsHosted() and not _in_wrap then
+        if XrrHosting and not _in_wrap then
             local id = ...
             if _relayed_pp[id] then
                 _relayed_pp[id] = nil
@@ -270,7 +285,7 @@ local function apply_level_hooks()
     local _set_factor = level.set_pp_effector_factor
     level.set_pp_effector_factor = function(...)
         _set_factor(...)
-        if XrrIsHosted() and not _in_wrap and relay_window() then
+        if XrrHosting and not _in_wrap and relay_window() then
             local id, factor = ...
             if _relayed_pp[id] then
                 local now  = time_global()
@@ -289,6 +304,9 @@ end
 function on_game_start()
     apply_xr_effects_wraps()
     apply_level_hooks()
+    xrr_register_cleanup(function()
+        _relayed_pp, _relayed_cam, _factor_last = {}, {}, {}
+    end)
 end
 
 function OnWorldEffector(kind, name, id, loop, param)

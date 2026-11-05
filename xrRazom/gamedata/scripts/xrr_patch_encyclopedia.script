@@ -28,27 +28,34 @@ function mute_during_apply(tbl, key)
     mutes[#mutes + 1] = { tbl = tbl, key = key }
 end
 
--- The unlock fns have no silent flag; unstubbed, set_article re-inits the PDA UI per entry.
-local function silently(fn)
-    for i = 1, #mutes do
+-- A remote apply never counts: the "notes" / "articles" statistic and its rank belong
+-- to whoever found the entry. `all` also stubs the mutes — the unlock fns have no
+-- silent flag, and unstubbed, set_article re-inits the PDA UI per entry.
+local function apply_muted(orig, section, all)
+    local stat = game_statistics.increment_statistic
+    game_statistics.increment_statistic = noop
+    local n = all and #mutes or 0
+    for i = 1, n do
         local m = mutes[i]
         m.saved, m.tbl[m.key] = m.tbl[m.key], noop
     end
-    local ok, err = pcall(fn)
-    for i = #mutes, 1, -1 do
+    local ok, err = pcall(orig, section)
+    for i = n, 1, -1 do
         local m = mutes[i]
         m.tbl[m.key], m.saved = m.saved, nil
     end
+    game_statistics.increment_statistic = stat
     return ok, err
 end
 
+-- mute: nil for a local unlock, "stat" or "all" for a remote apply.
 local function unlock_and_verify(section, orig, mute)
     if not orig then return false end
     if is_unlocked(section) then return false end
 
     local ok, err
     if mute then
-        ok, err = silently(function() orig(section) end)
+        ok, err = apply_muted(orig, section, mute == "all")
     else
         ok, err = pcall(orig, section)
     end
@@ -63,25 +70,31 @@ end
 -- The originals, never the wrappers, so an inbound apply does not re-announce.
 local function apply_section(section, silent)
     if is_note(section) then
-        return unlock_and_verify(section, _orig_unlock_note, silent)
+        return unlock_and_verify(section, _orig_unlock_note, silent and "all" or "stat")
     end
-    return unlock_and_verify(section, _orig_unlock_article, true)
+    return unlock_and_verify(section, _orig_unlock_article, "all")
+end
+
+local function sharing()
+    return XrrIsHosted() or XrrIsConnected()
 end
 
 local function announce(section)
-    if section and XrrPda() and (XrrIsHosted() or XrrIsConnected()) then
+    if section and XrrPda() then
         XrrPda():SendEncyclopediaUnlocked(tostring(section))
     end
 end
 
 local function unlock_note_wrapper(section)
-    local res = unlock_and_verify(section, _orig_unlock_note, false)
+    if not sharing() then return _orig_unlock_note(section) end
+    local res = unlock_and_verify(section, _orig_unlock_note)
     if res then announce(section) end
     return res
 end
 
 local function unlock_article_wrapper(section)
-    local res = unlock_and_verify(section, _orig_unlock_article, false)
+    if not sharing() then return _orig_unlock_article(section) end
+    local res = unlock_and_verify(section, _orig_unlock_article)
     if res then announce(section) end
     return res
 end
@@ -169,8 +182,6 @@ function on_game_start()
     end
     mute_during_apply(actor_menu, "set_notification")
     mute_during_apply(enc, "set_article")
-    -- The "articles" count and its rank belong to whoever found the entry.
-    mute_during_apply(game_statistics, "increment_statistic")
     _orig_unlock_note    = enc.unlock_note
     _orig_unlock_article = enc.unlock_article
     -- The module env is this table, so the tab's own internal calls hit the wrappers too.

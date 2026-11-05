@@ -37,12 +37,18 @@ local function nearest_player(pos)
     return best
 end
 
-local function any_player_seen_or_near(npc, dist_sqr)
-    local npc_pos = npc:position()
-    if db.actor and db.actor:alive()
-        and (npc:see(db.actor) or db.actor:position():distance_to_sqr(npc_pos) <= dist_sqr) then
-        return true
+local function nearest_proxy_dist_sqr(pos)
+    local best = math.huge
+    local proxies = alive_proxies()
+    for i = 1, #proxies do
+        local d = proxies[i]:position():distance_to_sqr(pos)
+        if d < best then best = d end
     end
+    return best
+end
+
+local function any_proxy_seen_or_near(npc, dist_sqr)
+    local npc_pos = npc:position()
     local proxies = alive_proxies()
     for i = 1, #proxies do
         local p = proxies[i]
@@ -76,6 +82,7 @@ local function mm_update(self)
         self.xrr_focus_id = nil
         return _orig_mm_update(self)
     end
+    self.xrr_reached = true
 
     -- Pre-check the original's 500ms throttle so the overlay runs on the same cadence.
     local tg = time_global()
@@ -231,65 +238,61 @@ local function eva_evaluate(self)
         return _orig_eva_evaluate(self)
     end
 
-    if not self.object:alive() then return false end
-    if self.a.meet_set ~= true then return false end
-    if not db.actor then return false end
-    if not db.actor:alive() then return false end
+    local mm = self.a.meet_manager
+    if mm then mm.xrr_reached = nil end
+    local res = _orig_eva_evaluate(self)
+    -- An outer veto (PBA's phantom star) returns before vanilla's body reaches update().
+    if not (mm and mm.xrr_reached) then return res end
 
-    self.a.meet_manager:update()
+    -- The rest of vanilla's gates, then its db.actor-only gtfo and commander checks per
+    -- peer. They run even on a true: a greeting-range peer makes vanilla return true.
+    local npc = self.object
+    if db.storage[npc:id()].victim_surrender == AC_ID then return res end
+    if xr_wounded.is_wounded(npc) or npc:best_enemy() ~= nil then return res end
+    local state = state_mgr.get_state(npc)
+    if state == "search_corpse" or state == "pickup_crouch" then return res end
 
-    if db.storage[self.object:id()].victim_surrender == AC_ID then
-        return true
-    end
-
-    if xr_wounded.is_wounded(self.object) then return false end
-    if self.object:best_enemy() ~= nil then return false end
-
-    local state = state_mgr.get_state(self.object)
-    if state == "search_corpse" or state == "pickup_crouch" then return false end
-
-    if (self.object:has_info("npcx_is_companion") or not get_object_story_id(self.object:id()))
-        and not self.object:is_talking() then
-        if self.a.gtfo == true then
+    if not self.a.gtfo
+        and (npc:has_info("npcx_is_companion") or not get_object_story_id(npc:id()))
+        and not npc:is_talking()
+        and nearest_proxy_dist_sqr(npc:position()) < 1.5
+        and not good_acts[utils_obj.get_current_action_id(npc)] then
+        self.a.dtimer = not self.a.dtimer and time_global() + 4000 or self.a.dtimer
+        if time_global() > self.a.dtimer then
+            self.a.dtimer = nil
+            self.a.gtfo = true
             return true
         end
-        if xrr_patch_common.nearest_player_dist_sqr(self.object:position()) < 1.5
-            and not good_acts[utils_obj.get_current_action_id(self.object)] then
-            self.a.dtimer = not self.a.dtimer and time_global() + 4000 or self.a.dtimer
-            if time_global() > self.a.dtimer then
-                self.a.dtimer = nil
-                self.a.gtfo = true
-                return true
-            end
-        end
     end
 
-    local squad = self.object and get_object_squad(self.object)
-    local commander = squad and squad:commander_id() ~= self.object:id()
+    local squad = get_object_squad(npc)
+    local commander = squad and squad:commander_id() ~= npc:id()
         and level.object_by_id(squad:commander_id())
     if commander and state_mgr.get_state(commander) == "threat_na"
-        and utils_obj.get_current_action_id(commander) == xr_actions_id.stohe_meet_base + 1 then
-        if any_player_seen_or_near(self.object, 225) then
-            self.a.commander_threat = true
-            return true
-        end
-    else
-        self.a.commander_threat = nil
+        and utils_obj.get_current_action_id(commander) == xr_actions_id.stohe_meet_base + 1
+        and any_proxy_seen_or_near(npc, 225) then
+        self.a.commander_threat = true
+        return true
     end
-
-    return self.a.meet_manager.current_distance ~= nil
+    return res
 end
 
+-- Vanilla's body with the nearest player in place of db.actor; it runs only when
+-- that player is a peer, otherwise the installed original does.
 local function act_execute(self)
-    if not meet_sync_active() then
+    if not (meet_sync_active() and (self.a.gtfo or self.a.commander_threat)) then
+        return _orig_act_execute(self)
+    end
+    local npc = self.object
+    local target = nearest_player(npc:position())
+    if target == db.actor then
         return _orig_act_execute(self)
     end
 
     action_base.execute(self)
-    local npc = self.object
 
     if self.a.gtfo and self.a.can_gtfo == 'true' then
-        if npc:is_talking() or xrr_patch_common.nearest_player_dist_sqr(npc:position()) > 4 then
+        if npc:is_talking() or target:position():distance_to_sqr(npc:position()) > 4 then
             utils_obj.send_to_nearest_accessible_vertex(npc, npc:level_vertex_id())
             self.a.gtfo = nil
             self.a.vertex_id = nil
@@ -315,7 +318,6 @@ local function act_execute(self)
         end
         return
     elseif self.a.commander_threat then
-        local target = nearest_player(npc:position()) or db.actor
         if self.a.stage == 0 then
             if utils_obj.squad_in_los(npc, target) then
                 npc:set_desired_direction()

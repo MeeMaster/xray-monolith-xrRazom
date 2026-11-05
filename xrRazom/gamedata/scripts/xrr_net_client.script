@@ -74,16 +74,6 @@ function OnHostAutoStarted(mode, port)
     end)
 end
 
-function OnPlayerChangedLevel(player_netid, se_obj, nickname)
-    if not se_obj then return end
-    log("[xrRazom] Player changing level: " .. tostring(nickname))
-    if db.actor then
-        news_manager.send_tip(db.actor,
-            "Player " .. tostring(nickname) .. " changing level",
-            nil, "nano", 20000)
-    end
-end
-
 function OnPeerGiftReceived(sender_nick)
     if not db.actor then return end
     -- Empty nick = host-synthesized grant (a use-intent pickup): no tip.
@@ -289,16 +279,11 @@ function xrr_change_level(x, y, z, lvid, gvid, yaw)
 end
 
 local function resolve_live_target(host_id, expect_section)
-    if not host_id or host_id <= 0 then return nil end
+    if not host_id or host_id <= 0 or host_id >= 65535 then return nil end
 
     -- The host's record at its own id; a peer task shadow is not one.
     if xrr_is_host_owned(host_id) then
         return host_id
-    end
-
-    local item_local = XrrAlife():GetLocalItemIDByHostID(host_id)
-    if item_local and item_local ~= 65535 and alife_object(item_local) then
-        return item_local
     end
 
     -- The direct slot needs a section match: some peer ids are still allocated independently.
@@ -650,11 +635,6 @@ function OnTaskEnemySpot(task_id, show, anchor_id, sec, x, y, z, lvid, gvid)
     ensure_enemy_spot_loop()
 end
 
--- No Lua caller: the engine calls this to resolve a stash anchor.
-function xrr_resolve_anchor_for_pda(host_id, section, x, y, z, lvid, gvid)
-    return xrr_resolve_task_anchor(host_id, section, x, y, z, lvid, gvid)
-end
-
 function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl, trader_cond)
     if not game_difficulties then return end
     -- The plain setters are gated on the peer; the _from_host variants let these through.
@@ -888,7 +868,6 @@ _G.OnConnected              = OnConnected
 _G.OnHostAutoStarted        = OnHostAutoStarted
 _G.xrr_change_level         = xrr_change_level
 _G.xrr_release_level_shadows = xrr_release_level_shadows
-_G.OnPlayerChangedLevel     = OnPlayerChangedLevel
 _G.OnPeerGiftReceived       = OnPeerGiftReceived
 _G.OnMoneyReceived          = OnMoneyReceived
 _G.OnMoneyRefunded          = OnMoneyRefunded
@@ -902,7 +881,6 @@ _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
 _G.OnTaskEnemySpot          = OnTaskEnemySpot
 _G.OnJoinPreComplete        = OnJoinPreComplete
-_G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinDifficulty         = OnJoinDifficulty
 _G.OnMcmAuthorityDelta      = OnMcmAuthorityDelta
 _G.OnSessionEnd              = OnSessionEnd
@@ -914,6 +892,7 @@ _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
 _G.xrr_apply_trader_profile  = xrr_apply_trader_profile
 
 _G.xrr_treasure_boxes = {}
+xrr_register_cleanup(function() _G.xrr_treasure_boxes = {} end)
 _G.xrr_on_treasure_box_received = function(box_id)
     _G.xrr_treasure_boxes[box_id] = true
 end
@@ -1246,12 +1225,6 @@ function OnRankingResponse(blob)
     end
 end
 
-function OnPdaInfo(blob)
-    if xrr_patch_pda and xrr_patch_pda.on_pda_info then
-        xrr_patch_pda.on_pda_info(blob)
-    end
-end
-
 function OnRfBind(blob)
     if xrr_patch_radio and xrr_patch_radio.on_rf_bind then
         xrr_patch_radio.on_rf_bind(blob)
@@ -1266,7 +1239,6 @@ end
 
 _G.OnStatIncrement      = OnStatIncrement
 _G.OnRankingResponse    = OnRankingResponse
-_G.OnPdaInfo            = OnPdaInfo
 _G.OnRfBind             = OnRfBind
 _G.OnRadioChannelState  = OnRadioChannelState
 

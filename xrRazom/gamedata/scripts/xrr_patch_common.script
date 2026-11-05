@@ -107,7 +107,7 @@ end
 local function patch_news_sound_broadcast()
     local _orig_ssp = xr_sound.set_sound_play
     xr_sound.set_sound_play = function(npc_id, sound, ...)
-        if npc_id == AC_ID and sound then
+        if XrrPeerCount > 0 and XrrHosting and npc_id == AC_ID and sound then
             xrr_set_news_sound(sound)
         end
         return _orig_ssp(npc_id, sound, ...)
@@ -419,25 +419,33 @@ local function patch_combat_ignore_proxy_bypass()
         local cls = xr_danger.evaluator_danger
         local orig_eval = cls.evaluate
         function cls:evaluate()
+            if XrrPeerCount == 0 then return orig_eval(self) end
             local ok, result
-            if XrrPeerCount == 0 then
-                -- No dummies, nothing for the swap to admit; the shield still applies.
-                ok, result = pcall(orig_eval, self)
+            local danger = self.object and self.object:best_danger()
+            -- A grenade danger inverts the pair: object() is the thrower.
+            local src = danger and (danger:type() == danger_object.grenade
+                and danger:object() or danger:dependent_object() or danger:object())
+            if src and XrrPlayers():IsPlayerDummy(src:id()) then
+                ok, result = pcall(call_with_player_identity, src, orig_eval, self)
             else
-                local danger = self.object and self.object:best_danger()
-                -- A grenade danger inverts the pair: object() is the thrower.
-                local src = danger and (danger:type() == danger_object.grenade
-                    and danger:object() or danger:dependent_object() or danger:object())
-                if src and XrrPlayers():IsPlayerDummy(src:id()) then
-                    ok, result = pcall(call_with_player_identity, src, orig_eval, self)
-                else
-                    ok, result = call_with_proxy_isstalker(orig_eval, self)
-                end
+                ok, result = call_with_proxy_isstalker(orig_eval, self)
             end
             if not ok then
                 log("[xrRazom][combat] evaluator_danger crashed: " .. tostring(result))
                 return false
             end
+            return result
+        end
+    end
+
+    -- An avatar attacking a camper is an urgent danger only if IsStalker admits it.
+    local camper = xr_camper and xr_camper.action_patrol
+    if camper and camper.process_danger then
+        local orig_process_danger = camper.process_danger
+        function camper:process_danger()
+            if XrrPeerCount == 0 then return orig_process_danger(self) end
+            local ok, result = call_with_proxy_isstalker(orig_process_danger, self)
+            if not ok then error(result, 0) end
             return result
         end
     end
@@ -461,7 +469,8 @@ local function patch_combat_ignore_proxy_bypass()
     end
 end
 
--- It admits only IsStalker/IsMonster/bolt, so a zone would never wake for an avatar.
+-- Its anomaly_on_before_activate listener (bind_anomaly_field) admits only
+-- IsStalker/IsMonster/bolt, so a zone would never wake for an avatar.
 local function patch_anomaly_before_activate_proxy_bypass()
     local orig = _G.CCustomZone_BeforeActivateCallback
     if not orig then
@@ -582,11 +591,13 @@ local function patch_arena_reward_all()
                 XrrAlife():SendQuestAccept("__" .. name, npc and npc:id() or 0)
                 return
             end
+            if not (XrrHosting and XrrPeerCount > 0) then return fn(fs, ss) end
             _capture = 0
-            fn(fs, ss)                       -- host gets money (captured via relocate)
+            local ok, err = pcall(fn, fs, ss)   -- host gets money (captured via relocate)
             local m = _capture
             _capture = nil
-            if m and m > 0 and XrrIsHost() and XrrNet() then
+            if not ok then error(err, 0) end
+            if m > 0 then
                 XrrAlife():SendQuestReward("__arena_reward", m, "")
                 printf("[xrRazom] arena: broadcast reward %s money to peers", tostring(m))
             end

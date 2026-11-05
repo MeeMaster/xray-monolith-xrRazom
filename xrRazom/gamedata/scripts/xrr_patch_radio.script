@@ -6,8 +6,6 @@
   peers take a full replace at join plus mid-game deltas.
 ]]
 
-local UNMAPPED = 65535  -- GetLocalItemIDByHostID: the object does not exist here
-
 -- Binary blob helpers
 local function blob_w_u8(t, v)  t[#t+1] = string.char(v % 256) end
 local function blob_w_u16(t, v)
@@ -137,27 +135,28 @@ local function host_diff_removals()
     end
 end
 
--- Peer: quest targets are runtime-spawned, so they park until the object exists here.
-local _pending = {}   -- [host_id] = { freq, dist }
-local _applied = {}   -- [host_id] = local_id currently written into RF_targets
-local _recon_tg = 0
-
-local function resolve_local(host_id)
-    local a = XrrAlife and XrrAlife()
-    local lid = a and a:GetLocalItemIDByHostID(host_id)
-    if (not lid) or (lid == UNMAPPED) then return nil end
-    return lid
+-- Host: the delta form carries no stash removal, so a cleared stash resends the full table.
+function host_clear_stash(id)
+    if not item_radio then return end
+    for lvl, bucket in pairs(item_radio.RF_stashes) do
+        if bucket[id] then
+            item_radio.clear_stash(lvl, id)
+            return
+        end
+    end
 end
+
+-- Peer: quest targets are runtime-spawned, and item_radio drops a target whose
+-- object is missing, so each one parks until the object exists here.
+local _pending = {}   -- [id] = { freq, dist }
+local _recon_tg = 0
 
 local function reconcile_targets()
     if not item_radio then return end
-    for host_id, v in pairs(_pending) do
-        local lid = resolve_local(host_id)
-        if lid and _applied[host_id] ~= lid then
-            local prev = _applied[host_id]
-            if prev then item_radio.RF_targets[prev] = nil end
-            item_radio.RF_targets[lid] = { freq = v.freq, dist = v.dist }
-            _applied[host_id] = lid
+    for id, v in pairs(_pending) do
+        if alife_object(id) then
+            item_radio.RF_targets[id] = v
+            _pending[id] = nil
         end
     end
 end
@@ -165,7 +164,7 @@ end
 -- No Lua caller: xrr_net_client.OnRfBind delivers it.
 function on_rf_bind(blob)
     if not item_radio then return end
-    if XrrIsHost and XrrIsHost() then return end  -- host owns the tables
+    if XrrHosting then return end  -- host owns the tables
 
     blob_r_init(blob)
     local is_bulk = blob_r_u8()
@@ -173,7 +172,6 @@ function on_rf_bind(blob)
         item_radio.RF_stashes = {}
         item_radio.RF_targets = {}
         _pending = {}
-        _applied = {}
     end
 
     -- Stashes are all.spawn objects: the id holds even before the object exists here.
@@ -186,7 +184,7 @@ function on_rf_bind(blob)
         for _ = 1, cnt do
             local id   = blob_r_u32()
             local freq = blob_r_u16()
-            bucket[resolve_local(id) or id] = freq
+            bucket[id] = freq
         end
     end
 
@@ -201,11 +199,9 @@ function on_rf_bind(blob)
     -- Removals drop from _pending too, or the reconcile poll revives them.
     local rcount = blob_r_u16()
     for _ = 1, rcount do
-        local host_id = blob_r_u32()
-        _pending[host_id] = nil
-        local lid = _applied[host_id]
-        if lid then item_radio.RF_targets[lid] = nil end
-        _applied[host_id] = nil
+        local id = blob_r_u32()
+        _pending[id] = nil
+        item_radio.RF_targets[id] = nil
     end
 
     reconcile_targets()
@@ -218,7 +214,7 @@ function on_game_start()
     local _orig_add_target = item_radio.add_target
     item_radio.add_target = function(id, freq, dist)
         _orig_add_target(id, freq, dist)
-        if XrrIsHosted and XrrIsHosted() then
+        if XrrHosting then
             local v = item_radio.RF_targets[id]
             if v then broadcast(pack_rf(false, nil, { [id] = v })) end
         end
@@ -227,11 +223,20 @@ function on_game_start()
     local _orig_add_stash = item_radio.add_stash
     item_radio.add_stash = function(lvl, id, freq)
         _orig_add_stash(lvl, id, freq)
-        if XrrIsHosted and XrrIsHosted() and lvl
+        if XrrHosting and lvl
            and item_radio.RF_stashes[lvl] and item_radio.RF_stashes[lvl][id] then
             broadcast(pack_rf(false, { [lvl] = { [id] = item_radio.RF_stashes[lvl][id] } }, nil))
         end
     end
+
+    local _orig_clear_stash = item_radio.clear_stash
+    item_radio.clear_stash = function(lvl, id)
+        local had = lvl and item_radio.RF_stashes[lvl] and item_radio.RF_stashes[lvl][id]
+        _orig_clear_stash(lvl, id)
+        if had and XrrHosting then broadcast_bulk() end
+    end
+
+    xrr_register_cleanup(function() _prev_targets, _pending = {}, {} end)
 
     RegisterScriptCallback("actor_on_item_take", function(obj)
         host_clear_pocketed_target(obj:id())
@@ -241,11 +246,12 @@ function on_game_start()
     end)
 
     RegisterScriptCallback("actor_on_update", function()
+        if not XrrSessionActive then return end
         local tg = time_global()
         if tg < _recon_tg then return end
         _recon_tg = tg + 2000
-        if XrrIsHost and XrrIsHost() then
-            if XrrIsHosted and XrrIsHosted() then host_diff_removals() end
+        if XrrHosting then
+            host_diff_removals()
         elseif next(_pending) then
             reconcile_targets()
         end

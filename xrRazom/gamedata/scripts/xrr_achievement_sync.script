@@ -3,34 +3,6 @@
   every recipient; the Phase B join bulk only flips the unlocked bits.
 ]]
 
--- Vanilla hardcodes these per functor; achievements.ltx does not carry them.
-local unlock_msg = {
-    bookworm_food       = "st_achievement_15_unlock",
-    completionist       = "st_achievement_10_unlock",
-    down_to_earth       = "st_achievement_12_unlock",
-    duga_free           = "st_achievement_4_unlock",
-    geologist           = "st_achievement_13_unlock",
-    heavy_pockets       = "st_achievement_1_unlock",
-    infopreneur         = "st_achievement_3_unlock",
-    mechanized_warfare  = "st_achievement_7_unlock",
-    patriarch           = "st_achievement_14_unlock",
-    radiotherapy        = "st_achievement_2_unlock",
-    rag_and_bone        = "st_achievement_9_unlock",
-    silver_or_lead      = "st_achievement_6_unlock",
-    tourist             = "st_achievement_8_unlock",
-    well_dressed        = "st_achievement_5_unlock",
-    wishful_thinking    = "st_achievement_11_unlock",
-    infantile_pleasure  = "st_achievement_16_unlock",
-    recycler            = "st_achievement_17_unlock",
-    artificer_eagerness = "st_achievement_18_unlock",
-    unforeseen_guest    = "st_achievement_19_unlock",
-    absolver            = "st_achievement_20_unlock",
-    collaborator        = "st_achievement_21_unlock",
-    iron_curtain        = "st_achievement_22_unlock",
-    murky_spirit        = "st_achievement_23_unlock",
-    invictus            = "st_achievement_24_unlock",
-}
-
 local function already_unlocked(name)
     local entry = game_statistics.actor_achievements[name]
     return entry and entry.unlocked == true
@@ -46,73 +18,29 @@ local function set_unlocked_bit(name)
     end
 end
 
--- Mirrors the vanilla actor_on_achievement_earned listener without
--- SendScriptCallback — firing it would re-enter our own outbound hook.
-local function apply_local_rewards(name)
-    if not db.actor then return end
-
-    local msg = unlock_msg[name]
-    if msg then
-        news_manager.send_tip(db.actor, msg, nil, name, nil, nil)
-    end
-
-    local entry = game_statistics.actor_achievements[name]
-    if entry then
-        if entry.rank then game_statistics.increment_rank(entry.rank) end
-        if entry.rept then game_statistics.increment_reputation(entry.rept) end
-    end
-
-    if name == "iron_curtain" then
-        db.actor:give_money(40000)
-    elseif name == "wishful_thinking" then
-        if axr_main and axr_main.config then
-            axr_main.config:w_value("unlocked_factions", "renegade", true)
-            axr_main.config:save()
-        end
-    elseif name == "absolver" then
-        if axr_main and axr_main.config then
-            axr_main.config:w_value("unlocked_factions", "greh", true)
-            axr_main.config:save()
-        end
-    elseif name == "collaborator" then
-        if axr_main and axr_main.config then
-            axr_main.config:w_value("unlocked_factions", "isg", true)
-            axr_main.config:save()
-        end
-    end
-end
-
--- Host only: stash sync replicates the host's spawns to peers.
-local function apply_host_rewards(name)
-    if name == "tourist" then
-        for i = 1, 3 do
-            treasure_manager.create_random_stash(nil, "Curious stash", nil)
-        end
-        if db.actor and has_alife_info("tourist_achievement_delay") then
-            db.actor:disable_info_portion("tourist_achievement_delay")
-        end
-    end
+-- Runs the installed reward functor, so its earn callback reaches every listener.
+-- The engine's apply scope mutes our outbound listener; tourist's stashes come
+-- from the host alone, because a peer's create_random_stash is a NOP.
+local function apply_earn(name)
+    local rewards = game_achievements[name .. "_rewards"]
+    if db.actor and type(rewards) == "function" then rewards() end
+    set_unlocked_bit(name)
 end
 
 -- Engine → Lua handlers
 
 -- Mid-game earn, peer side (host broadcast).
 function OnAchievementEarned(name)
-    if not name or name == "" then return end
-    if already_unlocked(name) then return end
-    set_unlocked_bit(name)
-    apply_local_rewards(name)
+    if not name or name == "" or already_unlocked(name) then return end
+    apply_earn(name)
     log("[xrRazom][achv] OnAchievementEarned applied: " .. tostring(name))
 end
 
 -- Mid-game earn, host side (peer originator); the engine fans out to the
 -- other peers AFTER this handler returns.
 function OnPeerAchievementEarned(name)
-    if not name or name == "" then return end
-    if already_unlocked(name) then return end
-    set_unlocked_bit(name)
-    apply_local_rewards(name)
-    apply_host_rewards(name)
+    if not name or name == "" or already_unlocked(name) then return end
+    apply_earn(name)
     log("[xrRazom][achv] OnPeerAchievementEarned applied: " .. tostring(name))
 end
 

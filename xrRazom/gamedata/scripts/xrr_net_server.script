@@ -229,6 +229,7 @@ function xrr_on_stash_cleaned(host_id, peer_netid)
         was_treasure = treasure_manager.caches[host_id] == true
         treasure_manager.caches[host_id] = nil
     end
+    xrr_patch_radio.host_clear_stash(host_id)
     if section == "" and was_treasure then
         local s = game_statistics.actor_statistics["stashes_found"]
         local pda = XrrPda()

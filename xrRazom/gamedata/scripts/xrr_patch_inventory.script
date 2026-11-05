@@ -13,7 +13,7 @@ local _slot_cache = {}
 local function refresh_slot_cache()
     _slot_cache = {}
 
-    if not (XrrIsConnected() or XrrIsHost()) then return end
+    if XrrPeerCount == 0 then return end
 
     local actor = db.actor
     if not actor then return end
@@ -51,7 +51,7 @@ local _money_slots = {}
 
 local function refresh_money_slots()
     _money_slots = {}
-    if not (XrrIsConnected() or XrrIsHost()) then return end
+    if XrrPeerCount == 0 then return end
 
     local count = XrrPlayers():GetPeerCount()
     local slot = 1
@@ -226,7 +226,7 @@ function on_game_start()
     -- corpse released, mirror despawned); vanilla's own CheckDistance shape.
     local _orig_Update = UIInv.Update
     function UIInv:Update()
-        if self.npc_id and not self:GetPartner() and (XrrIsConnected() or XrrIsHost()) then
+        if XrrSessionActive and self.npc_id and not self:GetPartner() then
             self:Close()
             return
         end
@@ -239,7 +239,7 @@ function on_game_start()
         _orig_Reset(self, obj)
         self:xrr_EnsureMoneyUI()
         if self.xrr_money_btn then
-            self.xrr_money_btn:Show(XrrIsConnected() or XrrIsHost())
+            self.xrr_money_btn:Show(XrrSessionActive)
         end
     end
 end

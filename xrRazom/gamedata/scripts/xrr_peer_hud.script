@@ -3,7 +3,7 @@
   the panel matches the companion column under any HUD-mod restyle.
 ]]
 
-local MAX_SLOTS   = 4   -- matches xrrazom/max_players MCM cap
+local MAX_SLOTS   = 4   -- the xrr_max_players console var's upper bound
 local REFRESH_MS  = 500
 local EDGE_GAP_PX = 10  -- panel right margin, physical pixels
 local COMP_GAP_PX = 8   -- gap between companion column and party panel
@@ -227,14 +227,6 @@ function UIPeerList:Update(force)
                 s._mark = mark
             end
             s.role:SetTextureColor(self.clr_list[self:ResolveFaction(i)] or self.clr_list.def)
-
-            local id  = XrrPlayers():GetPeerLocalIdAt(i)
-            local obj = (id and id > 0 and id < 65535) and level.object_by_id(id) or nil
-            if obj and db.actor then
-                s.distance:SetText(string.format("%.0f m", obj:position():distance_to(db.actor:position())))
-            else
-                s.distance:SetText("")
-            end
 
             s.base:Show(true)
         end

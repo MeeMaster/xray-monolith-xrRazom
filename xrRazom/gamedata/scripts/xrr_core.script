@@ -26,8 +26,6 @@ _G.xrr_session_cleanup = function()
     _G.xrr_synced_task_targets = {}
     _G.xrr_synced_task_text = {}
     _G.xrr_shadow_dedup = {}
-    _G.xrr_weather_forced = false
-    db.actors = {}
     for _, fn in ipairs(cleanup_hooks) do
         local ok, err = pcall(fn)
         if not ok then
@@ -70,7 +68,6 @@ end
 _G.xrr_synced_task_targets     = _G.xrr_synced_task_targets or {}
 _G.xrr_synced_task_text        = _G.xrr_synced_task_text or {}
 _G.xrr_shadow_dedup            = _G.xrr_shadow_dedup or {}
-_G.xrr_weather_forced          = _G.xrr_weather_forced or false
 _G.xrr_restoring_tasks         = _G.xrr_restoring_tasks or false
 _G.xrr_applying_remote_task    = _G.xrr_applying_remote_task or false
 _G.xrr_host_driven_task_effect = _G.xrr_host_driven_task_effect or false
@@ -88,27 +85,34 @@ _G.IsSquad = function(o, c)
 end
 
 _G.alife_object = function(id)
-    if not id or id >= INVALID_ID then return end
+    if not id or id >= INVALID_ID then
+        callstack()
+        printe("!ALIFE OBJECT ID IS %s!", id)
+        return
+    end
     local sim = alife()
     if not sim then return end
     return sim:object(id)
 end
 
--- Accepts either a vector + lid/gid or an object reference (server or client shape).
-local function _extract_pos(pos_or_obj, lid, gid)
+-- Vanilla's two shapes: (pos, lid, gid, id, state) or (obj, with_id, state), where
+-- obj is a server or client object.
+local function _extract_pos(pos_or_obj, lid, gid, id, state)
     if type(pos_or_obj) == "userdata" and not pos_or_obj.x then
         local obj = pos_or_obj
+        local with_id = (lid == true)
+        state = gid
         if type(obj.id) == "function" then
-            return obj:position(), obj:level_vertex_id(), obj:game_vertex_id()
+            return obj:position(), obj:level_vertex_id(), obj:game_vertex_id(), with_id and obj:id(), state
         elseif obj.id then
-            return obj.position, obj.m_level_vertex_id, obj.m_game_vertex_id
+            return obj.position, obj.m_level_vertex_id, obj.m_game_vertex_id, with_id and obj.id, state
         else
             callstack()
             printe("!ERROR: alife_create | invalid userdata type")
             return nil
         end
     end
-    return pos_or_obj, lid, gid
+    return pos_or_obj, lid, gid, id, state
 end
 
 local function _validate_create(sec, pos, lid, gid)
@@ -136,7 +140,7 @@ local function _do_create(sec, pos, lid, gid, id, state)
 end
 
 _G.alife_create = function(sec, pos, lid, gid, id, state)
-    pos, lid, gid = _extract_pos(pos, lid, gid)
+    pos, lid, gid, id, state = _extract_pos(pos, lid, gid, id, state)
     if not _validate_create(sec, pos, lid, gid) then return end
     local se_obj = _do_create(sec, pos, lid, gid, id, state)
     if not se_obj then
@@ -245,5 +249,3 @@ end
 -- would clobber db.actor, and an empty script_binding value errors in CScriptBinder.
 function bind_avatar(obj)
 end
-
-db.actors = {}

@@ -226,6 +226,9 @@ crashing machines' `.log` + `.bkp` + `.mdmp`.
   draftsman — it re-enters the mirror relay as an ordinary peer hit.
 - Belt degradation calls `alife_release(obj)` on a worn-out artefact from `actor_on_update`; the
   peer release guard's verdict on a peer-owned item was not traced.
+- With peers connected, PBA's phantom-star / invisibility veto in `xr_meet.evaluator_contact.evaluate`
+  is honoured (`xrr_patch_meet` wraps the original). It applies per NPC, so it also suppresses the NPC's
+  reactions to the peers †.
 - Ball's kick (`on_key_press`, kUSE) calls `target:set_health_ex(0.01)` — refused on a mirror — and
   then `target:hit(h)`, which relays. The kick lands without the guaranteed kill.
 

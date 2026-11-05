@@ -106,6 +106,7 @@ end
 
 -- start()/end_surge self-skip on invalid levels: trust mgr.started, not the call site.
 local function send_emission_state(is_psy, mgr)
+    if not XrrHosting then return end
     local active = (mgr and mgr.started and mgr.inited_time) and true or false
     local Y, M, D, h, mi, s, ms = 0, 0, 0, 0, 0, 0, 0
     if active then
@@ -118,7 +119,7 @@ end
 
 -- Diffing against the last send covers every schedule writer; update() runs at 1 Hz.
 local function sched_host_push(mgr, is_psy)
-    if not (mgr and XrrIsHosted()) then return end
+    if not (mgr and XrrHosting) then return end
     local anchor = sched_anchor(is_psy)
     local aY, aM, aD, ah, ami, as = anchor_components(mgr, anchor)
     local now = table.concat({ mgr._delta or 0, aY, aM, aD, ah, ami, as }, ":")
@@ -225,7 +226,7 @@ local function _ana_in_session()
     return XrrIsHosted() or XrrIsConnected()
 end
 
-local function _ana_emission_active()
+local function emission_active()
     if surge_manager.is_started() then return true end
     if psi_storm_manager and psi_storm_manager.is_started() then return true end
     return false
@@ -237,7 +238,7 @@ local function _ana_poll()
     if tg < _ana_next_check then return end
     _ana_next_check = tg + 1000
     if _ana_active then
-        local active = _ana_emission_active()
+        local active = emission_active()
         if active then _ana_seen_surge = true end
         local elapsed = tg - _ana_t0
         if (_ana_seen_surge and not active)
@@ -355,7 +356,7 @@ local function apply_host()
     -- TIME_SYNC already went out from the engine chokepoint; this adds the forced reselect.
     ui_sleep_dialog.dream_callback2 = function()
         _orig_dream2()
-        XrrWorld():SendWeatherChanged(true)
+        if XrrHosting then XrrWorld():SendWeatherChanged(true) end
         return true
     end
 
@@ -398,7 +399,7 @@ local function apply_host()
         WM.select_weather = function(self, now)
             local effective_now = now or self.forced_weather_change_on_time_change
             _orig_select(self, now)
-            if self.weather_file then
+            if XrrHosting and self.weather_file then
                 XrrWorld():SendWeatherChanged(effective_now and true or false)
             end
         end
@@ -439,6 +440,29 @@ local function hold_npc_sweep(class, orig)
         if XrrIsClient() then return end   -- also holds in the orphaned frames after a host drop
         return orig(self, ...)
     end
+end
+
+-- Peer: the latest WEATHER_SYNC that arrived while its own emission held the weather.
+local _deferred_weather = false
+
+local function apply_weather(w)
+    if w.blend_from then
+        -- The same sequence the modded exes' persistent-weather restore uses.
+        level.set_weather(w.blend_from, true)
+        if w.blend_to ~= w.blend_from then level.set_weather_smooth(w.blend_to) end
+        if w.name ~= w.blend_to then level.set_weather(w.name, false) end
+        level.set_weather_weight(w.blend_weight)
+    elseif w.name and w.name ~= "" then
+        -- Not forced: on a synced clock the transition folds in at the host's env boundary.
+        level.set_weather(w.name, w.forced and true or false)
+    end
+end
+
+local function apply_deferred_weather()
+    if not _deferred_weather or emission_active() or not level.present() then return end
+    local w = _deferred_weather
+    _deferred_weather = false
+    apply_weather(w)
 end
 
 local function apply_peer()
@@ -500,12 +524,18 @@ local function apply_peer()
             if not initialized then
                 initialized = true
                 _orig_select(self, now)
-                return
             end
-            if _G.xrr_weather_forced then
-                _G.xrr_weather_forced = false
-                _orig_select(self, now)
-            end
+        end
+    end
+
+    function surge_manager.CSurgeManager:end_surge(manual, force)
+        _orig_surge_stop(self, manual, force)
+        apply_deferred_weather()
+    end
+    if PSI_CLASS and _orig_psi_stop then
+        function PSI_CLASS:finish(manual, force)
+            _orig_psi_stop(self, manual, force)
+            apply_deferred_weather()
         end
     end
 
@@ -555,26 +585,14 @@ end
 
 function OnWeatherChanged(forced, weather_name, blend_from, blend_to, blend_weight)
     if not level.present() then return end
-    if not XrrIsHost() then
-        if surge_manager.is_started() then return end
-        if psi_storm_manager and psi_storm_manager.is_started() then return end
+    local w = { forced = forced, name = weather_name, blend_from = blend_from,
+                blend_to = blend_to, blend_weight = blend_weight }
+    if not XrrIsHost() and emission_active() then
+        _deferred_weather = w
+        return
     end
-    if blend_from then
-        -- The same sequence the modded exes' persistent-weather restore uses.
-        level.set_weather(blend_from, true)
-        if blend_to ~= blend_from then level.set_weather_smooth(blend_to) end
-        if weather_name ~= blend_to then level.set_weather(weather_name, false) end
-        level.set_weather_weight(blend_weight)
-    elseif weather_name and weather_name ~= "" then
-        -- Not forced: on a synced clock the transition folds in at the host's env boundary.
-        level.set_weather(weather_name, forced and true or false)
-    else
-        _G.xrr_weather_forced = true
-        local wm = level_weathers.get_weather_manager()
-        if wm then
-            wm:select_weather(forced)
-        end
-    end
+    _deferred_weather = false
+    apply_weather(w)
 end
 
 function OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s, delta, aY, aM, aD, ah, ami, as)
@@ -654,6 +672,7 @@ function apply()
             _sched_seeded  = {}
             _sched_sent    = {}
             _sched_skipped = { [SURGE_ANCHOR] = 0, [PSI_ANCHOR] = 0 }
+            _deferred_weather = false
         end)
     end
     if XrrIsHost() then
