@@ -949,9 +949,10 @@ push-fronted zoom runs first. The HUD section follows the medkit (`rescue_hud_se
 (`meshes/anomaly_weapons/hud_hands_animation/xrr_hoc_medkit_hud_hand.omf`,
 `meshes/dynamics/hoc_medical/hoc_medkit/xrr_hoc_medkit_hud.omf`), three HUD models and a world model under `meshes/dynamics/hoc_medical/`,
 three skins, `sounds/xrr_rescue/xrr_rescue.ogg` and `anims/camera_effects/xrr_leer_rescue_cam.anm`, with
-their sections in `configs/mod_system_xrr_rescue.ltx`. The HUD models' motion refs list only
-`dynamics\hoc_medical\hoc_medkit\xrr_hoc_medkit_hud`; a missing ref is fatal at `script_anim_play`, so a
-re-export must reference it alone. The prop helper `xrr_attach_prop` (`player/xrr_prop.h`) puts a prop
+their sections in `configs/mod_system_xrr_rescue.ltx`. The HUD models' motion refs list
+`dynamics\hoc_medical\hoc_medkit\hoc_medkit_hud` and `…\xrr_hoc_medkit_hud`, both shipped beside the
+model; a missing ref is fatal at `script_anim_play`, so a re-export must reference only OMFs the repo
+ships. The prop helper `xrr_attach_prop` (`player/xrr_prop.h`) puts a prop
 in any body's single `script_attachment` slot, offsets in degrees (`xrr_hand_offset_pos/rot`); in first
 person the rescuer's own prop shows only in its shadow
 ([visuals and attachments](../engine/render-physics-anim.md#visuals-and-attachments)).
