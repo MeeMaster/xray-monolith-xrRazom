@@ -44,6 +44,9 @@ u16 xrr_held_item_by_id(u16 cont_id, u16 item_id, const char* section,
 // Peer, every frame: sends the queued TAKEs, one message per container.
 void xrr_tick_intent_takes();
 
+// Peer, every frame: PUTs the chain-window creates that landed in a box or corpse.
+void xrr_tick_window_creates();
+
 // Host: a resolve failure refuses; nothing is destroyed.
 void xrr_apply_container_take(XrrIntentContKind kind, u16 local_cont_id,
                               const xr_vector<std::pair<u16, xr_string>>& items,

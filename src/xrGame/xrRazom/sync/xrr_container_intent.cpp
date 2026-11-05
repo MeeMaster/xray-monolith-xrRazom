@@ -73,6 +73,18 @@ void xrr_tick_container_suppression()
 
 // Peer PUT intent
 
+static void send_container_put(XrrNetManager* mgr, XrrIntentContKind kind, u32 container_id,
+                               CInventoryItem* itm)
+{
+    XrrWriter w;
+    w.w_u8(XRR_INTENT_PUT);
+    w.w_u8(kind);
+    w.w_u32(container_id);   // every container class wears the host's id
+    XrrItemSnapshot::from_item(itm).write(w);
+
+    mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
+}
+
 void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -112,13 +124,49 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     if (action == 0)
         return;
 
-    XrrWriter w;
-    w.w_u8(XRR_INTENT_PUT);
-    w.w_u8(kind);
-    w.w_u32(container_id);   // every container class wears the host's id
-    XrrItemSnapshot::from_item(itm).write(w);
+    send_container_put(mgr, kind, container_id, itm);
+}
 
-    mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
+// A create into a box or corpse inside the chain window is a lease mint no other
+// channel reports; PUT's no-entity arm promotes it on the host. Sent once the client
+// object exists, so the snapshot carries what the creating script set.
+struct WindowCreate { u16 id; u32 until_frame; };
+static xr_vector<WindowCreate> s_window_creates;
+static constexpr u32 WINDOW_CREATE_WAIT_FRAMES = 120;
+
+CSE_Abstract* xrr_note_client_alife_create(CSE_Abstract* se)
+{
+    if (!se || se->ID_Parent == u16(-1) || !xrr_is_peer_session()) return se;
+    if (!XrrNetManager::get()->peer_chain_window()) return se;
+    s_window_creates.push_back({ static_cast<u16>(se->ID), Device.dwFrame + WINDOW_CREATE_WAIT_FRAMES });
+    return se;
+}
+
+void xrr_tick_window_creates()
+{
+    if (s_window_creates.empty()) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host() || !g_pGameLevel)
+    {
+        s_window_creates.clear();
+        return;
+    }
+    for (auto it = s_window_creates.begin(); it != s_window_creates.end(); )
+    {
+        CObject* obj = Level().Objects.net_Find(it->id);
+        if (!obj && Device.dwFrame < it->until_frame) { ++it; continue; }
+
+        CInventoryItem* itm    = obj && !obj->getDestroy() ? smart_cast<CInventoryItem*>(obj) : nullptr;
+        CObject*        parent = itm ? obj->H_Parent() : nullptr;
+        const XrrIntentContKind kind = parent ? xrr_container_kind(parent) : XRR_CONT_NONE;
+        if (kind != XRR_CONT_NONE)
+        {
+            send_container_put(mgr, kind, parent->ID(), itm);
+            Msg("[xrRazom][route] PUT intent: chain-window create %s(%u) in cont=%u",
+                obj->cNameSect().c_str(), it->id, u32(parent->ID()));
+        }
+        it = s_window_creates.erase(it);
+    }
 }
 
 // Routing

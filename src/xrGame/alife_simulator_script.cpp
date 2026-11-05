@@ -681,19 +681,22 @@ static CSE_Abstract* xrr_gated_spawn_item(CALifeSimulator* self, LPCSTR section,
 static CSE_Abstract* xrr_gated_spawn_item2(CALifeSimulator* self, LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id, ALife::_OBJECT_ID id_parent)
 {
 	if (id_parent != 0 && xrr_client_alife_create_blocked(section)) return nullptr;
-	return CALifeSimulator__spawn_item2(self, section, position, level_vertex_id, game_vertex_id, id_parent);
+	return xrr_note_client_alife_create(
+		CALifeSimulator__spawn_item2(self, section, position, level_vertex_id, game_vertex_id, id_parent));
 }
 
 static CSE_Abstract* xrr_gated_spawn_item3(CALifeSimulator* self, LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id, ALife::_OBJECT_ID id_parent, bool reg)
 {
 	if (id_parent != 0 && xrr_client_alife_create_blocked(section)) return nullptr;
-	return CALifeSimulator__spawn_item3(self, section, position, level_vertex_id, game_vertex_id, id_parent, reg);
+	return xrr_note_client_alife_create(
+		CALifeSimulator__spawn_item3(self, section, position, level_vertex_id, game_vertex_id, id_parent, reg));
 }
 
 static CSE_Abstract* xrr_gated_spawn_ammo(CALifeSimulator* self, LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id, ALife::_OBJECT_ID id_parent, int ammo_to_spawn)
 {
 	if (id_parent != 0 && xrr_client_alife_create_blocked(section)) return nullptr;
-	return CALifeSimulator__spawn_ammo(self, section, position, level_vertex_id, game_vertex_id, id_parent, ammo_to_spawn);
+	return xrr_note_client_alife_create(
+		CALifeSimulator__spawn_ammo(self, section, position, level_vertex_id, game_vertex_id, id_parent, ammo_to_spawn));
 }
 
 static CSE_Abstract* xrr_gated_spawn_on_level2(CALifeSimulator* self, LPCSTR section, LPCSTR level_name, const Fvector& position, u32 level_vertex_id)

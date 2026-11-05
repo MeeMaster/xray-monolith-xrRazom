@@ -688,6 +688,9 @@ u16 xrr_lease_draw();
 
 bool xrr_client_alife_create_blocked(const char* what);
 void xrr_set_client_alife_create_gate(bool armed);
+// Peer, inside the chain window: queues a parented create for its container PUT. Returns se.
+class CSE_Abstract;
+CSE_Abstract* xrr_note_client_alife_create(CSE_Abstract* se);
 
 // Gate the luabind THUNKS only, never the C++ symbols: xrr_release_entity's
 // engine callers are host-directed applies that must always run.

@@ -776,7 +776,12 @@ condition. On a peer these writes would stay local. So:
      differs from the one the peer read off its own CSE (a stale id must not release the id's
      successor), the actor, any creature, a squad and a player avatar †, then releases with
      `xrr_release_entity`;
-   - a write to a container-held item is forwarded (`xrr_peer_container_mutate_parent`).
+   - a write to a container-held item is forwarded (`xrr_peer_container_mutate_parent`);
+   - a create parented to a box or corpse (Craft From Stashes' partial-ammo remainder into the Hideout
+     Furniture `workshop_stash`) is queued at the gated create (`xrr_note_client_alife_create`) and,
+     once its client object exists, sent as an ordinary `PUT` (`xrr_tick_window_creates`,
+     `sync/xrr_container_intent.cpp`). The host's no-entity arm of `xrr_apply_container_put`
+     promotes the leased id into that container, so the later `SE_DATA` report finds its entity †.
 3. **The forward is a report, not a request:** `CONTAINER_MUTATE` (`xrr_send_container_mutate`,
    `sync/xrr_container_intent.cpp`) with condition, remaining uses or se data. The peer's
    `xrr_on_remaining_uses_changed` and `xrr_on_item_condition_set` send it only inside the window, not
@@ -1256,14 +1261,8 @@ Actions and loot:
 - **The chain window is one flag**, so a chain nested inside another closes it early.
 - **A forwarded release is not gone at once**: a mod that re-reads the item right after the release
   still finds it until the host's `ITEM_REMOVE` lands.
-- **A create parented to a host-owned box inside the chain window** makes a peer-local entity at a
-  leased id that no channel announces: a loss, not a dupe. Seen with Craft From Stashes'
-  `zz_ui_workshop_keep_crafting_window_open` `Craft`, whose partial-ammo remainder is
-  `alife_create_item(section, stash_obj, {ammo = n})` into the Hideout Furniture `workshop_stash`: the
-  peer's parts resync then reports each remainder (`xrr_tick_pending_parts_resync` →
-  `xrr_send_container_mutate`, `INV_F_SE_DATA`) and the host, holding no entity at that id, logs
-  `container_mutate: refused item=<leased id> cont=<stash>`. The avatar promotion covers only creates
-  into the peer's own inventory.
+- **A chain-window create whose client object never appears within 120 frames is not reported**, and
+  stays a peer-local entity at a leased id.
 - **Ground unload discards the rounds on the host** and relies on the calling script to mint them; a
   mod that unloads a ground weapon without minting loses them.
 - **A credit to a machine with no local actor is lost** (`credit: no local actor — … lost`): a money
