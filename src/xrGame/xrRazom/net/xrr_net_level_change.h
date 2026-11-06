@@ -31,7 +31,7 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
 // malformed.
 bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& lease, u64& host_ms, float& tf);
 
-// game_mode_flags: bit 0 = story_mode, bit 1 = warfare
+// game_mode_flags: bit 0 = story_mode; the other new-game modes ride WORLD_CREATE
 // eco_tier: host's Progression-difficulty (economy) tier, 1 = easiest
 void xrr_level_send_show_start(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,

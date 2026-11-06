@@ -603,7 +603,7 @@ inventory children spawn. So the callback is live for the whole spawn wave, befo
 update. A mod that answers it reads its own state at that moment.
 
 **xrRazom: peer-side actor state that a spawning inventory can trigger must already be in place at
-world creation.** The seam is `xrr_inject_peer_gear` in `CLevel::xrr_net_start_world`
+world creation.** The seam is `xrr_apply_world_create` in `CLevel::xrr_net_start_world`
 (`Level_start.cpp`), before `Server->SLS_Default`. It also applies the peer's m_data (the save-game
 table vanilla scripts keep their state in) through `XrrPendingRestore::inject_at_world_create`.
 Example: a weapon-inspection mod arms off this callback and keeps an "already seen" state. If that

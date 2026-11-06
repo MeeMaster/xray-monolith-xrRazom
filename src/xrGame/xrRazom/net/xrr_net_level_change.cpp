@@ -22,6 +22,7 @@
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_world_rows.h"
+#include "../sync/xrr_world_modes.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_mounted_gun_sync.h"
@@ -33,6 +34,7 @@
 #include "../sync/xrr_possession.h"
 #include "../sync/xrr_zone_state_sync.h"
 #include "ai_space.h"
+#include "script_engine.h"
 #include "game_graph.h"
 #include "Level.h"
 #include "UIGameCustom.h"
@@ -403,7 +405,7 @@ XrrBootHold xrr_boot_hold()
     return XRR_BOOT_WAIT;
 }
 
-void xrr_inject_peer_gear()
+void xrr_apply_world_create()
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
@@ -432,6 +434,11 @@ void xrr_inject_peer_gear()
     // ChangeLevel reload builds nothing, so it prepares here.
     xrr::idspace::peer_prepare_world_ids("peer bootstrap (pre-gear)");
     xrr::idspace::peer_reset_world_ids_latch();
+
+    // Before the actor binder's on_game_load, where several mode readers decide.
+    u8 world_modes = 0;
+    if (xrr_world_entry().take_pending_world_modes(world_modes))
+        xrr_world_modes_apply(ai().script_engine().lua(), world_modes);
 
     if (!mgr->pending_restore().has_pending()) return;
     mgr->pending_restore().inject_at_world_create();

@@ -11,6 +11,7 @@
 #include "../sync/xrr_world_rows.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_peer_mdata.h"
+#include "../sync/xrr_world_modes.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
 #include "Actor.h"
@@ -104,6 +105,8 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     // Not floored: zero is the death mark, so a dead peer does not resurrect by
     // rejoining.
     w.w_f32(health);
+
+    w.w_u8(xrr_world_modes_read(ai().script_engine().lua()));
 
     // Sent even when empty: its delivery lets the peer's m_data sweep arm.
     {

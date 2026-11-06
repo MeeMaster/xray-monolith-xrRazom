@@ -313,7 +313,7 @@ does not land as one large starvation step.
 
 **xrRazom: the world-create clock is seeded before the peer's world runs.** The `WORLD_CREATE` handler
 (`net/xrr_rpc_join.cpp`) stores the host's stamp and time factor with the arrival time
-`TimerAsync() − xrr_msg_queue_wait_ms()`. `xrr_inject_peer_gear` (`net/xrr_net_level_change.cpp`), in
+`TimerAsync() − xrr_msg_queue_wait_ms()`. `xrr_apply_world_create` (`net/xrr_net_level_change.cpp`), in
 the world step:
 1. applies the host's time factor with `xrr_apply_time_factor`; otherwise the world runs at
    `alife.ltx`'s factor until the join's own sync;

@@ -158,7 +158,7 @@ bool CLevel::xrr_net_start_world()
 		// (CALifeGraphRegistry::update → xrr_relocate_join_actor), because the
 		// level-geometry load reads it there. Only the health waits for the hold.
 		xrr_seed_join_health();      // host-authoritative join health onto the actor's CSE
-		xrr_inject_peer_gear();      // peer gear as offline actor children (must precede SLS_Default)
+		xrr_apply_world_create();    // the host's WORLD_CREATE data (must precede SLS_Default)
 		Server->SLS_Default();
 		map_data.m_name = Server->level_name(m_caServerOptions);
 		if (!g_dedicated_server)

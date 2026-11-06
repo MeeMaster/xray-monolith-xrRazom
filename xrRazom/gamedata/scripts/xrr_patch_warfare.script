@@ -4,6 +4,7 @@
 
   Warfare patch: vanilla keys auto-capture on the single local actor; on the
   host, the host actor and every peer avatar can start or sustain a capture.
+  On a peer, the PDA commander menus are dropped.
 ]]
 
 local _orig = nil
@@ -134,7 +135,38 @@ end
 _G.xrr_collect_warfare_squads   = xrr_collect_warfare_squads
 _G.xrr_get_warfare_display_opts = xrr_get_warfare_display_opts
 
+local function upvalue(fn, name)
+    local i = 1
+    while true do
+        local n, v = debug.getupvalue(fn, i)
+        if not n then return nil end
+        if n == name then return v end
+        i = i + 1
+    end
+end
+
+-- Warfare's PDA commander menus drive the host's warfare sim, which a peer does
+-- not run. Each module registers its handlers as locals from on_game_load, so
+-- they are found through on_game_start's upvalues once that has run.
+local COMMANDER_MENUS = { "pda_actor", "pda_flagger", "pda_smart_terrain_warfare", "warfare_faction_control" }
+
+local function mute_commander_menus()
+    for _, name in ipairs(COMMANDER_MENUS) do
+        local start = _G[name] and _G[name].on_game_start
+        if start then
+            for _, cb in ipairs({ "map_spot_menu_add_property", "map_spot_menu_property_clicked" }) do
+                local fn = upvalue(start, cb)
+                if fn then UnregisterScriptCallback(cb, fn) end
+            end
+        end
+    end
+end
+
 function on_game_start()
+    if XrrIsClient() then
+        RegisterScriptCallback("actor_on_first_update", mute_commander_menus)
+    end
+
     if not (smart_terrain_warfare and smart_terrain_warfare.process_manual_capture) then
         log("[xrRazom] xrr_patch_warfare: smart_terrain_warfare missing — skipped")
         return

@@ -45,7 +45,6 @@ function OnPlayerConnected(player_netid, nickname)
                 string.format(game.translate_string("ui_xrr_join_creating"), nick))
             local flags = 0
             if not has_alife_info("story_mode_disabled") then flags = flags + 1 end
-            if alife_storage_manager.get_state().enable_warfare_mode then flags = flags + 2 end
             local eco_tier = math.floor(tonumber(game_difficulties.get_eco_factor("type")) or 1)
             XrrPlayers():SendShowStart(player_netid, level.name(),
                 db.actor:level_vertex_id(), db.actor:game_vertex_id(),

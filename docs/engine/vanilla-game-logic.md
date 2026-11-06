@@ -32,6 +32,32 @@ or base-script behaviour; **xrRazom** marks what this repo adds.
 - [Level transitions and time](#level-transitions-and-time) — the travel dialog, `ChangeLevel`, time
   events, the input lock, the time factor.
 - [Level sizes](#level-sizes) — the two data sources and why they disagree.
+- [New-game modes](#new-game-modes) — what the `Is*Mode()` predicates read, and when their readers
+  decide.
+
+## New-game modes
+
+**Vanilla: each `Is*Mode()` predicate reads a config key ahead of m_data.** `IsCampfireMode`,
+`IsSurvivalMode`, `IsAgonyMode`, `IsAzazelMode`, `IsWarfare` and `IsTimerMode` (`_g.script`) return
+`axr_main.config [character_creation] new_game_*` `== true`, or else the matching
+`alife_storage_manager.get_state().enable_*_mode`. `IsHardcoreMode` reads `get_state().ironman.uuid`;
+`IsStoryMode` reads the `story_mode_disabled` info portion.
+
+**The faction screen writes the keys; `ui_mm_faction_select.on_game_load` moves them into m_data.** On
+confirm the screen writes every `new_game_*` key. At the first load, `on_game_load` copies each set
+key into `get_state()` and clears it (`USE_MARSHAL` only). A `w_value` with no value writes an empty
+string, which `r_value(..., 1)` does not read as `true`.
+
+**Several readers decide once, at `on_game_load`.** `gamemode_timer` and `gamemode_azazel` register or
+skip their callbacks there. `pda_actor`, `pda_flagger`, `pda_smart_terrain_warfare` and
+`warfare_faction_control` register their warfare map-spot menus as file locals only in a warfare game.
+`pda` starts its spot scan only outside one. Later readers check per call: the campfire and agony save
+gates (`on_before_save_input`), `warfare.actor_on_update`, `heli_combat`, `faction_expansions`.
+
+**xrRazom: a peer gets the host's modes before its `on_game_load`.** `WORLD_CREATE` carries them, and
+`xrr_apply_world_create` writes them into m_data at the world step (`sync/xrr_world_modes.cpp`); see
+[session_lifecycle.md](../guides/session_lifecycle.md). On a peer, `xrr_patch_warfare.script` drops the
+four warfare menus at the first update: they drive the host's warfare sim, which a peer does not run.
 
 ## Info portions
 

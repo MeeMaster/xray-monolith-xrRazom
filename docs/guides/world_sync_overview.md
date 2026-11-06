@@ -239,7 +239,7 @@ when `PEER_LIVE` arrives (the peer waits for the next track).
 | Message | Reach | Carries | Details |
 |---|---|---|---|
 | `WORLD_ROWS` | join flow | The cut: `BEGIN` (codec), `CHUNK`s, `END` (sizes and crcs) | [the stream](world_sync_objects.md#the-stream) |
-| `WORLD_CREATE` | join flow | Follows the cut, when there is one: the first id lease, the host clock and time factor, and the peer's own record (faction, health, m_data and its timestamp, the PeerDb gear) | [inside new_game](world_sync_objects.md#inside-new_game) |
+| `WORLD_CREATE` | join flow | Follows the cut, when there is one: the first id lease, the host clock and time factor, the host's new-game modes, and the peer's own record (faction, health, m_data and its timestamp, the PeerDb gear) | [inside new_game](world_sync_objects.md#inside-new_game) |
 | `WORLD_FIXTURE` | World | `DELTA`: creation rows. `SE_MUTATE`: a fixture's `se_object` changes | [creation rows](world_sync_objects.md#runtime-creations-creation-rows), [fixture se data](world_sync_objects.md#fixture-se-data-se_mutate) |
 | `STATIC_RELEASED` | World | A non-creature release, by id + section; also a squad the host sent an entry for | [releases](world_sync_objects.md#releases), [squads](world_sync_creatures.md#squads) |
 | `ITEM_SPAWN` | World | What creation rows don't carry: player inventories, unsaved items, items the registry never holds (the NPC bolt, an item spawned into a monster), an item a creature ejects onto the ground | [outside the rows](world_sync_objects.md#outside-the-rows) |

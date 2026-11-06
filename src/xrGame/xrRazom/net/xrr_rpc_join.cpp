@@ -31,6 +31,7 @@
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_world_rows.h"
+#include "../sync/xrr_world_modes.h"
 #include "Level.h"
 #include "actor_defs.h"
 #include "Actor.h"
@@ -52,6 +53,7 @@ void XrrWorldEntry::reset()
 {
     clear_pending_faction();   // else a later SOLO new game inherits the co-op faction
     m_host_eco_tier = 1;       // else the next session's loadout dialog shows this one's tier
+    clear_pending_world_modes();  // a SOLO world must not take a dead session's modes
     // Consumed only at world-live, which a mid-load disconnect never reaches.
     m_join_died     = false;
     m_join_health   = 1.f;     // else a later SOLO new game spawns at this session's health
@@ -448,6 +450,10 @@ static void handle_world_create(XrrReader& rd)
     if (!rd.ok || !(join_health >= 0.f)) join_health = 1.f;
     xrr_world_entry().set_join_health(join_health);
 
+    // Unreadable still stashes all-off: the apply's forced-off modes must hold.
+    const u8 world_modes = rd.r_u8();
+    xrr_world_entry().set_pending_world_modes(rd.ok ? world_modes : u8(0));
+
     // The m_data blob, always present: its delivery lets the sweep arm. A bad
     // length loses the gear block's position, so the whole bundle is skipped.
     {
@@ -668,37 +674,11 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     }
 }
 
-static void write_config_bool(lua_State* L, int cfg_idx, const char* key, bool value)
-{
-    lua_getfield(L, cfg_idx, "w_value");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    lua_pushvalue(L, cfg_idx);                      // self (config)
-    lua_pushliteral(L, "character_creation");
-    lua_pushstring(L, key);
-    lua_pushboolean(L, value ? 1 : 0);
-    xrr_lua_pcall(L, 4, 0, key);
-}
-
-// ui_mm_faction_select reads these when the peer's new_game boots.
+// ui_mm_faction_select reads it when the peer's new_game boots.
 static void write_game_mode_config(lua_State* L, u8 flags)
 {
-    lua_getglobal(L, "axr_main");
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
-    lua_getfield(L, -1, "config");
-    if (lua_isnil(L, -1))    { lua_pop(L, 2); return; }
-
-    const int cfg_idx = lua_gettop(L);
-    write_config_bool(L, cfg_idx, "new_game_story_mode", (flags & 0x01) != 0);
-    write_config_bool(L, cfg_idx, "new_game_warfare",    (flags & 0x02) != 0);
-
-    lua_getfield(L, cfg_idx, "save");
-    if (lua_isfunction(L, -1))
-    {
-        lua_pushvalue(L, cfg_idx);  // self
-        xrr_lua_pcall(L, 1, 0, "config:save()");
-    }
-    else lua_pop(L, 1);
-    lua_pop(L, 2);  // config, axr_main
+    const XrrNewGameKey story{ "new_game_story_mode", s8((flags & 0x01) != 0) };
+    xrr_new_game_config_write(L, &story, 1, true);
     Msg("[xrRazom] SHOW_START | wrote game_mode_flags=0x%02X to axr_main.config", flags);
 }
 

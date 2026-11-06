@@ -206,8 +206,17 @@ save.
   saved position if it is on this level, else the host actor's (`lua_players_send_load_level`,
   `net/xrr_net_script.cpp`), so a peer always joins on the host's level. The peer gets its stored
   character back.
-- **New nickname:** `SendShowStart` with the game-mode flags (story mode, warfare) and the host's
-  economy difficulty tier.
+- **New nickname:** `SendShowStart` with the story-mode flag and the host's economy difficulty tier.
+
+Either way the host's campfire, survival, agony and warfare modes ride `WORLD_CREATE` as a bitmask
+of what the host's own `Is*Mode()` predicates answer (`sync/xrr_world_modes.cpp`). The peer writes them
+into `get_state()` at the world step (`xrr_apply_world_create`), ahead of the actor binder's
+`on_game_load` ([vanilla-game-logic.md](../engine/vanilla-game-logic.md#new-game-modes)). Azazel, the
+timer and ironman are forced off there, also when the byte is unreadable. Every matching
+`[character_creation]` key is cleared too: the predicates read it ahead of state, and a leftover from
+the peer's own last new game would win. Warfare's PDA commander menus are dropped on a peer
+(`xrr_patch_warfare.script`); the Survival start's −5000 is handled by the goodwill path
+([player_sync.md](player_sync.md#goodwill-and-relations)).
 
 **Peer: `SHOW_START` opens the faction screen.** `handle_show_start` (`net/xrr_rpc_join.cpp`) keeps the
 destination in C++ (`pending_join()`), writes the game-mode flags into `axr_main.config`, and opens the
@@ -243,9 +252,9 @@ The host's `LOAD_LEVEL` sender, `xrr_level_send_load_level` → `xrr_level_send_
 2. The world cut (`WORLD_ROWS`), on boots that need one
    ([when a cut is made](world_sync_overview.md#a-join-end-to-end)). From here the peer is
    world-subscribed.
-3. `WORLD_CREATE`: the first id lease, the host clock and time factor, faction, health, the peer's
-   m_data blob, and its gear bundle from PeerDb (money, inventory, equipped sections, active slot,
-   quickslots, lights).
+3. `WORLD_CREATE`: the first id lease, the host clock and time factor, faction, health, the host's
+   new-game modes, the peer's m_data blob, and its gear bundle from PeerDb (money, inventory,
+   equipped sections, active slot, quickslots, lights).
 4. The actor snapshot (`xrr_send_actor_snapshot`, `sync/xrr_join_sync.cpp`): info portions, NPC infos,
    the host's essential actor pstor, the peer's own pstor from PeerDb, then `PEER_PSTOR` `SNAPSHOT_END`.
    Stream order is precedence. The host's essentials overwrite those keys in the pstor the peer
@@ -288,7 +297,7 @@ into the hold: they belong to the next world (`dispatch_typed`). Two outcomes:
   (`net/xrr_net_manager.cpp`) runs only the newest held `LOAD_LEVEL` and what followed it, and drops the
   earlier ones.
 
-**Peer: gear and m_data land at world creation, not at world ready.** `xrr_inject_peer_gear`
+**Peer: gear and m_data land at world creation, not at world ready.** `xrr_apply_world_create`
 (`net/xrr_net_level_change.cpp`) applies them in the world step, before the inventory spawns, because
 `actor_item_to_slot` fires for every slotted item as it spawns
 ([lua-script-env.md](../engine/lua-script-env.md#engine-lifecycle-points-seen-from-lua)). An empty set of
@@ -1122,11 +1131,13 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 
 **Not built**
 - **Character select is a first cut.** Items all go to the ruck (no armour or weapon auto-equip),
-  condition is 1.0 where vanilla's new-game equipment rolls 75–85 %, `profile_name` is not set, and
-  warfare still rides `SHOW_START`'s config write.
-- **World-mode flags never reach a peer.** `game_mode_flags` carries only story mode and warfare, on
-  `SHOW_START` only; `enable_campfire_mode` and the other `Is*Mode()` flags read the peer's own state
-  ([issue 100](https://github.com/Riabkov/xray-monolith-xrRazom/issues/100)).
+  condition is 1.0 where vanilla's new-game equipment rolls 75–85 %, and `profile_name` is not set.
+- **Three new-game modes are off on a peer.** Azazel would take over a mirror's body. Ironman's lives
+  and save-file edits are per save and per machine, with no co-op design yet. The timer is enforced
+  only by the host's gate, so a peer sees no cooldown message.
+- **The host's save gate tests the host's actor.** `OnPeerQuicksaveRequest`
+  (`xrr_net_server.script`) runs the host's `on_before_save_input` chain, whose campfire and agony
+  checks read `db.actor`. So a peer's save in a campfire world also needs the host at a campfire.
 - **Lists, inputs and radios stay clickable on a locked panel** (MCM, difficulty, travel, session);
   sliders and checkboxes are disabled. A value holds where a gate sits behind the control: the
   difficulty setters, the overlay's write gate.

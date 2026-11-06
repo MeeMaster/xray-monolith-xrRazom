@@ -27,6 +27,17 @@ struct XrrWorldEntry
     void  set_pending_faction(pcstr f)   { m_pending_faction = f ? f : ""; }
     void  clear_pending_faction()        { m_pending_faction.clear(); }
 
+    // Host's new-game modes from WORLD_CREATE, applied at the world step.
+    void set_pending_world_modes(u8 m) noexcept { m_pending_world_modes = m; }
+    void clear_pending_world_modes() noexcept   { m_pending_world_modes = -1; }
+    bool take_pending_world_modes(u8& m) noexcept
+         {
+             if (m_pending_world_modes < 0) return false;
+             m = u8(m_pending_world_modes);
+             m_pending_world_modes = -1;
+             return true;
+         }
+
     // Host's economy tier from SHOW_START; 1 = easiest.
     u8   host_eco_tier() const   { return m_host_eco_tier; }
     void set_host_eco_tier(u8 t) { m_host_eco_tier = t ? t : u8(1); }
@@ -156,6 +167,7 @@ private:
     bool      m_join_died{ false };
     xr_string m_pending_faction;
     u8        m_host_eco_tier{ 1 };
+    s16       m_pending_world_modes{ -1 };  // -1 = none stashed
     u64       m_pending_clock_ms{ 0 };      // 0 = none stashed
     float     m_pending_clock_tf{ 1.f };
     u32       m_pending_clock_recv_ms{ 0 };

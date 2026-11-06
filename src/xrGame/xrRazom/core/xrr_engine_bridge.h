@@ -496,12 +496,13 @@ class CSE_ALifeCreatureActor;
 // setup_current_level() reads its vertex. True if it relocated the actor.
 bool xrr_relocate_join_actor(CSE_ALifeCreatureActor* actor);
 
-// Call from CLevel::xrr_net_start_world, before xrr_inject_peer_gear and SLS_Default.
+// Call from CLevel::xrr_net_start_world, before xrr_apply_world_create and SLS_Default.
 void xrr_seed_join_health();
 
-// Call right after xrr_seed_join_health, still before SLS_Default: the gear
-// goes in as offline children so add_online brings it up with the actor.
-void xrr_inject_peer_gear();
+// Call right after xrr_seed_join_health, still before SLS_Default: applies what
+// WORLD_CREATE stashed — clock, world modes, m_data, and the gear as offline
+// children so add_online brings it up with the actor.
+void xrr_apply_world_create();
 
 // Carried in the AI_FLAGS `slot` byte, which monsters do not use. One at a time.
 // Values are wire codes: never renumber.
