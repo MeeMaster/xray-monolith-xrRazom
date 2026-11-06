@@ -139,8 +139,8 @@ cut at 64 characters.
 - The board lives in vanilla's open-ended Lua save, `m_data.map_marks`, read through
   `alife_storage_manager.get_state()`. `save()` runs right before `CALifeStorageManager_before_save`,
   and `load()` right after `CALifeStorageManager_load` (`alife_storage_manager.cpp`). The table is
-  never cached, since a load replaces it. An empty board writes nil. The owner is saved as a decimal
-  string, so the u64 survives.
+  never cached, since a load replaces it. An empty board with no followed object writes nil. The
+  owner is saved as a decimal string, so the u64 survives.
 - Spots are derived, not state. `load()` only sets `m_spots_dirty`, because the map manager's storage
   is not bound yet during the a-life load. `CMapMarkManager::on_frame` (from `CLevel::OnFrame`) then
   runs `rebuild_spots()`: it removes every `eMark` point spot and adds one per mark, on every level.
@@ -151,6 +151,21 @@ task's arrow when the mark is on this level or routable from here (`hides_active
 one arrow, as with a selected task. The task stays active in the engine. `on_frame` clears the
 selection when the active task changes. A task click on the map (`SpotSelected`) or in the task list
 (`ui/UISecondTaskWnd.cpp`) clears it too. The selection is saved.
+
+**Following an object.** The selection is a mark id or an a-life object id, never both
+(`select`, `select_object`, both through `set_target`). An object gets a transient object spot,
+`xrr_waypoint_location` (`map_spots_xrr.xml`: a frame around the object's own spot, blinking like
+the other players' focus frames, plus `quest_pointer`), added with `AddObjectLocation`, so no add callback reaches mods. The sticky entry
+is `eObject` on that spot; off-level it routes through the object's game vertex, so it always hides
+the task arrow. The spot has no `store`, so `rebuild_spots` removes and re-adds it, and drops the
+selection when the object is no longer in a-life. `on_frame` also clears it:
+- when the waypoint spot is gone, which the engine does with the object (`OnObjectDestroyNotify`);
+- one frame after the object's last other spot is removed, as when a looted stash stays in the world
+  unmarked. `CMapManager::FlushRemovedNotify`, on the main thread, reports each removal to
+  `on_object_spot_removed` before Lua's callback. The frame's wait lets a mod swap one spot for
+  another. An object followed with no spot of its own (`map_marks.select_object`) never gets that
+  report, so it stays followed. The object id is saved as `selected_object`. A peer keeps it through `clear()`, because ids
+are the host's; `apply_snapshot` leaves it alone.
 
 **Config.** Icons and palette are in `system.ltx [map_marks]`
 (`configs/mod_system_xrr_map_marks.ltx`): `spots` (spot types in `configs/ui/map_spots_marks.xml`),
@@ -167,7 +182,27 @@ map_spots variant.
   `_G.COnMapMarkRightClick`. A click on one of its items raises
   `on_map_mark_menu_clicked(property_ui, mark_id, text, tag)` (repo-root
   `gamedata/scripts/callbacks_gameobject.script`). The menu offers select or deselect, edit and remove.
+  With `DEV_DEBUG` on it adds "Teleport here (debug)": the gathered-party veto, then
+  `xrr_patch_fasttravel.travel_to` to `map_marks.travel_point(id)`, with no game time passing.
+- A left-click on an object spot with no task follows it, as a click on a mark selects the mark
+  (`CUIMapWnd::SpotSelected`; vanilla does nothing there, since `pda.map_spot_selected` is defined
+  nowhere). A task's spot still makes that task active. The followed spot's right-click menu offers
+  only "Stop following" (`st_map_mark_deselect`, shared with the mark menu); picking another target
+  or a task also replaces the follow. `CMapMarkManager::followable` decides: no creature, trader
+  or squad (the server entity's `cast_creature_abstract`, `cast_trader_abstract`,
+  `cast_online_offline_group`), so the actor, avatars and crows are left out as well. A peer holds a
+  creature only while the host has it online.
 - The UI turns itself off, with a log line, when `[map_marks]` has no icons or no palette.
+
+**Travel to a mark.** `xrr_patch_fasttravel.travel_to(level, pos, lvid, gvid)` is the one move both
+fast-travel paths share: same level, `set_actor_position` and the `sync_teleport` party drag; another
+level, `ChangeLevel`, which takes the party (on a peer through `xrr_intercept_level_change`). It
+does not veto, advance time or close the PDA; callers do. `map_marks.travel_point` picks the landing: the mark's
+AI node on the current level when it stands over one, else the nearest game vertex
+(`nearest_game_vertex_point`, also behind `CUIMapWnd::CursorWorldPoint`), because a mark placed from
+the map may be off the mesh. In a session with Fair Fast Travel, a mark's menu also offers FFT's
+travel and guide items where `allow_pin_travel` is on (`mod_patches/xrr_patch_fair_fast_travel.script`;
+[gamma/mods/fair_fast_travel.md](../gamma/mods/fair_fast_travel.md)).
 
 **In co-op the host owns the board.** One message, `MAP_MARK` (join-flow 0), carries a leading
 sub-action byte `XrrMapMarkOp`: `UPSERT`, `REMOVE`, `SNAPSHOT`, `FOCUS` (`sync/xrr_map_mark_sync.*`).
@@ -258,19 +293,20 @@ file swap.
 
 ## Party focus
 
-**Each player sees what the others are heading for.** A player's focus is their selected mark, or else
-their active task. Everyone else sees it on the map in that player's colour (`sync/xrr_map_mark_sync.cpp`).
+**Each player sees what the others are heading for.** A player's focus is their selected mark or
+followed object, or else their active task. Everyone else sees it on the map in that player's colour (`sync/xrr_map_mark_sync.cpp`).
 
 1. **Every machine:** `xrr_map_focus_update` runs each frame, from the net manager's tick, once the
-   join is complete. It reads `g_active_task_id` and `MapMarks().selected()` directly, and sends
-   `MAP_MARK` `FOCUS` when the result (`my_focus()`) changes. A FOCUS is `u64 owner, u8 kind` (0 none,
-   1 task, 2 mark) and the target id as text. A sender writes owner 0 for its own focus; the host's
+   join is complete. It reads `g_active_task_id`, `MapMarks().selected()` and `selected_object()`
+   directly, and sends `MAP_MARK` `FOCUS` when the result (`my_focus()`) changes. A FOCUS is
+   `u64 owner, u8 kind` (0 none, 1 task, 2 mark, 3 object) and the target id as text. A sender writes owner 0 for its own focus; the host's
    relays and join set carry the owner's netid.
 2. **Host:** `receive_focus` stamps the owner from the connection, stores it and relays it to everyone
    else. A peer stores every owner but itself.
 3. **Every machine:** `update_markers` draws one `eFocus` point spot of type `xrr_focus_location` per
    other player, in palette order, at the target's current position (`focus_target`: the mark's
-   position, or the task's `LinkedMapLocation()`). It follows a moving or off-level target. The spot is
+   position, the object's a-life position (`CMapMarkManager::object_point`), or the task's
+   `LinkedMapLocation()`). It follows a moving or off-level target. The spot is
    a blinking frame tinted `xrr_player_color(owner)`, with a sticky arrow (`xrr_white_pointer`) in the
    same colour from the party source.
 
@@ -488,6 +524,19 @@ These are the project owner's decisions. Do not reverse them unprompted.
 
 ## Known gaps
 
+- **Followed object (†, nothing here has run in-game):**
+  - The waypoint frame is at `location_level="0"`, the same as smart-terrain spots, so on those the
+    draw order is arbitrary. When the frame is on top, the right-click menu header falls back to the
+    level name, and a left-click on it keeps following the object instead of picking the object's
+    task.
+  - A peer keeps its followed object through `clear()`. If a rejoin fails and the player then starts
+    a new solo game, which runs no `load()`, the solo world follows whatever object has that id.
+    Loading a solo save resets it.
+  - A followed object always hides the task arrow, even on a level no level changer reaches from
+    here, where its own off-level pointer has no route; then no arrow shows. A mark has the same
+    gap: `Routable()` only asks for a nearest game vertex.
+  - Removing the waypoint spot raises `on_map_location_removed` for a spot whose add raised nothing.
+    No GAMMA mod listens to that callback.
 - **Party panel:** a peer joining mid-session sees faction-fallback portraits for the other peers until
   their next `PLAYER_EQUIPPED`, because armour is not in the join bundle. A too-long name typed in the
   menu is capped where used, but the options field shows it raw until the next edit. The ellipsis cut uses

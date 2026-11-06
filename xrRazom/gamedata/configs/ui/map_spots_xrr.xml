@@ -61,3 +61,17 @@
 	<xrr_focus_mini_spot width="20" height="20" stretch="1" alignment="c" location_level="11" light_anim="ui_slow_blinking_alpha" la_cyclic="1" la_texture="1" la_text="0" la_alpha="1">
 		<texture>ui_mmap_stask_last_02</texture>
 	</xrr_focus_mini_spot>
+
+	<!-- The map spot this player follows (left-clicked): a frame around the object's own
+	     spot and the quest arrow. Level 0 draws it beneath most spots; on a level-0 spot (smart
+	     terrains) the order is arbitrary. No store=: map_marks re-adds it after a load. -->
+	<xrr_waypoint_location hint="disable_hint">
+		<level_map spot="xrr_waypoint_level_spot" pointer="quest_pointer"/>
+		<mini_map spot="xrr_waypoint_mini_spot" pointer="quest_pointer"/>
+	</xrr_waypoint_location>
+	<xrr_waypoint_level_spot width="29" height="29" stretch="1" alignment="c" location_level="0" light_anim="ui_slow_blinking_alpha" la_cyclic="1" la_texture="1" la_text="0" la_alpha="1">
+		<texture>ui_pda2_stask_last_02</texture>
+	</xrr_waypoint_level_spot>
+	<xrr_waypoint_mini_spot width="20" height="20" stretch="1" alignment="c" location_level="0" light_anim="ui_slow_blinking_alpha" la_cyclic="1" la_texture="1" la_text="0" la_alpha="1">
+		<texture>ui_mmap_stask_last_02</texture>
+	</xrr_waypoint_mini_spot>

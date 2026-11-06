@@ -871,15 +871,16 @@ bool CUIMapWnd::CursorWorldPoint(shared_str& out_level, Fvector& out_pos, u32& o
 	}
 
 	u32 lm_gvid = u32(-1);
-	const GameGraph::_GRAPH_ID gvid = nearest_game_vertex(lm_name, lm_real_pos);
-	if (gvid != GameGraph::_GRAPH_ID(-1))
+	GameGraph::_GRAPH_ID gvid;
+	Fvector vertex_point;
+	u32 vertex_lvid;
+	if (nearest_game_vertex_point(lm_name, lm_real_pos, gvid, vertex_point, vertex_lvid))
 	{
 		lm_gvid = gvid;
 		if (lm_lvid == u32(-1))
 		{
-			const GameGraph::CVertex* vertex = ai().game_graph().vertex(gvid);
-			lm_lvid = vertex->level_vertex_id();
-			lm_real_pos.y = vertex->level_point().y;
+			lm_lvid = vertex_lvid;
+			lm_real_pos.y = vertex_point.y;
 		}
 	}
 
@@ -1227,6 +1228,8 @@ void CUIMapWnd::SpotSelected(CUIWindow* w)
 		Level().GameTaskManager().SetActiveTask(t);
 		MapMarks().select(0);
 	}
+	else if (CMapMarkManager::followable(ml->ObjectID()))
+		MapMarks().select_object(ml->ObjectID());
 
 	::luabind::functor<void> funct;
 	if (ai().script_engine().functor("pda.map_spot_selected", funct))

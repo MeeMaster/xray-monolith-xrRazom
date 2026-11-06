@@ -1,7 +1,10 @@
 # Map navigation: fewer steps to an arrow
 
-Status: proposed, nothing built. The quick mark's shape (shared, one per player, followed by its
-placer) is decided; the other pieces are proposals awaiting sign-off.
+Status: pieces 2, 3 and 5 built, not run in-game; the mechanism is in
+[coop_ui.md](../../guides/coop_ui.md#map-marks) and
+[gamma/mods/fair_fast_travel.md](../../gamma/mods/fair_fast_travel.md). Pieces 1 and 4 are on hold
+until someone asks for them. The quick mark's shape (shared, one per player, followed by its placer)
+stays decided.
 
 Personal Adjustable Waypoint (PAW) was popular in GAMMA because a player could get an arrow to any
 spot in one or two clicks, and Fair Fast Travel could then take them there. In co-op PAW is off
@@ -18,11 +21,20 @@ follow an existing map spot, a list, and a debug teleport.
 
 | # | Piece | State | Wire | Notes |
 |---|---|---|---|---|
-| 1 | [Quick mark](#1-quick-mark) | shape decided | `MAP_MARK` record + proto bump | Shared, one per player, moved on each placement, followed by its placer |
-| 2 | [Debug teleport to a mark](#2-debug-teleport-to-a-mark) | proposed | none | `DEV_DEBUG` only; in a session it moves the party |
-| 3 | [Follow an existing map spot](#3-follow-an-existing-map-spot) | proposed | FOCUS kind + proto bump | Non-creature objects: smart terrains, stashes, level changers |
-| 4 | [Mark list](#4-mark-list) | proposed | none | Lua only; after 3 |
-| 5 | [Fair Fast Travel to marks](#5-fair-fast-travel-to-marks) | deferred | none | A mod patch, larger than it looks; build only if asked |
+| 1 | [Quick mark](#1-quick-mark) | on hold | `MAP_MARK` record + proto bump | Shared, one per player, moved on each placement, followed by its placer |
+| 2 | [Debug teleport to a mark](#2-debug-teleport-to-a-mark) | built † | none | `DEV_DEBUG` only; in a session it moves the party |
+| 3 | [Follow an existing map spot](#3-follow-an-existing-map-spot) | built † | FOCUS kind + proto 149 | Non-creature objects: smart terrains, stashes, level changers |
+| 4 | [Mark list](#4-mark-list) | on hold | none | Lua only; after 3 |
+| 5 | [Fair Fast Travel to marks](#5-fair-fast-travel-to-marks) | built † | none | A mod patch; lands at `travel_point`, without quick marks |
+
+As built, differing from the text below: `map_marks.travel_point(id)` returns a table
+`{ pos, lvid, gvid }`, and on the current level it lands on the mark's AI node, not its raw position.
+The travel helper in `xrr_patch_fasttravel.script` moves and drags only; each caller vetoes.
+Piece 3 follows on a left-click of a spot with no task, in place of the "Navigate here" menu item,
+which was dropped; the followed spot's menu keeps only "Stop following". The creature rule is one
+C++ predicate, `CMapMarkManager::followable`. Piece 5
+has no quick marks to restrict travel to, so every mark is a target, landing on the AI graph; that
+is decided, and travel limited to the player's own marks was declined.
 
 Marks placed through the dialog keep today's behaviour: they are not followed automatically.
 

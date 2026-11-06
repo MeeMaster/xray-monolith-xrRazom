@@ -1041,3 +1041,15 @@ GameGraph::_GRAPH_ID nearest_game_vertex(const shared_str& level, const Fvector&
 	}
 	return nearest;
 }
+
+bool nearest_game_vertex_point(const shared_str& level, const Fvector& pos, GameGraph::_GRAPH_ID& out_gvid,
+                               Fvector& out_point, u32& out_lvid)
+{
+	out_gvid = nearest_game_vertex(level, pos);
+	if (out_gvid == GameGraph::_GRAPH_ID(-1))
+		return false;
+	const GameGraph::CVertex* vertex = ai().game_graph().vertex(out_gvid);
+	out_point = vertex->level_point();
+	out_lvid = vertex->level_vertex_id();
+	return true;
+}

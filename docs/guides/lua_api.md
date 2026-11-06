@@ -805,8 +805,8 @@ Host-authoritative virtual loot — a mutant corpse has no real inventory.
 
 Player-placed marks on the PDA map and minimap. This is an engine module, not an
 xrRazom accessor: it works the same solo. The board is saved with the game
-(`m_data.map_marks`; an empty board writes nothing). One mark can be followed:
-its arrow replaces the active task's.
+(`m_data.map_marks`; an empty board writes nothing). The player follows at most one
+target, a mark or an a-life object, and its arrow replaces the active task's.
 
 In a co-op session the host owns the board. On a peer, `add`, `change` and
 `remove` send a request and change nothing locally; the result arrives with the
@@ -818,9 +818,12 @@ edit any mark, and the owner stays the player who placed it.
 | `map_marks.add(level, pos, icon, text, argb)` | `string, vector, number, string, number` | `number` | The new id. `0` = refused: 256 marks already, `icon` not below `#map_marks.icons()`, empty `level`, non-finite `pos`. On a session peer `4294967295`: requested, the id comes with the host's answer. Text is cut at 64 bytes; text equal to a string-table id shows its translation. The alpha of `argb` is not used. |
 | `map_marks.change(id, icon, text, argb)` | `number, number, string, number` | `bool` | `false` for an unknown id or icon. Position and level stay. |
 | `map_marks.remove(id)` | `number` | `bool` | `false` for an unknown id. |
-| `map_marks.select(id)` | `number` | — | Follow a mark; `0` stops. Per player, never sent. Clicking a task, or the active task changing, stops it. |
-| `map_marks.selected()` | — | `number` | The followed mark, `0` if none. |
-| `map_marks.takes_arrow()` | — | `bool` | `true` when the followed mark's arrow replaces the active task's right now: the mark is on this level, or on a level a route reaches. A mod with its own navigation tests this, not `selected() ~= 0`. |
+| `map_marks.select(id)` | `number` | — | Follow a mark; `0` stops following anything, an object included. Per player, never sent. Clicking a task, or the active task changing, stops it. |
+| `map_marks.selected()` | — | `number` | The followed mark, `0` if none (also while an object is followed). |
+| `map_marks.select_object(id)` | `number` | `bool` | Follow an a-life object (a smart terrain, a stash, a level changer) through its own spot and arrow, instead of a mark. `false` when no a-life object has that id, or it is a creature, trader or squad (a peer holds those only while the host has them online). `0` stops, as `select(0)`. The follow stops when the object leaves a-life, or when its last map spot is removed (a looted stash). |
+| `map_marks.selected_object()` | — | `number` | The followed object id, `0` if none. |
+| `map_marks.takes_arrow()` | — | `bool` | `true` when the followed target's arrow replaces the active task's right now: the mark is on this level, or on a level a route reaches; a followed object always routes. A mod with its own navigation tests this, not `selected() ~= 0`. |
+| `map_marks.travel_point(id)` | `number` | `table` or `nil` | Where travel to mark `id` lands: `{ pos, lvid, gvid }`. On the current level, the mark's AI node when it stands over one; otherwise the nearest game vertex on its level. `nil` for an unknown id or a level with no game vertex. |
 | `map_marks.get(id)` | `number` | `table` or `nil` | `{ id, level, pos, icon, text, owner, argb, selected }`. `owner` is a netid string; `"0"` is the host, or solo. |
 | `map_marks.list()` | — | `table` | Every mark, as `get` returns them. |
 | `map_marks.palette()` | — | `table` | The ARGB colours marks and players use. |

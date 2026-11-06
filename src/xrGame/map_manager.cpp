@@ -7,6 +7,7 @@
 #include "relation_registry.h"
 #include "GameObject.h"
 #include "map_location.h"
+#include "map_marks.h"
 #include "GameTaskManager.h"
 #include "xrServer.h"
 #include "game_object_space.h"
@@ -433,6 +434,9 @@ void CMapManager::FlushRemovedNotify()
 {
 	if (m_removed_spots.empty())
 		return;
+
+	for (const SRemovedSpot& spot : m_removed_spots)
+		MapMarks().on_object_spot_removed(spot.spot_type, spot.object_id);
 
 	if (!g_actor)
 	{

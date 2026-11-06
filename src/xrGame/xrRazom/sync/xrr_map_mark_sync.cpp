@@ -75,15 +75,19 @@ void host_handle_request(XrrMapMarkOp op, const SMapMark& m, HSteamNetConnection
         marks.change(m.id, m.icon, m.text.c_str(), m.argb);
 }
 
-enum EFocusKind : u8 { FOCUS_NONE, FOCUS_TASK, FOCUS_MARK };
+enum EFocusKind : u8 { FOCUS_NONE, FOCUS_TASK, FOCUS_MARK, FOCUS_OBJECT };
 
-// What a player follows. On the wire the id is the task id or the mark id as text.
+// What a player follows. On the wire the id is the task id, or the mark or object id as text.
 struct Focus
 {
     u8 kind = FOCUS_NONE;
     shared_str task;
     u32 mark = 0;
-    bool operator==(const Focus& o) const { return kind == o.kind && task == o.task && mark == o.mark; }
+    u16 object = 0;
+    bool operator==(const Focus& o) const
+    {
+        return kind == o.kind && task == o.task && mark == o.mark && object == o.object;
+    }
 };
 
 // The other players' focus, by owner (0 = host).
@@ -95,6 +99,7 @@ Focus s_sent;
 bool s_sent_valid = false;
 shared_str s_seen_task;
 u32 s_seen_mark = 0;
+u16 s_seen_object = 0;
 
 // Main thread: the game thread, which also writes g_active_task_id, is joined before the
 // main thread's frame update.
@@ -103,6 +108,8 @@ Focus my_focus()
     Focus f;
     if ((f.mark = MapMarks().selected()) != 0)
         f.kind = FOCUS_MARK;
+    else if ((f.object = MapMarks().selected_object()) != 0)
+        f.kind = FOCUS_OBJECT;
     else if (g_active_task_id.size())
     {
         f.kind = FOCUS_TASK;
@@ -115,12 +122,12 @@ Focus my_focus()
 void send_focus(XrrNetManager* mgr, u64 owner, const Focus& f, HSteamNetConnection to,
                 HSteamNetConnection except = k_HSteamNetConnection_Invalid)
 {
-    string16 mark;
-    xr_sprintf(mark, "%u", f.mark);
+    string16 id;
+    xr_sprintf(id, "%u", f.kind == FOCUS_OBJECT ? u32(f.object) : f.mark);
     XrrWriter w = op_writer(XrrMapMarkOp::FOCUS);
     w.w_u64(owner);
     w.w_u8(f.kind);
-    w.w_str(f.kind == FOCUS_MARK ? mark : f.task.c_str());
+    w.w_str(f.kind == FOCUS_MARK || f.kind == FOCUS_OBJECT ? id : f.task.c_str());
     if (!mgr->is_host())
         mgr->send_to_host_reliable(XrrMsgType::MAP_MARK, w.buf);
     else if (to != k_HSteamNetConnection_Invalid)
@@ -155,6 +162,8 @@ bool focus_target(const Focus& f, shared_str& level, Fvector& pos)
         pos = m->pos;
         return true;
     }
+    if (f.kind == FOCUS_OBJECT)
+        return CMapMarkManager::object_point(f.object, level, pos);
     CGameTask* t = Level().GameTaskManager().HasGameTask(f.task, true);
     CMapLocation* ml = t ? t->LinkedMapLocation() : nullptr;
     if (!ml)
@@ -169,6 +178,8 @@ bool is_my_target(const Focus& f, bool mark_hides_task)
 {
     if (f.kind == FOCUS_MARK)
         return f.mark == MapMarks().selected();
+    if (f.kind == FOCUS_OBJECT)
+        return f.object == MapMarks().selected_object();
     return !mark_hides_task && f.task == g_active_task_id;
 }
 
@@ -238,11 +249,18 @@ void receive_focus(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender
     Focus f;
     f.kind = rd.r_u8();
     const XrrStrView id = rd.r_str();
-    if (!rd.good() || f.kind > FOCUS_MARK)
+    if (!rd.good() || f.kind > FOCUS_OBJECT)
         return;
     const xr_string text(id.ptr, id.len);
     if (f.kind == FOCUS_MARK)
         f.mark = strtoul(text.c_str(), nullptr, 10);
+    else if (f.kind == FOCUS_OBJECT)
+    {
+        const unsigned long object = strtoul(text.c_str(), nullptr, 10);
+        if (!object || object >= u16(-1))
+            return;
+        f.object = u16(object);
+    }
     else if (f.kind == FOCUS_TASK)
         f.task = text.c_str();
 
@@ -372,10 +390,12 @@ void xrr_map_focus_update(XrrNetManager* mgr)
         return;
 
     const u32 mark = MapMarks().selected();
-    if (!s_sent_valid || g_active_task_id != s_seen_task || mark != s_seen_mark)
+    const u16 object = MapMarks().selected_object();
+    if (!s_sent_valid || g_active_task_id != s_seen_task || mark != s_seen_mark || object != s_seen_object)
     {
         s_seen_task = g_active_task_id;
         s_seen_mark = mark;
+        s_seen_object = object;
         const Focus mine = my_focus();
         if (!s_sent_valid || !(mine == s_sent))
         {

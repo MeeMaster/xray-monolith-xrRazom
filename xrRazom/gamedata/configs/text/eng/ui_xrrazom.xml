@@ -374,6 +374,9 @@
 	<string id="st_map_mark_remove">
 		<text>Remove mark</text>
 	</string>
+	<string id="st_map_mark_travel">
+		<text>Teleport here (debug)</text>
+	</string>
 	<string id="st_map_mark_full">
 		<text>Too many map marks - remove one first</text>
 	</string>

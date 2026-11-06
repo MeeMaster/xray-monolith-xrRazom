@@ -373,6 +373,9 @@
 	<string id="st_map_mark_remove">
 		<text>Видалити мітку</text>
 	</string>
+	<string id="st_map_mark_travel">
+		<text>Телепорт сюди (налагодження)</text>
+	</string>
 	<string id="st_map_mark_full">
 		<text>Забагато міток - спершу видаліть одну</text>
 	</string>

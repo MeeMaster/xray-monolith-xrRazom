@@ -6,6 +6,8 @@ local TAG_SELECT   = 0x4D4B0002
 local TAG_DESELECT = 0x4D4B0003
 local TAG_EDIT     = 0x4D4B0004
 local TAG_REMOVE   = 0x4D4B0005
+local TAG_TRAVEL   = 0x4D4B0006
+local TAG_UNFOLLOW = 0x4D4B0007
 
 local pending_place -- level and position of the last empty-map right-click
 local GUI
@@ -167,9 +169,18 @@ local function on_map_right_click(property_ui, map_table)
     property_ui:AddItem(game.translate_string("st_map_mark_place"), TAG_PLACE)
 end
 
+-- A left-click follows a spot (CUIMapWnd::SpotSelected); its menu only stops it.
+local function map_spot_menu_add_property(property_ui, id, level_name, hint)
+    if id ~= 0 and map_marks.selected_object() == id then
+        property_ui:AddItem(game.translate_string("st_map_mark_deselect"), TAG_UNFOLLOW)
+    end
+end
+
 local function map_spot_menu_property_clicked(property_ui, id, level_name, prop, tag)
     if tag == TAG_PLACE and pending_place then
         open_dialog(nil, pending_place.level_name, pending_place.pos)
+    elseif tag == TAG_UNFOLLOW then
+        map_marks.select(0)
     end
 end
 
@@ -185,6 +196,20 @@ local function on_map_mark_right_click(property_ui, mark_id)
     end
     property_ui:AddItem(game.translate_string("st_map_mark_edit"), TAG_EDIT)
     property_ui:AddItem(game.translate_string("st_map_mark_remove"), TAG_REMOVE)
+    if DEV_DEBUG then
+        property_ui:AddItem(game.translate_string("st_map_mark_travel"), TAG_TRAVEL)
+    end
+end
+
+-- Debug teleport: no checks, no cost, no game time.
+local function travel_to_mark(mark_id)
+    local mark = map_marks.get(mark_id)
+    local point = map_marks.travel_point(mark_id)
+    if not (mark and point) or xrr_patch_fasttravel.veto_travel() then
+        return
+    end
+    hide_hud_pda()
+    xrr_patch_fasttravel.travel_to(mark.level, point.pos, point.lvid, point.gvid)
 end
 
 local function on_map_mark_menu_clicked(property_ui, mark_id, text, tag)
@@ -199,6 +224,8 @@ local function on_map_mark_menu_clicked(property_ui, mark_id, text, tag)
         end
     elseif tag == TAG_REMOVE then
         map_marks.remove(mark_id)
+    elseif tag == TAG_TRAVEL then
+        travel_to_mark(mark_id)
     end
 end
 
@@ -208,6 +235,7 @@ function on_game_start()
         return
     end
     RegisterScriptCallback("on_map_right_click", on_map_right_click)
+    RegisterScriptCallback("map_spot_menu_add_property", map_spot_menu_add_property)
     RegisterScriptCallback("map_spot_menu_property_clicked", map_spot_menu_property_clicked)
     RegisterScriptCallback("on_map_mark_right_click", on_map_mark_right_click)
     RegisterScriptCallback("on_map_mark_menu_clicked", on_map_mark_menu_clicked)

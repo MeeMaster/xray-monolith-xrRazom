@@ -41,10 +41,26 @@ public:
 	void apply_remove(u32 id);
 	void apply_snapshot(u32 next_id, const xr_vector<SMapMark>& marks);
 
-	void select(u32 id); // 0 clears
+	// The player follows one target: a mark, or an a-life object through a waypoint spot of
+	// its own. Selecting one drops the other; select(0) clears both.
+	void select(u32 id);
 	u32 selected() const { return m_selected; }
-	// The selected mark's arrow replaces the active task's.
+	bool select_object(u16 id); // false when the object is not followable
+	// An a-life object that is no creature, trader or squad: a peer holds those only while
+	// the host has them online.
+	static bool followable(u16 id);
+	u16 selected_object() const { return m_selected_object; }
+	// The followed target's arrow replaces the active task's.
 	bool hides_active_task() const;
+	static const shared_str& waypoint_spot_type();
+	// The map manager removed a spot. A followed object whose own spots are all gone is
+	// dropped on the next frame, so a spot a mod swaps for another keeps the follow.
+	void on_object_spot_removed(const shared_str& spot_type, u16 id);
+	// An a-life object's level and position, wherever it is.
+	static bool object_point(u16 id, shared_str& level, Fvector& pos);
+	// Where travel to a mark lands: its AI node on the current level, else the nearest game
+	// vertex.
+	bool travel_point(u32 id, Fvector& pos, u32& lvid, u32& gvid) const;
 	const SMapMark* get(u32 id) const;
 	const xr_map<u32, SMapMark>& marks() const { return m_marks; }
 	u32 next_id() const { return m_next_id; }
@@ -62,12 +78,18 @@ private:
 	void add_spot(const SMapMark& m);
 	void remove_spot(u32 id);
 	void set_spot_selected(u32 id, bool selected);
+	static bool has_own_spot(u16 id);
+	void add_waypoint_spot(u16 id);
+	void remove_waypoint_spot(u16 id);
+	void set_target(u32 mark, u16 object);
 	void rebuild_spots();
 	void publish_selection();
 
 	xr_map<u32, SMapMark> m_marks;
 	u32 m_next_id = 1;
 	u32 m_selected = 0;
+	u16 m_selected_object = 0;
+	bool m_object_spot_removed = false;
 	u32 m_pending_select = 0; // a peer's saved selection, waiting for the host's board
 	u32 m_seen_task_generation = 0;
 	shared_str m_task_at_select;

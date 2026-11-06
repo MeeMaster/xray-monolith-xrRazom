@@ -219,3 +219,6 @@ public:
 
 // The game vertex on `level` nearest `pos` in xz; _GRAPH_ID(-1) when the level has none.
 GameGraph::_GRAPH_ID nearest_game_vertex(const shared_str& level, const Fvector& pos);
+// That vertex's world point and level vertex; false when the level has none.
+bool nearest_game_vertex_point(const shared_str& level, const Fvector& pos, GameGraph::_GRAPH_ID& out_gvid,
+                               Fvector& out_point, u32& out_lvid);

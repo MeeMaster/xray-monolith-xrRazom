@@ -16,13 +16,45 @@ local MOVE_EPS  = 0.5
 
 local REASON_FAST_TRAVEL = 1  -- must match XRR_TIME_ADV_FAST_TRAVEL engine-side
 
-local function veto_travel()
+function veto_travel()
     return xrr_group_action.party_fast_travel()
        and xrr_group_action.veto_if_ungathered()
 end
 
 local function in_session()
     return XrrIsHosted() or XrrIsConnected()
+end
+
+-- The origin rides the wire so gathered teammates self-gate; recipients dedup,
+-- so the initiator's own echo is at worst a small jitter. A move to another level
+-- needs none: ChangeLevel already takes the party.
+local function drag_party(pos0, gvid0, lvl0)
+    if not (in_session() and db.actor) or level.name() ~= lvl0
+        or db.actor:position():distance_to(pos0) <= MOVE_EPS
+        or not xrr_travel_settings_authority.session_rule("sync_teleport") then
+        return
+    end
+    local d = db.actor:position()
+    if XrrIsHost() then
+        XrrPlayers():SendTeleportAll(d.x, d.y, d.z, TP_NO_DIR,
+                                     pos0.x, pos0.y, pos0.z, gvid0)
+    else
+        XrrPlayers():SendTeleportRequest(d.x, d.y, d.z, TP_NO_DIR,
+                                         pos0.x, pos0.y, pos0.z, gvid0)
+    end
+end
+
+-- Moves the actor to a world point, solo or in a session. The caller has already
+-- vetoed, paid and closed the PDA; no game time passes here.
+function travel_to(level_name, pos, lvid, gvid)
+    if not db.actor then return end
+    if level_name ~= level.name() then
+        ChangeLevel(pos, lvid, gvid, VEC_ZERO, true)
+        return
+    end
+    local pos0, gvid0 = vector():set(db.actor:position()), db.actor:game_vertex_id()
+    db.actor:set_actor_position(pos)
+    drag_party(pos0, gvid0, level_name)
 end
 
 -- Vanilla click match: ft props start with the fast-travel prefix under both
@@ -56,8 +88,6 @@ local function call_armed(arm, fn, ...)
     return r
 end
 
--- The origin rides the wire so gathered teammates self-gate; recipients dedup,
--- so the initiator's own echo is at worst a small jitter.
 local function property_box_clicked_wrapper(property_ui)
     if not (in_session() and db.actor) then
         return _orig_property_box_clicked(property_ui)
@@ -74,19 +104,7 @@ local function property_box_clicked_wrapper(property_ui)
 
     local r = call_armed(vanilla and XrrIsClient(),
                          _orig_property_box_clicked, property_ui)
-
-    if db.actor and level.name() == lvl0
-        and db.actor:position():distance_to(pos0) > MOVE_EPS
-        and xrr_travel_settings_authority.session_rule("sync_teleport") then
-        local d = db.actor:position()
-        if XrrIsHost() then
-            XrrPlayers():SendTeleportAll(d.x, d.y, d.z, TP_NO_DIR,
-                                         pos0.x, pos0.y, pos0.z, gvid0)
-        else
-            XrrPlayers():SendTeleportRequest(d.x, d.y, d.z, TP_NO_DIR,
-                                             pos0.x, pos0.y, pos0.z, gvid0)
-        end
-    end
+    drag_party(pos0, gvid0, lvl0)
     return r
 end
 
