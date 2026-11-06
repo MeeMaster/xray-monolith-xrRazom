@@ -180,6 +180,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [powered_exos.md](gamma/mods/powered_exos.md) | implemented | Powered Exos recipe books unlocked only `workshop_autoinject`'s local `known_recipe`; an interactivity row routes them through the shared encyclopedia |
 | [quick_action_wheel.md](gamma/mods/quick_action_wheel.md) | implemented | Quick Action Wheel layout carried in the peer m_data blob; id-bearing entries validated at the first update |
 | [warfare.md](gamma/mods/warfare.md) | in-progress | Warfare A-Life overhaul on a peer: its second simulation suppressed; warfare state replication still absent |
+| [fair_fast_travel.md](gamma/mods/fair_fast_travel.md) | implemented † | Fair Fast Travel 2.7+: travel and guide items on a map mark's menu in a session, replacing PAW pin travel; lands on the AI graph |
 | [fair_autocomplete_tasks.md](gamma/mods/fair_autocomplete_tasks.md) | implemented † | Fair Autocomplete Tasks' `task_callback` lost to our file-scope capture; fixed, untested (the mod is disabled) |
 | [mags_redux.md](gamma/mods/mags_redux.md) | implemented † | Anomaly Magazines Redux: peer crash, container verbs as use intents, per-item m_data riders; never run in-game (disabled in the profile); five carried-rider cases open |
 | [perk_based_artefacts.md](gamma/mods/perk_based_artefacts.md) | implemented | Perk-Based Artefacts on GAMMA: Scar psy kill, host-only perks, the GBO path declined at process_artefacts, reading traps; Cell crash open |

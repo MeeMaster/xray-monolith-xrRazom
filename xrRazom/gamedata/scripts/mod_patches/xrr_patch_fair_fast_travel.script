@@ -1,0 +1,194 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Module: Fair Fast Travel (Catspaw) — travel to map marks in a co-op session.
+
+  Marks replace PAW's pins, which FFT travels to under allow_pin_travel. A mark has no
+  se-object, so FFT never sees it: this builds the trip on the mark's menu from FFT's
+  own checks, fare, time and cooldown, landing at map_marks.travel_point.
+]]
+
+local TAG_BASE = 0x4D4B0100
+local TRAVEL_TYPES = { "ft", "gt" }
+local gts = game.translate_string
+
+-- mark id -> tag -> travel type, for the menu last built; a blocked item has no entry.
+-- One right-click builds the items of every mark under the cursor.
+local menu = {}
+local menu_built_at = -1
+
+local FFT_FUNCTIONS = {
+    "pin_travel_allowed", "parse_trip_tokens", "reset_trip_data", "get_trip_distance",
+    "travel_cost_coef", "cost_to_travel", "get_map_hazard_coef", "get_travel_cfg",
+    "actor_in_travel_zone", "travel_cooldown_enabled", "travel_on_cooldown",
+    "travel_cooldown_remaining", "distance_to_duration", "scorcher_blocks_travel",
+    "combat_travel_ok", "weight_travel_ok", "damage_travel_ok", "storm_travel_ok",
+    "guide_travel_ok", "cancel_travel_message", "charge_for_travel", "advance_trip_time",
+    "update_travel_cooldown", "damage_gear_condition", "hide_pda", "bring_companions_to_actor",
+}
+
+-- Wherever xrr_patch_paw has switched PAW off.
+local function in_session()
+    return XrrWillHost() or XrrIsHosted() or XrrIsConnected()
+end
+
+local function type_enabled(ft, tt)
+    if tt == "ft" then
+        return ft.td.ft and ft.td.ft.cfg and ft.td.ft.cfg.enabled
+    end
+    return ft.basecfg[tt] and ft.basecfg[tt].enabled
+end
+
+local function trip_estimate(ft, tt, mark, pos)
+    local maploc = mark.level ~= level.name() and "map" or "loc"
+    local cfg = ft.td[tt][maploc]
+    local dist = ft.get_trip_distance(pos, mark.level, tt == "gt", cfg and cfg.useoldcalcs).dist
+    local cost = 0
+    if ft.travel_cost_coef(tt) > 0 then
+        cost = ft.cost_to_travel(dist, tt, false, ft.get_map_hazard_coef(level.name(), mark.level) or 1)
+    end
+    return dist, cost, maploc
+end
+
+-- FFT's own texts for a travel type that cannot start from here, else nil.
+local function blocked_text(ft, tt)
+    local mode = ft.get_travel_cfg(tt).zone_mode or 0
+    if mode ~= 0 and not ft.actor_in_travel_zone(tt) then
+        return string.format(gts("st_fft_travel_zoneblocked_" .. mode),
+            string.lower(gts("ui_mcm_menu_" .. tt .. "cfg")))
+    end
+    if ft.travel_cooldown_enabled(tt) and ft.travel_on_cooldown(tt) then
+        local secs = math.floor(ft.travel_cooldown_remaining(tt) / 6)
+        local h, m = math.floor(secs / 3600), math.floor(secs / 60) % 60
+        local left = (h > 0 and (h .. " " .. gts("st_fft_hours") .. ", ") or "")
+            .. math.max(m, 1) .. " " .. gts("st_fft_minutes")
+        return string.format(gts("st_fftd_notyet"), gts("ui_mcm_menu_" .. tt .. "cfg"), left)
+    end
+end
+
+local function trip_text(ft, tt, mark, pos)
+    local dist, cost, maploc = trip_estimate(ft, tt, mark, pos)
+    local dur = ft.distance_to_duration(tt, maploc, dist)
+    return ft.parse_trip_tokens(ft.context_string, {
+        tt = tt, cfg = ft.td[tt], dist = dist, cost = cost, level = mark.level,
+        destname = gts(mark.text ~= "" and mark.text or "st_map_mark"),
+        durt = dur.t, durh = dur.h, durm = dur.m,
+    })
+end
+
+local function on_map_mark_right_click(property_ui, mark_id)
+    if menu_built_at ~= device().frame then
+        menu_built_at = device().frame
+        empty_table(menu)
+    end
+    local ft = game_fast_travel
+    local mark = map_marks.get(mark_id)
+    local point = mark and in_session() and map_marks.travel_point(mark_id)
+    if not point then return end
+
+    if ft.scorcher_blocks_travel(level.name(), mark.level) then
+        property_ui:AddItem(gts("st_fft_travel_psyblocked"))
+        return
+    end
+    local items = {}
+    menu[mark_id] = items
+    for i, tt in ipairs(TRAVEL_TYPES) do
+        if ft.td[tt] and type_enabled(ft, tt) and ft.pin_travel_allowed(tt) then
+            local blocked = blocked_text(ft, tt)
+            property_ui:AddItem(blocked or trip_text(ft, tt, mark, point.pos), TAG_BASE + i)
+            items[TAG_BASE + i] = not blocked and tt or nil
+        end
+    end
+end
+
+-- FFT's map_spot_menu_property_clicked from its on_try_fast_travel callback on, with
+-- the mark's travel point for the destination; trip.dest stays nil.
+local function travel(ft, tt, mark_id, text)
+    local mark = map_marks.get(mark_id)
+    local point = mark and map_marks.travel_point(mark_id)
+    if not point then return end
+
+    local trip = ft.reset_trip_data()
+    trip.tt, trip.level, trip.text = tt, mark.level, text
+    trip.cfg = dup_table(ft.td[tt])
+    SendScriptCallback("on_try_fast_travel", trip)
+    if not (trip.ret_value and trip.tt and ft.td[trip.tt]) then
+        ft.reset_trip_data()
+        return
+    end
+    if trip.tt ~= tt then
+        tt = trip.tt
+        trip.cfg = dup_table(ft.td[tt])
+    end
+
+    if not (ft.actor_in_travel_zone(tt) and ft.combat_travel_ok(tt) and ft.weight_travel_ok(tt)
+            and ft.damage_travel_ok(tt) and ft.storm_travel_ok(tt) and ft.guide_travel_ok(tt)) then
+        return
+    end
+
+    local mapchange = mark.level ~= level.name()
+    trip.started = true
+    trip.dpos = point.pos
+    trip.apos = db.actor:position()
+    trip.maploc = mapchange and "map" or "loc"
+    trip.map_coef = ft.get_map_hazard_coef(level.name(), trip.level) or 1
+    trip.faretxt = tt == "gt" and "st_fftd_farepaid_guide" or "st_fftd_farepaid_noguide"
+    trip.dist = ft.get_trip_distance(trip.dpos, trip.level, tt == "gt", trip.cfg[trip.maploc].useoldcalcs).dist
+
+    local payfare = false
+    if ft.travel_cost_coef(tt) > 0 then
+        trip.cost = ft.cost_to_travel(trip.dist, tt, false, trip.map_coef) or 100
+        if db.actor:money() < trip.cost then
+            hide_hud_pda()
+            ft.cancel_travel_message(gts("st_fftd_toopoor"))
+            return
+        end
+        payfare = true
+    end
+
+    SendScriptCallback("on_before_fast_travel", trip)
+    if not trip.ret_value then
+        ft.reset_trip_data()
+        return
+    end
+    if payfare and not trip.paid then
+        ft.charge_for_travel(trip.cost)
+    end
+    trip.notime = trip.notime or ft.basecfg[tt].notime
+    if not trip.notime then
+        -- Through the module table: xrr_patch_fasttravel arms the host's time jump there.
+        ft.advance_trip_time(tt, trip.dist, mapchange, trip.cfg[trip.maploc].pause_stats and true or false)
+    end
+    if ft.travel_cooldown_enabled(tt) then
+        ft.update_travel_cooldown(tt)
+    end
+    ft.damage_gear_condition(trip.dist, trip.cfg[trip.maploc].gear_dmg or 0)
+
+    ft.hide_pda()
+    xrr_patch_fasttravel.travel_to(trip.level, trip.dpos, point.lvid, point.gvid)
+    if not mapchange then
+        CreateTimeEvent("fast_travel", "local_companion_travel", 0, ft.bring_companions_to_actor)
+    end
+    ft.reset_trip_data()
+end
+
+local function on_map_mark_menu_clicked(property_ui, mark_id, text, tag)
+    local tt = menu[mark_id] and menu[mark_id][tag]
+    if not tt then return end
+    empty_table(menu)
+    travel(game_fast_travel, tt, mark_id, text)
+end
+
+function on_game_start()
+    local ft = game_fast_travel
+    if not (ft and type(ft.td) == "table" and type(ft.basecfg) == "table") then return end
+    for _, name in ipairs(FFT_FUNCTIONS) do
+        if type(ft[name]) ~= "function" then
+            log("[xrRazom][fair_fast_travel] not installed: game_fast_travel." .. name .. " missing")
+            return
+        end
+    end
+    RegisterScriptCallback("on_map_mark_right_click", on_map_mark_right_click)
+    RegisterScriptCallback("on_map_mark_menu_clicked", on_map_mark_menu_clicked)
+    log("[xrRazom][fair_fast_travel] travel to map marks installed")
+end
