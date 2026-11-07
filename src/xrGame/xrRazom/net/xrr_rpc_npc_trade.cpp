@@ -21,6 +21,7 @@
 #include "Level.h"
 #include "Actor.h"
 #include "InventoryOwner.h"
+#include "AI_PhraseDialogManager.h"
 #include "inventory_item.h"
 #include "entity_alive.h"
 #include "../player/xrr_player_manager.h"
@@ -343,6 +344,26 @@ static void write_npc_pstor_blob(lua_State* L, u32 npc_host_id, XrrWriter& w)
     pstor_patch_u16(w.buf, count_off, count);
 }
 
+// xr_meet sets its meet_dialog pick only on the host NPC; a mirror's binder never
+// runs it. Empty = none.
+static void write_npc_start_dialog(u32 npc_host_id, XrrWriter& w)
+{
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(npc_host_id));
+    auto* dm = smart_cast<CAI_PhraseDialogManager*>(obj);
+    w.w_str(dm ? dm->GetStartDialog().c_str() : nullptr);
+}
+
+static void apply_npc_start_dialog(u16 local_id, const XrrStrView& dialog)
+{
+    CObject* obj = Level().Objects.net_Find(local_id);
+    auto* dm = smart_cast<CAI_PhraseDialogManager*>(obj);
+    if (!dm) return;
+    // A docked "" is non-null, and UpdateAvailableDialogs would add a dialog named "".
+    const shared_str id = dialog.len ? shared_str(xr_string(dialog.ptr, dialog.len).c_str()) : shared_str();
+    dm->SetStartDialog(id);
+    Msg("[xrRazom] NPC_LOCK_RESULT: start dialog '%s' -> local_id=%u", id.size() ? id.c_str() : "<none>", local_id);
+}
+
 static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     u32 npc_host_id = rd.r_u32();
@@ -384,7 +405,10 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
         wr.w_u32(npc_host_id);
         wr.w_u8(granted ? 1 : 0);
         if (granted)
+        {
             write_npc_pstor_blob(L, npc_host_id, wr);
+            write_npc_start_dialog(npc_host_id, wr);
+        }
         mgr->send_rpc_to_conn(sender, XrrMsgType::NPC_LOCK_RESULT, wr.buf);
 
         if (granted)
@@ -484,6 +508,10 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
                 Msg("[xrRazom] NPC_LOCK_RESULT: npc pstor snapshot %u/%u vars -> local_id=%u",
                     applied, count, lid);
         }
+
+        const XrrStrView start_dialog = rd.r_str();
+        if (rd.good())
+            apply_npc_start_dialog(static_cast<u16>(npc_host_id), start_dialog);
 
         if (xrr_pending_npc_lock_purpose() == XRR_LOCK_TRADE)
         {

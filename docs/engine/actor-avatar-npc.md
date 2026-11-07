@@ -965,6 +965,10 @@ instance.
 with an NPC, it claims the NPC exclusively with `NPC_LOCK`. The host's grant carries the NPC's pstor
 (`write_npc_pstor_blob`, `net/xrr_rpc_npc_trade.cpp`), so dialog preconditions read host state. `xrr_patch_client.script` replaces `xr_wounded.is_wounded` and `is_heavy_wounded_by_id` on the
 peer to read `pstor.wounded_state`. On a peer, dialogs and UI are the only consumers of an NPC's pstor.
+The grant also carries the NPC's start dialog, the first entry `CAI_PhraseDialogManager::UpdateAvailableDialogs`
+offers ahead of `hello_dialog`; vanilla sets it only from `xr_meet`'s update, which a mirror never runs.
+Lua cannot read it: `CScriptGameObject::GetStartDialog` (`script_game_object2.cpp`) returns `void`, so
+`npc:get_start_dialog()` is always nil.
 Known gaps:
 - the trade button may stay enabled on a wounded mirror;
 - `is_psy_wounded_by_id` is not patched;

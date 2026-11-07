@@ -664,6 +664,28 @@ A peer talks to or trades with an NPC by claiming it with `NPC_LOCK`; the host g
   flag. Without it an armed neutral peer would get the threat reaction forever after talking. A trade
   lock does not set it.
 - **A refusal is logged on the host** with the reason ([log lines](#log-lines)).
+- **A grant carries the host NPC's start dialog.** Vanilla `xr_meet` picks it from the profile's
+  `meet_dialog` condlist and sets it with `set_start_dialog`, which a mirror never runs. The grant
+  sends the host NPC's current `CAI_PhraseDialogManager::GetStartDialog` after the pstor
+  (`write_npc_start_dialog`), and the peer sets it on the mirror before the window opens
+  (`apply_npc_start_dialog`, `net/xrr_rpc_npc_trade.cpp`). It is the dialog picked for the host's
+  actor: a `meet_dialog` that depends on who is talking (the surrender dialog, `victim_surrender ==
+  db.actor`) answers for the host. Only the opening reaches the peer: each dialog's actions still run
+  on the talker's machine and need their own check.
+  - **Vanilla `meet_dialog` users** (`configs/scripts/`): companions (`beh_companion.ltx`: the wounded
+    medkit dialog and the ecolog / bandit / hostage companion tasks); the pump station commander;
+    Zaton (`zat_b7` raider, victim, illicit dealer and Sultan; `zat_b5` commander; `zat_b14`,
+    `zat_b29`, `zat_b52`, `zat_b53`, the `zat_b106` lairs); Jupiter (`jup_a12` prisoner and merc,
+    `jup_b220` trapper); Pripyat (`pri_a25` medic, `pri_b35` military, `pri_b301` Zulus); Dark Valley
+    Sultan; Warlab (`osoznanie`, the invisible poltergeist stalker); Sabaoth (`kat_greh_sabaoth`,
+    `gen_greh_sabaoth`). All.spawn story NPCs carrying `meet_dialog` in their `ini_string` were not
+    enumerated.
+  - **GAMMA:** New Storylines' Hidden Threat NPCs (11 dialogs,
+    [new_storylines.md](../gamma/mods/new_storylines.md)); AI Rework and Increased Companions Distance
+    ship the vanilla companion and `pri_b35` files. Mugging Squads (disabled in every GAMMA profile)
+    calls `set_start_dialog("muggingDialogGiveMeYourShit")` and does not restore it, so a peer
+    talking to that mugger afterwards would get the mugging dialog.
+  - `xr_wounded`'s `help_start_dialog` also sets a start dialog; no vanilla or GAMMA config sets it.
 
 ### The wounded dialog
 

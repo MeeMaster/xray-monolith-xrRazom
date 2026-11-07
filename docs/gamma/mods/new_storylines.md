@@ -41,6 +41,10 @@ Not yet confirmed in a hand-played session.
 ## Open
 
 - Hidden Threat's `red_location` / `green_location` map spots need triage on a peer.
+- Hidden Threat's 11 NPC-opened dialogs (`meet_dialog = sl_hidden_threat_dialog_*` in its
+  `configs/scripts/*hidden_threat*` logic) now reach a peer through the talk grant's start dialog
+  ([npc_mirror_sync.md](../../guides/npc_mirror_sync.md#talking)) †. Whether their actions work when a
+  peer runs them is unchecked.
 
 ## Reuse
 
