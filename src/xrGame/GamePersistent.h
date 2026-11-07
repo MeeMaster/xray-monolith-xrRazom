@@ -97,6 +97,9 @@ public:
 
 	virtual bool CanBePaused();
 
+	// xrRazom: stop a live m_intro as a keypress would, minus its on-destroy chain.
+	void DismissIntro(LPCSTR why);
+
 	void SetPickableEffectorDOF(bool bSet);
 	void SetEffectorDOF(const Fvector& needed_dof);
 	void RestoreEffectorDOF();

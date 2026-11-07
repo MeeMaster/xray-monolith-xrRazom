@@ -582,16 +582,8 @@ void CGamePersistent::game_loaded()
 		// the prompt grabs input, so no local action can start another load (hence the
 		// VERIFY(NULL == m_intro) below). Left alive, the stale sequencer leaks when
 		// m_intro is overwritten and its pulsing prompt renders in seqRender forever.
-		// Dismiss it like a keypress would, but with the destroy event unbound:
-		// update_game_loaded()'s start_game_intro() belongs to a dismissed CURRENT
-		// load, not this stale one.
-		if (m_intro && xrr_session_active())
-		{
-			m_intro->m_on_destroy_event.clear();
-			m_intro->Stop();
-			xr_delete(m_intro);
-			Msg("[xrRazom] stale press-any-key sequencer dismissed (co-op reload struck while prompt was up)");
-		}
+		if (xrr_session_active())
+			DismissIntro("co-op reload struck while prompt was up");
 
 		if (g_pGameLevel &&
 			g_pGameLevel->bReady &&
@@ -646,6 +638,18 @@ void CGamePersistent::game_loaded()
 
 		m_intro_event = 0;
 	}
+}
+
+// The destroy event is unbound because update_game_loaded() starts the next intro
+// and fires OnLoadingScreenDismissed for a load the player never entered.
+void CGamePersistent::DismissIntro(LPCSTR why)
+{
+	if (!m_intro)
+		return;
+	m_intro->m_on_destroy_event.clear();
+	m_intro->Stop();
+	xr_delete(m_intro);
+	Msg("[xrRazom] press-any-key sequencer dismissed (%s)", why);
 }
 
 void CGamePersistent::update_game_loaded()

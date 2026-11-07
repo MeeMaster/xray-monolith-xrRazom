@@ -18,6 +18,7 @@
 #include "file_transfer.h"
 #include "UI/UIGameTutorial.h"
 #include "ui/UIPdaWnd.h"
+#include "GamePersistent.h"
 #include "../xrNetServer/NET_AuthCheck.h"
 #include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
@@ -142,6 +143,12 @@ void CLevel::net_Stop()
 
 	if (g_tutorial2 && !g_tutorial->Persistent())
 		g_tutorial2->Stop();
+
+	// xrRazom: a peer can be disconnected under its prompt (the host quit, or the
+	// loss released the load hold), and a surviving m_intro keeps the load screen
+	// drawn over the main menu. Before remove_objects, which ends xrr_peer_world().
+	if (xrr_peer_world())
+		GamePersistent().DismissIntro("peer world torn down while prompt was up");
 
 	bReady = false;
 	m_bGameConfigStarted = FALSE;
