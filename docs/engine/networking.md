@@ -370,6 +370,13 @@ serving the NPCs nearest a peer before the rest. A strict near-first order
 would starve far mirrors. A capped near share would need a design, and none is chosen. The cap's
 analysis is item 9 of [83_complexity_audit.md](../perf/83_complexity_audit.md).
 
+**xrRazom: the host's `[xrr-stats]` line measures the stream.** `bcast=npc/eligible/emitted` and
+`scan_us=` (the registry sweep) are the last tick's values. `extract_us=avg/max` (the send loop of a tick
+with a due NPC: extraction plus the per-peer deltas) and `late=avg/max` are per 10 s window. `late` is
+the ticks since a pair's last check divided by its skip, sampled for each due (NPC, peer) pair with a
+baseline on every sweep it stays due, so a starved pair is counted once per tick it waits. 1.0 is on
+time; a skip that drops (scope on, cone entry) reads late at once.
+
 ## The game type stays single
 
 **xrRazom: every process runs a `single` game, and xrRazom never touches the game type.** No code

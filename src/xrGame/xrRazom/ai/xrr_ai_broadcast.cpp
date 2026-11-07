@@ -912,6 +912,8 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     xr_vector<u32>& to_prune = s_tick_to_prune;
     to_prune.clear();
     u32 npc_count = 0;
+    float late_sum = 0.f, late_max = 0.f;
+    u32 late_n = 0;
 
     for (auto& kv : m_alive_npcs)
     {
@@ -947,8 +949,16 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             const u32 skip = relevance_skip(npc_pos, t.pos, t.fwd, t.scoped, m_tick,
                                             ps ? ps->last_in_tick : 0u, geom_in);
             if (geom_in) geom_mask |= (1u << pi);
-            if (ps == nullptr || (m_tick - ps->last_checked_tick >= skip))
+            if (ps == nullptr)
                 due_mask |= (1u << pi);
+            else if (m_tick - ps->last_checked_tick >= skip)
+            {
+                due_mask |= (1u << pi);
+                const float late = float(m_tick - ps->last_checked_tick) / float(skip);
+                late_sum += late;
+                late_max  = _max(late_max, late);
+                ++late_n;
+            }
             // Stamped here, not on the due path, or a band-parked NPC would age
             // out of its grace while sitting in the cone.
             if (geom_in && ps) ps->last_in_tick = m_tick;
@@ -966,9 +976,15 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         st.bcast_npc      = npc_count;
         st.bcast_eligible = static_cast<u32>(eligible.size());
         st.bcast_scan_us  = u32(scan_timer.GetElapsed_sec() * 1000000.f);
+        st.bcast_late_sum += late_sum;
+        st.bcast_late_max  = _max(st.bcast_late_max, late_max);
+        st.bcast_late_n   += late_n;
     }
     if (eligible.empty())
         return;
+
+    CTimerBase extract_timer;
+    extract_timer.Start();
 
     // Round-robin: extract once per entity, then a delta per due peer.
     if (m_cursor >= eligible.size()) m_cursor = 0;
@@ -1035,6 +1051,13 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         }
     }
     m_cursor = (m_cursor + emitted) % total;
+    {
+        XrrPerfStats& st = xrr_stats();
+        const u32 extract_us = u32(extract_timer.GetElapsed_sec() * 1000000.f);
+        st.bcast_extract_us_sum += extract_us;
+        st.bcast_extract_us_max  = _max(st.bcast_extract_us_max, extract_us);
+        ++st.bcast_extract_ticks;
+    }
 
     // Flush each peer's packet.
     for (PeerTx& t : tx)
