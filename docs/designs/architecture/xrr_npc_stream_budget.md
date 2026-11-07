@@ -1,7 +1,7 @@
 # NPC stream budget: send scheduling, the 200 m sim bubble, and the mirror buffer
 
-Status: Stages 0–1 built and run in the scripted pump-station test
-(`tools/xrr_test/tests/npc_stream_budget.lua`); Stages 2–3 proposed, not built (†).
+Status: Stages 0–2 built and run in the scripted pump-station test
+(`tools/xrr_test/tests/npc_stream_budget.lua`); Stage 3 proposed, not built (†).
 
 Mirrors 100 m and more from a peer step and snap, with or without a scope. Three limits stack, and
 each one alone keeps the far NPCs choppy:
@@ -145,8 +145,13 @@ So the 100 m wedge exists in two copies, crow and bones, and the scope sightline
 agree; networking.md lists them.
 
 **Cost.** The wedge's area grows ×4. The wedge peak was 6–21 at 100 m, so expect roughly 25–85
-crowed, with bones for each. Gate: the wedge peak in `crowpk=` and the host's frame time with
-`xrr_perf_probe 1` †.
+crowed, with bones for each. The bones wedge also admits every other kinematics visual in it (corpses,
+skeletal props), so its per-peer count grows by about ×2.2 whatever the crow count; on GAMMA that can
+cost more than `crowpk=` suggests. Gate: the wedge peak in `crowpk=` and the host's frame time with
+`xrr_perf_probe 1`. In the scripted test (base Anomaly, one peer) the wedge peak went from 8–12 to
+39–49, and the host's frame time did not move: mean 13.3 ms at the frame cap in both, p99 17–26 ms
+against 18–21 ms, the `crow` zone 0.02–0.04 ms. GAMMA, more peers and the look of it in play are not
+checked †.
 
 ## Stage 3 — the mirror buffer
 

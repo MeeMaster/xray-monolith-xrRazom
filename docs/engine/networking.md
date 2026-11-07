@@ -362,8 +362,14 @@ about 30° and 600 m in front of its body gets:
   (`EngineThreading.cpp`).
 
 Change one, change all three. The bones copy also caps its reach at the weather's `fog_distance`, as
-the host camera's own bones pass does; the send and crow copies do not. Outside this scope tier, a
-peer's ordinary crow wedge stays bounded at 100 m, so long range never crows in every direction.
+the host camera's own bones pass does; the send and crow copies do not.
+
+**xrRazom: the view wedge reaches the send cone, in two copies.** Outside the scope tier, a peer's
+~140° crow wedge reaches 200 m, the send cone's `XRR_TX_RADIUS_SQ`, so an NPC sent at the in-cone rate
+also moves every frame on the host: `XRR_PEER_CROW_RADIUS_SQ` / `XRR_PEER_CROW_COS2` (crow) and
+`XRR_PEER_BONES_WEDGE_*` (bones, which must cover the crow set). With the peer's facing unknown, both
+fall back to a 100 m sphere (`XRR_PEER_CROW_SPHERE_RADIUS_SQ`, `XRR_PEER_BONES_RADIUS`), so long range
+never crows in every direction.
 
 **xrRazom: the stream is scheduled by lateness, not by distance.** Each tick serves the NPCs latest
 relative to their own interval first ([npc_mirror_sync.md](../guides/npc_mirror_sync.md#host-one-tick)).

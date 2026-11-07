@@ -1118,9 +1118,10 @@ overrides extend vanilla's bubbles to the peers:
 - `CCustomMonster::AlwaysTheCrow` and `CAI_Stalker::AlwaysTheCrow` (a stalker has its own override)
   force-crow an NPC that `xrr_peer_wants_crow_id` names. The set is built by `crow_classify`
   (`mirror/xrr_mirror_registry.cpp`) from three regions: a 25 m sphere around each peer, a wedge of
-  about 140° out to 100 m in front of its body, and the scope wedge (see
-  [networking.md](networking.md#the-hosts-npc-stream-rates)). With the facing unknown it falls back to
-  the 100 m sphere. Player avatars are always in the set.
+  about 140° out to 200 m in front of its body (the send cone's reach, `XRR_TX_RADIUS_SQ`), and the
+  scope wedge (see [networking.md](networking.md#the-hosts-npc-stream-rates)). With the facing unknown
+  it falls back to a 100 m sphere (`XRR_PEER_CROW_SPHERE_RADIUS_SQ`). Player avatars are always in the
+  set.
 - `CWeapon::AlwaysTheCrow` (`Weapon.cpp`) crows an NPC's held weapon while its owner is in such a
   bubble, because a weapon fires at most one shot per `UpdateCL`.
 - `CalculateBonesThread` adds a bones bubble around each peer (see
@@ -1159,13 +1160,22 @@ NPC the pass skips sees, aims and plays IK root motion on stale bones. The camer
 `xrr_peer_anchors` for up to 8 peers. For each peer it:
 - admits every renderable kinematics visual within `XRR_PEER_BONES_RADIUS` (100 m), in any
   direction, with no frustum or distance cull;
+- while its facing is known, also admits objects in the crow wedge's shape, ~140° out to
+  `XRR_PEER_BONES_WEDGE_RADIUS` (200 m), with no fog cap;
 - while that peer is scoped and its facing is known, also admits objects in a ~30° wedge out to
   `min(XRR_PEER_SCOPE_BONES_RADIUS, fog_distance)` (600 m).
 
 An object is admitted once, by the host camera or by the first peer that admits it, and sorts by its
-distance to that viewer. The 100 m radius covers the crow bubble, so every NPC forced to per-frame
-`UpdateCL` for a peer also gets per-frame bones. In fog shorter than 600 m, the scope wedge falls short
-of the crow scope tier. The radius is a constant, not the `ik_calc_dist` console variable. With no peers
+distance to that viewer. The sphere and the wedge cover the crow bubble, so every NPC forced to
+per-frame `UpdateCL` for a peer also gets per-frame bones. Past 100 m the bubble is a wedge because a
+200 m sphere would be four times the 100 m sphere's area, in every direction. Two seams †:
+- the bones test uses the visual's bounding-sphere centre and crow uses `Position()`, so an NPC exactly
+  on the wedge's edge can be crowed for a few frames without bones;
+- the wedge admits every kinematics visual, corpses and skeletal props included, not only crowed NPCs,
+  so the bones cost grows faster than `crowpk=` shows.
+
+In fog shorter than 600 m, the scope wedge falls short of the crow scope tier. The radii are constants,
+not the `ik_calc_dist` console variable. With no peers
 the block does nothing. A peer needs none of this: it computes its mirrors' bones in its own pass.
 
 ### NPC perception

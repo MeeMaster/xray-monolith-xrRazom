@@ -28,7 +28,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/architecture/xrr_gns_lane_separation.md](designs/architecture/xrr_gns_lane_separation.md) | proposed | Split the single reliable FIFO into GNS lanes for QoS tiering, gated on a trigger condition |
 | [designs/architecture/xrr_packed_reliable.md](designs/architecture/xrr_packed_reliable.md) | proposed | One `PACKED` wrapper LZO-compresses any reliable payload over 4 KB, unwrapped at enqueue; why encode/send stay on the caller's thread |
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
-| [designs/architecture/xrr_npc_stream_budget.md](designs/architecture/xrr_npc_stream_budget.md) | partly built (Stages 0–1) † | Far mirrors step and snap: schedule NPC sends by lateness within a byte budget, crow to the 200 m send cone, and a lateness allowance on the mirror timeline (Option B decided; overturns a standing rule at Stage 3) |
+| [designs/architecture/xrr_npc_stream_budget.md](designs/architecture/xrr_npc_stream_budget.md) | partly built (Stages 0–2) † | Far mirrors step and snap: schedule NPC sends by lateness within a byte budget, crow to the 200 m send cone, and a lateness allowance on the mirror timeline (Option B decided; overturns a standing rule at Stage 3) |
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/features/xrr_map_navigation.md](designs/features/xrr_map_navigation.md) | partly implemented † | Fewer steps to a map arrow: follow existing map spots, debug teleport and Fair Fast Travel to a mark built; quick mark and mark list on hold |
@@ -52,7 +52,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_gns_lane_separation.md](designs/architecture/xrr_gns_lane_separation.md) | proposed | Split the single reliable FIFO into GNS lanes for QoS tiering, gated on a trigger condition |
 | [xrr_packed_reliable.md](designs/architecture/xrr_packed_reliable.md) | proposed | One `PACKED` wrapper LZO-compresses any reliable payload over 4 KB, unwrapped at enqueue; why encode/send stay on the caller's thread |
 | [xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
-| [xrr_npc_stream_budget.md](designs/architecture/xrr_npc_stream_budget.md) | partly built (Stages 0–1) † | Far mirrors step and snap: lateness-ordered, byte-budgeted NPC sends; the crow wedge to 200 m; a lateness allowance on the mirror timeline (Option B decided) |
+| [xrr_npc_stream_budget.md](designs/architecture/xrr_npc_stream_budget.md) | partly built (Stages 0–2) † | Far mirrors step and snap: lateness-ordered, byte-budgeted NPC sends; the crow wedge to 200 m; a lateness allowance on the mirror timeline (Option B decided) |
 
 ## designs/features/
 

@@ -204,9 +204,9 @@ near the host's camera, so the host extends each of its distance throttles to th
 |---|---|---|---|
 | A-life online / offline | the host actor | the nearest avatar | `xrr_nearest_actor_distance`, [alife-objects-ids.md](../engine/alife-objects-ids.md#online-and-offline) |
 | AI think rate (`shedule_Scale`) | the host camera | the nearest avatar, in any direction | `CCustomMonster::shedule_Scale` |
-| Per-frame `UpdateCL` (crow) | the host camera | 25 m around each avatar, a ~140° wedge to 100 m, and the scope sightline | `crow_classify`, `mirror/xrr_mirror_registry.cpp` |
+| Per-frame `UpdateCL` (crow) | the host camera | 25 m around each avatar, a ~140° wedge to 200 m (100 m sphere if its facing is unknown), and the scope sightline | `crow_classify`, `mirror/xrr_mirror_registry.cpp` |
 | The NPC's held weapon | its owner's crow | the same, so it can fire more than once per think | `CWeapon::AlwaysTheCrow` |
-| Bone computation (MT) | the host camera's frustum | a 100 m sphere around each avatar, and the scope sightline capped at fog distance | `CalculateBonesThread`, `xrEngine/EngineThreading.cpp` |
+| Bone computation (MT) | the host camera's frustum | a 100 m sphere around each avatar, the crow wedge to 200 m, and the scope sightline capped at fog distance | `CalculateBonesThread`, `xrEngine/EngineThreading.cpp` |
 
 The engine facts behind each row are in
 [NPC refresh and interpolation](../engine/actor-avatar-npc.md#npc-refresh-and-interpolation).
@@ -1065,8 +1065,8 @@ timeout.
 - **Locomotion is tuned for the near band only.** Mid and far bands are untuned.
 - **Foot-skate remains.** Position is wire-driven and the walk cycle runs open-loop. A possible polish
   is scaling the legs' blend rate by wire speed over config speed.
-- **The 20-per-tick extraction cap** stretches every NPC's interval under load; its analysis is item 9
-  of [83_complexity_audit.md](../perf/83_complexity_audit.md).
+- **Overload stretches every NPC's interval by the same factor** once a packet is full or
+  `XRR_EXTRACT_CEIL` is reached ([host: one tick](#host-one-tick)); `late=` in `[xrr-stats]` shows it.
 - **The scope tier is coarse.** The scoped bit is binary (no zoom factor), and the sightline is
   horizontal (pitch ignored). A peer scoping a crowded distant area force-crows a 30° × 600 m wedge on
   the host; watch host CPU there.

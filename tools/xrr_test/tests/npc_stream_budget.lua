@@ -35,6 +35,7 @@ return {
     host = function(t)
         local p = XrrPlayers()
         local nick
+        t.cmd("xrr_perf_probe 1")   -- [xrr-frame] lines: the host frame-time gate
         t.wait_until(function() nick = peer_nick() return nick end, 120, "the peer's avatar")
 
         local sm = SIMBOARD.smarts_by_names[PUMP_SMART]
