@@ -1083,8 +1083,9 @@ camera, and none has a field-of-view, zoom or scope term. Which thread runs each
    `t_max` 250) that is 100–625 ms: about 10 Hz at 0 m, 2.8 Hz at 100 m and 1.6 Hz from 200 m on.
 3. **The `NET` interpolation buffer, `NET_Latency` = 50 ms** (`xrServer.h`).
    `CCustomMonster::UpdateCL` renders at `timeServer() - NET_Latency`, between the two samples that
-   bracket that time. `shedule_Update` trims the queue against the same 50 ms. When the render time
-   outruns the newest sample, vanilla extrapolates. It has no velocity guess, so extrapolating means
+   bracket that time. `shedule_Update` trims the queue against the same 50 ms. A mirror's stamps carry
+   xrRazom's allowance on top (below). When the render time outruns the newest sample, vanilla
+   extrapolates. It has no velocity guess, so extrapolating means
    freezing at the last sample.
 
 **Vanilla: a non-crowed NPC far from the camera crawls rather than walks slowly.**
@@ -1136,9 +1137,31 @@ nothing new. Crow extension applies only to objects whose peer-visible behaviour
 object's update rate. A target-streamed object, such as the helicopter (pose streamed by `HELI_STATE`),
 does not need it.
 
-**xrRazom: do not change `NET_Latency` or the engine's interpolation.** Both are global: they serve the
-host's export and every avatar as well as mirrors, so a per-mirror deeper buffer carries the same risk.
-Extend xrRazom's own injection points instead (the crow bubble, broadcast relevance).
+**xrRazom: do not change `NET_Latency` or the engine's interpolation; deepen the mirror buffer on the
+bulk timeline instead.** `NET_Latency` and `CCustomMonster::UpdateCL`'s interpolation are global: they
+serve the host's export and every avatar as well as mirrors. A mirror's depth is set where its samples
+are stamped. `xrr_apply_npc_state_bulk` (`mirror/xrr_mirror_apply.cpp`) stamps each at
+`host_ms + offset + J`, so a mirror renders `NET_Latency + J` behind the host:
+- `J` is the arrival lateness seen lately plus a margin of one host frame, 16 ms. The lateness term
+  is a maximum of how much later than the fastest arrival a packet came, decaying 10 ms per 100 ms so
+  one spike does not hold `J` at its cap;
+- it is clamped to 16–60 ms: `apply_net_update`'s rebase puts the queue's base at stamp − 110 ms, and
+  that must stay behind the render time;
+- it moves at most 1 ms per 100 ms, because each step changes the dt between stamps that the stalker's
+  speed estimate and the ODE velocity read.
+
+What `+J` does to each consumer of a mirror's `NET` queue †:
+- the `shedule_Update` trim and the 150 ms hold in `CCustomMonster::UpdateCL`, and the stalker's 350 ms
+  stale test, all act `J` later; the queue holds `J` ms more of samples, within `NET_DEQUE_MAX`;
+- the gap and rebase tests in `apply_net_update` compare stamp with stamp and are unchanged;
+- a non-stalker past its live window pushes `timeServer()` itself, which can land behind the last bulk
+  stamp, so that push is held one millisecond past the newest (`xrr_net_push_stamp`, `CustomMonster.cpp`);
+- everything applied on arrival rather than through the queue (flags, weapon state, health,
+  `NPC_EDGE_BATCH`, `NPC_SHOTS`) now leads the drawn pose by `NET_Latency + J` instead of `NET_Latency`.
+
+The peer's `[xrr-stats]` prints `mir_j=` and `underrun=`: samples that arrived after the render time
+had passed the mirror's newest one although their spacing fitted the buffer (`NET_Latency + J`), so
+the slow tiers, whose spacing is wider by design, do not count.
 
 ### Bones on the host
 

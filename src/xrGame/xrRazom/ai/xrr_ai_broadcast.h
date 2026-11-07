@@ -14,7 +14,7 @@ constexpr float XRR_BAND_FAR_SQ   =  200.f * 200.f;   // 100 – 200 m
 // Ticks between sends per band, at a ~60 Hz base tick.
 constexpr u32   XRR_SKIP_NEAR     =  1;   // every tick (~60 Hz)
 constexpr u32   XRR_SKIP_MID      =  3;   // every 3rd tick (~20 Hz)
-constexpr u32   XRR_SKIP_FAR      =  6;   // every 6th tick (~10 Hz)  — 100-200 m
+constexpr u32   XRR_SKIP_FAR      =  3;   // every 3rd tick (~20 Hz)  — 100-200 m
 constexpr u32   XRR_SKIP_VERY_FAR =  8;   // every 8th tick (~7.5 Hz) — >200 m
 
 // Max NPCs extracted (+ edge-dispatched) per tick: a CPU bound only. The

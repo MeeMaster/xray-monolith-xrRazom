@@ -28,8 +28,20 @@ end
 
 local function zoom_key() return bind_to_dik(key_bindings.kWPN_ZOOM) end
 
+-- The base save has no peer record, so the peer's first join stops at character
+-- creation. That run saves FIXTURE right after the join; its .xrr_peers sidecar
+-- carries the record, and every later run loads it instead.
+local BASE_SAVE = "pumpstation debug accepted"
+local FIXTURE   = "xrr_test_pump"
+local function have_fixture()
+    local f = io.open(getFS():update_path("$game_saves$", "") .. FIXTURE .. ".xrr_peers", "rb")
+    if f then f:close() end
+    return f ~= nil
+end
+local LOADED = have_fixture() and FIXTURE or BASE_SAVE
+
 return {
-    save    = "pumpstation debug accepted",
+    save    = LOADED,
     timeout = 480,
 
     host = function(t)
@@ -37,6 +49,11 @@ return {
         local nick
         t.cmd("xrr_perf_probe 1")   -- [xrr-frame] lines: the host frame-time gate
         t.wait_until(function() nick = peer_nick() return nick end, 120, "the peer's avatar")
+        if LOADED ~= FIXTURE then
+            t.cmd("save " .. FIXTURE)
+            t.wait(2)
+            t.check(have_fixture(), "fixture save written with its peer sidecar", FIXTURE)
+        end
 
         local sm = SIMBOARD.smarts_by_names[PUMP_SMART]
         if not sm then return t.fail("no smart " .. PUMP_SMART .. " on " .. level.name()) end

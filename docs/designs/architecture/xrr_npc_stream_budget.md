@@ -1,7 +1,8 @@
 # NPC stream budget: send scheduling, the 200 m sim bubble, and the mirror buffer
 
-Status: Stages 0–2 built and run in the scripted pump-station test
-(`tools/xrr_test/tests/npc_stream_budget.lua`); Stage 3 proposed, not built (†).
+Status: built, all four stages, and run in the scripted pump-station test
+(`tools/xrr_test/tests/npc_stream_budget.lua`); not yet judged by eye in play, on GAMMA or with more
+than one peer (†).
 
 Mirrors 100 m and more from a peer step and snap, with or without a scope. Three limits stack, and
 each one alone keeps the far NPCs choppy:
@@ -185,10 +186,11 @@ Option B is a deeper buffer by another route, so it overturns that decision.
 **Option B — an allowance on the mirror timeline.** Stamp each sample at `host_ms + offset_ms + J`,
 with `XRR_SKIP_FAR` 6 → 3.
 - `J = L + M`:
-  - `L`, the lateness term, is a decaying maximum of `raw − offset_ms`. It cancels late arrivals and
-    adds nothing on its own.
+  - `L`, the lateness term, is a decaying maximum of `raw − offset_ms`, floored at 0. It cancels late
+    arrivals and adds nothing on its own. It decays 10 ms per 100 ms, ten times faster than `J`
+    slews: at the slew rate one 300 ms spike held `J` at the cap for ~25 s.
   - `M` is a fixed margin of one host frame (~16 ms). That is what turns ~0 slack into some.
-- `J` is clamped to 0–60 ms. The upper bound is fixed by `apply_net_update`'s 110 ms compress window:
+- `J` is clamped to 16–60 ms (the margin is its floor). The upper bound is fixed by `apply_net_update`'s 110 ms compress window:
   a rebase puts the queue's base at stamp − 110, and that must stay behind the render time
   (now − 50), so `J − lateness ≤ 60`.
 - `J` moves by at most 1 ms per 100 ms. Each change alters the dt between stamps, which the stalker's
@@ -238,7 +240,13 @@ near 1. The Stage 3 commit rewrites the engine doc's rule to name what stays for
    - the host's frame time unchanged.
 3. **Stage 2.** Gates: the wedge peak and frame time; the no-zoom 100–150 m case looks smooth.
 4. **Stage 3 (Option B).** Gate: the binocular case looks smooth, and the peer's underrun count
-   stays near zero.
+   stays near zero. The count takes only samples whose spacing fits the buffer (`NET_Latency + J`):
+   counting every late sample also took the out-of-cone and grace tiers, spaced 128–192 ms by design,
+   and read ~5,000 per 10 s. In the scripted test, `J` settled at 24–30 ms and underruns ran 0–96 per
+   10 s against ~9,000 samples. Host frame time was ~1 ms worse in mean than Stage 2's run (13.3–15.1
+   against 13.3 ms) while the host's own `bcast` zone stayed at 0.12–0.14 ms (Stage 2: 0.10–0.14), so
+   the delta is outside the stream; host and peer share one machine and the peer now applies about
+   twice the 100–200 m samples †.
 
 Each stage is its own commit and updates, in the same commit:
 - [npc_mirror_sync.md](../../guides/npc_mirror_sync.md);

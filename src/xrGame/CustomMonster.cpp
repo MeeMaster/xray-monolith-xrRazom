@@ -349,6 +349,17 @@ float CCustomMonster::shedule_Scale()
     return _sqrt(nearest_sq) / 200.f;
 }
 
+// xrRazom: a mirror's bulk stamps run up to the timeline allowance ahead of
+// timeServer, so a corpse's own push could land behind them and unsort the deque
+// the bracket search reads.
+static u32 xrr_net_push_stamp(const xr_deque<CCustomMonster::net_update>& net)
+{
+	const u32 now = Level().timeServer();
+	if (xrr_peer_world() && !net.empty() && now <= net.back().dwTimeStamp)
+		return net.back().dwTimeStamp + 1;
+	return now;
+}
+
 void CCustomMonster::shedule_Update(u32 DT)
 {
 	PROF_EVENT("CCustomMonster::shedule_Update");
@@ -420,7 +431,7 @@ void CCustomMonster::shedule_Update(u32 DT)
 			///			feel_touch_update		(C,R);
 
 			net_update uNext;
-			uNext.dwTimeStamp = Level().timeServer();
+			uNext.dwTimeStamp = xrr_net_push_stamp(NET);
 			uNext.o_model = movement().m_body.current.yaw;
 			uNext.o_torso = movement().m_body.current;
 			uNext.p_pos = Position();
@@ -430,7 +441,7 @@ void CCustomMonster::shedule_Update(u32 DT)
 		else
 		{
 			net_update uNext;
-			uNext.dwTimeStamp = Level().timeServer();
+			uNext.dwTimeStamp = xrr_net_push_stamp(NET);
 			uNext.o_model = movement().m_body.current.yaw;
 			uNext.o_torso = movement().m_body.current;
 			uNext.p_pos = Position();

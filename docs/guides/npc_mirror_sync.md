@@ -84,7 +84,7 @@ looks like a known NPC. Avatars are never tracked.
 |---|---|
 | 0–50 m | every tick (~60 Hz) |
 | 50–100 m | every 3rd tick (~20 Hz) |
-| 100–200 m | every 6th (~10 Hz) |
+| 100–200 m | every 3rd (~20 Hz) |
 | past 200 m | every 8th (~7.5 Hz), but only inside the cone-leave grace: nothing past 200 m is in the cone, so in practice every 12th (~5 Hz) |
 | outside the view cone | every 12th or slower (≤ 5 Hz) |
 | inside a scoped peer's sightline | every 3rd or faster (≥ 20 Hz) |
@@ -160,7 +160,11 @@ every peer, in view or not.
 ### Peer: applying a sample
 
 `xrr_apply_npc_state_bulk` (`mirror/xrr_mirror_apply.cpp`) maps `host_ms` onto the peer's clock with
-an offset and pushes each sample into the mirror's `NET` queue (`apply_net_update`).
+an offset plus an allowance `J`, and pushes each sample into the mirror's `NET` queue
+(`apply_net_update`). The offset follows the fastest arrival; `J` (16–60 ms) covers how much later a
+typical packet comes, so the mirror renders `NET_Latency + J` behind the host and a late sample still
+arrives before the render time passes the previous one. How `J` is built and what it shifts:
+[NPC refresh and interpolation](../engine/actor-avatar-npc.md#npc-refresh-and-interpolation).
 `CCustomMonster::UpdateCL` then interpolates the queue, as for any vanilla network object; the rules of
 that buffer are in [NPC refresh and interpolation](../engine/actor-avatar-npc.md#npc-refresh-and-interpolation).
 
