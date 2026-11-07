@@ -14,7 +14,8 @@ public:
     void      remove_peer  (u64 netid);
     // Routing only; the PeerDb identity is re-keyed separately.
     void      rename_peer  (u64 netid, pcstr new_nickname);
-    xr_string peer_nickname(u64 netid) const;
+    // Valid until the peer list next changes.
+    const xr_string& peer_nickname(u64 netid) const;
     xr_string peer_nickname_by_conn(HSteamNetConnection conn) const;
     u64       netid_by_conn(HSteamNetConnection conn) const;
     // A payload netid is only a claim: true when it names the sending connection's own.

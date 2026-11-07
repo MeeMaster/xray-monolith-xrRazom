@@ -45,11 +45,12 @@ void XrrPlayerManager::rename_peer(u64 netid, pcstr new_nickname)
         if (p.netid == netid) { p.nickname = new_nickname; return; }
 }
 
-xr_string XrrPlayerManager::peer_nickname(u64 netid) const
+const xr_string& XrrPlayerManager::peer_nickname(u64 netid) const
 {
+    static const xr_string none;
     for (const auto& p : m_peers)
         if (p.netid == netid) return p.nickname;
-    return {};
+    return none;
 }
 
 xr_string XrrPlayerManager::peer_nickname_by_conn(HSteamNetConnection conn) const

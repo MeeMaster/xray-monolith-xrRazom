@@ -87,7 +87,7 @@ static void finish_player_state(XrrNetManager* mgr, HSteamNetConnection sender,
     {
         mgr->relay_player_state_to_all_except(sender, raw);
 
-        xr_string nick = mgr->get_player_manager()->peer_nickname(sender_netid);
+        const xr_string& nick = mgr->get_player_manager()->peer_nickname(sender_netid);
         mgr->peer_db().capture_player_state(nick.c_str(), mask,
             pos, body_yaw, torso_yaw, health, radiation);
     }
