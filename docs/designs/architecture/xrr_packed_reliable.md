@@ -1,6 +1,7 @@
 # Compressed large reliable messages
 
-Status: proposed. Nothing built.
+Status: proposed. Nothing built. On hold until a GAMMA join is measured with `g_xrr_rpc_stats`;
+the numbers below are vanilla.
 
 The world cut (`WORLD_ROWS`, `sync/xrr_world_rows.cpp`) is the only payload xrRazom compresses. This
 design adds one wrapper message, `PACKED`, that the reliable send path applies to any payload above a
@@ -86,7 +87,9 @@ Unreliable sends never wrap.
 **Relays bypass it.** `relay_raw_reliable_except` and `relay_player_state_to_all_except`
 (`net/xrr_net_manager.cpp`) forward the received packet through `XrrLink::send_raw`. That packet was
 already unwrapped at enqueue, so a large relayed message goes out plain. Today no relayed type crosses
-4 KB. If one does, the relays should build their packet through the wrap function.
+4 KB. If one does, the relays should build their packet through the wrap function. Stage 1 of
+[xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) moves the byte-copy relays into
+one dispatcher path, which is then the single place to apply the wrap.
 
 ## Receiving
 
@@ -101,9 +104,10 @@ coalescing, `ALIFE_NPC_STATE_BULK` thinning, `purge_type`, inbound RPC stats, an
 when any of these holds:
 - `inner_type` is not a table row, or is `PACKED`, `HELLO`, `HELLO_MODS_DIFF` or `WORLD_ROWS`;
 - `codec` is not `XRR_ROWS_RTC`;
-- `raw_len` is below `XRR_PACK_MIN_BYTES` or above `XRR_PACK_MAX_RAW_BYTES` (1 MB). The host allocates
-  this size on a peer's word (`PLAYER_INVENTORY` is peer → host), so it is checked before the
-  allocation;
+- `raw_len` is below `XRR_PACK_MIN_BYTES` or above `XRR_PACK_MAX_RAW_BYTES`. The host allocates this
+  size on a peer's word (`PLAYER_INVENTORY` is peer → host), so it is checked before the allocation.
+  The cap is GNS's own message limit (512 KB), not more: a payload must stay sendable plain. Relays,
+  unreliable sends and a rejected wrap (rule 4) all send it unwrapped;
 - the decoder fails or returns a length other than `raw_len`.
 
 **The decoder must be the bounds-checked one.** `rtc_decompress` calls `lzo1x_decompress`, which does

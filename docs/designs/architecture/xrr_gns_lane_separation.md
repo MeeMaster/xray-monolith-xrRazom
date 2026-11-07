@@ -89,10 +89,10 @@ Not a config flip:
    interface all sends already funnel through" — it was not: only 16 of `xrr_net_manager_send.cpp`'s
    112 senders had a call set the four virtuals covered entirely, every other one reaching at least
    one of `send_to_host_reliable`/`_unreliable`, `send_up_or_fanout`, `route_any_to_any`,
-   `send_rpc_to_conn`, `is_host` or a dummy/identity lookup — none of them on the interface. Four
-   primitives (`send_to_host_reliable`/`_unreliable`, `relay_player_state_to_all_except`,
-   `relay_raw_reliable_except`) also build their own packet against `SteamNetworkingSockets()`,
-   bypassing `m_rpc` entirely. The interface was deleted for that reason. Lanes would have to be
+   `send_rpc_to_conn`, `is_host` or a dummy/identity lookup — none of them on the interface. The two
+   relays (`relay_player_state_to_all_except`, `relay_raw_reliable_except`) forward the received packet
+   through `XrrLink::send_raw`, bypassing `m_rpc`; `send_to_host_*` reach it through
+   `XrrLink::send_to_host`. The interface was deleted for that reason. Lanes would have to be
    threaded through the ~14 routing primitives on `XrrNetManager` themselves, which is the bulk of
    this step's cost — growing a send interface to cover them instead is the one-implementation
    god-interface [code_architecture.md](../../guides/code_architecture.md#decisions-that-stand) rejects.
