@@ -476,6 +476,23 @@ nearest of the host actor and every alive avatar, in XZ like vanilla's `dist2d_s
 serves both tests: `le` means someone is within, `ge` means everyone is beyond. So a peer alone can
 arm the assault. On a peer the condition returns `false`.
 
+**Pump station defense.** Vanilla `tasks_pump_station_defense` (GAMMA's Quests Rebalance copy differs
+only in rewards) measures the host's actor at every stage, and keeps its state in a file-local `M`.
+`install_pump_station_defense` (`xrr_patch_quests.script`) reaches `M` through the module's own
+`save_state` and wraps `gd_task_status_functor` on the host, after vanilla runs:
+- stage 0 (arrival within ~55 m) and stage 2 (within 5 m of the dead sniper on the tower, which starts
+  the attack) advance for the nearest player; stage 0's arrival body (the sniper's Mosin, the intro
+  news) is copied from vanilla;
+- stage 3 fails only when every player is beyond ~55 m. The wrap holds vanilla's host-distance `fail`
+  and runs the completion check vanilla skipped. `warning_message` / `escape_message` are muted while
+  a player is in range, and the warning latch is cleared after a mute. The warning still needs the host
+  within ~55 m (vanilla returns `fail` before it); both show on the host's HUD only;
+- the commander's "ready" answer (`give_before_attack_talk`) runs on the host through
+  `xrr_dialog_delegate`. The commander's quest dialog reaches the peer as a start dialog
+  ([npc_mirror_sync.md](npc_mirror_sync.md#talking)).
+`aggro()` still asks only whether a guard targets the host's actor, so a peer shooting the guards does
+not fail the task.
+
 **Other party-aware wraps.** The Lost to the Zone held-item tasks (`LOSTZONE_HELD`), the agr_u boss
 documents, the assault "Unknown enemy" spot (`TASK_ENEMY_SPOT`) and the peer's measurement HUD
 (`peer_measure_update`, because the status functor that opens it does not run on a peer). A peer

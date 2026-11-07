@@ -115,6 +115,103 @@ local function add_team_count(_, item)
 end
 
 
+-- Pump station defense (tasks_pump_station_defense): every stage measures db.actor;
+-- here the nearest player counts. Its state table M is file-local, and save_state is
+-- the one export that hands out the live table.
+local PSD_ARRIVE_SQR, PSD_TRIGGER_SQR = 3000, 25
+local PSD_WARN_SQR,   PSD_ESCAPE_SQR  = 2000, 3000
+local psd_scratch = {}
+
+local function psd_state(psd)
+    psd.save_state(psd_scratch)
+    return psd_scratch.pump_station_def_csky
+end
+
+local function psd_near_sqr(p)
+    return xrr_patch_common.nearest_player_dist_sqr(p)
+end
+
+-- Vanilla stage 0's arrival body, verbatim: the dead sniper's Mosin.
+local function psd_arrive(psd, M)
+    local se = alife_object(M.trigger_id)
+    if not se then return false end
+    psd.clean_corpses()
+    alife_create_item("ammo_7.62x54_7h1", se, { ammo = 3 })
+    local mosin = alife_create("wpn_mosin", se.position, se.m_level_vertex_id, se.m_game_vertex_id, se.id, false)
+    local data = utils_stpk.get_weapon_data(mosin)
+    data.addon_flags = 1
+    data.condition = 0.5
+    utils_stpk.set_weapon_data(data, mosin)
+    alife():register(mosin)
+    psd.intro_message()
+    return true
+end
+
+local function install_pump_station_defense()
+    local psd = tasks_pump_station_defense
+    local orig = task_status_functor and task_status_functor.gd_task_status_functor
+    if not (psd and psd.save_state and psd.aggro and orig) then
+        log("[xrRazom][quest] pump station defense: module missing, skipped")
+        return
+    end
+
+    -- The commander's "ready" answer sets M.before_attack_talk, which stage 1 reads.
+    xrr_dialog_delegate.run_on_host("tasks_pump_station_defense", "give_before_attack_talk")
+
+    -- Stage 3's leave messages fire on the host's distance; only a party-wide leave counts.
+    local warn_muted = false
+    local orig_warn, orig_escape = psd.warning_message, psd.escape_message
+    psd.warning_message = function(...)
+        local M = XrrHosting and psd_state(psd)
+        if M and M.smart_pos and psd_near_sqr(M.smart_pos) <= PSD_WARN_SQR then
+            warn_muted = true
+            return
+        end
+        return orig_warn(...)
+    end
+    psd.escape_message = function(...)
+        local M = XrrHosting and psd_state(psd)
+        if M and M.smart_pos and psd_near_sqr(M.smart_pos) <= PSD_ESCAPE_SQR then return end
+        return orig_escape(...)
+    end
+
+    task_status_functor.gd_task_status_functor = function(tsk, task_id)
+        if not (XrrHosting and tsk and db.actor) then return orig(tsk, task_id) end
+        local prev = tsk.stage
+        warn_muted = false
+        local ret = orig(tsk, task_id)
+        local M = psd_state(psd)
+        if not (M and M.init and M.smart_pos) then return ret end
+
+        -- Vanilla latches the warning even when muted; unlatch so a real leave still warns.
+        if warn_muted then M.warning_done = nil end
+
+        if ret == "fail" then
+            -- Stage 3's only own fail is the host's distance; level and aggro fail every stage.
+            if prev == 3 and level.name() == "k00_marsh" and not psd.aggro()
+               and psd_near_sqr(M.smart_pos) <= PSD_ESCAPE_SQR then
+                if M.attackers_to_spawn == 0 and next(M.attackers) == nil then
+                    printf("[xrRazom][quest] pump station TEAM id=%s -> attack beaten, stage=6", tostring(task_id))
+                    psd.loot_message()
+                    tsk.stage = 6
+                end
+                return nil
+            end
+            return ret
+        end
+        if ret ~= nil or tsk.stage ~= prev then return ret end
+
+        if prev == 0 and psd_near_sqr(M.smart_pos) < PSD_ARRIVE_SQR and psd_arrive(psd, M) then
+            printf("[xrRazom][quest] pump station TEAM id=%s -> arrived, stage=1", tostring(task_id))
+            tsk.stage = 1
+        elseif prev == 2 and M.trigger_pos and psd_near_sqr(M.trigger_pos) < PSD_TRIGGER_SQR then
+            printf("[xrRazom][quest] pump station TEAM id=%s -> tower trigger, stage=3", tostring(task_id))
+            psd.start_message()
+            tsk.stage = 3
+        end
+    end
+end
+
 -- fate_task ("Lost Signal") team helpers
 -- tasks_fate's search_dist: corpse-discovery radius and RF target range.
 local FATE_SEARCH_DIST = 200
@@ -1652,6 +1749,8 @@ function apply()
                 and true or false
         end
     end
+
+    install_pump_station_defense()
 
     -- agr_u boss docs: vanilla checks the host inventory only.
     if dialogs_agr_u and dialogs_agr_u.actor_has_agr_u_docs then
