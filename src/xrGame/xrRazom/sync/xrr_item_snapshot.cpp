@@ -377,8 +377,7 @@ bool PeerInventoryItem::read_entry(XrrReader& rd)
     slot           = rd.r_u8();
     place          = rd.r_u8();
     remaining_uses = rd.r_u8();
-    // A truncated entry must not spin a 255-iteration loop over an exhausted reader.
-    const u8 upg_count = rd.good() ? rd.r_u8() : u8(0);
+    const u8 upg_count = rd.r_u8();
     upgrades.clear();
     upgrades.reserve(upg_count);
     for (u8 i = 0; i < upg_count; ++i)

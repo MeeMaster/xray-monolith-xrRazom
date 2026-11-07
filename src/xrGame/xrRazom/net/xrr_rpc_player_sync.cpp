@@ -707,7 +707,7 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
     }
     case 1:  // REMOVE
     {
-        const u8 reason = rd.good() ? rd.r_u8() : u8(XRR_INV_RM_TRANSFERRED);
+        const u8 reason = rd.r_u8();
         if (item_id != u16(-1))
         {
             // REMOVE carries no section; the sender's own ADD recorded one. A copy:

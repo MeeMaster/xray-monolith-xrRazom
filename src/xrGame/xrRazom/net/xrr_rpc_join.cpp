@@ -475,8 +475,7 @@ static void handle_world_create(XrrReader& rd)
         }
     }
 
-    // Bytes remaining, not rd.good(): good() is `ok && p <= end`, still true exactly
-    // where a gear-less transition ends.
+    // A gear-less transition ends here; good() would still be true.
     if (rd.ok && rd.p < rd.end)
     {
         u32 money      = rd.r_u32();
@@ -489,26 +488,20 @@ static void handle_world_create(XrrReader& rd)
             it.read_entry(rd);
             inv.push_back(std::move(it));
         }
-        xr_string armor_sec, weapon_sec, helmet_sec;
-        u8 equip_slot = 0;
-        if (rd.good())
-        {
-            XrrStrView a = rd.r_str(); armor_sec.assign(a.ptr, a.len);
-            XrrStrView w = rd.r_str(); weapon_sec.assign(w.ptr, w.len);
-            equip_slot = rd.r_u8();
-        }
-        if (rd.good())
-        {
-            XrrStrView h = rd.r_str(); helmet_sec.assign(h.ptr, h.len);
-        }
+        XrrStrView a = rd.r_str();
+        XrrStrView w = rd.r_str();
+        const xr_string armor_sec(a.ptr, a.len), weapon_sec(w.ptr, w.len);
+        const u8 equip_slot = rd.r_u8();
+        XrrStrView h = rd.r_str();
+        const xr_string helmet_sec(h.ptr, h.len);
 
         xr_string pending_qs[4];
-        for (int i = 0; i < 4 && rd.good(); ++i)
+        for (int i = 0; i < 4; ++i)
         {
             XrrStrView sv = rd.r_str();
             pending_qs[i].assign(sv.ptr, sv.len);
         }
-        const u8 lights = (rd.good() && rd.p < rd.end) ? rd.r_u8() : u8(0);
+        const u8 lights = rd.r_u8();
 
         Msg("[xrRazom] WORLD_CREATE carries inventory: %u items, %u money, armor=%s weapon=%s helmet=%s slot=%u",
             item_count, money, armor_sec.c_str(), weapon_sec.c_str(), helmet_sec.c_str(), equip_slot);
@@ -690,9 +683,9 @@ static void handle_show_start(lua_State* L, XrrReader& rd)
     float      x          = rd.r_f32();
     float      y          = rd.r_f32();
     float      z          = rd.r_f32();
-    u8         game_flags = rd.good() ? rd.r_u8() : u8(0);
-    u8         eco_tier   = rd.good() ? rd.r_u8() : u8(0);
-    if (!eco_tier) eco_tier = 1;    // byte absent or zero → easiest tier
+    u8         game_flags = rd.r_u8();
+    u8         eco_tier   = rd.r_u8();
+    if (!eco_tier) eco_tier = 1;    // zero → easiest tier
 
     Msg("[xrRazom] SHOW_START | target=%.*s lvid=%u gvid=%u game_mode_flags=0x%02X eco_tier=%u",
         (int)level_name.len, level_name.ptr, lvid, gvid, game_flags, eco_tier);
@@ -945,8 +938,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     u32        gvid    = rd.r_u32();
     XrrStrView weapon  = rd.r_str();
     u8         slot    = rd.r_u8();
-    s32        reputation = rd.good() ? rd.r_s32() : 0;
-    s32        rank       = rd.good() ? rd.r_s32() : 0;
+    s32        reputation = rd.r_s32();
+    s32        rank       = rd.r_s32();
 
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;

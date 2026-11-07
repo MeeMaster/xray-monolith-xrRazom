@@ -749,7 +749,7 @@ static void handle_game_news(XrrReader& rd)
     u32        delay     = rd.r_u32();
     u32        show_time = rd.r_u32();
     u8         type      = rd.r_u8();
-    XrrStrView sound     = rd.good() ? rd.r_str() : XrrStrView{};
+    XrrStrView sound     = rd.r_str();
     if (!rd.good()) return;
 
     // Rebuilt in this machine's locale; unmatched parts carry the host's text.
@@ -1083,7 +1083,7 @@ static void handle_peer_mine_plant(lua_State* L, XrrReader& rd)
 // Teardown is scheduled, not inline: the rest of this dispatch batch still runs.
 static void handle_session_reset(lua_State* L, XrrReader& rd)
 {
-    const u8 reason = rd.good() ? rd.r_u8() : 0;
+    const u8 reason = rd.r_u8();
     Msg("[xrRazom] SESSION_RESET received — reason=%u", reason);
 
     auto* mgr = XrrNetManager::get();

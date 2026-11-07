@@ -10,8 +10,6 @@ struct XrrGameTimeAnchor
 {
     u32 y{ 0 }, mo{ 0 }, d{ 0 }, h{ 0 }, mi{ 0 }, s{ 0 };
 
-    static constexpr size_t WIRE_BYTES = 7;
-
     void write(XrrWriter& w) const
     {
         w.w_u16(static_cast<u16>(y));
@@ -46,17 +44,12 @@ struct XrrEmissionWire
         last.write(w);
     }
 
-    // A short message leaves the tail zero, which the receiver reads as no phase / no schedule.
     void read(XrrReader& rd)
     {
         is_psy = rd.r_bool();
         active = rd.r_bool();
-        if (rd.remaining() >= XrrGameTimeAnchor::WIRE_BYTES)
-            inited.read(rd);
-        if (rd.remaining() >= 4 + XrrGameTimeAnchor::WIRE_BYTES)
-        {
-            delta = rd.r_u32();
-            last.read(rd);
-        }
+        inited.read(rd);
+        delta = rd.r_u32();
+        last.read(rd);
     }
 };

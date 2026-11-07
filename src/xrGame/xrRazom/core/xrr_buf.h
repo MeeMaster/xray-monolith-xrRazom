@@ -140,5 +140,7 @@ struct XrrReader
         return q;
     }
     size_t remaining() const { return size_t(end - p); }
+    // No read has failed, not "bytes remain": a fully consumed reader is still good.
+    // Use remaining() to ask whether more data follows.
     bool good() const { return ok && p <= end; }
 };
