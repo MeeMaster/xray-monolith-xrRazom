@@ -1,6 +1,7 @@
 # NPC stream budget: send scheduling, the 200 m sim bubble, and the mirror buffer
 
-Status: Stage 0 built; Stages 1–3 proposed, not built (†).
+Status: Stages 0–1 built and run in the scripted pump-station test
+(`tools/xrr_test/tests/npc_stream_budget.lua`); Stages 2–3 proposed, not built (†).
 
 Mirrors 100 m and more from a peer step and snap, with or without a scope. Three limits stack, and
 each one alone keeps the far NPCs choppy:
@@ -69,7 +70,9 @@ All in `XrrAiBroadcast::on_host_tick` (`ai/xrr_ai_broadcast.cpp`). Wire-neutral:
 1. **Lateness per (NPC, peer).** The sweep already runs `relevance_skip` per pair. It also computes
    `(m_tick − last_checked_tick) / skip`, and +∞ for a peer with no baseline yet. `NpcEntry` keeps the
    NPC's maximum, with ties broken by the maximum finite lateness. A joining peer makes every NPC +∞;
-   the tie-break keeps the other peers' latest NPCs first through those join ticks.
+   the tie-break keeps the other peers' latest NPCs first while every NPC is still new to it. Part-way
+   through the join, the NPCs not yet sent to the joiner sort ahead of all others (about 9 ticks at
+   234 NPCs; accepted).
 2. **Sort `eligible` by lateness, descending, and walk it.** `m_cursor` goes.
 3. **Budget each peer's packet by bytes.** A peer has room while
    `t.w.buf.size() + XRR_MAX_ENTRY_BYTES <= XRR_BULK_CHUNK_BYTES`. Before extracting an NPC, the loop
@@ -81,12 +84,15 @@ All in `XrrAiBroadcast::on_host_tick` (`ai/xrr_ai_broadcast.cpp`). Wire-neutral:
    so the test moves ahead of the create-on-miss.
 5. **An extraction ceiling for CPU, set from `extract_us`.** It counts extractions only, after the
    room test. `XRR_AMORT_CAP` and its `static_assert` go: the byte test holds the one-chunk invariant
-   directly.
+   directly. Set to 64 (`XRR_EXTRACT_CEIL`): Stage 0 measured ~1.4 µs per extraction (28 µs avg for 20,
+   218 µs worst tick), and the zoomed pump-station case had up to 57 due. `bulk_max=` joins the stats
+   line for the ≤ 1,100 B gate.
 6. **Drop the load tiers in `target_period_ms`.** At 234 NPCs × 1 peer the sweep took 43–82 µs. A
    second peer pushes this session's registry past 300, the period goes to 33 ms, and every rate halves,
    scope included. The tiers are defended on sweep cost, and the measured cost doesn't support them.
    `scan_us=` stays in the stats line to watch 3–4 peers. The registry also counts NPCs that are dead
-   but still online.
+   but still online. The 33/66 ms tiers also hid an unbounded `m_accum` backlog at low host FPS, so the
+   carried remainder is now capped at one period.
 
 **Why lateness rather than near-first.** Near-first starves far mirrors, and a capped near share
 needs a split constant, favours one band by hand, and starves whatever shares the remainder.

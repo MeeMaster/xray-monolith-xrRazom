@@ -196,7 +196,8 @@ public:
                            HSteamNetConnection exclude = k_HSteamNetConnection_Invalid);
     // One conn of a World fan-out, for callers that vary the payload per peer.
     bool    send_rpc_world_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
-    void    send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
+    void    send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload,
+                                        bool no_nagle = false);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);

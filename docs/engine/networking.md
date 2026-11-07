@@ -365,14 +365,20 @@ Change one, change all three. The bones copy also caps its reach at the weather'
 the host camera's own bones pass does; the send and crow copies do not. Outside this scope tier, a
 peer's ordinary crow wedge stays bounded at 100 m, so long range never crows in every direction.
 
-**xrRazom: the per-tick send cap has no near-first priority, on purpose.** Near-first would mean
-serving the NPCs nearest a peer before the rest. A strict near-first order
-would starve far mirrors. A capped near share would need a design, and none is chosen. The cap's
-analysis is item 9 of [83_complexity_audit.md](../perf/83_complexity_audit.md).
+**xrRazom: the stream is scheduled by lateness, not by distance.** Each tick serves the NPCs latest
+relative to their own interval first ([npc_mirror_sync.md](../guides/npc_mirror_sync.md#host-one-tick)).
+Near-first would starve far mirrors; a capped near share would need a split constant and starve whatever
+shares the remainder. Under lateness, overload slows every tier by the same factor, and a new tier (the
+scope tier is one) joins the order with no rule of its own. The limits are bytes (one 1,100 B packet per
+peer per tick) and CPU (`XRR_EXTRACT_CEIL` extractions per tick). The tick period is a fixed 16 ms: the
+old load tiers were defended on sweep cost, and the sweep measured 43–82 µs at 234 NPCs. The earlier
+round-robin cap's analysis is item 9 of [83_complexity_audit.md](../perf/83_complexity_audit.md).
 
 **xrRazom: the host's `[xrr-stats]` line measures the stream.** `bcast=npc/eligible/emitted` and
-`scan_us=` (the registry sweep) are the last tick's values. `extract_us=avg/max` (the send loop of a tick
-with a due NPC: extraction plus the per-peer deltas) and `late=avg/max` are per 10 s window. `late` is
+`scan_us=` (the registry sweep) are the last tick's values; `emitted` counts extractions, including ones
+that sent nothing. `extract_us=avg/max` (the send loop of a tick with a due NPC: extraction plus the
+per-peer deltas), `late=avg/max` and `bulk_max=` (the largest bulk payload sent to one peer, bytes) are
+per 10 s window. `late` is
 the ticks since a pair's last check divided by its skip, sampled for each due (NPC, peer) pair with a
 baseline on every sweep it stays due, so a starved pair is counted once per tick it waits. 1.0 is on
 time; a skip that drops (scope on, cone entry) reads late at once.

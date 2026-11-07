@@ -443,14 +443,15 @@ bool XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
 
 void XrrRpcDispatcher::send_unreliable(HSteamNetConnection conn,
                                        XrrMsgType type,
-                                       const xr_vector<u8>& payload)
+                                       const xr_vector<u8>& payload, bool no_nagle)
 {
     if (conn == k_HSteamNetConnection_Invalid) return;
     if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), 1);
     auto pkt = make_packet(type, payload);
     SteamNetworkingSockets()->SendMessageToConnection(
         conn, pkt.data(), static_cast<u32>(pkt.size()),
-        k_nSteamNetworkingSend_Unreliable, nullptr);
+        no_nagle ? k_nSteamNetworkingSend_UnreliableNoNagle : k_nSteamNetworkingSend_Unreliable,
+        nullptr);
     if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
 }
 

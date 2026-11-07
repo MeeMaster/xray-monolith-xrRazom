@@ -52,8 +52,10 @@ static const bool XRR_TRACE_MONSTER_LOCO = false;
 namespace
 {
     struct PeerTx { u64 netid; HSteamNetConnection conn; u32 proxy_hid; Fvector pos; Fvector fwd; bool scoped; XrrWriter w; u16 count; };
+    // fresh: due for a peer with no baseline yet (infinitely late). late: the
+    // largest finite lateness over its due peers, the tie-break among fresh ones.
     struct NpcEntry { u32 host_id; CCustomMonster* mon; bool is_stalker;
-                      u32 due_mask; u32 geom_mask; };
+                      u32 due_mask; u32 geom_mask; bool fresh; float late; };
 }
 static xr_vector<PeerTx>   s_tick_tx;
 static xr_vector<NpcEntry> s_tick_eligible;
@@ -411,7 +413,6 @@ void XrrAiBroadcast::reset()
     m_alive_npcs_seeded = false;
     m_tick  = 0;
     m_accum = 0;
-    m_cursor = 0;
     s_tick_tx.clear();
     s_tick_eligible.clear();
     s_tick_to_prune.clear();
@@ -549,6 +550,11 @@ void xrr_on_weapon_shot(CGameObject* parent)
     if (mgr->dummies().is_dummy_local(static_cast<u16>(parent->ID()))) return;  // proxy replay
 
     mgr->ai_broadcast().note_npc_shot(parent->ID());
+}
+
+static bool peer_has_room(const PeerTx& t)
+{
+    return t.w.buf.size() + XRR_MAX_ENTRY_BYTES <= XRR_BULK_CHUNK_BYTES;
 }
 
 static u32 skip_interval_for_dist_sq(float dist_sq)
@@ -831,15 +837,10 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     }
 }
 
-u32 XrrAiBroadcast::target_period_ms(u32 registry_size, u32 peer_count) const
-{
-    // The whole registry, not the due set: the registry sweep pays for every
-    // entry it visits, including the ones it filters out.
-    u32 load = registry_size * peer_count;
-    if (load > 600) return 66;  // ~15 Hz — extreme load
-    if (load > 300) return 33;  // ~30 Hz — heavy load
-    return 16;                  // ~60 Hz cap — NEAR band ceiling, independent of host FPS
-}
+// At most one tick per call, one call per host frame, so below 62.5 FPS the tick
+// is the frame. The carried remainder is capped at one period: an unbounded
+// backlog would tick every frame for minutes once the frame rate recovers.
+static constexpr u32 XRR_TICK_PERIOD_MS = 16;
 
 void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 {
@@ -857,10 +858,8 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     }
 
     m_accum += dt_ms;
-    const u32 period =
-        target_period_ms(static_cast<u32>(m_alive_npcs.size()), peer_count);
-    if (m_accum < period) return;
-    m_accum -= period;
+    if (m_accum < XRR_TICK_PERIOD_MS) return;
+    m_accum = _min(m_accum - XRR_TICK_PERIOD_MS, XRR_TICK_PERIOD_MS);
     ++m_tick;
 
     CTimerBase scan_timer;
@@ -936,6 +935,8 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const Fvector npc_pos = mon->Position();
         auto eit = m_peer_sent.find(host_id);
         u32 due_mask = 0, geom_mask = 0;
+        bool fresh = false;
+        float npc_late = 0.f;
         for (size_t pi = 0; pi < tx.size(); ++pi)
         {
             const PeerTx& t = tx[pi];
@@ -950,11 +951,15 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                                             ps ? ps->last_in_tick : 0u, geom_in);
             if (geom_in) geom_mask |= (1u << pi);
             if (ps == nullptr)
+            {
                 due_mask |= (1u << pi);
+                fresh = true;
+            }
             else if (m_tick - ps->last_checked_tick >= skip)
             {
                 due_mask |= (1u << pi);
                 const float late = float(m_tick - ps->last_checked_tick) / float(skip);
+                npc_late  = _max(npc_late, late);
                 late_sum += late;
                 late_max  = _max(late_max, late);
                 ++late_n;
@@ -964,7 +969,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             if (geom_in && ps) ps->last_in_tick = m_tick;
         }
         if (due_mask)
-            eligible.push_back({ host_id, mon, nc.is_stalker, due_mask, geom_mask });
+            eligible.push_back({ host_id, mon, nc.is_stalker, due_mask, geom_mask, fresh, npc_late });
     }
 
     // Full prune: a surviving baseline would make a reused id look like a known entity.
@@ -986,14 +991,25 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     CTimerBase extract_timer;
     extract_timer.Start();
 
-    // Round-robin: extract once per entity, then a delta per due peer.
-    if (m_cursor >= eligible.size()) m_cursor = 0;
-    const u32 total = static_cast<u32>(eligible.size());
-    u32 emitted = 0;
-
-    for (u32 idx = 0; idx < total && emitted < XRR_AMORT_CAP; ++idx)
+    // Latest first: lateness is relative to each NPC's own interval, so under
+    // overload every tier slows by the same factor. Fresh pairs lead; the finite
+    // lateness keeps the other peers' latest NPCs ahead through a join.
+    std::sort(eligible.begin(), eligible.end(), [](const NpcEntry& a, const NpcEntry& b)
     {
-        const NpcEntry& e = eligible[(m_cursor + idx) % total];
+        if (a.fresh != b.fresh) return a.fresh;
+        return a.late > b.late;
+    });
+
+    u32 emitted = 0;
+    for (const NpcEntry& e : eligible)
+    {
+        if (emitted >= XRR_EXTRACT_CEIL) break;
+
+        // Due only for full peers: left untouched, it stays due and grows later.
+        bool room = false;
+        for (size_t pi = 0; pi < tx.size() && !room; ++pi)
+            room = (e.due_mask & (1u << pi)) && peer_has_room(tx[pi]);
+        if (!room) continue;
 
         AiEntityState cur;
         extract_and_dispatch_global(mgr, e.host_id, e.mon, e.is_stalker, cur);
@@ -1008,6 +1024,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             PeerTx& t = tx[pi];
             // Nothing feeding relevance_skip may mutate between the sweep and here.
             if (!(e.due_mask & (1u << pi))) continue;         // not due this peer
+            // Before the create-on-miss: a skip there would leave a zeroed
+            // baseline, and the full first send would never happen.
+            if (!peer_has_room(t)) continue;
             const bool is_new = (peer_map.find(t.netid) == peer_map.end());
 
             PeerSentState& ps = peer_map[t.netid];           // create-on-miss → is_new full mask
@@ -1037,20 +1056,12 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             if (e.is_stalker) mask |= AI_TORCH;
             else              mask |= AI_AIM_TARGET;
 
-            // Unreachable per the header's static_assert; a release-build stop.
-            if (t.w.buf.size() + XRR_MAX_ENTRY_BYTES > XRR_BULK_CHUNK_BYTES)
-            {
-                cur.aim_target_host_id = saved_aim;
-                continue;
-            }
-
             write_state_wire(t.w, static_cast<u16>(e.host_id), mask, cur);
             update_cache(ps, cur, m_tick);
             cur.aim_target_host_id = saved_aim;
             ++t.count;
         }
     }
-    m_cursor = (m_cursor + emitted) % total;
     {
         XrrPerfStats& st = xrr_stats();
         const u32 extract_us = u32(extract_timer.GetElapsed_sec() * 1000000.f);
@@ -1059,13 +1070,19 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         ++st.bcast_extract_ticks;
     }
 
-    // Flush each peer's packet.
+    // NoNagle: a full bulk held back to coalesce with later messages could be
+    // split across datagrams.
+    u32 bytes_max = 0;
     for (PeerTx& t : tx)
     {
         if (t.count == 0) continue;
         pstor_patch_u16(t.w.buf, 8, t.count);   // count sits after u32 tick + u32 host_ms
-        mgr->send_rpc_to_conn_unreliable(t.conn, XrrMsgType::ALIFE_NPC_STATE_BULK, t.w.buf);
+        bytes_max = _max(bytes_max, static_cast<u32>(t.w.buf.size()));
+        mgr->send_rpc_to_conn_unreliable(t.conn, XrrMsgType::ALIFE_NPC_STATE_BULK, t.w.buf,
+                                         /*no_nagle=*/true);
     }
 
-    xrr_stats().bcast_emitted = emitted;
+    XrrPerfStats& st = xrr_stats();
+    st.bcast_emitted   = emitted;
+    st.bcast_bytes_max = _max(st.bcast_bytes_max, bytes_max);
 }

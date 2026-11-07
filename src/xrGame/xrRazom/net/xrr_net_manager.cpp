@@ -1134,9 +1134,10 @@ void XrrNetManager::send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, 
     m_rpc.send_reliable(conn, type, payload);
 }
 
-void XrrNetManager::send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload)
+void XrrNetManager::send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload,
+                                                bool no_nagle)
 {
-    m_rpc.send_unreliable(conn, type, payload);
+    m_rpc.send_unreliable(conn, type, payload, no_nagle);
 }
 
 void XrrNetManager::send_up_or_fanout(XrrMsgType type, const xr_vector<u8>& payload)

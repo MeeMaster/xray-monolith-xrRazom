@@ -470,9 +470,9 @@ with a second world entry, because a slip in reset code stays silent until re-en
   stamp, `xrr_handle_heli_state`) and `PLAYER_STATE` (`CXrrPeerAvatar::accept_state_seq`) drop reordered
   packets. `ARTIFACT_POS` and `MOUNTED_GUN_STATE` do not; a late one gives one wrong correction or aim
   frame, which the next packet overwrites.
-- **The NPC bulk's amortisation cap stretches emit intervals under load.** `XRR_AMORT_CAP`
-  (`ai/xrr_ai_broadcast.h`) round-robins NPC emits, so with many NPCs each one's interval grows. Watched, not
-  fixed.
+- **The NPC bulk stretches emit intervals under overload.** Past `XRR_EXTRACT_CEIL` extractions or a full
+  packet (`ai/xrr_ai_broadcast.*`), every NPC's interval grows by the same factor, latest first
+  ([npc_mirror_sync.md](npc_mirror_sync.md#host-one-tick)). `late=` in `[xrr-stats]` measures it.
 - `xrr_player_sync_send_full` (`player/xrr_player_sync.cpp`) hand-rolls its host → peer reliable send (a peer
   loop and a raw `SendMessageToConnection`) instead of `send_rpc_to`, so those sends are missing from the
   RPC-out stats.
