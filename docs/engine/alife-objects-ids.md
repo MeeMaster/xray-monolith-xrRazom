@@ -248,6 +248,16 @@ queued packet only when its CSE is absent or offline, never when the section dif
 `M_SPAWN` for a recycled id would spawn the old section over the new CSE. xrRazom skips such a packet in a
 peer world (`stale spawn of […] skipped`) †.
 
+**Vanilla: a release can reject a child the parent has not received.** Only `M_SPAWN` waits in the
+antifreeze queues; `M_EVENT` does not. Releasing an item whose spawn is held there still delivers
+`GE_OWNERSHIP_REJECT` to its parent (`CLevel::cl_Process_Event`, the `GE_DESTROY_REJECT` branch, which
+skips only the absent child's own destroy), and `ProcessSpawnEvents` then drops the held spawn because its
+CSE is gone. `CAI_Stalker::OnEvent` and `CActor::OnEvent` ignore a reject for an absent object; vanilla
+`CInventoryBox::OnEvent` erased `m_items.end()` instead, which crashes in `memmove`. xrRazom guards it
+(`InventoryBox.cpp`), as it guards `CAI_Trader::OnEvent`. In co-op this
+happens when the host fills a box a peer is opening and removes an item at once: the peer's
+`xrr_handle_item_remove` releases a copy whose spawn is still queued.
+
 **Vanilla: the CSE is read once, at `net_Spawn`.** Whatever the object takes from its server entity, it
 takes then. Writing the CSE afterwards changes nothing in the live object, and the live object cannot be
 written before it exists. So seed the CSE before the object comes online:
