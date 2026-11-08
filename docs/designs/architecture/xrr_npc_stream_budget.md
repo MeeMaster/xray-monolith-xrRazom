@@ -1,8 +1,8 @@
 # NPC stream budget: send scheduling, the 200 m sim bubble, and the mirror buffer
 
 Status: built, all four stages, and run in the scripted pump-station test
-(`tools/xrr_test/tests/npc_stream_budget.lua`); not yet judged by eye in play, on GAMMA or with more
-than one peer (†).
+(`tools/xrr_test/tests/npc_stream_budget.lua`), and judged by eye in play on base Anomaly with one
+peer on the host's machine. Not yet run on GAMMA, across two machines or with more than one peer (†).
 
 Mirrors 100 m and more from a peer step and snap, with or without a scope. Three limits stack, and
 each one alone keeps the far NPCs choppy:
