@@ -41,6 +41,9 @@ if (-not $Run) {
     if (-not $Run) { throw 'No test.ps1 run under _build\_test.' }
 }
 $dir = Join-Path $Run "repl\$Role"
+# A role on another PC serves its channel from that PC's share.
+$link = "$dir.link"
+if (Test-Path -LiteralPath $link) { $dir = (Get-Content -LiteralPath $link -Raw).Trim() }
 if (-not (Test-Path -LiteralPath $dir)) { throw "$Run has no $Role REPL channel." }
 $cmd   = Join-Path $dir 'cmd.lua'
 $reply = Join-Path $dir 'reply.txt'

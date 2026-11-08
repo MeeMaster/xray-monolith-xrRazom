@@ -24,6 +24,48 @@ and no `FATAL ERROR`, then exited cleanly: its log ends with
 `[xrLogger] InternalCloseLog called` and the process returned 0. A role that
 passed but failed that last check is reported as `CRASH at exit`.
 
+## Two PCs
+
+A target whose root is a `\\server\share\...` path (`remote` in `$XrrDeployTargets` /
+`$XrrGammaEnvs`) runs its role on that PC:
+
+```powershell
+.\build.ps1 -To host,remote                                      # same build on both
+.\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer -PeerTarget remote
+.\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer -HostTarget remote -PeerTarget peer
+.\test.ps1 -Test tools\xrr_test\tests\squad_rows.lua -Peer -Gamma -GammaPeerEnv remote
+```
+
+The role is launched by `remote_agent.ps1`, running in the desktop session of whoever is
+logged on there: a process started over WinRM gets session 0 with no desktop, and
+`schtasks /S` needs admin rights and open RPC on the remote, and cannot pass a new
+command line to a task without rewriting it. The agent needs only the SMB share the
+deploy already uses.
+
+One-time setup:
+1. On the remote PC, allow PowerShell scripts for the session it runs in (the shortcut
+   below passes `-ExecutionPolicy Bypass`).
+2. Run any remote test once: `test.ps1` copies the agent to `<share root>\xrr_test_agent\`
+   (`\\192.168.88.210\d` → `D:\xrr_test_agent\` there) and stops, saying none is running.
+3. On the remote PC, start it, and put a shortcut to the same line in `shell:startup`:
+   `powershell -NoProfile -ExecutionPolicy Bypass -File D:\xrr_test_agent\remote_agent.ps1`.
+   `test.ps1` refreshes the file whenever the repo's copy changes and refuses to run until
+   the agent is restarted.
+4. On the PC that hosts, Windows Firewall must allow inbound UDP 27015 to the game exe
+   (the allow-rule the first-launch prompt creates for that exe is enough): the peer connects by IP (`xrr_host_steam off`), to the address of the host's route
+   toward the other PC, passed to the runner as `-xrr_connect <ip>:27015`.
+
+How a remote run differs:
+- The test file and the REPL channel go to `<share root>\xrr_test_agent\<stamp>-<role>\`
+  and are deleted after the run; `repl.ps1` follows the run's `repl\<role>.link` there.
+- The remote log is named after that PC's Windows user, so every `xray_*.log` in its
+  `appdata\logs` is moved into the run folder as `<role>-previous-<name>` before launch.
+  The new one is accepted only if its own install path matches the target root.
+- A warning is printed when the two installs' exes differ: a remote target receives only
+  the builds that name it in `-To`.
+- A test that reads its own log mid-run still works: `os.getenv("USERNAME")` is the
+  remote's user.
+
 ## Test file
 
 ```lua

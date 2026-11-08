@@ -16,6 +16,7 @@ local PATH = cli_arg("xrr_test")
 local ROLE = cli_arg("xrr_role") or "host"
 local PEERS = tonumber(cli_arg("xrr_peers")) or 0
 local SAVE = cli_arg("xrr_save")   -- test.ps1 -Save: overrides the test file's save
+local CONNECT = cli_arg("xrr_connect")   -- the host's LAN ip:port when the roles run on two PCs
 
 local spec, co, wake_at, deadline
 local failures = 0
@@ -159,7 +160,7 @@ local function on_menu()
     elseif not XrrNet():IsConnected() then
         -- A same-level rebuild (a host save load's DETACH) passes through the menu on a
         -- live link; reconnecting there would restart the join under the boot.
-        XrrNet():Connect(spec.connect or "127.0.0.1:27015")
+        XrrNet():Connect(CONNECT or spec.connect or "127.0.0.1:27015")
     end
 end
 

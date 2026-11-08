@@ -19,6 +19,9 @@
     Logs: each install's existing log is moved into the run folder before
     launch (the engine truncates it), and the fresh one is copied there after.
 
+    A role whose install is on another PC (a \\server\share root) is launched by
+    tools\xrr_test\remote_agent.ps1 running on that PC; see the README.
+
 .PARAMETER Test
     Path to the test .lua file.
 
@@ -32,8 +35,9 @@
     Run in the GAMMA environment instead: the host is the $XrrGammaEnvs row named
     -GammaEnv (default: the Default one), launched through its MO2 on the
     $XrrGammaProfile profile; the peer is the $XrrGammaPeerRoot flatten, launched
-    directly. The runner then attaches to the host's game process. An MO2 this run
-    started is closed at the end. Run build_gamma.ps1 first.
+    directly, or the -GammaPeerEnv row through its MO2. The runner then attaches
+    to the game process. An MO2 this run started is closed at the end. Run
+    build_gamma.ps1 first.
 
 .PARAMETER Exe
     Exe in the install's bin\. Default: AnomalyDX11AVX.exe.
@@ -48,7 +52,9 @@
 .EXAMPLE
     .\test.ps1 -Test tools\xrr_test\tests\smoke.lua
     .\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer
+    .\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer -PeerTarget remote
     .\test.ps1 -Test tools\xrr_test\tests\squad_rows.lua -Peer -Gamma
+    .\test.ps1 -Test tools\xrr_test\tests\squad_rows.lua -Peer -Gamma -GammaPeerEnv remote
 #>
 param(
     [Parameter(Mandatory = $true)][string] $Test,
@@ -57,6 +63,7 @@ param(
     [string] $PeerTarget = 'peer',
     [switch] $Gamma,
     [string] $GammaEnv = '',
+    [string] $GammaPeerEnv = '',
     [string] $Exe = 'AnomalyDX11AVX.exe',
     [int] $TimeoutSec = 600,
     [string] $Save = ''
@@ -69,6 +76,7 @@ $ErrorActionPreference = 'Stop'
 
 $xrr     = Initialize-XrrBuild -Root $PSScriptRoot -Quiet
 $runner  = Join-Path $PSScriptRoot 'tools\xrr_test\modxml_xrr_test.script'
+$agentPs = Join-Path $PSScriptRoot 'tools\xrr_test\remote_agent.ps1'
 $Test    = (Resolve-Path -LiteralPath $Test).Path
 $stamp   = Get-Date -Format 'yyyyMMdd-HHmmss'
 $outDir  = Join-Path $PSScriptRoot "_build\_test\$stamp-$([IO.Path]::GetFileNameWithoutExtension($Test))"
@@ -84,31 +92,140 @@ $roles = @(@{ Role = 'host'; Target = $HostTarget })
 if ($Peer) { $roles += @{ Role = 'peer'; Target = $PeerTarget } }
 
 function Resolve-GammaInstall([string] $Role) {
-    if ($Role -eq 'host') {
-        $e = @(Resolve-XrrGammaEnvs -Xrr $xrr -Names @($GammaEnv | Where-Object { $_ }))[0]
-        if ($e.Game.StartsWith('\\')) { throw "GAMMA environment '$($e.Name)' is remote; test.ps1 launches local installs only." }
+    $envName = if ($Role -eq 'host') { $GammaEnv } else { $GammaPeerEnv }
+    if ($Role -eq 'host' -or $envName) {
+        $e = @(Resolve-XrrGammaEnvs -Xrr $xrr -Names @($envName | Where-Object { $_ }))[0]
         return [pscustomobject]@{ Name = "gamma-$($e.Name)"; Root = $e.Game; Bin = $e.Bin; Gamedata = $e.Loose
-                                  Mo2 = Join-Path $e.Mo2 'ModOrganizer.exe' }
+                                  Mo2 = Join-Path $e.Mo2 'ModOrganizer.exe'; IsRemote = $e.Game.StartsWith('\\') }
     }
     $root = $xrr.GammaPeerRoot
     if (-not $root -or -not (Test-Path -LiteralPath $root)) { throw "No GAMMA peer install: set `$XrrGammaPeerRoot in $($xrr.LocalConfig)." }
     return [pscustomobject]@{ Name = 'gamma-peer'; Root = $root; Bin = Join-Path $root 'bin'
-                              Gamedata = Join-Path $root 'gamedata'; Mo2 = $null }
+                              Gamedata = Join-Path $root 'gamedata'; Mo2 = $null; IsRemote = $false }
+}
+
+function Read-SharedText([string] $Path) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return '' }
+    $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+    try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+}
+
+function Write-Atomic([string] $Path, [string] $Text) {
+    [IO.File]::WriteAllText("$Path.tmp", $Text)
+    Move-Item -LiteralPath "$Path.tmp" -Destination $Path -Force
+}
+
+# --- remote roles -------------------------------------------------------------
+# The agent sits in <share root>\xrr_test_agent\ and expands {share} to that
+# share's local path, so no UNC-to-drive mapping is guessed here.
+
+function Get-AgentPath($r, [string] $Path) {
+    if (-not $Path.StartsWith($r.Share, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "$Path is not on $($r.Share), the share $($r.Install.Name)'s agent serves."
+    }
+    '{share}' + $Path.Substring($r.Share.Length)
+}
+
+function Assert-Agent($r) {
+    New-Item -ItemType Directory -Path $r.Agent -Force | Out-Null
+    $want  = (Get-FileHash -LiteralPath $agentPs -Algorithm SHA256).Hash
+    $there = Join-Path $r.Agent 'remote_agent.ps1'
+    $stale = -not (Test-Path -LiteralPath $there) -or (Get-FileHash -LiteralPath $there -Algorithm SHA256).Hash -ne $want
+    if ($stale) { Copy-Item -LiteralPath $agentPs -Destination $there -Force }
+    # Compared across a read 3 s apart, so the two PCs' clocks never meet.
+    $alive = Join-Path $r.Agent 'agent.alive'
+    $read = { $s = Read-SharedText $alive; if (-not $s) { Start-Sleep -Milliseconds 200; $s = Read-SharedText $alive }; $s }
+    $a = & $read; Start-Sleep -Seconds 3; $b = & $read
+    $hint = "on that PC run: powershell -NoProfile -ExecutionPolicy Bypass -File <its path of $there>"
+    if (-not $b -or $a -eq $b) { throw "No xrr_test agent is running for $($r.Share) - $hint" }
+    if (-not $b.Trim().EndsWith($want)) { throw "The xrr_test agent for $($r.Share) runs an old remote_agent.ps1 (now updated) - restart it; $hint" }
+}
+
+# The route the OS would pick toward the remote PC; a UDP connect sends nothing.
+function Get-LanAddressToward([string] $Server) {
+    $u = New-Object Net.Sockets.UdpClient
+    try { $u.Connect($Server, 27015); $u.Client.LocalEndPoint.Address.ToString() } finally { $u.Dispose() }
+}
+
+function Get-ServerAddress([string] $Server) {
+    @([Net.Dns]::GetHostAddresses($Server) | Where-Object { $_.AddressFamily -eq 'InterNetwork' })[0].ToString()
+}
+
+# A remote install's log is named after a user this PC does not know: every
+# xray_*.log is moved aside before launch, so the one that appears is the run's.
+function Get-RoleLog($r) {
+    if (-not $r.Install.IsRemote) { return $r.Log }
+    Get-ChildItem -LiteralPath $r.LogDir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like 'xray_*.log' } | Sort-Object LastWriteTimeUtc |
+        Select-Object -Last 1 -ExpandProperty FullName
+}
+
+# --- per-role process handling (local Process or agent job files) ---------------
+
+function Test-RoleExited($r) {
+    if ($r.Proc) { return $r.Proc.HasExited }
+    (Test-Path -LiteralPath "$($r.Job).exited") -or (Test-Path -LiteralPath "$($r.Job).error")
+}
+
+function Get-RoleExitCode($r) {
+    if ($r.Proc) { return $r.Proc.ExitCode }
+    $f = "$($r.Job).exited"
+    if (Test-Path -LiteralPath $f) { [int](Read-SharedText $f).Trim() } else { $null }
+}
+
+function Wait-Role($r, [int] $Ms) {
+    if ($r.Proc) { return $r.Proc.WaitForExit($Ms) }
+    $until = (Get-Date).AddMilliseconds($Ms)
+    while (-not (Test-RoleExited $r)) {
+        if ((Get-Date) -gt $until) { return $false }
+        Start-Sleep -Seconds 1
+    }
+    $true
+}
+
+function Stop-Role($r) {
+    if ($r.Proc) { Stop-Process -Id $r.Proc.Id -Force; return }
+    Write-Atomic "$($r.Job).kill" ''
+    if (-not (Wait-Role $r 20000)) { Write-Host "[$($r.Role)] the agent did not confirm the kill" -ForegroundColor Red }
+}
+
+function Get-Mo2Args([string] $ExePath, [string] $ArgLine) {
+    # MO2 hands -a to the game as its whole command line: inner quotes are escaped.
+    "-p `"$($xrr.GammaProfile)`" run `"$ExePath`" -a `"$($ArgLine.Replace('"', '\"'))`""
 }
 
 foreach ($r in $roles) {
     $t = if ($Gamma) { Resolve-GammaInstall $r.Role } else { @(Resolve-XrrDeployTargets -Xrr $xrr -Names $r.Target)[0] }
-    if ($t.IsRemote) { throw "Target '$($t.Name)' is remote; test.ps1 launches local installs only." }
     $r.Install = $t
     $r.ExePath = Join-Path $t.Bin $Exe
     $r.Log     = Join-Path $t.Root "appdata\logs\xray_$env:USERNAME.log"
     if (-not (Test-Path -LiteralPath $r.ExePath)) { throw "No $Exe in $($t.Bin)" }
+    if ($t.IsRemote) {
+        if ($t.Root -notmatch '^(\\\\([^\\]+)\\[^\\]+)') { throw "Cannot tell the share of $($t.Root)." }
+        $r.Share  = $Matches[1]
+        $r.Server = $Matches[2]
+        $r.Agent  = Join-Path $r.Share 'xrr_test_agent'
+        $r.RunDir = Join-Path $r.Agent "$stamp-$($r.Role)"
+        $r.Job    = $r.RunDir
+        $r.LogDir = Join-Path $t.Root 'appdata\logs'
+    }
 }
 
-function Read-SharedText([string] $Path) {
-    if (-not (Test-Path -LiteralPath $Path)) { return '' }
-    $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
-    try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+$remote = @($roles | Where-Object { $_.Install.IsRemote })
+foreach ($r in $remote) { Assert-Agent $r }
+if ($remote.Count) {
+    # Copy-Item keeps a file's mtime, so one build deployed twice matches exactly.
+    $stamps = @($roles | ForEach-Object { (Get-Item -LiteralPath $_.ExePath).LastWriteTimeUtc })
+    if (($stamps | Sort-Object -Unique).Count -gt 1) {
+        $roles | ForEach-Object { Write-Host "  WARNING $($_.Role) $Exe built $((Get-Item -LiteralPath $_.ExePath).LastWriteTime) ($($_.Install.Name))" -ForegroundColor Yellow }
+        Write-Host '  WARNING the installs run different builds - deploy to both (-To) before trusting this run' -ForegroundColor Yellow
+    }
+}
+
+$connect = $null
+if ($Peer) {
+    if ($roles[0].Install.IsRemote)     { $connect = "$(Get-ServerAddress $roles[0].Server):27015" }
+    elseif ($roles[1].Install.IsRemote) { $connect = "$(Get-LanAddressToward $roles[1].Server):27015" }
 }
 
 function Start-Role($r) {
@@ -120,24 +237,65 @@ function Start-Role($r) {
 
     Copy-Item -LiteralPath $runner -Destination (Join-Path $r.Install.Gamedata 'scripts') -Force
 
-    if (Test-Path -LiteralPath $r.Log) {
-        Move-Item -LiteralPath $r.Log -Destination (Join-Path $outDir "$($r.Role)-previous.log") -Force
+    # tests\repl.lua takes its commands from here; other tests ignore it.
+    if ($r.Install.IsRemote) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $r.LogDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'xray_*.log' })) {
+            Move-Item -LiteralPath $f.FullName -Destination (Join-Path $outDir "$($r.Role)-previous-$($f.Name)") -Force
+        }
+        $repl = Join-Path $r.RunDir 'repl'
+        New-Item -ItemType Directory -Path $repl -Force | Out-Null
+        Copy-Item -LiteralPath $Test -Destination $r.RunDir
+        New-Item -ItemType Directory -Path (Join-Path $outDir 'repl') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $outDir "repl\$($r.Role).link") -Value $repl -Encoding utf8
+        $testArg = Get-AgentPath $r (Join-Path $r.RunDir (Split-Path $Test -Leaf))
+        $replArg = Get-AgentPath $r $repl
+    } else {
+        if (Test-Path -LiteralPath $r.Log) {
+            Move-Item -LiteralPath $r.Log -Destination (Join-Path $outDir "$($r.Role)-previous.log") -Force
+        }
+        $repl = Join-Path $outDir "repl\$($r.Role)"
+        New-Item -ItemType Directory -Path $repl -Force | Out-Null
+        $testArg = $Test
+        $replArg = $repl
     }
 
-    # tests\repl.lua takes its commands from here; other tests ignore it.
-    $repl = Join-Path $outDir "repl\$($r.Role)"
-    New-Item -ItemType Directory -Path $repl -Force | Out-Null
-
-    $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_test `"$Test`" -xrr_repl `"$repl`""
+    $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_test `"$testArg`" -xrr_repl `"$replArg`""
     if ($Save) { $argLine += " -xrr_save `"$Save`"" }
+    if ($connect -and $r.Role -eq 'peer') { $argLine += " -xrr_connect $connect" }
     Write-Host "[$($r.Role)] $($r.ExePath) $argLine" -ForegroundColor Cyan
-    if ($r.Install.Mo2) {
+    if ($r.Install.IsRemote) {
+        Start-RemoteRole $r $argLine
+    } elseif ($r.Install.Mo2) {
         Start-Mo2Game $r $argLine
+        $null = $r.Proc.Handle
     } else {
         $r.Proc = Start-Process -FilePath $r.ExePath -ArgumentList $argLine -WorkingDirectory $r.Install.Bin -PassThru
+        # Without a cached handle, ExitCode reads back $null once the process is gone.
+        $null = $r.Proc.Handle
     }
-    # Without a cached handle, ExitCode reads back $null once the process is gone.
-    $null = $r.Proc.Handle
+}
+
+function Start-RemoteRole($r, [string] $argLine) {
+    $job = if ($r.Install.Mo2) {
+        $exe = Get-AgentPath $r $r.ExePath
+        @{ exe = Get-AgentPath $r $r.Install.Mo2; args = Get-Mo2Args $exe $argLine
+           cwd = Get-AgentPath $r (Split-Path $r.Install.Mo2); game = $exe }
+    } else {
+        @{ exe = Get-AgentPath $r $r.ExePath; args = $argLine; cwd = Get-AgentPath $r $r.Install.Bin }
+    }
+    Write-Atomic "$($r.Job).job" (ConvertTo-Json $job -Compress)
+    $until = (Get-Date).AddSeconds(150)
+    while (-not (Test-Path -LiteralPath "$($r.Job).started")) {
+        if (Test-Path -LiteralPath "$($r.Job).error") { throw "[$($r.Role)] the agent could not launch: $(Read-SharedText "$($r.Job).error")" }
+        if ((Get-Date) -gt $until) {
+            # Left behind, the next agent start would launch it.
+            Remove-Item -LiteralPath "$($r.Job).job" -Force -ErrorAction SilentlyContinue
+            throw "[$($r.Role)] the agent did not take the job within 150 s."
+        }
+        Start-Sleep -Seconds 1
+    }
+    $r.Started = $true
+    Write-Host "[$($r.Role)] started on $($r.Server), pid $((Read-SharedText "$($r.Job).started").Trim())" -ForegroundColor DarkGray
 }
 
 # MO2 starts the game inside its VFS and keeps running, so the role's process is
@@ -149,9 +307,7 @@ function Start-Mo2Game($r, [string] $argLine) {
     if ((& $running).Count) { throw "$($r.ExePath) is already running." }
     $mo2Name = [IO.Path]::GetFileNameWithoutExtension($r.Install.Mo2)
     $mo2Was  = @(Get-Process -Name $mo2Name -ErrorAction SilentlyContinue).Count
-    # MO2 hands -a to the game as its whole command line: inner quotes are escaped.
-    $escaped = $argLine.Replace('"', '\"')
-    $mo2Args = "-p `"$($xrr.GammaProfile)`" run `"$($r.ExePath)`" -a `"$escaped`""
+    $mo2Args = Get-Mo2Args $r.ExePath $argLine
     Write-Host "[$($r.Role)] via $($r.Install.Mo2) $mo2Args" -ForegroundColor DarkGray
     $mo2 = Start-Process -FilePath $r.Install.Mo2 -ArgumentList $mo2Args -WorkingDirectory (Split-Path $r.Install.Mo2) -PassThru
     if (-not $mo2Was) { $script:mo2Started = $mo2 }
@@ -169,8 +325,8 @@ try {
 
     if ($Peer) {
         Write-Host '[peer] waiting for host READY...' -ForegroundColor DarkGray
-        while ((Read-SharedText $roles[0].Log) -notmatch '\[xrr_test\]\[host\] READY') {
-            if ($roles[0].Proc.HasExited) { throw 'Host exited before READY.' }
+        while ((Read-SharedText (Get-RoleLog $roles[0])) -notmatch '\[xrr_test\]\[host\] READY') {
+            if (Test-RoleExited $roles[0]) { throw 'Host exited before READY.' }
             if ((Get-Date) -gt $deadline) { throw 'Timed out waiting for host READY.' }
             Start-Sleep -Seconds 2
         }
@@ -179,17 +335,22 @@ try {
 
     foreach ($r in $roles) {
         $left = [int][Math]::Max(0, ($deadline - (Get-Date)).TotalMilliseconds)
-        if (-not $r.Proc.WaitForExit($left)) {
+        if (-not (Wait-Role $r $left)) {
             Write-Host "[$($r.Role)] still running at the deadline - killed" -ForegroundColor Red
-            Stop-Process -Id $r.Proc.Id -Force
+            Stop-Role $r
             $r.Killed = $true
         }
     }
 }
 finally {
     foreach ($r in $roles) {
-        if ($r.Proc -and -not $r.Proc.HasExited) { Stop-Process -Id $r.Proc.Id -Force; $r.Killed = $true }
+        if (($r.Proc -or $r.Started) -and -not (Test-RoleExited $r)) { Stop-Role $r; $r.Killed = $true }
         Remove-Item -LiteralPath (Join-Path $r.Install.Gamedata 'scripts\modxml_xrr_test.script') -Force -ErrorAction SilentlyContinue
+        if ($r.Install.IsRemote -and (Test-RoleExited $r)) {
+            Remove-Item -LiteralPath $r.RunDir -Recurse -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath $r.Agent -File -Filter "$(Split-Path $r.Job -Leaf).*" | Where-Object { $_.Extension -ne '.exited' } |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+        }
     }
     if ($script:mo2Started -and -not $script:mo2Started.HasExited) { Stop-Process -Id $script:mo2Started.Id -Force }
 }
@@ -197,10 +358,23 @@ finally {
 $allOk = $true
 foreach ($r in $roles) {
     $saved = Join-Path $outDir "$($r.Role).log"
-    if (Test-Path -LiteralPath $r.Log) { Copy-Item -LiteralPath $r.Log -Destination $saved -Force }
+    $log   = Get-RoleLog $r
+    if ($log -and (Test-Path -LiteralPath $log)) { Copy-Item -LiteralPath $log -Destination $saved -Force }
     $lines = @(if (Test-Path -LiteralPath $saved) { Get-Content -LiteralPath $saved })
 
     Write-Host "`n== $($r.Role) ($saved)" -ForegroundColor Cyan
+    $foreign = $null
+    if ($r.Install.IsRemote) {
+        # Attributed by the install path the log itself names, not the file it was found as.
+        $tail = $r.Install.Root.Substring($r.Share.Length).TrimEnd('\')
+        $named = $lines | ForEach-Object {
+            if ($_ -match 'steam init context: cwd="(.+)\\bin"' -or $_ -match '^-----loading (.+)[/\\]bin[/\\]\.\.\\gamedata\\configs\\system\.ltx') { $Matches[1].Replace('/', '\') }
+        } | Select-Object -First 1
+        if (-not $named -or -not $named.EndsWith($tail, [StringComparison]::OrdinalIgnoreCase)) {
+            $foreign = "log $log names install '$named', not ...$tail"
+            Write-Host "  $foreign" -ForegroundColor Red
+        }
+    }
     $ours = @($lines | Where-Object { $_.Contains('[xrr_test][') })
     $ours | ForEach-Object {
         $color = if ($_ -cmatch '\] (FAIL|ERROR)') { 'Red' } elseif ($_ -cmatch '\] PASS') { 'Green' } else { 'Gray' }
@@ -209,17 +383,18 @@ foreach ($r in $roles) {
     $fatal = @($lines | Where-Object { $_ -cmatch 'FATAL ERROR' })
     $fatal | Select-Object -First 5 | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
 
-    $ok = -not $r.Killed -and -not $fatal.Count -and ($ours -cmatch "\[xrr_test\]\[$($r.Role)\] DONE ok ")
+    $ok = -not $r.Killed -and -not $foreign -and -not $fatal.Count -and ($ours -cmatch "\[xrr_test\]\[$($r.Role)\] DONE ok ")
     # DONE ok precedes quit, so a crash in shutdown still follows it. Steam's crash
     # handler can end the process without xray's `at address` line or any exit trace.
     $closed  = [bool]($lines | Where-Object { $_.Contains('[xrLogger] InternalCloseLog called') })
-    $code    = $r.Proc.ExitCode
+    $code    = Get-RoleExitCode $r
     $crashed = $ok -and (-not $closed -or $code -ne 0)
     if ($crashed -or -not $ok) { $allOk = $false }
     $verdict = if ($crashed) {
         "CRASH at exit (log closed: $closed, exit code $(if ($null -eq $code) { 'unknown' } else { '0x{0:X8}' -f $code }))"
     } elseif ($ok) { 'PASS' } else { 'FAIL' }
     Write-Host "  => $verdict" -ForegroundColor $(if ($verdict -eq 'PASS') { 'Green' } else { 'Red' })
+    if ($r.Install.IsRemote) { Remove-Item -LiteralPath "$($r.Job).exited" -Force -ErrorAction SilentlyContinue }
 }
 
 Write-Host "`nLogs: $outDir"
