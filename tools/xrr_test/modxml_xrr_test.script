@@ -14,9 +14,12 @@ end
 
 local PATH = cli_arg("xrr_test")
 local ROLE = cli_arg("xrr_role") or "host"
+local FN = ROLE:find("^peer") and "peer" or ROLE   -- peer2 runs the test's peer function
 local PEERS = tonumber(cli_arg("xrr_peers")) or 0
 local SAVE = cli_arg("xrr_save")   -- test.ps1 -Save: overrides the test file's save
 local CONNECT = cli_arg("xrr_connect")   -- the host's LAN ip:port when the roles run on two PCs
+
+local GO = "xrr_t_go"   -- host -> each peer: everyone has joined
 
 local spec, co, wake_at, deadline
 local failures = 0
@@ -97,16 +100,31 @@ function t.wait_until(pred, sec, what)
 end
 
 local function run_role()
-    if ROLE == "peer" then
+    if FN == "peer" then
         t.wait_until(function() return not XrrNet():JoinSettling() end, 180, "join to settle")
     end
     -- test.ps1 starts the peers on the host's READY, so the host waits for them after it.
     out("READY")
-    if ROLE == "host" and PEERS > 0 then
-        t.wait_until(function() return XrrPlayers():GetPeerCount() >= PEERS end, spec.join_timeout or 300, PEERS .. " peer(s) to join")
-        out("peers joined")
+    -- The host releases the peers together once all have joined, so none runs (and
+    -- leaves) before the last one is in.
+    local p = XrrPlayers()
+    -- An avatar is counted as soon as it spawns, a moment before it has a name.
+    local function all_named()
+        if p:GetPeerCount() < PEERS then return false end
+        for i = 1, p:GetPeerCount() do
+            if p:GetPeerNicknameAt(i) == "" then return false end
+        end
+        return true
     end
-    spec[ROLE](t)
+    if ROLE == "host" and PEERS > 0 then
+        t.wait_until(all_named, spec.join_timeout or 300 * PEERS, PEERS .. " peer(s) to join")
+        for i = 1, p:GetPeerCount() do p:SetPeerVarOf(p:GetPeerNicknameAt(i), GO, "1") end
+        out("peers joined")
+    elseif FN == "peer" then
+        t.wait_until(function() return p:GetPeerVar(GO) == "1" end, spec.join_timeout or 300 * PEERS, "the host's go")
+        p:SetPeerVar(GO, "")
+    end
+    spec[FN](t)
     -- The host outlives its peers, so their logs end on their own DONE, not a drop.
     if ROLE == "host" then
         t.wait_until(function() return XrrPlayers():GetPeerCount() == 0 end, spec.peer_grace or 120, "peers to leave")
@@ -138,8 +156,8 @@ end
 
 local function start_role()
     if not load_spec() then return finish("error") end
-    if type(spec[ROLE]) ~= "function" then
-        out("ERROR test file has no " .. ROLE .. " function")
+    if type(spec[FN]) ~= "function" then
+        out("ERROR test file has no " .. FN .. " function")
         return finish("error")
     end
     deadline = time_global() + (spec.timeout or 300) * 1000
@@ -164,8 +182,22 @@ local function on_menu()
     end
 end
 
+-- A peer with no record in the host's save stops at character creation; take its defaults.
+local function auto_start_character()
+    local cls = xrr_ui_peer_faction.UIPeerFaction
+    local update = cls.Update
+    cls.Update = function(self)
+        update(self)
+        if self.access and not self.submitted then
+            out("character creation: Start with defaults")
+            self:OnStartGame()
+        end
+    end
+end
+
 function on_xml_read()
     if not PATH then return end
+    if FN == "peer" then auto_start_character() end
     RegisterScriptCallback("main_menu_on_init", on_menu)
 end
 

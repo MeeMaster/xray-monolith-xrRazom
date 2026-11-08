@@ -1,29 +1,64 @@
--- NPC stream measurement at the Great Swamp pump station, host + peer. The host stays
--- where the save leaves it; the peer stands SPOT_DIST from the pump station facing it,
--- first unzoomed, then zoomed through its binoculars (or weapon). Checks nothing about
--- smoothness: the run exists for the host's [xrr-stats] lines, one per 10 s per phase.
+-- NPC stream measurement at the Great Swamp pump station (elsewhere, a smart terrain on
+-- the host's level). The host stays where the save leaves it; every peer stands about
+-- SPOT_DIST from the smart facing it, first unzoomed, then zoomed through its binoculars
+-- (or weapon). Checks nothing about smoothness: the run exists for the [xrr-stats] lines.
 local PUMP_SMART = "mar_smart_terrain_5_8"
 local SPOT_DIST  = 120
 local PHASE_SEC  = 65
 local PHASE = "xrr_t_stream_phase"   -- host -> peer: "x,y,z,fx,fz|noz" / "...|zoom" / "done"
 local ACK   = "xrr_t_stream_ack"     -- peer -> host: the phase it entered, or "nozoom:<why>"
 
-local function peer_nick()
-    local p = XrrPlayers()
+-- Every joined peer's nickname, or nil until each one has a name.
+local function peer_nicks()
+    local p, nicks = XrrPlayers(), {}
     for i = 1, p:GetPeerCount() do
         if not p:IsPeerHostAt(i) then
             local n = p:GetPeerNicknameAt(i)
-            if n ~= "" then return n end
+            if n == "" then return nil end
+            nicks[#nicks + 1] = n
         end
     end
+    return #nicks > 0 and nicks or nil
 end
 
-local function graph_point(from, dir, dist)
-    for d = dist, dist - 40, -5 do
-        local probe = vector():set(from.x + dir.x * d, from.y, from.z + dir.z * d)
-        local vid = level.vertex_id(probe)
-        if vid and vid < 4294967295 then return level.vertex_position(vid), d end
+-- Walks the AI grid, so the spot is reachable ground whatever the terrain height.
+local function grid_walk(vid, dir, dist)
+    local v = level.vertex_in_direction(vid, dir, dist)
+    return level.vertex_position(v), v
+end
+
+local function rotated(dir, deg)
+    local r = math.rad(deg)
+    local c, s = math.cos(r), math.sin(r)
+    return vector():set(dir.x * c - dir.z * s, 0, dir.x * s + dir.z * c)
+end
+
+-- smarts_by_names spans every level.
+local function on_this_level(sm)
+    local gg = game_graph()
+    return gg:vertex(sm.m_game_vertex_id):level_id() == gg:vertex(db.actor:game_vertex_id()):level_id()
+end
+
+local function population(sm)
+    local n = 0
+    for _ in pairs(sm.npc_info or {}) do n = n + 1 end
+    return n
+end
+
+-- Off the Great Swamp (a GAMMA -Save fixture): this level's smart terrains, populated
+-- ones first, then nearest the host.
+local function level_smarts(pos)
+    local list = {}
+    for _, sm in pairs(SIMBOARD.smarts_by_names) do
+        if on_this_level(sm) then
+            list[#list + 1] = { sm = sm, pop = population(sm), d = sm.position:distance_to(pos) }
+        end
     end
+    table.sort(list, function(a, b)
+        if (a.pop > 0) ~= (b.pop > 0) then return a.pop > 0 end
+        return a.d < b.d
+    end)
+    return list
 end
 
 local function zoom_key() return bind_to_dik(key_bindings.kWPN_ZOOM) end
@@ -46,44 +81,78 @@ return {
 
     host = function(t)
         local p = XrrPlayers()
-        local nick
+        local nicks
         t.cmd("xrr_perf_probe 1")   -- [xrr-frame] lines: the host frame-time gate
-        t.wait_until(function() nick = peer_nick() return nick end, 120, "the peer's avatar")
+        t.wait_until(function() nicks = peer_nicks() return nicks end, 120, "the peers' avatars")
+        t.log("peers: " .. table.concat(nicks, ", "))
         if LOADED ~= FIXTURE then
             t.cmd("save " .. FIXTURE)
             t.wait(2)
             t.check(have_fixture(), "fixture save written with its peer sidecar", FIXTURE)
         end
 
-        local sm = SIMBOARD.smarts_by_names[PUMP_SMART]
-        if not sm then return t.fail("no smart " .. PUMP_SMART .. " on " .. level.name()) end
-        local pump = sm.position
         local hp = db.actor:position()
-        t.log(string.format("host at %.1f %.1f %.1f, %.0f m from the pump station on %s",
-                            hp.x, hp.y, hp.z, hp:distance_to(pump), level.name()))
+        local cands = {}
+        local pump_sm = SIMBOARD.smarts_by_names[PUMP_SMART]
+        if pump_sm and on_this_level(pump_sm) then
+            cands[1] = { sm = pump_sm, pop = population(pump_sm) }
+        else
+            cands = level_smarts(hp)
+        end
 
-        local dir = vector():set(hp.x - pump.x, 0, hp.z - pump.z)
-        if dir:magnitude() < 1 then dir = vector():set(1, 0, 0) end
-        dir:normalize()
-        local spot, d = graph_point(pump, dir, SPOT_DIST)
-        if not spot then return t.fail("no level vertex near the peer spot") end
-        t.log(string.format("peer spot %.1f %.1f %.1f, %d m from the pump station", spot.x, spot.y, spot.z, d))
-        local head = string.format("%.2f,%.2f,%.2f,%.3f,%.3f", spot.x, spot.y, spot.z, -dir.x, -dir.z)
+        -- The first smart terrain, and bearing off the host's line, whose grid walk
+        -- gets at least 80 m out.
+        local sm, pump, dir, base, base_v
+        for _, c in ipairs(cands) do
+            local at = c.sm.position
+            local line = vector():set(hp.x - at.x, 0, hp.z - at.z)
+            if line:magnitude() < 1 then line = vector():set(1, 0, 0) end
+            line:normalize()
+            for _, deg in ipairs({ 0, 30, -30, 60, -60, 90, -90, 135, -135, 180 }) do
+                local spot, v = grid_walk(c.sm.m_level_vertex_id, rotated(line, deg), SPOT_DIST)
+                if spot:distance_to(at) >= SPOT_DIST - 40 then
+                    sm, pump, dir, base, base_v = c.sm, at, rotated(line, deg), spot, v
+                    break
+                end
+            end
+            if sm then
+                t.log(string.format("host at %.1f %.1f %.1f, %.0f m from %s (%d npcs) on %s",
+                                    hp.x, hp.y, hp.z, hp:distance_to(pump), sm:name(), c.pop, level.name()))
+                break
+            end
+        end
+        if not sm then return t.fail("no smart terrain on " .. level.name() .. " with an 80 m grid spot") end
+
+        -- Peers stand side by side, 4 m apart across the line to the smart terrain.
+        local side = vector():set(-dir.z, 0, dir.x)
+        local heads = {}
+        for i, nick in ipairs(nicks) do
+            local spot = i == 1 and base or grid_walk(base_v, side, (i - 1) * 4)
+            local face = vector():set(pump.x - spot.x, 0, pump.z - spot.z):normalize()
+            t.log(string.format("%s spot %.1f %.1f %.1f, %.0f m from %s", nick, spot.x, spot.y, spot.z,
+                                spot:distance_to(pump), sm:name()))
+            heads[nick] = string.format("%.2f,%.2f,%.2f,%.3f,%.3f", spot.x, spot.y, spot.z, face.x, face.z)
+        end
 
         for _, ph in ipairs({ "noz", "zoom" }) do
-            p:SetPeerVarOf(nick, PHASE, head .. "|" .. ph)
-            t.wait_until(function()
-                local a = p:GetPeerVarOf(nick, ACK)
-                return a == ph or a:find("^nozoom")
-            end, 30, "the peer to enter " .. ph)
-            t.log("PHASE " .. ph .. " begin (ack " .. p:GetPeerVarOf(nick, ACK) .. ")")
+            for _, nick in ipairs(nicks) do p:SetPeerVarOf(nick, PHASE, heads[nick] .. "|" .. ph) end
+            for _, nick in ipairs(nicks) do
+                t.wait_until(function()
+                    local a = p:GetPeerVarOf(nick, ACK)
+                    return a == ph or a:find("^nozoom")
+                end, 30, nick .. " to enter " .. ph)
+                t.log("PHASE " .. ph .. " " .. nick .. " ack " .. p:GetPeerVarOf(nick, ACK))
+            end
+            t.log("PHASE " .. ph .. " begin")
             t.wait(PHASE_SEC)
             t.log("PHASE " .. ph .. " end")
         end
-        p:SetPeerVarOf(nick, PHASE, "done")
+        for _, nick in ipairs(nicks) do p:SetPeerVarOf(nick, PHASE, "done") end
         t.wait(2)
-        p:SetPeerVarOf(nick, PHASE, "")
-        p:SetPeerVarOf(nick, ACK, "")
+        for _, nick in ipairs(nicks) do
+            p:SetPeerVarOf(nick, PHASE, "")
+            p:SetPeerVarOf(nick, ACK, "")
+        end
     end,
 
     peer = function(t)
