@@ -14,11 +14,12 @@ constexpr float XRR_BAND_FAR_SQ   =  200.f * 200.f;   // 100 – 200 m
 // Ticks between sends per band, at a ~60 Hz base tick.
 constexpr u32   XRR_SKIP_NEAR     =  1;   // every tick (~60 Hz)
 constexpr u32   XRR_SKIP_MID      =  3;   // every 3rd tick (~20 Hz)
-constexpr u32   XRR_SKIP_FAR      =  6;   // every 6th tick (~10 Hz)  — 100-200 m
+constexpr u32   XRR_SKIP_FAR      =  3;   // every 3rd tick (~20 Hz)  — 100-200 m
 constexpr u32   XRR_SKIP_VERY_FAR =  8;   // every 8th tick (~7.5 Hz) — >200 m
 
-// Max entities extracted (+ edge-dispatched) per tick.
-constexpr u32   XRR_AMORT_CAP     = 20;
+// Max NPCs extracted (+ edge-dispatched) per tick: a CPU bound only. The
+// per-peer room test holds the one-chunk invariant.
+constexpr u32   XRR_EXTRACT_CEIL  = 64;
 
 // Per-peer view-relevance LOD: the same cone shape as xrr_peer_wants_crow,
 // measured per receiving peer. Out-of-cone NPCs are throttled, never frozen.
@@ -36,11 +37,9 @@ constexpr float XRR_SCOPE_TX_COS2         = 0.933f;         // cos(15°)^2; marg
 constexpr u32   XRR_SCOPE_SKIP            =  3;             // ~20 Hz in-scope
 
 // Receive-side thinning keeps only the last few bulks per sender per frame, so a
-// peer's per-tick payload must fit one chunk. Worst-case entry is 41 B; the
-// header (u32 tick, u32 host_ms, u16 count) is 10 B.
+// peer's per-tick payload must fit one chunk: an entry is written only while
+// this much room is left. Worst-case entry is 41 B.
 constexpr u32   XRR_MAX_ENTRY_BYTES       = 48;
-static_assert(XRR_AMORT_CAP * XRR_MAX_ENTRY_BYTES + 10 <= XRR_BULK_CHUNK_BYTES,
-              "AI bulk must fit one chunk/peer/tick (receive-side thinning drops older chunks)");
 
 struct PeerSentState
 {
@@ -122,8 +121,6 @@ public:
     const xr_hash_map<u32, NpcClass>& alive_npcs() const { return m_alive_npcs; }
 
 private:
-    u32 target_period_ms(u32 registry_size, u32 peer_count) const;
-
     void extract_and_dispatch_global(class XrrNetManager* mgr, u32 host_id,
                                      class CCustomMonster* mon, bool is_stalker,
                                      AiEntityState& cur);
@@ -143,5 +140,4 @@ private:
     bool                           m_alive_npcs_seeded { false };
     u32                            m_tick  { 0 };
     u32                            m_accum { 0 };
-    u32                            m_cursor { 0 };
 };

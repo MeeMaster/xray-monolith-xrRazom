@@ -8,6 +8,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_perf_stats.h"
 #include "../player/xrr_peer_proxy.h"
 
 // Logs thousands of lines per minute per active monster.
@@ -17,15 +18,18 @@ namespace {
     std::unordered_map<u16, u8>  s_last_ability;
     std::unordered_map<u16, u32> s_shield_particle_time;
 
-    // NET stamps are host_ms + offset so inter-sample dt is the host's send spacing,
-    // not receive jitter. The offset snaps down on any faster arrival (nothing beats
-    // the minimum path delay) and creeps up 1 ms/s to follow clock drift.
+    // Stamps are host_ms + offset + J, so dt is the host's send spacing, not jitter. The
+    // offset tracks the fastest arrival (creeping 1 ms/s for drift); J, the recent lateness
+    // plus a margin, lets a late sample land before the render time passes the last one.
     struct BulkTimeline
     {
         bool valid       { false };
         s64  offset_ms   { 0 };   // min-tracked (peer timeServer − host_ms)
         u32  last_tick   { 0 };   // wire-tick ordering guard (unreliable = reorderable)
         u32  last_creep  { 0 };   // peer time of the last +1 ms drift step
+        s64  late_ms     { 0 };   // decaying max of raw − offset_ms
+        s64  j_ms        { 0 };
+        u32  last_slew   { 0 };   // peer time of the last J / late_ms step
     };
     BulkTimeline s_bulk_tl;
 }
@@ -84,6 +88,15 @@ using namespace MonsterSpace;
 // CAI_Stalker::UpdateCL derives speed from up to 5 samples; the rest is headroom
 // for bursts between shedule_Update prune ticks.
 static const u32 NET_DEQUE_MAX = 12;
+
+// The cap keeps apply_net_update's rebase base (stamp − COMPRESS_WINDOW_MS) behind the
+// render time. J moves 1 ms per step: each step changes the dt between stamps, which
+// the stalker's speed estimate and the ODE velocity read.
+static const s64 XRR_MIRROR_J_MARGIN_MS = 16;   // one host frame
+static const s64 XRR_MIRROR_J_MAX_MS    = 60;
+static const u32 XRR_MIRROR_J_STEP_MS   = 100;
+// The lateness term forgets faster than J slews, or one spike would pin J at the cap.
+static const s64 XRR_MIRROR_LATE_DECAY_PER_STEP = 10;
 
 static EBodyState decode_body_state(u8 flags)
 {
@@ -586,6 +599,9 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         s_bulk_tl.valid      = true;
         s_bulk_tl.offset_ms  = raw;
         s_bulk_tl.last_creep = now_ms;
+        s_bulk_tl.late_ms    = 0;
+        s_bulk_tl.j_ms       = XRR_MIRROR_J_MARGIN_MS;   // no stamps yet, so no slew needed
+        s_bulk_tl.last_slew  = now_ms;
     }
     else if (raw < s_bulk_tl.offset_ms)
         s_bulk_tl.offset_ms = raw;
@@ -595,13 +611,27 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // seconds in the past, so rebaseline.
         s_bulk_tl.offset_ms  = raw;
         s_bulk_tl.last_creep = now_ms;
+        s_bulk_tl.late_ms    = 0;
     }
     else if (now_ms - s_bulk_tl.last_creep >= 1000)
     {
         ++s_bulk_tl.offset_ms;
         s_bulk_tl.last_creep = now_ms;
     }
-    const u32 stamp_ms = static_cast<u32>(s64(host_ms) + s_bulk_tl.offset_ms);
+
+    // A creep step can leave the offset 1 ms above raw.
+    const s64 late = _max(s64(0), raw - s_bulk_tl.offset_ms);
+    if (late > s_bulk_tl.late_ms) s_bulk_tl.late_ms = late;
+    if (const s64 steps = s64((now_ms - s_bulk_tl.last_slew) / XRR_MIRROR_J_STEP_MS))
+    {
+        s_bulk_tl.last_slew += u32(steps) * XRR_MIRROR_J_STEP_MS;
+        s_bulk_tl.late_ms = _max(late, s_bulk_tl.late_ms - steps * XRR_MIRROR_LATE_DECAY_PER_STEP);
+        const s64 target = _min(s_bulk_tl.late_ms + XRR_MIRROR_J_MARGIN_MS, XRR_MIRROR_J_MAX_MS);
+        s_bulk_tl.j_ms += _max(-steps, _min(steps, target - s_bulk_tl.j_ms));
+    }
+    xrr_stats().mir_j_ms = u32(s_bulk_tl.j_ms);
+
+    const u32 stamp_ms = static_cast<u32>(s64(host_ms) + s_bulk_tl.offset_ms + s_bulk_tl.j_ms);
 
     for (u16 i = 0; i < count; ++i)
     {
@@ -648,6 +678,16 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
 
         CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
         if (!mon) continue;
+
+        // Underrun: the render time already passed the newest sample although the
+        // buffer spans this spacing, so lateness, not a slow tier, made the mirror hold.
+        if ((mask & (AI_POS | AI_YAW | AI_AIM)) && !mon->NET.empty())
+        {
+            const u32 newest = mon->NET.back().dwTimeStamp;
+            if (stamp_ms > newest && stamp_ms - newest <= NET_Latency + u32(s_bulk_tl.j_ms)
+                && newest + NET_Latency < now_ms)
+                ++xrr_stats().mir_underruns;
+        }
 
         apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health, stamp_ms);
 

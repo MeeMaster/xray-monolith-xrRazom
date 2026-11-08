@@ -40,10 +40,10 @@ the engine destroys the mirrors itself.
 
 `XrrAiBroadcast::on_host_tick` (`ai/xrr_ai_broadcast.cpp`) runs on the host's main thread from
 `XrrNetManager::run_host_broadcasts`, once per frame, while the host has peers and is not settling
-after a transition. It does work only when its period has elapsed, and at most once per frame. The
-period is 16 ms, stretched to 33 ms when the number of tracked NPCs times the number of peers passes
-300, and to 66 ms past 600 (`target_period_ms`). The Hz figures below assume the 16 ms period and a
-host running at 60 FPS or more.
+after a transition. It ticks when 16 ms have elapsed (`XRR_TICK_PERIOD_MS`), at most once per frame.
+Below 62.5 FPS the tick is the frame, so every interval below stretches with it. The carried remainder
+(`m_accum`) is capped at one period, so a long slow stretch leaves no backlog that would tick every
+frame afterwards. The Hz figures below assume a host at 62.5 FPS or more.
 
 1. **One transmit entry per ready peer** (`PeerTx`). It holds the peer's avatar position, the avatar's
    body facing flattened to the horizontal plane (the stand-in for its camera), and whether the peer is
@@ -51,12 +51,29 @@ host running at 60 FPS or more.
 2. **The eligibility sweep.** For each tracked NPC that is alive and has a `NET` queue, and for each
    peer, `relevance_skip` gives the interval at which this peer wants it. The NPC is due for a peer when
    that many ticks have passed since its last check for that peer. An NPC due for no peer is skipped.
-3. **Extract once per NPC** (`extract_and_dispatch_global`), at most 20 per tick (`XRR_AMORT_CAP`),
-   round-robin over the due list. Extraction reads the NPC's state and detects its reliable edges
-   against the entity-wide baseline (below).
-4. **One delta per due peer.** The state is compared with what that peer last received, and the changed
-   fields (`AiStateMask`) are appended to that peer's packet.
-5. **Flush:** one `ALIFE_NPC_STATE_BULK` per peer, through `send_rpc_to_conn_unreliable`.
+   The sweep also takes each pair's lateness, the ticks since its last check divided by that interval.
+   A peer with no baseline for the NPC yet counts as infinitely late.
+3. **Latest first.** The due list is sorted: NPCs with an infinitely late peer first, then by their
+   largest finite lateness. Lateness is relative to each NPC's own interval, so with one peer, overload
+   slows every tier by the same factor, and an NPC left out grows later every tick until it wins. One
+   order serves every peer, keyed on an NPC's latest peer, so with several peers a packet does not fill
+   in that peer's own order: an NPC 1.0 late for peer A and 5.0 for peer B takes A's room ahead of one
+   4.0 late for A alone. It corrects itself, as the skipped NPC grows later each tick †. When a peer
+   joins, every NPC is new to it, and the finite part keeps the other peers' latest NPCs first. Part-way
+   through, the NPCs still new to the joiner sort ahead of every other NPC, however late: about 9 ticks
+   at 234 NPCs.
+4. **Extract once per NPC** (`extract_and_dispatch_global`), at most `XRR_EXTRACT_CEIL` (64) per tick,
+   a CPU bound. An NPC is extracted only if one of its due peers' packets has room for another entry;
+   one due only for full peers is skipped untouched and stays due. Extraction reads the NPC's state and
+   detects its reliable edges against the entity-wide baseline (below), so a peer skipped for room
+   does not miss an edge another peer received. An NPC not extracted sends its edges later, to every
+   peer, and an edge that rises and falls between two extractions is not seen at all.
+5. **One delta per due peer with room.** The state is compared with what that peer last received, and
+   the changed fields (`AiStateMask`) are appended to that peer's packet. The room test comes before the
+   peer's baseline is created, so a skip never leaves an empty baseline behind.
+6. **Flush:** one `ALIFE_NPC_STATE_BULK` per peer, through `send_rpc_to_conn_unreliable` with NoNagle,
+   so it is not held back to coalesce with later messages. It still goes out behind whatever was queued
+   earlier in the frame (see [the packet](#the-packet)).
 
 The NPCs it tracks (`m_alive_npcs`) are seeded from the object list on the first tick, then added as
 they come online. An id whose object is gone is pruned, with all its baselines, so a reused id never
@@ -71,8 +88,8 @@ looks like a known NPC. Avatars are never tracked.
 |---|---|
 | 0–50 m | every tick (~60 Hz) |
 | 50–100 m | every 3rd tick (~20 Hz) |
-| 100–200 m | every 6th (~10 Hz) |
-| past 200 m | every 8th (~7.5 Hz) |
+| 100–200 m | every 3rd (~20 Hz) |
+| past 200 m | every 8th (~7.5 Hz), but only inside the cone-leave grace: nothing past 200 m is in the cone, so in practice every 12th (~5 Hz) |
 | outside the view cone | every 12th or slower (≤ 5 Hz) |
 | inside a scoped peer's sightline | every 3rd or faster (≥ 20 Hz) |
 
@@ -114,10 +131,16 @@ target.
 `ALIFE_NPC_STATE_BULK` is `u32 tick, u32 host_ms, u16 count`, then the entries. `host_ms` is the
 host's `timeServer()`, the sender's timeline for every sample in the packet. One packet per peer per
 tick must fit 1100 bytes, a single UDP datagram, because an unreliable message that fragments is lost
-whole when one fragment drops. A `static_assert` holds `XRR_AMORT_CAP × XRR_MAX_ENTRY_BYTES + 10`
-at or under that limit. Raising the cap needs a second chunk, and the peer's receive thinning (the last 4
-bulks per sender per frame, see [networking.md](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps))
-would have to keep both.
+whole when one fragment drops. An entry is written only while `XRR_MAX_ENTRY_BYTES` (the worst-case
+entry, rounded up) still fits, which holds the limit by construction. A second chunk per tick is not
+used: the peer's receive thinning (the last 4 bulks per sender per frame, see
+[networking.md](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)) would have to keep
+both. Whether GNS can still split a NoNagle bulk with data queued before it has not been checked †.
+
+**What a full packet costs.** Up to 1,100 B × ~62 ticks ≈ 69 KB/s per peer. A dropped full packet loses
+more deltas, and the heartbeat does not carry `AI_WEAPON_STATE` or `AI_INVULN`, so a lost change of a
+still NPC waits for its next change. Under pressure `last_sent_tick` ages, so heartbeat resends grow
+exactly when bytes are short.
 
 ### Reliable edges
 
@@ -141,7 +164,11 @@ every peer, in view or not.
 ### Peer: applying a sample
 
 `xrr_apply_npc_state_bulk` (`mirror/xrr_mirror_apply.cpp`) maps `host_ms` onto the peer's clock with
-an offset and pushes each sample into the mirror's `NET` queue (`apply_net_update`).
+an offset plus an allowance `J`, and pushes each sample into the mirror's `NET` queue
+(`apply_net_update`). The offset follows the fastest arrival; `J` (16–60 ms) covers how much later a
+typical packet comes, so the mirror renders `NET_Latency + J` behind the host and a late sample still
+arrives before the render time passes the previous one. How `J` is built and what it shifts:
+[NPC refresh and interpolation](../engine/actor-avatar-npc.md#npc-refresh-and-interpolation).
 `CCustomMonster::UpdateCL` then interpolates the queue, as for any vanilla network object; the rules of
 that buffer are in [NPC refresh and interpolation](../engine/actor-avatar-npc.md#npc-refresh-and-interpolation).
 
@@ -185,9 +212,9 @@ near the host's camera, so the host extends each of its distance throttles to th
 |---|---|---|---|
 | A-life online / offline | the host actor | the nearest avatar | `xrr_nearest_actor_distance`, [alife-objects-ids.md](../engine/alife-objects-ids.md#online-and-offline) |
 | AI think rate (`shedule_Scale`) | the host camera | the nearest avatar, in any direction | `CCustomMonster::shedule_Scale` |
-| Per-frame `UpdateCL` (crow) | the host camera | 25 m around each avatar, a ~140° wedge to 100 m, and the scope sightline | `crow_classify`, `mirror/xrr_mirror_registry.cpp` |
+| Per-frame `UpdateCL` (crow) | the host camera | 25 m around each avatar, a ~140° wedge to 200 m (100 m sphere if its facing is unknown), and the scope sightline | `crow_classify`, `mirror/xrr_mirror_registry.cpp` |
 | The NPC's held weapon | its owner's crow | the same, so it can fire more than once per think | `CWeapon::AlwaysTheCrow` |
-| Bone computation (MT) | the host camera's frustum | a 100 m sphere around each avatar, and the scope sightline capped at fog distance | `CalculateBonesThread`, `xrEngine/EngineThreading.cpp` |
+| Bone computation (MT) | the host camera's frustum | a 100 m sphere around each avatar, the crow wedge to 200 m, and the scope sightline capped at fog distance | `CalculateBonesThread`, `xrEngine/EngineThreading.cpp` |
 
 The engine facts behind each row are in
 [NPC refresh and interpolation](../engine/actor-avatar-npc.md#npc-refresh-and-interpolation).
@@ -1046,8 +1073,9 @@ timeout.
 - **Locomotion is tuned for the near band only.** Mid and far bands are untuned.
 - **Foot-skate remains.** Position is wire-driven and the walk cycle runs open-loop. A possible polish
   is scaling the legs' blend rate by wire speed over config speed.
-- **The 20-per-tick extraction cap** stretches every NPC's interval under load; its analysis is item 9
-  of [83_complexity_audit.md](../perf/83_complexity_audit.md).
+- **Overload stretches every NPC's interval by the same factor** once a packet is full or
+  `XRR_EXTRACT_CEIL` is reached ([host: one tick](#host-one-tick)); `late=` in `[xrr-stats]` shows it.
+  With several peers only roughly: one order serves all of them, keyed on each NPC's latest peer.
 - **The scope tier is coarse.** The scoped bit is binary (no zoom factor), and the sightline is
   horizontal (pitch ignored). A peer scoping a crowded distant area force-crows a 30° × 600 m wedge on
   the host; watch host CPU there.

@@ -802,11 +802,14 @@ float xrr_nearest_actor_distance(const Fvector& obj_pos, float host_actor_dist)
     return (peer_dist < host_actor_dist) ? peer_dist : host_actor_dist;
 }
 
-// Host force-crows (full-rate UpdateCL) NPCs in any peer's core sphere, or in its
-// view wedge centered on the proxy's BODY facing, which trails a fast camera turn.
+// The wedge (on the proxy's body facing) reaches XRR_TX_RADIUS_SQ: a sent NPC the host
+// moves only at schedule rate gives the peer nothing new. CalculateBonesThread's
+// XRR_PEER_BONES_WEDGE_* must cover it.
 static const float XRR_PEER_CROW_CORE_SQ   =  25.f *  25.f;
-static const float XRR_PEER_CROW_RADIUS_SQ = 100.f * 100.f;
+static const float XRR_PEER_CROW_RADIUS_SQ = 200.f * 200.f;
 static const float XRR_PEER_CROW_COS2      = 0.117f;   // cos(70 deg)^2 → ~140 deg wedge (max FOV)
+// Unknown facing falls back to a sphere; at the wedge's reach it would crow every direction.
+static const float XRR_PEER_CROW_SPHERE_RADIUS_SQ = 100.f * 100.f;
 
 // Scope tier: a long thin sightline while a peer is scoped. Keep in sync with
 // XRR_SCOPE_TX_* in xrr_ai_broadcast.h.
@@ -826,9 +829,8 @@ static CrowVerdict crow_classify(const Fvector& pos, const XrrNetManager::PeerVi
     const bool within_scope  = (v.scoped && d_sq <= XRR_PEER_SCOPE_CROW_RADIUS_SQ);
     if (!within_normal && !within_scope) return CrowVerdict::None;
 
-    // Unknown facing: sphere fallback, never omnidirectionally over the scope range.
     if (v.fwd.x == 0.f && v.fwd.z == 0.f)
-        return within_normal ? CrowVerdict::Wedge : CrowVerdict::None;
+        return (d_sq <= XRR_PEER_CROW_SPHERE_RADIUS_SQ) ? CrowVerdict::Wedge : CrowVerdict::None;
 
     // fwd is unit-length in XZ, so dot == horiz_dist * cos(angle): compare squared.
     const float dot = to.x * v.fwd.x + to.z * v.fwd.z;

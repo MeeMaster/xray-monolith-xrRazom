@@ -11,6 +11,9 @@ Dev-only. Nothing under `tools\` is staged, so none of this reaches a release or
 `-Save <name>` loads that host save instead of the test file's `save`, e.g.
 `-Gamma -Save test_place` for a test written against vanilla's `29`.
 
+`-ExtraArgs "<args>"` appends to every role's command line, for a test's own options:
+`npc_stream_budget.lua` takes `-xrr_stress N`, N creatures held fighting in the peers' far band.
+
 `-Gamma` takes the host from `$XrrGammaEnvs` (`-GammaEnv <name>`, default the Default row),
 launched with `ModOrganizer.exe -p <$XrrGammaProfile> run <exe> -a <args>`, and the peer from
 `$XrrGammaPeerRoot`. Deploy with `build_gamma.ps1` first; the test's `save` must exist in the
@@ -23,6 +26,23 @@ GAMMA game's `appdata\savedgames`. An MO2 the run started is closed at the end.
 and no `FATAL ERROR`, then exited cleanly: its log ends with
 `[xrLogger] InternalCloseLog called` and the process returned 0. A role that
 passed but failed that last check is reported as `CRASH at exit`.
+
+## Two peers
+
+```powershell
+.\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer -Peer2 peer2                          # all on this PC
+.\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer -Gamma -Peer2 remote -Save test_place  # 2nd peer on the other PC
+```
+
+`-Peer2 <name>` adds a role `peer2`: a `$XrrDeployTargets` row, or with `-Gamma` a
+`$XrrGammaEnvs` row. It runs the test's `peer` function and logs as `[xrr_test][peer2]`.
+- Each role is launched on the previous one's `READY`, so the peers join one at a time.
+- The host sets the peer var `xrr_t_go` on every peer once all are in and named; peers wait
+  for it before `peer(t)`, so none runs and leaves before the last has joined.
+- A peer whose record the host's save lacks gets character creation; the runner presses
+  Start with the defaults. A save written once everyone is in (`npc_stream_budget.lua`
+  writes `xrr_test_pump`) carries every peer's record, for a returning-player join.
+- A peer still running 90 s after the host has exited is killed.
 
 ## Two PCs
 
@@ -73,7 +93,7 @@ return {
     save      = "<host save name>",   -- loaded from the host's main menu
     connect   = "127.0.0.1:27015",     -- optional, peer's target
     timeout   = 300,                   -- seconds from the role's first update
-    join_timeout = 300,                -- host waits this long for -Peer peers before host(t)
+    join_timeout = 600,                -- host waits for the peers (default 300 s each), peers for its go
     peer_grace = 120,                  -- host waits this long for peers to quit first
     keep_open = false,                 -- true: don't quit at the end (debugging)
     host = function(t) ... end,

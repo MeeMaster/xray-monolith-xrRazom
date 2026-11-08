@@ -293,8 +293,9 @@ public:
     // re-arm on false instead of trusting its own bookkeeping.
     static bool send_reliable(HSteamNetConnection conn, XrrMsgType type,
                               const xr_vector<u8>& payload);
+    // no_nagle: send now instead of waiting to coalesce with later messages.
     static void send_unreliable(HSteamNetConnection conn, XrrMsgType type,
-                                const xr_vector<u8>& payload);
+                                const xr_vector<u8>& payload, bool no_nagle = false);
     // False if ANY recipient's send failed.
     static bool broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
                                    XrrMsgType type, const xr_vector<u8>& payload);

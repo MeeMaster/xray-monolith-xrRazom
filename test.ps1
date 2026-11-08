@@ -39,6 +39,13 @@
     to the game process. An MO2 this run started is closed at the end. Run
     build_gamma.ps1 first.
 
+.PARAMETER Peer2
+    A second peer, started once the first reports READY: a $XrrDeployTargets name,
+    or with -Gamma a $XrrGammaEnvs name. It runs the test's peer function.
+
+.PARAMETER ExtraArgs
+    Appended to every role's command line, for a test's own options (e.g. "-xrr_stress 40").
+
 .PARAMETER Exe
     Exe in the install's bin\. Default: AnomalyDX11AVX.exe.
 
@@ -55,6 +62,7 @@
     .\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer -PeerTarget remote
     .\test.ps1 -Test tools\xrr_test\tests\squad_rows.lua -Peer -Gamma
     .\test.ps1 -Test tools\xrr_test\tests\squad_rows.lua -Peer -Gamma -GammaPeerEnv remote
+    .\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer -Gamma -Peer2 remote
 #>
 param(
     [Parameter(Mandatory = $true)][string] $Test,
@@ -64,6 +72,8 @@ param(
     [switch] $Gamma,
     [string] $GammaEnv = '',
     [string] $GammaPeerEnv = '',
+    [string] $Peer2 = '',
+    [string] $ExtraArgs = '',
     [string] $Exe = 'AnomalyDX11AVX.exe',
     [int] $TimeoutSec = 600,
     [string] $Save = ''
@@ -87,12 +97,15 @@ $forced = @{
     host = @('g_always_active on', 'keypress_on_start off', 'xrr_host_session on', 'xrr_host_steam off')
     peer = @('g_always_active on', 'keypress_on_start off')
 }
+$forced.peer2 = $forced.peer
 
+if ($Peer2 -and -not $Peer) { throw '-Peer2 needs -Peer.' }
 $roles = @(@{ Role = 'host'; Target = $HostTarget })
-if ($Peer) { $roles += @{ Role = 'peer'; Target = $PeerTarget } }
+if ($Peer)  { $roles += @{ Role = 'peer'; Target = $PeerTarget } }
+if ($Peer2) { $roles += @{ Role = 'peer2'; Target = $Peer2 } }
 
 function Resolve-GammaInstall([string] $Role) {
-    $envName = if ($Role -eq 'host') { $GammaEnv } else { $GammaPeerEnv }
+    $envName = switch ($Role) { 'host' { $GammaEnv } 'peer' { $GammaPeerEnv } default { $Peer2 } }
     if ($Role -eq 'host' -or $envName) {
         $e = @(Resolve-XrrGammaEnvs -Xrr $xrr -Names @($envName | Where-Object { $_ }))[0]
         return [pscustomobject]@{ Name = "gamma-$($e.Name)"; Root = $e.Game; Bin = $e.Bin; Gamedata = $e.Loose
@@ -211,6 +224,11 @@ foreach ($r in $roles) {
     }
 }
 
+$roots = @($roles | ForEach-Object { $_.Install.Root.TrimEnd('\').ToLowerInvariant() })
+if (($roots | Sort-Object -Unique).Count -lt $roots.Count) {
+    throw "Two roles resolve to one install: $(($roles | ForEach-Object { "$($_.Role)=$($_.Install.Root)" }) -join ', ')"
+}
+
 $remote = @($roles | Where-Object { $_.Install.IsRemote })
 foreach ($r in $remote) { Assert-Agent $r }
 if ($remote.Count) {
@@ -222,10 +240,9 @@ if ($remote.Count) {
     }
 }
 
-$connect = $null
-if ($Peer) {
-    if ($roles[0].Install.IsRemote)     { $connect = "$(Get-ServerAddress $roles[0].Server):27015" }
-    elseif ($roles[1].Install.IsRemote) { $connect = "$(Get-LanAddressToward $roles[1].Server):27015" }
+foreach ($r in $roles | Select-Object -Skip 1) {
+    if ($roles[0].Install.IsRemote) { $r.Connect = "$(Get-ServerAddress $roles[0].Server):27015" }
+    elseif ($r.Install.IsRemote)    { $r.Connect = "$(Get-LanAddressToward $r.Server):27015" }
 }
 
 function Start-Role($r) {
@@ -259,9 +276,10 @@ function Start-Role($r) {
         $replArg = $repl
     }
 
-    $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_test `"$testArg`" -xrr_repl `"$replArg`""
+    $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_run $stamp -xrr_test `"$testArg`" -xrr_repl `"$replArg`""
     if ($Save) { $argLine += " -xrr_save `"$Save`"" }
-    if ($connect -and $r.Role -eq 'peer') { $argLine += " -xrr_connect $connect" }
+    if ($ExtraArgs) { $argLine += " $ExtraArgs" }
+    if ($r.Connect) { $argLine += " -xrr_connect $($r.Connect)" }
     Write-Host "[$($r.Role)] $($r.ExePath) $argLine" -ForegroundColor Cyan
     if ($r.Install.IsRemote) {
         Start-RemoteRole $r $argLine
@@ -321,19 +339,26 @@ function Start-Mo2Game($r, [string] $argLine) {
 
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
 try {
-    Start-Role $roles[0]
-
-    if ($Peer) {
-        Write-Host '[peer] waiting for host READY...' -ForegroundColor DarkGray
-        while ((Read-SharedText (Get-RoleLog $roles[0])) -notmatch '\[xrr_test\]\[host\] READY') {
-            if (Test-RoleExited $roles[0]) { throw 'Host exited before READY.' }
-            if ((Get-Date) -gt $deadline) { throw 'Timed out waiting for host READY.' }
-            Start-Sleep -Seconds 2
+    # Each role starts on the previous one's READY, so the peers join one at a time.
+    for ($i = 0; $i -lt $roles.Count; $i++) {
+        if ($i) {
+            $prev = $roles[$i - 1]
+            Write-Host "[$($roles[$i].Role)] waiting for $($prev.Role) READY..." -ForegroundColor DarkGray
+            while ((Read-SharedText (Get-RoleLog $prev)) -notmatch "\[xrr_test\]\[$($prev.Role)\] READY") {
+                if (Test-RoleExited $prev) { throw "$($prev.Role) exited before READY." }
+                if ((Get-Date) -gt $deadline) { throw "Timed out waiting for $($prev.Role) READY." }
+                Start-Sleep -Seconds 2
+            }
         }
-        Start-Role $roles[1]
+        Start-Role $roles[$i]
     }
 
+    # The host outlives its peers, so a peer still running 90 s after it is stuck.
     foreach ($r in $roles) {
+        if ($r -ne $roles[0] -and (Test-RoleExited $roles[0])) {
+            $cap = (Get-Date).AddSeconds(90)
+            if ($cap -lt $deadline) { $deadline = $cap }
+        }
         $left = [int][Math]::Max(0, ($deadline - (Get-Date)).TotalMilliseconds)
         if (-not (Wait-Role $r $left)) {
             Write-Host "[$($r.Role)] still running at the deadline - killed" -ForegroundColor Red

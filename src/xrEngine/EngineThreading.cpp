@@ -12,12 +12,13 @@
 #include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_peer_anchors
 #include <unordered_set>
 
-// xrRazom: must cover the peer crow wedge (XRR_PEER_CROW_RADIUS_SQ,
-// xrr_mirror_registry.cpp): a crowed NPC without per-frame bones plays IK root
-// motion on frozen bones. Not `ik_calc_dist`, so retuning that cvar cannot
-// shrink the co-op bubble.
-static const float XRR_PEER_BONES_RADIUS    = 100.f;
-static const float XRR_PEER_BONES_RADIUS_SQ = XRR_PEER_BONES_RADIUS * XRR_PEER_BONES_RADIUS;
+// xrRazom: must cover the peer crow wedge (XRR_PEER_CROW_*): a crowed NPC without bones
+// plays IK root motion on frozen bones, and that motion is the streamed position.
+// Not `ik_calc_dist`, so retuning that cvar cannot shrink the co-op bubble.
+static const float XRR_PEER_BONES_RADIUS       = 100.f;
+static const float XRR_PEER_BONES_RADIUS_SQ    = XRR_PEER_BONES_RADIUS * XRR_PEER_BONES_RADIUS;
+static const float XRR_PEER_BONES_WEDGE_RADIUS = 200.f;
+static const float XRR_PEER_BONES_WEDGE_COS2   = 0.117f;   // cos(70 deg)^2 → ~140 deg wedge
 // xrRazom: a scoped peer's sightline, the counterpart of the host camera's
 // frustum branch. Keep in sync with XRR_PEER_SCOPE_CROW_* (xrr_mirror_registry.cpp)
 // and XRR_SCOPE_TX_* (xrr_ai_broadcast.h).
@@ -146,14 +147,13 @@ void XRay::Engine::CalculateBonesThread()
 
 			// Unknown facing → no cone to build; fall back to the near sphere only
 			// (same rule as crow_classify's unknown-facing branch).
-			const bool  scoped   = peer.scoped && (peer.fwd.x != 0.f || peer.fwd.z != 0.f);
-			float       reach    = XRR_PEER_BONES_RADIUS;
-			if (scoped)
-			{
-				const float scope_reach = (xrr_fog < XRR_PEER_SCOPE_BONES_RADIUS) ? xrr_fog : XRR_PEER_SCOPE_BONES_RADIUS;
-				if (scope_reach > reach) reach = scope_reach;
-			}
-			const float reach_sq = reach * reach;
+			const bool  facing   = (peer.fwd.x != 0.f || peer.fwd.z != 0.f);
+			const bool  scoped   = peer.scoped && facing;
+			const float scope_reach = scoped ? _min(xrr_fog, XRR_PEER_SCOPE_BONES_RADIUS) : 0.f;
+			const float scope_sq = scope_reach * scope_reach;
+			const float wedge_sq = facing ? XRR_PEER_BONES_WEDGE_RADIUS * XRR_PEER_BONES_WEDGE_RADIUS : 0.f;
+			float       reach    = facing ? XRR_PEER_BONES_WEDGE_RADIUS : XRR_PEER_BONES_RADIUS;
+			if (scope_reach > reach) reach = scope_reach;
 
 			g_SpatialSpace->q_sphere(
 				xrr_peer_spatials,
@@ -168,21 +168,23 @@ void XRay::Engine::CalculateBonesThread()
 				if (!spatial || s_xrr_seen.count(spatial.get()))
 					continue;   // null, or already admitted by the host camera / an earlier peer
 
-				// Near sphere: any angle. Beyond it, only the scoped sightline
-				// admits (sqrt-free horizontal cone, same math as crow_classify).
+				// Near sphere: any angle. Beyond it, the view wedge or the scoped
+				// sightline (sqrt-free horizontal cones, same math as crow_classify).
+				// The reach tests also drop q_sphere's box-corner overshoot.
 				Fvector to;
 				to.sub(spatial->spatial.sphere.P, peer.pos);
 				const float d_sq = to.square_magnitude();
 				if (d_sq >= XRR_PEER_BONES_RADIUS_SQ)
 				{
-					if (!scoped || d_sq > reach_sq)
-						continue;   // includes q_sphere's box-corner overshoot
 					const float dot = to.x * peer.fwd.x + to.z * peer.fwd.z;
 					if (dot <= 0.f)
-						continue;   // behind the peer
+						continue;   // behind the peer, or facing unknown
+					const float dot_sq   = dot * dot;
 					const float horiz_sq = to.x * to.x + to.z * to.z;
-					if (dot * dot < XRR_PEER_SCOPE_BONES_COS2 * horiz_sq)
-						continue;   // outside the ~30 deg sightline
+					const bool in_wedge = d_sq <= wedge_sq && dot_sq >= XRR_PEER_BONES_WEDGE_COS2 * horiz_sq;
+					const bool in_scope = d_sq <= scope_sq && dot_sq >= XRR_PEER_SCOPE_BONES_COS2 * horiz_sq;
+					if (!in_wedge && !in_scope)
+						continue;
 				}
 
 				spatial->spatial_updatesector();
