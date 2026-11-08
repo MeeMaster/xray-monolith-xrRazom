@@ -11,6 +11,9 @@ Dev-only. Nothing under `tools\` is staged, so none of this reaches a release or
 `-Save <name>` loads that host save instead of the test file's `save`, e.g.
 `-Gamma -Save test_place` for a test written against vanilla's `29`.
 
+`-ExtraArgs "<args>"` appends to every role's command line, for a test's own options:
+`npc_stream_budget.lua` takes `-xrr_stress N`, N creatures held fighting in the peers' far band.
+
 `-Gamma` takes the host from `$XrrGammaEnvs` (`-GammaEnv <name>`, default the Default row),
 launched with `ModOrganizer.exe -p <$XrrGammaProfile> run <exe> -a <args>`, and the peer from
 `$XrrGammaPeerRoot`. Deploy with `build_gamma.ps1` first; the test's `save` must exist in the

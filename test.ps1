@@ -43,6 +43,9 @@
     A second peer, started once the first reports READY: a $XrrDeployTargets name,
     or with -Gamma a $XrrGammaEnvs name. It runs the test's peer function.
 
+.PARAMETER ExtraArgs
+    Appended to every role's command line, for a test's own options (e.g. "-xrr_stress 40").
+
 .PARAMETER Exe
     Exe in the install's bin\. Default: AnomalyDX11AVX.exe.
 
@@ -70,6 +73,7 @@ param(
     [string] $GammaEnv = '',
     [string] $GammaPeerEnv = '',
     [string] $Peer2 = '',
+    [string] $ExtraArgs = '',
     [string] $Exe = 'AnomalyDX11AVX.exe',
     [int] $TimeoutSec = 600,
     [string] $Save = ''
@@ -220,6 +224,11 @@ foreach ($r in $roles) {
     }
 }
 
+$roots = @($roles | ForEach-Object { $_.Install.Root.TrimEnd('\').ToLowerInvariant() })
+if (($roots | Sort-Object -Unique).Count -lt $roots.Count) {
+    throw "Two roles resolve to one install: $(($roles | ForEach-Object { "$($_.Role)=$($_.Install.Root)" }) -join ', ')"
+}
+
 $remote = @($roles | Where-Object { $_.Install.IsRemote })
 foreach ($r in $remote) { Assert-Agent $r }
 if ($remote.Count) {
@@ -267,8 +276,9 @@ function Start-Role($r) {
         $replArg = $repl
     }
 
-    $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_test `"$testArg`" -xrr_repl `"$replArg`""
+    $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_run $stamp -xrr_test `"$testArg`" -xrr_repl `"$replArg`""
     if ($Save) { $argLine += " -xrr_save `"$Save`"" }
+    if ($ExtraArgs) { $argLine += " $ExtraArgs" }
     if ($r.Connect) { $argLine += " -xrr_connect $($r.Connect)" }
     Write-Host "[$($r.Role)] $($r.ExePath) $argLine" -ForegroundColor Cyan
     if ($r.Install.IsRemote) {

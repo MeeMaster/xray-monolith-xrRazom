@@ -61,6 +61,75 @@ local function level_smarts(pos)
     return list
 end
 
+-- test.ps1 -ExtraArgs "-xrr_stress N": the host holds N creatures fighting in the peers'
+-- 100-200 m band (idle ones send almost nothing), and releases them, corpses too, at the end.
+local STRESS = tonumber(command_line():match("%-xrr_stress%s+(%d+)")) or 0
+local STRESS_GROUPS = {
+    { "sim_default_bandit_2", "sim_default_bandit_3" },
+    { "sim_default_duty_2",   "sim_default_duty_3" },
+    { "dog_normal", "pseudodog_normal", "flesh_normal", "boar_normal" },
+}
+
+-- Groups at the far side of the smart from the peers, the stalkers 50 m apart and the
+-- mutants between them, each creature scattered over the grid around its group.
+local function stress_new(sm, dir)
+    local side = vector():set(-dir.z, 0, dir.x)
+    local _, far_v = grid_walk(sm.m_level_vertex_id, vector():set(-dir.x, 0, -dir.z), 40)
+    local s = { sm = sm, dir = dir, ids = {}, centers = {}, spawned = 0 }
+    for g, off in ipairs({ -25, 25, 0 }) do
+        local _, v = grid_walk(far_v, off < 0 and vector():set(-side.x, 0, -side.z) or side, math.abs(off))
+        s.centers[g] = v
+    end
+    return s
+end
+
+local function stress_alive(s)
+    local sim, n = alife(), 0
+    for _, id in ipairs(s.ids) do
+        local se = sim:object(id)
+        if se and se:alive() then n = n + 1 end
+    end
+    return n
+end
+
+-- Fights end in seconds, so the load is held by replacing the dead, up to 4x STRESS.
+local function stress_top_up(s)
+    for _ = stress_alive(s) + 1, STRESS do
+        if s.spawned >= 4 * STRESS then return end
+        s.spawned = s.spawned + 1
+        local g = (s.spawned - 1) % #STRESS_GROUPS + 1
+        local secs = STRESS_GROUPS[g]
+        local sec = secs[math.random(#secs)]
+        if ini_sys:section_exist(sec) then
+            local pos, v = grid_walk(s.centers[g], rotated(s.dir, math.random(0, 359)), math.random(2, 15))
+            local se = alife_create(sec, pos, v, s.sm.m_game_vertex_id)
+            if se then s.ids[#s.ids + 1] = se.id end
+        end
+    end
+end
+
+-- Waits sec, topping the creatures up every 5 s when stressing.
+local function stress_wait(t, s, sec)
+    if not s then return t.wait(sec) end
+    for _ = 1, math.ceil(sec / 5) do
+        stress_top_up(s)
+        t.wait(5)
+    end
+    t.log(string.format("stress: %d alive, %d spawned so far", stress_alive(s), s.spawned))
+end
+
+local function stress_release(t, s)
+    local sim, left = alife(), 0
+    for _, id in ipairs(s.ids) do
+        local se = sim:object(id)
+        if se then
+            if se:alive() then left = left + 1 end
+            sim:release(se, true)
+        end
+    end
+    t.log(string.format("stress: released %d, %d still alive", #s.ids, left))
+end
+
 local function zoom_key() return bind_to_dik(key_bindings.kWPN_ZOOM) end
 
 -- The base save has no peer record, so the peer's first join stops at character
@@ -134,6 +203,12 @@ return {
             heads[nick] = string.format("%.2f,%.2f,%.2f,%.3f,%.3f", spot.x, spot.y, spot.z, face.x, face.z)
         end
 
+        local stress
+        if STRESS > 0 then
+            stress = stress_new(sm, dir)
+            stress_wait(t, stress, 20)   -- online, and engaged
+        end
+
         for _, ph in ipairs({ "noz", "zoom" }) do
             for _, nick in ipairs(nicks) do p:SetPeerVarOf(nick, PHASE, heads[nick] .. "|" .. ph) end
             for _, nick in ipairs(nicks) do
@@ -144,9 +219,10 @@ return {
                 t.log("PHASE " .. ph .. " " .. nick .. " ack " .. p:GetPeerVarOf(nick, ACK))
             end
             t.log("PHASE " .. ph .. " begin")
-            t.wait(PHASE_SEC)
+            stress_wait(t, stress, PHASE_SEC)
             t.log("PHASE " .. ph .. " end")
         end
+        if stress then stress_release(t, stress) end
         for _, nick in ipairs(nicks) do p:SetPeerVarOf(nick, PHASE, "done") end
         t.wait(2)
         for _, nick in ipairs(nicks) do
