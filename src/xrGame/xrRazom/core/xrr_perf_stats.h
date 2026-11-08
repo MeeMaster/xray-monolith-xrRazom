@@ -25,10 +25,9 @@ struct XrrPerfStats
     u32 bcast_eligible     = 0;
     u32 bcast_emitted      = 0;
     u32 bcast_scan_us      = 0;
-    // Per 10 s window. extract_us times the send loop of each tick that had a due NPC.
-    // late = (tick - last check) / skip, sampled per due (NPC, peer) pair with a
-    // baseline on every sweep it stays due; 1.0 = on time. A skip that drops
-    // (scope on, cone entry) reads late at once.
+    // Per 10 s window. extract_us: the send loop of each tick with a due NPC. late:
+    // (tick - last check) / skip per due (NPC, peer) pair, 1.0 = on time; a skip that
+    // drops (scope on, cone entry) reads late at once.
     u32   bcast_extract_us_sum   = 0;
     u32   bcast_extract_us_max   = 0;
     u32   bcast_extract_ticks    = 0;

@@ -374,7 +374,8 @@ never crows in every direction.
 **xrRazom: the stream is scheduled by lateness, not by distance.** Each tick serves the NPCs latest
 relative to their own interval first ([npc_mirror_sync.md](../guides/npc_mirror_sync.md#host-one-tick)).
 Near-first would starve far mirrors; a capped near share would need a split constant and starve whatever
-shares the remainder. Under lateness, overload slows every tier by the same factor, and a new tier (the
+shares the remainder. Under lateness, overload slows every tier by the same factor (with several peers
+only roughly: one order serves them all), and a new tier (the
 scope tier is one) joins the order with no rule of its own. The limits are bytes (one 1,100 B packet per
 peer per tick) and CPU (`XRR_EXTRACT_CEIL` extractions per tick). The tick period is a fixed 16 ms: the
 old load tiers were defended on sweep cost, and the sweep measured 43–82 µs at 234 NPCs. The earlier

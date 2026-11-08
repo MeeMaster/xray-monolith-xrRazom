@@ -54,8 +54,11 @@ frame afterwards. The Hz figures below assume a host at 62.5 FPS or more.
    The sweep also takes each pair's lateness, the ticks since its last check divided by that interval.
    A peer with no baseline for the NPC yet counts as infinitely late.
 3. **Latest first.** The due list is sorted: NPCs with an infinitely late peer first, then by their
-   largest finite lateness. Lateness is relative to each NPC's own interval, so under overload every tier
-   slows by the same factor, and an NPC left out grows later every tick until it wins. When a peer
+   largest finite lateness. Lateness is relative to each NPC's own interval, so with one peer, overload
+   slows every tier by the same factor, and an NPC left out grows later every tick until it wins. One
+   order serves every peer, keyed on an NPC's latest peer, so with several peers a packet does not fill
+   in that peer's own order: an NPC 1.0 late for peer A and 5.0 for peer B takes A's room ahead of one
+   4.0 late for A alone. It corrects itself, as the skipped NPC grows later each tick †. When a peer
    joins, every NPC is new to it, and the finite part keeps the other peers' latest NPCs first. Part-way
    through, the NPCs still new to the joiner sort ahead of every other NPC, however late: about 9 ticks
    at 234 NPCs.
@@ -69,7 +72,8 @@ frame afterwards. The Hz figures below assume a host at 62.5 FPS or more.
    the changed fields (`AiStateMask`) are appended to that peer's packet. The room test comes before the
    peer's baseline is created, so a skip never leaves an empty baseline behind.
 6. **Flush:** one `ALIFE_NPC_STATE_BULK` per peer, through `send_rpc_to_conn_unreliable` with NoNagle,
-   so it is not held back to coalesce with later messages (see [the packet](#the-packet)).
+   so it is not held back to coalesce with later messages. It still goes out behind whatever was queued
+   earlier in the frame (see [the packet](#the-packet)).
 
 The NPCs it tracks (`m_alive_npcs`) are seeded from the object list on the first tick, then added as
 they come online. An id whose object is gone is pruned, with all its baselines, so a reused id never
@@ -1071,6 +1075,7 @@ timeout.
   is scaling the legs' blend rate by wire speed over config speed.
 - **Overload stretches every NPC's interval by the same factor** once a packet is full or
   `XRR_EXTRACT_CEIL` is reached ([host: one tick](#host-one-tick)); `late=` in `[xrr-stats]` shows it.
+  With several peers only roughly: one order serves all of them, keyed on each NPC's latest peer.
 - **The scope tier is coarse.** The scoped bit is binary (no zoom factor), and the sightline is
   horizontal (pitch ignored). A peer scoping a crowded distant area force-crows a 30° × 600 m wedge on
   the host; watch host CPU there.

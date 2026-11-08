@@ -802,9 +802,7 @@ float xrr_nearest_actor_distance(const Fvector& obj_pos, float host_actor_dist)
     return (peer_dist < host_actor_dist) ? peer_dist : host_actor_dist;
 }
 
-// Host force-crows (full-rate UpdateCL) NPCs in any peer's core sphere, or in its
-// view wedge centered on the proxy's BODY facing, which trails a fast camera turn.
-// The wedge reaches XRR_TX_RADIUS_SQ (xrr_ai_broadcast.h): a sent NPC the host
+// The wedge (on the proxy's body facing) reaches XRR_TX_RADIUS_SQ: a sent NPC the host
 // moves only at schedule rate gives the peer nothing new. CalculateBonesThread's
 // XRR_PEER_BONES_WEDGE_* must cover it.
 static const float XRR_PEER_CROW_CORE_SQ   =  25.f *  25.f;

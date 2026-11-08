@@ -18,11 +18,9 @@ namespace {
     std::unordered_map<u16, u8>  s_last_ability;
     std::unordered_map<u16, u32> s_shield_particle_time;
 
-    // NET stamps are host_ms + offset + J so inter-sample dt is the host's send spacing,
-    // not receive jitter. The offset snaps down on any faster arrival (nothing beats
-    // the minimum path delay) and creeps up 1 ms/s to follow clock drift. J delays the
-    // mirror timeline past NET_Latency by the arrival lateness seen lately plus a margin,
-    // so a typical late sample still lands before the render time passes the last one.
+    // Stamps are host_ms + offset + J, so dt is the host's send spacing, not jitter. The
+    // offset tracks the fastest arrival (creeping 1 ms/s for drift); J, the recent lateness
+    // plus a margin, lets a late sample land before the render time passes the last one.
     struct BulkTimeline
     {
         bool valid       { false };
@@ -91,11 +89,10 @@ using namespace MonsterSpace;
 // for bursts between shedule_Update prune ticks.
 static const u32 NET_DEQUE_MAX = 12;
 
-// The mirror timeline allowance J = late_ms + margin. Its cap keeps the rebase base
-// (stamp − COMPRESS_WINDOW_MS in apply_net_update) behind the render time
-// (now − NET_Latency). It moves at most 1 ms per period: each step changes the dt
-// between stamps, which the stalker's speed estimate and the ODE velocity read.
-static const s64 XRR_MIRROR_J_MARGIN_MS = 16;   // one host frame: what turns ~0 slack into some
+// The cap keeps apply_net_update's rebase base (stamp − COMPRESS_WINDOW_MS) behind the
+// render time. J moves 1 ms per step: each step changes the dt between stamps, which
+// the stalker's speed estimate and the ODE velocity read.
+static const s64 XRR_MIRROR_J_MARGIN_MS = 16;   // one host frame
 static const s64 XRR_MIRROR_J_MAX_MS    = 60;
 static const u32 XRR_MIRROR_J_STEP_MS   = 100;
 // The lateness term forgets faster than J slews, or one spike would pin J at the cap.

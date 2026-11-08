@@ -837,9 +837,8 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     }
 }
 
-// At most one tick per call, one call per host frame, so below 62.5 FPS the tick
-// is the frame. The carried remainder is capped at one period: an unbounded
-// backlog would tick every frame for minutes once the frame rate recovers.
+// One tick per call at most, so below 62.5 FPS the tick is the frame. The carry is
+// capped at one period, or a backlog would tick every frame once FPS recovers.
 static constexpr u32 XRR_TICK_PERIOD_MS = 16;
 
 void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
@@ -991,9 +990,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     CTimerBase extract_timer;
     extract_timer.Start();
 
-    // Latest first: lateness is relative to each NPC's own interval, so under
-    // overload every tier slows by the same factor. Fresh pairs lead; the finite
-    // lateness keeps the other peers' latest NPCs ahead through a join.
+    // Latest first, by each NPC's own interval, so overload slows every tier alike;
+    // one order serves all peers, so with several it is the NPC's worst peer's.
+    // Fresh pairs lead; finite lateness keeps the other peers' order through a join.
     std::sort(eligible.begin(), eligible.end(), [](const NpcEntry& a, const NpcEntry& b)
     {
         if (a.fresh != b.fresh) return a.fresh;
@@ -1070,8 +1069,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         ++st.bcast_extract_ticks;
     }
 
-    // NoNagle: a full bulk held back to coalesce with later messages could be
-    // split across datagrams.
+    // NoNagle: sent this frame instead of held to coalesce with later messages.
     u32 bytes_max = 0;
     for (PeerTx& t : tx)
     {

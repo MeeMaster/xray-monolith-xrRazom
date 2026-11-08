@@ -2,7 +2,8 @@
 
 Status: built, all four stages, and run in the scripted pump-station test
 (`tools/xrr_test/tests/npc_stream_budget.lua`), and judged by eye in play on base Anomaly with one
-peer on the host's machine. Not yet run on GAMMA, across two machines or with more than one peer (†).
+peer on the host's machine. On GAMMA it has run scripted with two peers, one on a second machine,
+under light load only; GAMMA under load and by eye are open (†).
 
 Mirrors 100 m and more from a peer step and snap, with or without a scope. Three limits stack, and
 each one alone keeps the far NPCs choppy:
@@ -98,7 +99,8 @@ All in `XrrAiBroadcast::on_host_tick` (`ai/xrr_ai_broadcast.cpp`). Wire-neutral:
 **Why lateness rather than near-first.** Near-first starves far mirrors, and a capped near share
 needs a split constant, favours one band by hand, and starves whatever shares the remainder.
 Lateness divides by each NPC's own interval, so under overload every tier slows by the same factor,
-and an NPC left out grows later every tick until it wins. The scope tier, and any tier added later,
+and an NPC left out grows later every tick until it wins. With several peers this holds only
+roughly: extraction is per NPC, so one order, keyed on each NPC's latest peer, serves all of them. The scope tier, and any tier added later,
 join the order with no extra rule. This replaces the networking.md standing decision; that section is
 rewritten with Stage 1.
 
@@ -117,10 +119,9 @@ rewritten with Stage 1.
 - Twice-full packets lose twice the deltas per dropped packet. The heartbeat doesn't carry
   `AI_WEAPON_STATE` or `AI_INVULN`, so a lost change of a still NPC waits for its next change. This is
   true today and gets more likely.
-- The bulk is sent without `NoNagle`. Coalescing an 1,100 B bulk with other unreliable messages could
-  split it across datagrams, which the 1,100 B limit exists to prevent. Rare at 580 B today, likely
-  under Stage 1 †. Send the bulk with `k_nSteamNetworkingSend_UnreliableNoNagle`, or check that GNS
-  never fragments it.
+- Coalescing an 1,100 B bulk with other unreliable messages could split it across datagrams, which
+  the 1,100 B limit exists to prevent. The bulk is sent with `k_nSteamNetworkingSend_UnreliableNoNagle`,
+  so nothing later joins it; whether GNS splits it with data queued earlier in the frame is unchecked †.
 - Under pressure, `last_sent_tick` ages, so the heartbeat's full-mask resends grow exactly when bytes
   are short.
 - One `std::sort` of the due list per tick (90 entries at most in these sessions).

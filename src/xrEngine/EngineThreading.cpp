@@ -12,11 +12,9 @@
 #include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_peer_anchors
 #include <unordered_set>
 
-// xrRazom: must cover the peer crow wedge (XRR_PEER_CROW_*, xrr_mirror_registry.cpp):
-// a crowed NPC without per-frame bones plays IK root motion on frozen bones, and on
-// the host that motion is the streamed position. An any-angle sphere, then the
-// crow wedge's shape out to its reach. Not `ik_calc_dist`, so retuning that cvar
-// cannot shrink the co-op bubble.
+// xrRazom: must cover the peer crow wedge (XRR_PEER_CROW_*): a crowed NPC without bones
+// plays IK root motion on frozen bones, and that motion is the streamed position.
+// Not `ik_calc_dist`, so retuning that cvar cannot shrink the co-op bubble.
 static const float XRR_PEER_BONES_RADIUS       = 100.f;
 static const float XRR_PEER_BONES_RADIUS_SQ    = XRR_PEER_BONES_RADIUS * XRR_PEER_BONES_RADIUS;
 static const float XRR_PEER_BONES_WEDGE_RADIUS = 200.f;
