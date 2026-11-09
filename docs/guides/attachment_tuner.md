@@ -32,8 +32,8 @@ release builds and extends it to three kinds of target:
    position and `xrr_hand_offset_rot (deg)` lines are the
    `xrr_hand_offset_pos` / `xrr_hand_offset_rot` row to copy.
 2. **`script_attachment` props** on the object under the crosshair — the
-   xrRazom pure-visual bone props: `xrr_item_prop` (an avatar's use-animation
-   item), `xrr_mirror_prop` (mirror campfire props). Uses `HUD().GetRQ()`, so
+   xrRazom pure-visual bone prop `xrr_mirror_prop`, an avatar's use-animation
+   item (the rescue injector included). Uses `HUD().GetRQ()`, so
    any distance works (`ObjectWeLookingAt` is gated to 2 m — deliberately not
    used). No argument → picks the only attachment; several → lists their names
    in the console, run it again with one.

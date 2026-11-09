@@ -255,13 +255,21 @@ lights its torch from it. On the peer's own actor, `XrrPendingRestore` calls Lua
 **The hand device is the real item, attached to a bone.** `reconcile_held_device`
 (`player/xrr_avatar_detector.cpp`) finds the item `PLAYER_EQUIPPED` names in the avatar's inventory and
 attaches it through the engine's own `CAttachmentOwner`, the mechanism vanilla stalkers use for these
-sections. `CXrrPeerAvatar::can_attach` admits exactly that id: the actor's `attachable_items` list
-names torches only, and the belt rule in `CAttachableItem::can_be_attached` refuses a slot item.
+sections. `CXrrPeerAvatar::can_attach` admits that id, because the actor's `attachable_items` list
+names torches only and the belt rule in `CAttachableItem::can_be_attached` refuses a slot item. It
+admits it only once `hold_device` has chosen to attach it, never for binoculars or a missing bone:
+vanilla's other `attach` callers (`CActor::OnItemDropUpdate` after any drop, `OnItemSlot`) would
+attach those too, and release would never detach them.
 - **Placement:** `attach_bone_name` (else `bip01_l_hand`), with `xrr_hand_offset_pos` / `_rot`
   (`mod_system_xrr_attachments.ltx`) over the item's `attach_*` rows, written through
   `CAttachableItem::xrr_set_attach`. A drop or release restores the item's own rows
-  (`load_attach_position`), so an NPC that later attaches it gets its own placement. A bone the
-  avatar's skeleton lacks is refused before the attach: the attachment callback indexes it unchecked.
+  (`load_attach_position`), so an NPC that later attaches it gets its own placement. A section with
+  no `attach_*` rows keeps the avatar's placement, which nothing reads: vanilla never attaches such
+  an item. A bone the avatar's skeleton lacks is refused before the attach: the attachment callback
+  indexes it unchecked.
+- **A ruck move detaches it:** `CInventoryOwner::OnItemRuck` detaches and `CCustomDevice::OnMoveToRuck`
+  puts the light out. The next reconcile (any `PLAYER_EQUIPPED` or item arrival) holds and lights it
+  again; until then it is not shown. †
 - **The device stays inert:** `CCustomDevice::UpdateCL` returns for any parent but the local player,
   and a device never switched on runs no detection.
 - **Light:** a held `CFlashlight` (glowstick, hand flashlight) lights with its own lights: beam,

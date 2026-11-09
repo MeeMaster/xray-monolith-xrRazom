@@ -550,7 +550,7 @@ void CXrrPeerAvatar::OnItemDrop(CInventoryItem* inventory_item, bool just_before
 
 bool CXrrPeerAvatar::can_attach(const CInventoryItem* inventory_item) const
 {
-    if (inventory_item && m_xrr_device_id != u16(-1) && inventory_item->object().ID() == m_xrr_device_id)
+    if (inventory_item && m_xrr_device_attached && inventory_item->object().ID() == m_xrr_device_id)
         return true;
     return inherited::can_attach(inventory_item);
 }

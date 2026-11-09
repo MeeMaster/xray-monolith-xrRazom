@@ -66,6 +66,12 @@ void CXrrPeerAvatar::reconcile_held_device()
         if (item)
             hold_device(item);
     }
+    else if (m_xrr_device_attached && !attachedItem(m_xrr_device_id))
+    {
+        // A ruck move detached it (CInventoryOwner::OnItemRuck) and put its light out.
+        if (CInventoryItem* item = find_inventory_item(m_xrr_device_id))
+            hold_device(item);
+    }
     if (CAttachableItem* held = attachedItem(m_xrr_device_id))
         if (CFlashlight* light = smart_cast<CFlashlight*>(&held->item()))
             light->xrr_switch_avatar_light(m_xrr_want_device_lit);
@@ -94,6 +100,7 @@ void CXrrPeerAvatar::hold_device(CInventoryItem* item)
     // enable(true) attaches only on a false -> true edge.
     if (item->enabled())
         item->enable(false);
+    m_xrr_device_attached = true;   // can_attach admits the device from here on
     item->enable(true);
     m_xrr_device_attached = attached(item);
     if (!m_xrr_device_attached)

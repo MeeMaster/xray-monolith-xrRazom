@@ -57,7 +57,8 @@ public:
     void OnItemDrop(CInventoryItem* inventory_item, bool just_before_destroy) override;
 
     // The held device attaches by id: the actor's list names torches only, and the
-    // belt rule refuses a slot item.
+    // belt rule refuses a slot item. Never a device hold_device left unattached:
+    // vanilla's drop and slot paths attach whatever this admits.
     bool can_attach(const CInventoryItem* inventory_item) const override;
 
     // eReload puppets the sender's reload phase; any other state releases the puppet.
@@ -162,7 +163,7 @@ private:
     xr_string m_xrr_detector_sec;
 
     u16       m_xrr_device_id{ u16(-1) };   // the item held; 0xFFFF = none
-    bool      m_xrr_device_attached{ false };
+    bool      m_xrr_device_attached{ false };   // false for binoculars and a missing bone
 
     // What is attached; the attachment dies with the object.
     xr_string m_xrr_prop_sec;
