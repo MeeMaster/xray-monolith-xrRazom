@@ -43,9 +43,9 @@
     every environment marked Default. See build.local.example.ps1.
 
 .PARAMETER Mod
-    Optional MO2 add-ons by key: ua, xrmpe. Each is deployed as its own MO2 mod
-    and forced enabled. Without the switch a previously deployed copy keeps
-    whatever state the user set in MO2.
+    Optional MO2 add-ons by key: ua, xrmpe, mas, devtools. Each is deployed as
+    its own MO2 mod and forced enabled. Without the switch a previously deployed
+    copy keeps whatever state the user set in MO2.
     NOTE: xrmpe is a GLOBAL animation and movement overhaul that changes the
     config fingerprint, so every session member needs the same state.
 

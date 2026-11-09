@@ -96,5 +96,9 @@ xrRazom/tools/_*.png
 # MAS (Modular Attachment System) — test-environment mod, keep only the README.
 3rd party mods/MAS/*
 !3rd party mods/MAS/README.md
+#
+# DevTools (Lua profiler) — test-environment mod, keep only the README.
+3rd party mods/DevTools/*
+!3rd party mods/DevTools/README.md
 
 __pycache__/

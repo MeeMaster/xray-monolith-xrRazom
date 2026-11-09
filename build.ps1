@@ -16,7 +16,7 @@
     A deploy lays both gamedata halves into the install's gamedata\, companion
     first, and removes the archives older builds packed and that are loose now.
 
-    Only -Mod fdda and ua are packed. They are cached in $Db0Cache and reused
+    Every -Mod but xrmpe is packed. The archives are cached in $Db0Cache and reused
     until their sources change. xrMPE is never packed: an archive loses to every
     loose file, so under MO2 any other mod would override its animations.
 
@@ -36,9 +36,10 @@
     Skip MSBuild and use whatever is already in _build\_game\bin_dbg.
 
 .PARAMETER Mod
-    Third-party mods to include, by key: fdda, ua, xrmpe. fdda and ua are packed
-    into their db\mods archives; xrmpe is staged loose into gamedata\, where its
-    configs and animations stay in an install until removed by hand. Off by default.
+    Third-party mods to include, by key: fdda, ua, xrmpe, plus the test-only mas
+    and devtools (the Lua profiler). All but xrmpe are packed into their db\mods
+    archives; xrmpe is staged loose into gamedata\. Either way the mod stays in
+    an install until removed by hand. Off by default.
 
 .PARAMETER MCM
     Also stage the third-party Mod Configuration Menu loose into gamedata\.
