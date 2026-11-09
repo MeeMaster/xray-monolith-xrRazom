@@ -23,12 +23,12 @@ The **In-game** column is written for someone who does not know GAMMA: what the 
 | --- | --- | --- |
 | SUPPORTED | 393 | 417 |
 | LIKELY SUPPORTED | 63 | 63 |
-| NEEDS VERIFICATION | 90 | 90 |
+| NEEDS VERIFICATION | 91 | 91 |
 | PARTIAL | 5 | 5 |
 | UNSUPPORTED | 2 | 2 |
-| **Total** | 553 | 577 |
+| **Total** | 554 | 578 |
 
-(Three table rows each cover 9 near-identical asset-only weapon-reanimation mods -- 553 rows = 577 mods.)
+(Three table rows each cover 9 near-identical asset-only weapon-reanimation mods -- 554 rows = 578 mods.)
 
 ## Follow-up findings (cross-mod, surfaced during the re-verdict)
 
@@ -123,12 +123,13 @@ Usable, but a named piece is a known gap.
 | 470- Gadgets for Hideout Furniture - DoktorDauerfeuer | Adds interactive gadgets to your hideout: an alarm system, a trading computer, an artifact harvester, and weapon showcase cases. Placing/using the weapon showcase should show correctly for both players; using the artifact harvester as a peer is where it currently breaks. | Dedicated xrr_patch_hf_gadgets confirmed in-repo: weapon_showcase spawn/remove/respawn and bind_artifact_harvester.open_harvester_stash are patched (host-authoritative map publish). BUT the known open bug applies directly: a peer-initiated harvester pickup hands the artifacts to the HOST player. bind_alarm_system is not referenced anywhere in xrRazom scripts — uncovered, unverified. The trading computer needed no patch of its own: its two peer symptoms were general gaps (no replicated trader bit, and an interaction lock only the dialog could take) and are fixed in xrRazom proper — NPC_FLAGS + xrr_trade_acquire_lock. |
 | 245- Hideout Furniture - Aoldri | Lets you place craftable furniture (tables, shelves, storage, decorations) in your hideout. Peers should see furniture either player places and be able to use shared storage pieces. | Placement + most interactions covered by the WORLD_USE_INTENT seam (hf:place) and dedicated xrr_patch_hideout_furniture/_hf_expansion/_hf_gadgets. The placed radio (and decor's radiola) plays one host-chosen programme for everyone via xrr_patch_hf_radio, with power, station and volume controllable from either side — verified in-game. KNOWN OPEN GAP: a peer-initiated artifact-harvester pickup hands the artifacts to the HOST player instead of the peer. |
 
-## NEEDS VERIFICATION (90)
+## NEEDS VERIFICATION (91)
 
 Expected to work, but each row names the one in-game check that would settle it.
 
 | Mod | In-game | Notes |
 | --- | --- | --- |
+| 492- Fair Autocomplete Tasks Enhanced - Priler | Completes kill tasks (bounty, assault, mutant hunt) without a walk back to the giver, but only if your side made the kill; cancels them without penalty when someone else did. Test: join a host who has tasks from givers on other levels and confirm none are cancelled; then, as a peer, kill a bounty target and confirm the host autocompletes the task instead of cancelling it, and that the peer's reward matches the host's. | Enabled in the profile after the 577-mod census. Dedicated `xrr_patch_fair_autocomplete`: on a peer the mod's `enable` switch reads false, so only the host judges outcomes (a peer's copy cancelled every task whose giver it held no record of); on the host an avatar's kills and hits are recorded as the actor's. See [mods/fair_autocomplete_tasks.md](mods/fair_autocomplete_tasks.md). |
 | 463- Tasks QoL Pack - Serious | Overhauls the quest/task system with QoL tweaks and roughly 15 new task types. Test: as a peer, accept and complete a stash-related task from this pack and confirm the task text, availability, and completion state match what the host sees. | tasks_stash.script Tier-1 shadow resolved by deployment mechanism #1. Task replication guards (mechanism #6) and merged shared ID space reduce risk on the npc:id()-keyed pstor task cache concern, but the ~15 new task types were never individually tested against xrr_patch_task_guards / quest_serialize coverage. |
 | G.A.M.M.A. Quests Rebalance | Rebalances GAMMA's quest line and includes a defense-mission task (pump station defense). Test: as a peer, start and complete the pump-station defense mission and confirm objectives/completion replicate correctly to the host. | tasks_pump_station_defense.script shadow resolved by deployment mechanism #1. xr_effects.script full replacement covered by the full-module rule (our 16 patched fns confirmed present 2026-07). The defense mission is party-aware (commander dialog, tower trigger, party-wide leave fail; `install_pump_station_defense`, guides/quest_task_sync.md), verified with a peer on base Anomaly; the GAMMA copy differs only in rewards. |
 | Scrunkly's Collection of Mods | Bundles several new quests including an escort mission and new task types. Test: as a peer, accept and complete the escort quest, and confirm the escorted squad's behavior and any money/reward exchange match the host. | Task replication guards (#6) and money transfer (#8) cover the general classes involved, and B4 covers peer-side squad spawn/release, but this is a broad grab-bag of unknown task types never individually verified. |

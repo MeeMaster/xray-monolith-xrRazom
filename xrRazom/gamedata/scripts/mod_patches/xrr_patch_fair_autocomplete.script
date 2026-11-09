@@ -1,0 +1,48 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Fair Autocomplete Tasks (Priler): the host alone judges a task's outcome. A peer's
+  copy would judge the host's tasks from a world that holds only nearby creatures,
+  and cancel them for the party. On the host, a peer's kills count as the party's.
+]]
+
+local function is_peer()
+    return (XrrSessionActive and not XrrHosting) or XrrPeerWorldOrphaned
+end
+
+-- A stealth kill names the weapon, so its holder is checked too, as the mod's
+-- resolve_to_owner does.
+local function party_credit(obj)
+    if not (obj and XrrHosting and XrrPeerCount > 0) then return obj end
+    local players = XrrPlayers()
+    if players:IsPlayerDummy(obj:id()) then return db.actor end
+    local holder = obj:parent()
+    if holder and players:IsPlayerDummy(holder:id()) then return db.actor end
+    return obj
+end
+
+function on_game_start()
+    local mcm, kt = fair_autocomplete_mcm, fair_autocomplete_kill_tracker
+    if not (mcm and kt) then return end -- mod absent
+    if not (mcm.get_config and kt.record_kill and kt.record_hit) then
+        log("[xrRazom][fair_autocomplete] INSTALL FAILED: get_config/record_kill/record_hit missing")
+        return
+    end
+
+    -- The mod's own master switch: off on a peer, so its loop never cancels or completes.
+    local orig_get_config = mcm.get_config
+    mcm.get_config = function(category, key)
+        if key == "enable" and is_peer() then return false end
+        return orig_get_config(category, key)
+    end
+
+    local orig_record_kill, orig_record_hit = kt.record_kill, kt.record_hit
+    kt.record_kill = function(victim, killer, is_monster)
+        return orig_record_kill(victim, party_credit(killer), is_monster)
+    end
+    kt.record_hit = function(victim, shooter)
+        return orig_record_hit(victim, party_credit(shooter))
+    end
+
+    printf("[xrRazom][fair_autocomplete] patch applied")
+end
