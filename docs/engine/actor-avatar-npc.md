@@ -660,14 +660,24 @@ the heli's own faction never draws its fire, exactly as the local player would n
 ### Anomalies
 
 **Vanilla: an anomaly activates only for stalkers, monsters and bolts.**
-`_G.CCustomZone_BeforeActivateCallback` (`_g.script`), called by `CCustomZone` for every object in its
-zone every tick, sends `anomaly_on_before_activate`. `bind_anomaly_field.anomaly_on_before_activate`
+`_G.CCustomZone_BeforeActivateCallback` (`_g.script`), called by `CCustomZone::shedule_Update` for every
+living object in its zone every tick, sends `anomaly_on_before_activate`; a `false` marks that object
+`zone_ignore`, and a zone whose every object is ignored never wakes. `bind_anomaly_field.anomaly_on_before_activate`
 sets `ret_value = false` for anything that is not `IsStalker`, `IsMonster` or `clsid.obj_bolt`, and for a
 dead stalker or monster. The avatar feels zones the way the player does, so it reaches this gate.
 
-**xrRazom: an avatar passes the anomaly gate as a live stalker.** xrRazom wraps the callback
-(`patch_anomaly_before_activate_proxy_bypass`). For an avatar, the wrapper runs the original inside the
-`IsStalker` swap, so the avatar takes the live-stalker branch.
+**Vanilla: listeners that add NPC rules tell the player by id.** The companion
+`aaaa_script_fixes_mp.anomaly_on_before_activate_pathfinding` exempts `AC_ID` and vetoes a live stalker
+or monster until it is 1.1 m inside the zone's radius. NPC Die in Anomalies
+(`zz_priler_nda_main.on_anomaly_before_activate`, not in GAMMA) exempts id 0 and vetoes a stalker its
+combat-only, standing/walking, kill-cap or rank immunity covers. An object that passes `IsStalker` with
+any other id takes these NPC rules.
+
+**xrRazom: an avatar gets the player's verdict.** xrRazom wraps the callback
+(`patch_anomaly_before_activate_proxy_bypass`): for an avatar it returns `alive()` without sending the
+callback. Zone state is the host's ([anomaly zones](../guides/world_sync_objects.md#anomaly-zones)), so
+a veto there would keep the zone idle for that peer on both machines. Zone damage is local, so on the
+peer every listener still judges the peer's own actor.
 
 Two further gates, `CAI_Stalker::feel_touch_contact` and `feel_touch_on_contact`
 (`ai/stalker/ai_stalker_feel.cpp`), apply only to `CAI_Stalker`s; see

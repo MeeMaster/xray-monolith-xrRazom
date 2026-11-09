@@ -469,8 +469,8 @@ local function patch_combat_ignore_proxy_bypass()
     end
 end
 
--- Its anomaly_on_before_activate listener (bind_anomaly_field) admits only
--- IsStalker/IsMonster/bolt, so a zone would never wake for an avatar.
+-- An avatar gets the player's verdict, not the listeners': they tell the player by id 0 / AC_ID,
+-- so even as IsStalker an avatar takes their NPC rules (NDA's immunities, the pathfinding radius).
 local function patch_anomaly_before_activate_proxy_bypass()
     local orig = _G.CCustomZone_BeforeActivateCallback
     if not orig then
@@ -479,12 +479,7 @@ local function patch_anomaly_before_activate_proxy_bypass()
     end
     _G.CCustomZone_BeforeActivateCallback = function(zone, obj)
         if XrrPeerCount > 0 and obj and XrrPlayers():IsPlayerDummy(obj:id()) then
-            local ok, result = call_with_proxy_isstalker(orig, zone, obj)
-            if not ok then
-                log("[xrRazom][anomaly] CCustomZone_BeforeActivateCallback crashed: " .. tostring(result))
-                return true
-            end
-            return result
+            return obj:alive()
         end
         return orig(zone, obj)
     end
