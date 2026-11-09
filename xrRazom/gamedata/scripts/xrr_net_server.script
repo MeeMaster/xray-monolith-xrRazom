@@ -58,6 +58,7 @@ end
 function OnClientReady(player_netid, nickname, first_ready)
     -- The engine's nickname survives level transitions; player_nicknames dies with the VM.
     player_nicknames[player_netid] = nickname
+    xrr_peer_hud.refresh_party()
     if db.actor and first_ready then
         deferred_tip(tostring(player_netid) .. "_joined",
             string.format(game.translate_string("ui_xrr_join_joined"), nickname))
@@ -93,6 +94,7 @@ function OnPlayerDisconnected(player_netid, nickname, was_ready)
         xrr_callbacks.heli_purge_proxy_targets()
     end
     -- The proxy is already released by the time this fires.
+    xrr_peer_hud.refresh_party()
     if db.actor then
         local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))
         if was_ready then

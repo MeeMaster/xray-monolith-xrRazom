@@ -27,14 +27,30 @@ local FACTION_ICON = {
 local DEFAULT_ICON = "ui_inGame2_neutral_0"
 
 HUD = nil
+local armed = false
+
+-- The engine calls a rendered script window's Update every frame, whatever its body
+-- does, so the panel is in the render list only while there is a party to draw. A
+-- peer always has the host's slot; the host has one once a peer's avatar spawns.
+function refresh_party()
+    if not armed then return end
+    if XrrIsConnected() or XrrPlayers():GetPeerCount() > 0 then
+        if HUD == nil then
+            HUD = UIPeerList()
+            get_hud():AddDialogToRender(HUD)
+        end
+    elseif HUD ~= nil then
+        HUD:PlaceCompanionList(false)
+        get_hud():RemoveDialogToRender(HUD)
+        HUD = nil
+    end
+end
 
 function activate_hud()
-    if HUD == nil then
-        HUD = UIPeerList()
-        get_hud():AddDialogToRender(HUD)
-    end
+    armed = true
     RegisterScriptCallback("actor_on_net_destroy", deactivate_hud)
     RegisterScriptCallback("on_console_execute",   on_console_execute)
+    refresh_party()
 end
 
 function deactivate_hud()
@@ -42,6 +58,7 @@ function deactivate_hud()
         get_hud():RemoveDialogToRender(HUD)
         HUD = nil
     end
+    armed = false
     UnregisterScriptCallback("actor_on_net_destroy", deactivate_hud)
     UnregisterScriptCallback("on_console_execute",   on_console_execute)
 end
@@ -81,6 +98,17 @@ function UIPeerList:__init() super()
         army     = GetARGB(255, 100, 128, 255),
         monolith = GetARGB(255, 120, 201,  79),
     }
+    self.icon_clr = {
+        dead    = GetARGB(255, 110, 110, 110),
+        wounded = GetARGB(255, 255,  80,  80),
+        ok      = GetARGB(255, 255, 255, 255),
+    }
+    self.name_clr = {
+        dead    = GetARGB(255, 130, 130, 130),
+        wounded = GetARGB(255, 255,  90,  90),
+        ok      = GetARGB(255, 230, 230, 230),
+    }
+    self.portraits = {}
     self:InitControls()
 end
 
@@ -145,13 +173,18 @@ function UIPeerList:ResolveFaction(i)
 end
 
 -- Mirrors vanilla's outfit_portrait mechanism: outfit → faction → neutral.
-function UIPeerList:ResolvePortrait(i)
+function UIPeerList:ResolvePortrait(i, faction)
     local outfit = XrrPlayers():GetPeerOutfitAt(i)
-    if outfit ~= "" and ini_sys:section_exist(outfit) then
-        local icon = ini_sys:r_string_ex(outfit, "character_portrait")
-        if icon and icon ~= "" then return icon end
+    local icon = self.portraits[outfit]
+    if icon == nil then
+        icon = false
+        if outfit ~= "" and ini_sys:section_exist(outfit) then
+            local p = ini_sys:r_string_ex(outfit, "character_portrait")
+            if p and p ~= "" then icon = p end
+        end
+        self.portraits[outfit] = icon
     end
-    return FACTION_ICON[self:ResolveFaction(i)] or DEFAULT_ICON
+    return icon or FACTION_ICON[faction] or DEFAULT_ICON
 end
 
 function UIPeerList:PlaceCompanionList(in_session)
@@ -200,33 +233,38 @@ function UIPeerList:Update(force)
             shown = shown + 1
             local s  = self.slots[shown]
             local hp = clamp(XrrPlayers():GetPeerHealthAt(i), 0, 1)
+            local faction = self:ResolveFaction(i)
 
-            local icon = self:ResolvePortrait(i)
+            local icon = self:ResolvePortrait(i, faction)
             if s._icon ~= icon then
                 s.icon:InitTexture(icon)
                 s._icon = icon
             end
             -- hp 0 is also reported before the avatar resolves.
-            local dead    = hp <= 0
-            local wounded = (not dead) and XrrPlayers():IsPeerWoundedAt(i)
-            local icon_clr = dead    and GetARGB(255, 110, 110, 110)
-                          or wounded and GetARGB(255, 255,  80,  80)
-                          or             GetARGB(255, 255, 255, 255)
-            local name_clr = dead    and GetARGB(255, 130, 130, 130)
-                          or wounded and GetARGB(255, 255,  90,  90)
-                          or             GetARGB(255, 230, 230, 230)
-            s.icon:SetTextureColor(icon_clr)
-            s.name:SetTextColor(name_clr)
-
-            s.name:SetText(nick)
-            s.hp:SetProgressPos(hp)
+            local state = hp <= 0 and "dead" or XrrPlayers():IsPeerWoundedAt(i) and "wounded" or "ok"
+            if s._state ~= state then
+                s.icon:SetTextureColor(self.icon_clr[state])
+                s.name:SetTextColor(self.name_clr[state])
+                s._state = state
+            end
+            if s._nick ~= nick then
+                s.name:SetText(nick)
+                s._nick = nick
+            end
+            if s._hp ~= hp then
+                s.hp:SetProgressPos(hp)
+                s._hp = hp
+            end
             local mark = XrrPlayers():IsPeerHostAt(i) and "ui_minimap_squad_leader" or "ui_minimap_point"
             if s._mark ~= mark then
                 s.role:InitTexture(mark)
                 s.role_shadow:InitTexture(mark)
                 s._mark = mark
             end
-            s.role:SetTextureColor(self.clr_list[self:ResolveFaction(i)] or self.clr_list.def)
+            if s._faction ~= faction then
+                s.role:SetTextureColor(self.clr_list[faction] or self.clr_list.def)
+                s._faction = faction
+            end
 
             s.base:Show(true)
         end
