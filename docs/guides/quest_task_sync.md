@@ -956,6 +956,12 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
 - `_G.xrr_quest_avail_full` is cleared only on session cleanup; entries for NPCs long out of range
   linger, so a stale dialog can offer a task the host has since given away. Each board refresh or
   dialog open re-fetches.
+- On a peer, `relay_forced_state` (`xrr_patch_quests.script`) sends every `set_task_completed` /
+  `_failed` / `_cancelled` to the host as a verdict. It cannot tell a player's action from a script
+  judging the peer's own world. GAMMA's two `surge_manager.script` overrides (Preblowout Murder, NPCs
+  Die in Emissions for Real) cancel `faction_base_defense` from `on_level_changing`, so a peer that
+  changes level should cancel the host's base defense †. Fair Autocomplete was the same shape and is
+  patched per mod ([fair_autocomplete_tasks.md](../gamma/mods/fair_autocomplete_tasks.md)).
 
 **Team progress**
 - chimera_scan has never run in co-op.
