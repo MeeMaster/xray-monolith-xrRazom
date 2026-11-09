@@ -12,6 +12,10 @@ void xrr_handle_item_move(XrrReader& rd);
 void xrr_handle_item_remove(XrrReader& rd);
 void xrr_handle_item_state(XrrReader& rd);
 
+// ITEM_MOVE's apply, for a host-stated move that comes inside another message
+// (GIVE). An in-flight copy is parked and retried, as for ITEM_MOVE.
+void xrr_apply_host_move(u16 item_id, u16 dest, const XrrItemPlacement& pl);
+
 // For an item already online whose pose no fact carries. Applies the anti-sink lift.
 void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector& angle);
 

@@ -713,10 +713,18 @@ A "Send To" gift moves the real item. The host's `GIVE` handler (`handle_peer_gi
 updates both PeerDb records. If the giver's avatar does not hold the item, nothing is relayed and the
 giver keeps it. A gift to the host goes into the host's actor. On a peer recipient,
 `xrr_spawn_gift_into_actor` (`sync/xrr_send_to_peer.cpp`):
-- when `ITEM_MOVE` has already brought the item in, only queues the snapshot as a refresh
-  (`xrr_defer_item_props`);
+- when a copy of the same section is already here, under any holder, links it: it states the move
+  into the actor itself (`xrr_apply_host_move`, `sync/xrr_item_facts_peer.cpp`, the `ITEM_MOVE`
+  apply) and queues the snapshot as a refresh (`xrr_defer_item_props`). The `ITEM_MOVE` ahead of
+  `GIVE` may still be parked: when the host creates an item and gives it at once, the copy's spawn is
+  still queued on this machine. A claim here would release that copy without cancelling its spawn,
+  and the gift's own spawn would then fail on the duplicate id †;
 - otherwise claims the host id ([the claim](world_sync_objects.md#the-claim)) and spawns the item
   baked. A claim that must wait parks the spawn.
+
+`GIVE` reaches any connected peer (`send_rpc_to`), but `ITEM_SPAWN` and `ITEM_MOVE` reach only a
+world-reachable one. A gift sent while the peer is still joining arrives alone, and takes the spawn
+arm.
 
 The giver marks the item (`xrr_mark_send_to_peer_transfer`), so its own drop seam reports a
 `REMOVE TRANSFERRED` instead of a drop.

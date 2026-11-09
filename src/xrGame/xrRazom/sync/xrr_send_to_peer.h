@@ -9,8 +9,8 @@
 bool xrr_is_send_to_peer_transfer(u16 item_id);
 void xrr_mark_send_to_peer_transfer(u16 item_id);
 
-// An id ITEM_MOVE already re-parented here is refreshed from `snap`; any other,
-// or 0xFFFF, is spawned into Actor()->inventory(). out_id gets the local id.
+// A same-section copy already at the id is moved into the actor and refreshed from
+// `snap`; any other id, or 0xFFFF, is spawned into the actor. out_id gets the id.
 bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap, u16* out_id = nullptr);
 
 // For a peer, where alife_create(..., AC_ID) can't allocate an id (Lua:

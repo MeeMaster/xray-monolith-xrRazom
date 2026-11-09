@@ -52,16 +52,19 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap, u16* out_id)
     const u16      gvid = go->ai_location().game_vertex_id();
     const u16      parent_id = static_cast<u16>(actor_obj->ID());
 
-    // ITEM_MOVE, ahead on the same reliable lane, may already have re-parented
-    // our copy here: then this is a refresh, and a spawn would mint a duplicate.
+    // A same-section copy here is the gifted item, under any holder: the ITEM_MOVE
+    // ahead of GIVE parks while the copy's own spawn is still queued, and a claim
+    // would release the copy under that spawn.
     if (snap.item_id != u16(-1))
         if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
-            if (held->ID_Parent == parent_id
-                && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
+            if (xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
             {
+                const u16 was = held->ID_Parent;
+                xrr_apply_host_move(snap.item_id, XRR_ITEM_DEST_SELF, XrrItemPlacement{});
                 xrr_defer_item_props(snap.item_id, snap);
-                Msg("[xrRazom][send-to] gift %s(%u): already re-parented into our actor by "
-                    "ITEM_MOVE — refresh only", snap.section.c_str(), snap.item_id);
+                Msg("[xrRazom][send-to] gift %s(%u): linked to the copy here (parent %u) — "
+                    "move into our actor stated, refresh only", snap.section.c_str(), snap.item_id,
+                    u32(was));
                 if (out_id) *out_id = snap.item_id;
                 return true;
             }

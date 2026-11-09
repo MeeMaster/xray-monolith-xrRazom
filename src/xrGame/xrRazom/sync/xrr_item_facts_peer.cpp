@@ -720,7 +720,11 @@ void xrr_handle_item_move(XrrReader& rd)
             item_id);
         return;
     }
+    xrr_apply_host_move(item_id, dest, pl);
+}
 
+void xrr_apply_host_move(u16 item_id, u16 dest, const XrrItemPlacement& pl)
+{
     forget_parked_move(item_id);
     if (retarget_parked_spawn(item_id, dest, pl)) return;
 

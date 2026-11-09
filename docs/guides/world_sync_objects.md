@@ -358,9 +358,12 @@ unguarded (`bind_light_furniture`) would crash in that frame. In a session `CGam
 4. Only then, when `spawns_online`: **Wait** while `xrr_client_slots_clear` is false, that is while
    `net_Find(id)` resolves, `Level().PostponedSpawn(id)` holds the id, or any child of the CSE still has a
    live client object. Tested before the adopt, an orphan would keep this false for good. The test
-   cannot see a spawn the prefetch thread has swapped out, so it can answer clear while the squatter's
-   `M_SPAWN` is still queued; `CLevel::ProcessSpawnEvents` then skips that packet in a peer world because
-   its section is not the adopted CSE's (`stale spawn of […] skipped`) †.
+   cannot see a spawn the prefetch thread has swapped out, or one still in `game_events` (spawned in
+   the same dispatch drain), so it can answer clear while the squatter's `M_SPAWN` is still queued;
+   `CLevel::ProcessSpawnEvents` then skips that packet in a peer world because its section is not the
+   adopted CSE's (`stale spawn of […] skipped`) †. A same-section squatter's spawn is not skipped: it
+   takes the id's client object and the claimant's spawn fails, which is why every caller links a
+   same-section copy before claiming.
 5. **Claimed.**
 
 A release on the peer is synchronous on the server side: `CLevel::Send` runs the local server inline
@@ -368,7 +371,7 @@ A release on the peer is synchronous on the server side: `CLevel::Send` runs the
 object lingers, until a later destroy pass, and step 4 waits for it.
 
 The claim has no "present" outcome. Every caller first runs its own same-section link (the ground
-`link_existing_copy`, the parented `fact_entity` + move, the gift's early-out, the stash link). So the
+`link_existing_copy`, the parented `fact_entity` + move, the gift's copy link, the stash link). So the
 claim only ever meets an absent id, or an occupant of another section.
 
 | Caller | `spawns_online` | On Wait |
