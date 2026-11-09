@@ -448,7 +448,8 @@ named:
   for peers. On a peer the wrapper never runs ([What a mirror still runs](#what-a-mirror-still-runs)).
 - PDA rankings (`xrr_patch_pda.script`): vanilla `calculate_rankings` runs untouched; the
   `on_game_start` wrapper then inserts each live avatar into the visible slice by `character_rank()`,
-  and `on_ranking_request` builds avatar rows and counts the peer's place through `avatar_entry_obj`.
+  and `on_ranking_request` builds avatar rows through `avatar_entry_obj` and counts the avatars above
+  the peer from the peer list.
   Avatars are kept out of the vanilla CSE sweep on purpose: routed through it, `on_ranking_request`
   fails at `se:alive()` and the peer's board stays empty.
 - GAMMA target-ID mods are one class, handled with `XrrAvatarAwareCall`, one patch file per mod, each a

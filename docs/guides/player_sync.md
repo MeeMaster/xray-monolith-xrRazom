@@ -615,6 +615,11 @@ own row is named by `coc_rankings_set_name` for `AC_ID` rows: the natural place 
 strictly higher rank, since vanilla's place is a local the insert cannot shift †. The response blob
 carries no `is_actor` flag.
 
+**The peer's place is counted over `db.offline_objects`, not the whole simulator.** That table holds
+every `se_stalker` / `se_monster` id, the set the modded-exes `calculate_rankings`
+(`aaaa_script_fixes_mp.script`) walks with the same filter; avatars come from the peer list. A
+`1..65534` `sim:object` sweep cost the host ~43 ms per request on save `29`, about 2 ms this way.
+
 **A row renders once, so a rising rank needs a forced refresh.** `CUIRankingsCoC::Update` calls
 `set_name` / `set_description` only when a row enters the list. `coc_rankings_can_show` hides the
 actor's forced slot until a reply arrives, then makes it false for one frame per response

@@ -399,25 +399,25 @@ function on_ranking_request(conn, actor_rank)
         end
     end
 
-    -- Peer's exact place over the full stalker set + avatars, not just the packed
-    -- slice. sim:object(i) skips the host actor, so count it explicitly; the
-    -- requester's own avatar mirrors its rank, so the strict > never counts it.
+    -- Peer's place among all ranked stalkers (db.offline_objects holds every se_stalker
+    -- id), the host actor and the avatars. The requester's own avatar mirrors its rank,
+    -- so the strict > never counts it.
     local place = 1
     if db.actor and db.actor:character_rank() > actor_rank then place = place + 1 end
-    for i = 1, 65534 do
-        local se = sim:object(i)
-        if se then
-            local av = avatar_entry_obj(i)
-            if av then
-                if av:alive() and (av:character_rank() or 0) > actor_rank then
-                    place = place + 1
-                end
-            elseif IsStalker(nil, se:clsid()) and se:alive()
-               and se:community() ~= "zombied" and se:community() ~= "trader"
-               and not story_objects.story_id_by_object_id[se.id]
-               and se:rank() > actor_rank then
-                place = place + 1
-            end
+    for id in pairs(db.offline_objects) do
+        local se = id ~= 65535 and sim:object(id)
+        if se and IsStalker(nil, se:clsid()) and se:alive()
+           and se:community() ~= "zombied" and se:community() ~= "trader"
+           and not story_objects.story_id_by_object_id[id]
+           and se:rank() > actor_rank then
+            place = place + 1
+        end
+    end
+    local players = XrrPlayers()
+    for i = 1, players and players:GetPeerCount() or 0 do
+        local av = avatar_entry_obj(players:GetPeerLocalIdAt(i))
+        if av and av:alive() and (av:character_rank() or 0) > actor_rank then
+            place = place + 1
         end
     end
 
