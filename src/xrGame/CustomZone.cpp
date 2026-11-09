@@ -588,6 +588,16 @@ void CCustomZone::UpdateCL()
 		UpdateWorkload(Device.dwTimeDelta);
 }
 
+float CCustomZone::shedule_Scale()
+{
+	// xrRazom: only this tick wakes the zone, so near a peer it runs as fast as near the host camera.
+	// -1 = not hosting peers.
+	const float peer_sq = xrr_nearest_peer_dist_sq(Position());
+	if (peer_sq < 0.f)
+		return inherited::shedule_Scale();
+	return _sqrt(_min(peer_sq, Device.vCameraPosition.distance_to_sqr(Position()))) / 200.f;
+}
+
 // called as usual
 void CCustomZone::shedule_Update(u32 dt)
 {

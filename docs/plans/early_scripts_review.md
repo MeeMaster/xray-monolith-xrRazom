@@ -134,6 +134,7 @@ The following had no findings: `xrr_ui_peer_faction` (strings complete in eng/ru
   - `completion_need_by_sec` rebuilds the lazy watch sets.
   - The `xrr_core` `alife_object` / `alife_create` copies are deleted, so vanilla `_g` and its GAMMA overrides ("Log spam remover", "No logs") apply. The `alife()` guard's caller, `OnLoadLevel`, no longer exists.
   - The hidden HUD `distance` field stays: `slot_width` measures it.
+- **Avatar wake radius for anomalies.** An avatar gets the player's verdict from `patch_anomaly_before_activate_proxy_bypass`, and `CCustomZone::shedule_Scale` ticks a zone near a peer at the camera rate ([world_sync_objects.md](../guides/world_sync_objects.md#anomaly-zones)). Not run in-game.
 - **Remaining:** `_G.xrr_quest_accept_conn` should become a netid (5 consumers). The phantom design (B7) is in `docs/designs/world/xrr_psy_phantoms.md`.
 
 **Corrected:**
@@ -151,6 +152,5 @@ The following had no findings: `xrr_ui_peer_faction` (strings complete in eng/ru
 
 **Not done:**
 - The quicksave copy.
-- The avatar wake radius for anomalies (`patch_anomaly_before_activate_proxy_bypass`).
 - B7: only the design exists so far.
 - The vanilla-crash cases above stay vanilla, by decision.

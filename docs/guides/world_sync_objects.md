@@ -757,6 +757,10 @@ Engine seams (`CustomZone.cpp`):
 - `CCustomZone::net_Spawn` starts idle particles only if the zone is enabled or not remote: one that
   arrives disabled must not start particles `Disable()` would never stop.
 - `CCustomZone::OnStateSwitch` calls `xrr_on_zone_state_switch(this, old, new)` after the assignment.
+- `CCustomZone::shedule_Scale` measures from the nearer of the host camera and the nearest peer. Only
+  `shedule_Update` notices objects, asks `anomaly_on_before_activate` and wakes the zone, and vanilla
+  slows it to 1 s at 200 m from the camera, which can miss a peer running through a small anomaly. Fast
+  mode (the host's own particles, light and sound) stays measured from the host's camera. †
 
 **Host send** (`xrr_on_zone_state_switch`): only when the state changed, on a host with active peers:
 `ZONE_STATE` `u16 n=1, {u16 id, u8 state, u32 crc32(section)}`, Ready reach. Every transition source lands

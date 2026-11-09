@@ -479,7 +479,8 @@ avatar's class:
 - **Camera-anchored** sites (`Device.vCameraPosition`, Lua `device().cam_pos`): a peer is still not the
   host's camera. Fix with the nearest of {host camera, every peer}, using `xrr_nearest_peer_dist_sq`
   (-1 outside a hosted session). `CStepManager::update` (`step_manager.cpp`) does this for footstep
-  sounds, and `CScriptZone::shedule_Scale` (`script_zone.cpp`) for restrictor tick rate. A pass that
+  sounds, `CScriptZone::shedule_Scale` (`script_zone.cpp`) for restrictor tick rate and
+  `CCustomZone::shedule_Scale` (`CustomZone.cpp`) for anomaly tick rate. A pass that
   needs the peer's facing takes `xrr_peer_anchors`, as `CalculateBonesThread` does
   ([NPC refresh](#npc-refresh-and-interpolation)).
 - **Actor-singleton** sites (`Actor()`, `Level().CurrentEntity()`, `db.actor`, `AC_ID`,
@@ -1123,8 +1124,9 @@ queue starts from the oldest sample, so a fresh mirror is never pinned to the or
 **xrRazom: the host simulates finely near every player, not only near its camera.** Host-side
 overrides extend vanilla's bubbles to the peers:
 - `CCustomMonster::shedule_Scale` (`CustomMonster.cpp`) uses the nearest of {host camera, every peer
-  avatar}. It is omnidirectional. `CWeapon::shedule_Scale` (`Weapon.cpp`, measured from the owner) and
-  `CScriptZone::shedule_Scale` (`script_zone.cpp`) do the same. `CStepManager` (`step_manager.cpp`)
+  avatar}. It is omnidirectional. `CWeapon::shedule_Scale` (`Weapon.cpp`, measured from the owner),
+  `CScriptZone::shedule_Scale` (`script_zone.cpp`) and `CCustomZone::shedule_Scale` (`CustomZone.cpp`)
+  do the same. `CStepManager` (`step_manager.cpp`)
   plays step sounds, which AI hears, near a peer as it does near the camera.
 - `CCustomMonster::AlwaysTheCrow` and `CAI_Stalker::AlwaysTheCrow` (a stalker has its own override)
   force-crow an NPC that `xrr_peer_wants_crow_id` names. The set is built by `crow_classify`
