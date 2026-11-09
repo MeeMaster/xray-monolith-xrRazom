@@ -20,7 +20,8 @@ launched with `ModOrganizer.exe -p <$XrrGammaProfile> run <exe> -a <args>`, and 
 GAMMA game's `appdata\savedgames`. An MO2 the run started is closed at the end.
 
 `test.ps1` copies `modxml_xrr_test.script` into the deployed install(s), launches with
-`-ltx xrr_test.ltx -nointro -xrr_role <role> -xrr_test "<file>"`, waits for exit
+`-ltx xrr_test.ltx -nointro -no_focus -xrr_role <role> -xrr_test "<file>"` (`-no_focus`: the
+window opens behind yours, not topmost, and never clips the cursor), waits for exit
 (killing stragglers at `-TimeoutSec`), removes the runner, and copies the logs to
 `_build\_test\<stamp>-<test>\`. Exit code 0 only if every role logged `DONE ok`
 and no `FATAL ERROR`, then exited cleanly: its log ends with

@@ -276,7 +276,7 @@ function Start-Role($r) {
         $replArg = $repl
     }
 
-    $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_run $stamp -xrr_test `"$testArg`" -xrr_repl `"$replArg`""
+    $argLine = "-ltx xrr_test.ltx -nointro -no_focus -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_run $stamp -xrr_test `"$testArg`" -xrr_repl `"$replArg`""
     if ($Save) { $argLine += " -xrr_save `"$Save`"" }
     if ($ExtraArgs) { $argLine += " $ExtraArgs" }
     if ($r.Connect) { $argLine += " -xrr_connect $($r.Connect)" }

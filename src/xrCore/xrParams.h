@@ -97,6 +97,7 @@ enum class ECoreParams : u8
 	lua_studio,
 	clear_cs_constants,
 	full_dumps,			// xrRazom: crash minidumps include full memory (multi-GB, heap inspectable)
+	no_focus,			// xrRazom: the window never takes focus, stays on top or clips the cursor (test.ps1)
 
     //.peak volumetrics
     volumetric1,

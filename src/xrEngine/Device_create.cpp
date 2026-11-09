@@ -236,8 +236,16 @@ PROTECT_API void CRenderDevice::Create()
 	clientWidth = winRect.right;
 	clientHeight = winRect.bottom;
 	MapWindowPoints(m_hWnd, nullptr, reinterpret_cast<LPPOINT>(&winRect), 2);
-	ClipCursor(&winRect);
-	SetActiveWindow(m_hWnd);
+	if (!Core.ParamsData.test(ECoreParams::no_focus))
+	{
+		ClipCursor(&winRect);
+		SetActiveWindow(m_hWnd);
+	}
+	else
+	{
+		// A window never activated gets no WM_ACTIVATE, and an inactive device neither renders nor ticks at full rate.
+		b_is_Active = TRUE;
+	}
 
 	string_path fname;
 	FS.update_path(fname, "$game_data$", "shaders.xr");

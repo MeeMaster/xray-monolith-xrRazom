@@ -601,6 +601,7 @@ void CHW::updateWindowProps(HWND m_hWnd)
 	if (!g_dedicated_server)
 		bWindowed = (g_screenmode != 2);
 #endif
+	const bool no_focus = Core.ParamsData.test(ECoreParams::no_focus);
 
 	// Set window properties depending on what mode were in.
 	if (bWindowed)
@@ -654,7 +655,7 @@ void CHW::updateWindowProps(HWND m_hWnd)
 			             monY + m_rcWindowBounds.top,
 			             (m_rcWindowBounds.right - m_rcWindowBounds.left),
 			             (m_rcWindowBounds.bottom - m_rcWindowBounds.top),
-			             SWP_SHOWWINDOW | SWP_NOCOPYBITS | SWP_DRAWFRAME);
+			             SWP_SHOWWINDOW | SWP_NOCOPYBITS | SWP_DRAWFRAME | (no_focus ? SWP_NOACTIVATE : 0));
 		}
 	}
 	else
@@ -667,6 +668,8 @@ void CHW::updateWindowProps(HWND m_hWnd)
 	if (!g_dedicated_server)
 	{
 		ShowCursor(FALSE);
+		if (no_focus)
+			return;
 		SetForegroundWindow(m_hWnd);
 		RECT winRect;
 		GetClientRect(m_hWnd, &winRect);
