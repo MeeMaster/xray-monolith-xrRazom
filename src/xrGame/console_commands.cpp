@@ -2317,15 +2317,19 @@ public:
 				CAttachableItem::m_dbgItem = active_item->cast_attachable_item();
 		}
 
-		// xrRazom: fall back to a script_attachment (pure-visual bone prop, e.g.
-		// xrr_detector / xrr_item_prop / xrr_mirror_prop) on the object under the
-		// crosshair (HUD ray query — unlike ObjectWeLookingAt it has no 2m range
-		// gate).  With no / unmatched arg, auto-pick when there is exactly one.
+		// xrRazom: fall back to the object under the crosshair (HUD ray query — unlike
+		// ObjectWeLookingAt it has no 2m range gate): an item attached to it (a peer
+		// avatar's held device), else a script_attachment (pure-visual bone prop, e.g.
+		// xrr_item_prop / xrr_mirror_prop).  With no / unmatched arg, auto-pick when
+		// there is exactly one.
 		if (!CAttachableItem::m_dbgItem)
 		{
 			collide::rq_result& RQ = HUD().GetRQ();
 			CGameObject* looked = RQ.O ? smart_cast<CGameObject*>(RQ.O) : NULL;
-			if (looked)
+			CAttachmentOwner* looked_owner = looked ? smart_cast<CAttachmentOwner*>(looked) : NULL;
+			if (looked_owner && args && args[0])
+				CAttachableItem::m_dbgItem = looked_owner->attachedItem(ssss);
+			if (looked && !CAttachableItem::m_dbgItem)
 			{
 				script_attachment* att = (args && args[0]) ? looked->get_attachment(args) : NULL;
 				if (!att)

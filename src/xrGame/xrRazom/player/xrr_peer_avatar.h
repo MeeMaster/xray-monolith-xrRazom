@@ -45,13 +45,20 @@ public:
     // *_item_id are the sender's ids, 0xFFFF = none (a worn slot is emptied to match).
     // The weapon id disambiguates two same-section items in the avatar's real inventory.
     void apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
-                        u8 fire_mode, u8 gl_mode, pcstr detector,
+                        u8 fire_mode, u8 gl_mode, u16 device_id,
                         u8 lights, u16 weapon_item_id,
                         u16 outfit_item_id, u16 helmet_item_id, u16 torch_item_id,
                         u16 worn_light_id);
 
     // An item arriving can complete a pending reconcile_worn_gear.
     void OnItemTake(CInventoryItem* inventory_item) override;
+
+    // The held device leaving the avatar gets its own attach offset back.
+    void OnItemDrop(CInventoryItem* inventory_item, bool just_before_destroy) override;
+
+    // The held device attaches by id: the actor's list names torches only, and the
+    // belt rule refuses a slot item.
+    bool can_attach(const CInventoryItem* inventory_item) const override;
 
     // eReload puppets the sender's reload phase; any other state releases the puppet.
     void apply_weapon_state(u8 weapon_state, u8 substate);
@@ -82,9 +89,6 @@ public:
 
     // Use-animation prop (the guitar), visual only; null or "" removes it.
     void ensure_prop(pcstr section);
-
-    // The hand device's model and light, visual only.
-    void ensure_detector(pcstr section, bool lit);
 
     // The player's own bolt is never replicated, so a peer mints the avatar a local one.
     void mint_local_bolt(pcstr section);
@@ -148,13 +152,19 @@ private:
     // the real item's light_section.
     void reconcile_worn_light();
     void update_worn_light();
+    // The real hand device, attached to its bone through the engine's attachment owner.
+    void reconcile_held_device();
+    void hold_device(CInventoryItem* item);
+    void release_held_device(CInventoryItem* item);
 
     XrrDeviceTorso m_xrr_device_torso;
 
     xr_string m_xrr_detector_sec;
 
-    // What is attached; the attachments die with the object.
-    xr_string m_xrr_detector_attach_sec;
+    u16       m_xrr_device_id{ u16(-1) };   // the item held; 0xFFFF = none
+    bool      m_xrr_device_attached{ false };
+
+    // What is attached; the attachment dies with the object.
     xr_string m_xrr_prop_sec;
 
     ref_light m_xrr_worn_light;
@@ -194,8 +204,10 @@ private:
     u16  m_xrr_want_helmet_id{ u16(-1) };
     u16  m_xrr_want_torch_id{ u16(-1) };
     u16  m_xrr_want_worn_light_id{ u16(-1) };
+    u16  m_xrr_want_device_id{ u16(-1) };
     // Kept apart from the seat so a torch arriving after its PLAYER_EQUIPPED lights.
     bool m_xrr_want_torch_lit{ false };
+    bool m_xrr_want_device_lit{ false };
 
     // 0 = none, 1 = holstering (slings at the deadline), 2 = drawing.
     u8  m_strap_anim_kind{ 0 };

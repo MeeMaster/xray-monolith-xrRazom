@@ -41,7 +41,7 @@ struct XrrPlayerSyncState
     u16       last_outfit_id { u16(-1) };   // by id: swapping two alike still sends
     xr_string last_visual;
     u16       last_helmet_id { u16(-1) };
-    xr_string last_detector_sec;  // "" = no detector showing
+    u16       last_device_id { u16(-1) };  // the hand device showing; 0xFFFF = none
     u8        last_slot { 0xFF };  // 0xFF = uninitialized
     bool      equipped_baseline_valid { false };
     // The equip poll is suppressed during a restore, so without this one-shot the

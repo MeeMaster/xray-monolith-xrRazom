@@ -48,6 +48,8 @@ public:
 	IC const Fmatrix& offset() const;
 	IC bool enabled() const;
 	virtual void enable(bool value);
+	// xrRazom: a peer avatar holds a device at its own skeleton's offset; load_attach_position restores the item's.
+	void xrr_set_attach(shared_str bone, const Fmatrix& offset) { m_bone_name = bone; m_offset = offset; }
 protected:
 	virtual bool use_parent_ai_locations() const =0
 	{

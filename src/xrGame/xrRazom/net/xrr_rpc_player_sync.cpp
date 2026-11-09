@@ -206,7 +206,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     XrrStrView weapon_sv       = rd.r_str();
     u8         active_slot     = rd.r_u8();
     u8         addon_state     = rd.r_u8();
-    XrrStrView detector_sv     = rd.r_str();
+    const u16  device_id       = rd.r_u16();
     u8         fire_mode_index = rd.r_u8();
     u8         gl_mode         = rd.r_u8();
     u8         lights          = rd.r_u8();
@@ -229,7 +229,6 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     xr_string visual  (visual_sv.ptr,    visual_sv.len);
     xr_string armor   (armor_sv.ptr,     armor_sv.len);
     xr_string weapon  (weapon_sv.ptr,    weapon_sv.len);
-    xr_string detector(detector_sv.ptr,  detector_sv.len);
 
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
@@ -249,7 +248,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                 avatar->apply_equipped(visual.c_str(), weapon.c_str(),
                                        active_slot, addon_state,
                                        fire_mode_index, gl_mode,
-                                       detector.c_str(), lights,
+                                       device_id, lights,
                                        weapon_item_id, outfit_item_id, helmet_item_id,
                                        torch_item_id, worn_light_id);
             else
@@ -260,7 +259,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
         {
             mgr->dummies().defer_player_equipped(sender_netid,
                 visual.c_str(), weapon.c_str(), active_slot,
-                lights, detector.c_str(),
+                lights, device_id,
                 addon_state, fire_mode_index, gl_mode, weapon_item_id,
                 outfit_item_id, helmet_item_id, torch_item_id, worn_light_id);
         }
@@ -269,7 +268,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     {
         mgr->dummies().defer_player_equipped(sender_netid,
             visual.c_str(), weapon.c_str(), active_slot,
-            lights, detector.c_str(),
+            lights, device_id,
             addon_state, fire_mode_index, gl_mode, weapon_item_id,
             outfit_item_id, helmet_item_id, torch_item_id, worn_light_id);
     }
@@ -278,10 +277,12 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     {
         relay_reliable_to_others(mgr, sender, raw);
 
+        // The host's world holds the peer's items, so the id names a live object.
+        CObject* device = device_id != u16(-1) ? Level().Objects.net_Find(device_id) : nullptr;
         xr_string nick = mgr->get_player_manager()->peer_nickname(sender_netid);
         mgr->peer_db().capture_player_equipped(nick.c_str(),
             visual.c_str(), armor.c_str(), helmet.c_str(),
-            detector.c_str(), weapon.c_str(),
+            device ? device->cNameSect().c_str() : "", weapon.c_str(),
             active_slot, addon_state, static_cast<s8>(fire_mode_index),
             gl_mode, weapon_item_id, outfit_item_id, helmet_item_id, lights);
     }

@@ -10,6 +10,7 @@
 #include "../xrengine/xr_collide_form.h"
 #include "Level.h"
 #include "Actor.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 CFlashlight::CFlashlight()
 {
@@ -123,17 +124,28 @@ void CFlashlight::UpdateCL()
 	if (!actor)
 		return;
 
-	if (!IsWorking())
+	// xrRazom: a peer avatar's light has no HUD; it rides the attached item and the
+	// avatar switches it (xrr_switch_avatar_light).
+	const bool xrr_avatar = xrr_is_remote_authored(actor);
+
+	if (!(xrr_avatar ? m_bWorking : IsWorking()))
 		return;
 
-	if (!IsAttachedToHUD())
+	if (!xrr_avatar && !IsAttachedToHUD())
 	{
 		TurnDeviceInternal(false);
 		return;
 	}
 
 	firedeps dep;
-	HudItemData()->setup_firedeps(dep);
+	if (xrr_avatar)
+	{
+		// The mesh's centre, not the origin: a glowstick's geometry sits away from it.
+		XFORM().transform_tiny(dep.vLastFP, Visual()->getVisData().sphere.P);
+		dep.m_FireParticlesXForm = XFORM();
+	}
+	else
+		HudItemData()->setup_firedeps(dep);
 
 	light_render->set_position(dep.vLastFP);
 	light_omni->set_position(dep.vLastFP);
@@ -141,7 +153,7 @@ void CFlashlight::UpdateCL()
 
 	Fvector dir = dep.m_FireParticlesXForm.k;
 
-	if (Actor()->cam_freelook != eflDisabled)
+	if (!xrr_avatar && Actor()->cam_freelook != eflDisabled)
 	{
 		dir.setHP(-angle_normalize_signed(Actor()->old_torso_yaw), dir.getP() > 0.f ? dir.getP() * .6f : dir.getP() * .8f);
 		dir.lerp(dep.m_FireParticlesXForm.k, dir, Actor()->freelook_cam_control);
@@ -245,6 +257,19 @@ void CFlashlight::TurnDeviceInternal(bool b)
 bool CFlashlight::torch_active() const
 {
 	return m_bWorking;
+}
+
+// xrRazom: lit, it is an observer's light: no player-light volumetric scale, no HUD mode,
+// and a shadow only for a spot. Off restores what net_Spawn set.
+void CFlashlight::xrr_switch_avatar_light(bool on)
+{
+	const bool spot = light_render->get_type() == IRender_Light::SPOT;
+	const bool hud = !!READ_IF_EXISTS(pSettings, r_bool, m_light_section, "hud_mode", false);
+	light_render->set_is_playerlight(!on);
+	light_render->set_shadow(!on || spot);
+	light_render->set_hud_mode(!on && hud);
+	light_omni->set_hud_mode(!on && hud);
+	TurnDeviceInternal(on);
 }
 
 

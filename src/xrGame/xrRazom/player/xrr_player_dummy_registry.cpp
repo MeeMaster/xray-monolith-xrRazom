@@ -41,7 +41,7 @@ void XrrPlayerDummyRegistry::clear()
 
 void XrrPlayerDummyRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
                                                    u8 active_slot, u8 lights,
-                                                   pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
+                                                   u16 device_id, u8 addon_state, u8 fire_mode, u8 gl_mode,
                                                    u16 weapon_item_id, u16 outfit_item_id,
                                                    u16 helmet_item_id, u16 torch_item_id,
                                                    u16 worn_light_id)
@@ -51,7 +51,7 @@ void XrrPlayerDummyRegistry::defer_player_equipped(u64 sender_netid, pcstr visua
     d.weapon_sec     = weapon_sec ? weapon_sec : "";
     d.active_slot    = active_slot;
     d.lights         = lights;
-    d.detector_sec   = detector ? detector : "";
+    d.device_id      = device_id;
     d.addon_state    = addon_state;
     d.fire_mode      = fire_mode;
     d.gl_mode        = gl_mode;

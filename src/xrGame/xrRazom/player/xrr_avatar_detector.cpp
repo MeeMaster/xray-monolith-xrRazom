@@ -1,25 +1,11 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_peer_avatar.h"
-#include "script_attachment_manager.h"
+#include "Flashlight.h"
 #include "../Include/xrRender/Kinematics.h"
-#include "script_light_inline.h"
 
 namespace
 {
-    // A plain script_attachment never frees its light (a Lua-attached one
-    // belongs to Lua); this one owns it, so it dies with the attachment.
-    class XrrLitAttachment : public script_attachment
-    {
-    public:
-        XrrLitAttachment(pcstr name, pcstr ogf) : script_attachment(name, ogf) {}
-        ~XrrLitAttachment() override
-        {
-            AttachmentScriptLight* light = DetachLight();
-            xr_delete(light);
-        }
-    };
-
     // Read the way CFlashlight reads light_section; nullptr when it names no usable light.
     pcstr item_light_section(pcstr sec)
     {
@@ -41,94 +27,108 @@ namespace
         return pSettings->r_float(ls, pSettings->line_exist(ls, "range_r2") ? "range_r2" : "range");
     }
 
-    // Only the spot casts shadows: a long beam lighting through walls reads as broken,
-    // and omni shadows are costly.
-    AttachmentScriptLight* make_item_light(pcstr sec)
+    // The item's own attach rows (radians), overridden by the actor-skeleton
+    // xrr_hand_offset_* rows (degrees).
+    Fmatrix held_device_offset(pcstr sec)
     {
-        pcstr ls = item_light_section(sec);
-        if (!ls) return nullptr;
-
-        const int type = READ_IF_EXISTS(pSettings, r_s32, ls, "type", IRender_Light::POINT);
-        if (type != IRender_Light::POINT && type != IRender_Light::SPOT) return nullptr;
-
-        AttachmentScriptLight* light = xr_new<AttachmentScriptLight>();
-        light->SetColor(item_light_color(ls));
-        light->SetRange(item_light_range(ls));
-        if (type == IRender_Light::SPOT)
+        Fvector rot{ 0, 0, 0 };
+        Fvector pos{ 0, 0, 0 };
+        if (pSettings->line_exist(sec, "xrr_hand_offset_rot"))
         {
-            light->SetType(IRender_Light::SPOT);
-            light->SetCone(deg2rad(READ_IF_EXISTS(pSettings, r_float, ls, "spot_angle", 65.f)));
-            if (pSettings->line_exist(ls, "spot_texture"))
-                light->SetTexture(pSettings->r_string(ls, "spot_texture"));
-            light->SetShadow(true);
+            rot = pSettings->r_fvector3(sec, "xrr_hand_offset_rot");
+            rot.mul(PI / 180.f);
         }
-        return light;
+        else if (pSettings->line_exist(sec, "attach_angle_offset"))
+            rot = pSettings->r_fvector3(sec, "attach_angle_offset");
+
+        if (pSettings->line_exist(sec, "xrr_hand_offset_pos"))
+            pos = pSettings->r_fvector3(sec, "xrr_hand_offset_pos");
+        else if (pSettings->line_exist(sec, "attach_position_offset"))
+            pos = pSettings->r_fvector3(sec, "attach_position_offset");
+
+        Fmatrix m;
+        m.setHPB(VPUSH(rot));
+        m.c = pos;
+        return m;
     }
 }
 
-void CXrrPeerAvatar::ensure_detector(pcstr section, bool lit)
+void CXrrPeerAvatar::reconcile_held_device()
 {
-    const xr_string new_sec = section ? section : "";
-
-    if (new_sec == m_xrr_detector_attach_sec)
+    const u16 want = m_xrr_gear_known ? m_xrr_want_device_id : u16(-1);
+    if (want != m_xrr_device_id)
     {
-        if (script_attachment* att = get_attachment("xrr_detector"))
-            if (AttachmentScriptLight* light = att->GetLight())
-                light->Enable(lit);
-        return;
+        // Not arrived yet: the item's OnItemTake reconciles again.
+        CInventoryItem* item = find_inventory_item(want);
+        if (want != u16(-1) && !item && m_xrr_device_id == u16(-1)) return;
+
+        release_held_device(find_inventory_item(m_xrr_device_id));
+        if (item)
+            hold_device(item);
     }
+    if (CAttachableItem* held = attachedItem(m_xrr_device_id))
+        if (CFlashlight* light = smart_cast<CFlashlight*>(&held->item()))
+            light->xrr_switch_avatar_light(m_xrr_want_device_lit);
+}
 
-    Msg("[xrRazom][detector] client=%u '%s' -> '%s'",
-        (unsigned)ID(), m_xrr_detector_attach_sec.c_str(), new_sec.c_str());
-
-    if (!m_xrr_detector_attach_sec.empty())
-        remove_child("xrr_detector", true);
-    m_xrr_detector_attach_sec = new_sec;
+void CXrrPeerAvatar::hold_device(CInventoryItem* item)
+{
+    pcstr sec = item->object().cNameSect().c_str();
+    m_xrr_device_id = item->object().ID();
+    note_detector_section(sec);
 
     // Binoculars' model comes through the weapon channel.
-    if (new_sec.empty() || XrrDeviceTorso::classify(new_sec.c_str()) == XrrDeviceTorso::eBinoculars
-        || !pSettings->line_exist(new_sec.c_str(), "visual"))
+    if (XrrDeviceTorso::classify(sec) == XrrDeviceTorso::eBinoculars) return;
+
+    // The attachment callback indexes the bone unchecked.
+    pcstr bone = READ_IF_EXISTS(pSettings, r_string, sec, "attach_bone_name", "bip01_l_hand");
+    IKinematics* K = smart_cast<IKinematics*>(Visual());
+    if (!K || K->LL_BoneID(bone) == BI_NONE)
+    {
+        Msg("![xrRazom][detector] client=%u %s id=%u: the avatar has no bone '%s'",
+            (unsigned)ID(), sec, (unsigned)m_xrr_device_id, bone);
         return;
-
-    pcstr sec = new_sec.c_str();
-    pcstr ogf = pSettings->r_string(sec, "visual");
-    script_attachment* att = xr_new<XrrLitAttachment>("xrr_detector", ogf);
-
-    pcstr bone = "bip01_l_hand";
-    if (pSettings->line_exist(sec, "attach_bone_name"))
-        bone = pSettings->r_string(sec, "attach_bone_name");
-
-    u16 bid = BI_NONE;
-    if (IKinematics* K = smart_cast<IKinematics*>(Visual()))
-    {
-        bid = K->LL_BoneID(bone);
-        if (bid != BI_NONE)
-            att->SetParentBone(bid);
-    }
-    Msg("[xrRazom][detector] attach client=%u ogf=%s bone=%s(%u)",
-        (unsigned)ID(), ogf, bone, (unsigned)bid);
-
-    if (pSettings->line_exist(sec, "xrr_hand_offset_pos"))
-        att->SetPosition(pSettings->r_fvector3(sec, "xrr_hand_offset_pos"));
-    else if (pSettings->line_exist(sec, "attach_position_offset"))
-        att->SetPosition(pSettings->r_fvector3(sec, "attach_position_offset"));
-
-    if (pSettings->line_exist(sec, "xrr_hand_offset_rot"))
-        att->SetRotation(pSettings->r_fvector3(sec, "xrr_hand_offset_rot"));
-    else if (pSettings->line_exist(sec, "attach_angle_offset"))
-    {
-        Fvector a = pSettings->r_fvector3(sec, "attach_angle_offset");
-        a.mul(180.f / PI);
-        att->SetRotation(a);
     }
 
-    if (AttachmentScriptLight* light = make_item_light(sec))
+    item->xrr_set_attach(bone, held_device_offset(sec));
+    // enable(true) attaches only on a false -> true edge.
+    if (item->enabled())
+        item->enable(false);
+    item->enable(true);
+    m_xrr_device_attached = attached(item);
+    if (!m_xrr_device_attached)
     {
-        light->Enable(lit);
-        att->AttachLight(light);
+        item->enable(false);
+        item->load_attach_position(sec);
+        Msg("![xrRazom][detector] client=%u %s id=%u: attach refused",
+            (unsigned)ID(), sec, (unsigned)m_xrr_device_id);
+        return;
     }
+    // In an inventory nothing poses the item's bones: they keep the physics shell's last
+    // pose, or none. The hand offsets assume the bind pose.
+    if (IKinematics* IK = smart_cast<IKinematics*>(item->object().Visual()))
+    {
+        IK->CalculateBones_Invalidate();
+        IK->CalculateBones(TRUE);
+    }
+    Msg("[xrRazom][detector] client=%u holds %s id=%u bone=%s",
+        (unsigned)ID(), sec, (unsigned)m_xrr_device_id, bone);
+}
 
-    add_attachment("xrr_detector", att);
+void CXrrPeerAvatar::release_held_device(CInventoryItem* item)
+{
+    if (item && m_xrr_device_attached)
+    {
+        if (CFlashlight* light = smart_cast<CFlashlight*>(item))
+            light->xrr_switch_avatar_light(false);
+        item->enable(false);
+        item->load_attach_position(item->object().cNameSect().c_str());
+    }
+    if (m_xrr_device_id != u16(-1))
+        Msg("[xrRazom][detector] client=%u releases id=%u", (unsigned)ID(), (unsigned)m_xrr_device_id);
+    m_xrr_device_attached = false;
+    m_xrr_device_id = u16(-1);
+    note_detector_section(nullptr);
 }
 
 // No shadow: every observer would pay one shadowed point light per wearer.

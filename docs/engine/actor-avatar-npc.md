@@ -329,9 +329,9 @@ avatar's weapon is busy.
 
 **xrRazom: one hand-device channel drives the avatar's torso.** Detector, PDA and hand light (a
 `CFlashlight` section, one with `light_section`) are mutually exclusive in the hand, so one
-`PLAYER_EQUIPPED` detector string carries all of them. `CXrrPeerAvatar::note_detector_section`
-classifies that string (`XrrDeviceTorso::classify`, `mirror/xrr_device_torso.cpp`) and runs the device
-torso state machine. `CActor`'s animation selection consults the machine through
+`PLAYER_EQUIPPED` device id carries all of them. Once the avatar holds that item,
+`CXrrPeerAvatar::note_detector_section` classifies its section (`XrrDeviceTorso::classify`,
+`mirror/xrr_device_torso.cpp`) and runs the device torso state machine. `CActor`'s animation selection consults the machine through
 `xrr_device_torso_motion` (`ActorAnimation.cpp`). Binoculars arrive through the weapon channel as a real
 `CWeapon` with the actor's native pose, so both the torso machine and the visual attachment skip them.
 

@@ -1722,9 +1722,9 @@ xrr_hand_offset_pos = 0.124, -0.037, 0.020     ; meters
 xrr_hand_offset_rot = 228.152, -2.979, -133.614 ; degrees
 ```
 
-A section that inherits from one with the keys needs no row of its own. If
-the item's section names a `light_section` (a point or spot light), that
-light rides the in-hand model automatically. To find the numbers, look at a
+A section that inherits from one with the keys needs no row of its own. A
+hand light (class `D_FLALIT`, `CFlashlight`) lights on the avatar with its own
+`light_section` (beam, fill, glow, colour animator) while its owner has it on. To find the numbers, look at a
 player holding the item, run `dbg_adjust_attachable_item` in the console and
 copy what its overlay prints — see [`docs/guides/attachment_tuner.md`](attachment_tuner.md).
 These are config values, so every machine must ship the same ones.

@@ -88,7 +88,30 @@ the X-Ray Multiplayer Extension mod builds its player bodies on.
 **Vanilla: attachments are separate models on a bone.** An object's `attachable_items` line lists
 sections (`CAttachmentOwner`, `attachment_owner.cpp`). Each such section names its bone with
 `attach_bone_name` plus an offset (`CAttachableItem`, `attachable_item.cpp`). Helmets in multiplayer
-mods are attached this way, not baked into the body.
+mods are attached this way, not baked into the body. Four traps:
+- `CAttachableItem::enable(true)` attaches only on a false → true edge. An item whose section has no
+  `attach_*` rows starts *enabled*, with an empty bone name, so `enable(true)` does nothing for it.
+- `enable(true)` makes the item visible even when `owner->attach` refuses it, and `UpdateXForm` then
+  places that unattached item at the weapon bones.
+- `CAttachmentOwner::attach` resolves the bone name without a `BI_NONE` check, and
+  `AttachmentCallback` indexes the bone instance unchecked, so a bone the owner's skeleton lacks
+  crashes on the next bone update.
+- `CInventoryOwner::OnItemRuck` and `OnItemDrop` call `detach`. `CAttachmentOwner::net_Destroy`
+  `R_ASSERT`s that nothing is still attached.
+
+**xrRazom: an avatar's hand device is attached this way.** `CXrrPeerAvatar::reconcile_held_device`
+(`player/xrr_avatar_detector.cpp`) attaches the real item by id ([player_sync.md](../guides/player_sync.md#equipment)).
+It checks the bone first, flips `enable` off and on, and drops the attach if `attached()` stays false.
+
+**Vanilla: a held `CFlashlight` lights only in the local player's hand.** `CCustomDevice::UpdateCL`
+returns for any parent but the local player, so nothing switches it on. `CFlashlight::UpdateCL` puts
+it out when it is not on the HUD (`IsAttachedToHUD`) and places it from `HudItemData()`, which only the
+HUD item has. `net_Spawn` marks its beam a player light (a 0.2 volumetric scale in
+`r4_rendertarget_accum_spot.cpp`) with a shadow whatever its type.
+
+**xrRazom: an avatar's `CFlashlight` lights in place.** For a remote-authored parent `CFlashlight::UpdateCL`
+places the lights on the item's `XFORM` instead, and `xrr_switch_avatar_light` switches them, an
+observer's light: no player-light scale, no HUD mode, a shadow only on a spot.
 
 **xrRazom: the avatar's body is the sender's own visual.** `ApplySkinModel` returns at once for a
 player avatar (`xrr_is_player_dummy`). `CXrrPeerAvatar::apply_equipped` (`player/xrr_peer_avatar.cpp`)
@@ -107,7 +130,7 @@ do change visual: a bloodsucker swaps to and from its predator model (`bloodsuck
 owner's `renderable_Render`, so on the local actor in first person a script attachment shows only in
 the body's shadow. xrRazom's hand props (`xrr_attach_prop`, `player/xrr_prop.h`) are script
 attachments, parented to their bone with `script_attachment::SetParentBone`, not a bone callback
-(`player/xrr_avatar_prop.cpp`; the avatar's detector likewise, `player/xrr_avatar_detector.cpp`).
+(`player/xrr_avatar_prop.cpp`).
 
 **xrRazom: a gesturing actor's held item is not drawn.** While `CActor::m_xrr_gesture_playing` is set (a
 full-body gesture or a torso overlay), `CHudItem::renderable_Render` skips the owner's in-hand world
