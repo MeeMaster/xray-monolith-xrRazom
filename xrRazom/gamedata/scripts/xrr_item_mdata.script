@@ -103,26 +103,23 @@ local function apply_set(m, id, set)
 	end
 end
 
--- A mod that only just aliased its table at load_state publishes it over
--- m_data at save_state; carry the inbound entries across so they survive
--- that overwrite.
+-- Adopts the live table each mod publishes at save_state, carrying inbound
+-- entries into it. Fired into a scratch table: mods read save_state as "a save
+-- is happening" and stamp m_data (DAO records the level here).
 local function prime(m)
-	local before = {}
-	for _, d in ipairs(manifest) do before[d.key] = m[d.key] end
-
-	SendScriptCallback("save_state", m)
+	local pub = {}
+	SendScriptCallback("save_state", pub)
 	primed_for = m
 	rebuild = true
 
 	local merged = 0
 	for _, d in ipairs(manifest) do
-		local ours, pub = before[d.key], m[d.key]
-		if ours and pub ~= ours then
-			if pub then
-				for id, v in pairs(ours) do pub[id] = v; merged = merged + 1 end
-			else
-				m[d.key] = ours
+		local ours, live = m[d.key], pub[d.key]
+		if live ~= nil and live ~= ours then
+			if ours then
+				for id, v in pairs(ours) do live[id] = v; merged = merged + 1 end
 			end
+			m[d.key] = live
 		end
 	end
 

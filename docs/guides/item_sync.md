@@ -469,9 +469,11 @@ describes the holder, not the item. A key the mod does not own is the patch's to
 before the prime, so it reads the loaded `m_data` directly.
 
 Four timing rules keep the riders correct:
-1. **The prime runs only from `actor_on_update`.** It fires the mods' `save_state` to read their
-   tables, and many `save_state` bodies need a live world. A joining peer applies blobs before its
-   first update. So the prime must never run inside a capture or an apply.
+1. **The prime runs only from `actor_on_update`.** It fires the mods' `save_state` into a scratch
+   table and adopts only the declared keys into `m_data`: mods read `save_state` as "a save is
+   happening" and stamp `m_data` (DAO's previous level would make it skip rebuilding a new level's
+   anomalies). Many `save_state` bodies need a live world, and a joining peer applies blobs before its
+   first update, so the prime must never run inside a capture or an apply.
 2. **The host holds a joiner's `CLIENT_READY` until its own prime is done** (`xrr_item_mdata_ready`,
    `dispatch_typed` in `net/xrr_net_rpc.cpp`, at most 30 s). After the ceiling it serves the join
    without riders and logs it.
@@ -1236,6 +1238,10 @@ Item data:
 - **A gifted or looted weapon may record an empty launcher.** The recipient's `ADD` captures the
   launcher before `apply_to` refills it, so its PeerDb record can say 0 rounds.
 - **`remaining_uses == 0` cannot be stated** in a snapshot: `apply_to` treats zero as "not set".
+- **The prime still runs every mod's `save_state` once per world.** The scratch table only stops
+  writes through the argument; handlers that write `get_state()` or the world directly still act
+  (vanilla binders, NPE, Soulslike's `set_spawn(false)`, Laser Settings' `flush_user_cfg()`), and one
+  that throws aborts the prime (`make_callback` has no `pcall`).
 - **A host player editing a declared m_data entry of an item in a box a peer has open** leaves it stale
   on the peer until the box is reopened: the poll covers only the local actor's inventory.
 - **The se-object half strips only `name`**; other keys were never checked for machine-local ids,

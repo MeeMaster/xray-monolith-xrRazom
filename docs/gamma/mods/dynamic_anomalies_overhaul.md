@@ -1,6 +1,9 @@
 # Mod notes — Dynamic Anomalies Overhaul (DAO): host-only lifecycle, shared flash jump
 
-`234- Dynamic Anomalies Overhaul - Demonized`, enabled. Patch:
+`234- Dynamic Anomalies Overhaul - Demonized`, enabled in the `G.A.M.M.A` profile; profiles with
+Arrival run its repack instead (`xx-Arrival - Anomalies - S.e.m.i.t.o.n.e`, or Joker1661's
+`… Anomaly Update Dispatcher Optimization`, which rewrites only the pos tree and the behaviour
+dispatcher). Same lifecycle and save logic in all three. Patch:
 `xrRazom/gamedata/scripts/mod_patches/xrr_patch_drx_da.script`. It registers from its own `on_game_start` (no
 `xrr_callbacks` entry) and applies only when `drx_da_main.anomalies_hit_functions` exists. Log:
 `[xrRazom][drx_da] patch applied: … 9 lifecycle functions are peer NOPs`.
@@ -20,7 +23,8 @@
   [world_sync_overview.md](../../guides/world_sync_overview.md) and
   [release and destroy](../../engine/alife-objects-ids.md#release-and-destroy).
 - **DAO's behaviour queue is inert on a peer.** `register_anomalies_behaviour` rolls
-  `time_active` / `time_cooldown` per machine and runs on the peer too, but its `enable_anomaly` /
+  `time_active` / `time_cooldown` per machine and can run on the peer (`on_option_change`; not at
+  level entry, see the next bullet), but its `enable_anomaly` /
   `disable_anomaly` reach `CCustomZone::SwitchZoneState`, which returns on a peer. The host's switch
   arrives as `ZONE_STATE`, one RTT plus DAO's 5-per-tick queue slice behind.
 - **Its moving artefacts are replayed, not corrected.** `move_artefact` kicks each artefact by
@@ -28,6 +32,15 @@
   `FollowByPath`, so the artefacts have no patrol path. That puts them on the prop channel: frozen on
   the peer and replayed from the host's pose stream, with the slow-motion cadence keeping the kicks
   smooth ([loose bodies in motion](../../guides/world_sync_objects.md#loose-bodies-in-motion-props-and-artefacts)).
+
+- **Regeneration keys on DAO's level stamp.** `save_level` writes `drx_da_previous_level` at each
+  `save_state`; `on_before_level_changing` keeps the old level for the transition save. On the new
+  level `drx_da_actor_on_update_callback` rebuilds only when the stamp differs from `level.name()`;
+  equal takes "on the same level, only register behaviour". The ItemMData prime fires `save_state`
+  into a scratch table so it never stamps the level ([item_sync.md](../../guides/item_sync.md), timing
+  rule 1). On a peer the new-level branch's `drx_da_update_dynamic_anomalies` is a NOP, so level
+  entry registers no behaviour there. Test:
+  `tools\xrr_test\tests\gamma_dao_regen.lua` (`-Gamma`, host only). †
 
 ## Our patch
 
