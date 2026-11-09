@@ -1018,6 +1018,7 @@ end
 -- C++ already set rank/rep; re-baseline so the first increment pops no spurious news.
 -- create_relations_tables covers a restore landing before on_game_start.
 function OnPeerProgressRestore()
+    if xrr_patch_pda then xrr_patch_pda.on_rank_restored() end
     if not (game_statistics and db.actor) then return end
     game_statistics.create_relations_tables()
     game_statistics.check_for_rank_change(true)

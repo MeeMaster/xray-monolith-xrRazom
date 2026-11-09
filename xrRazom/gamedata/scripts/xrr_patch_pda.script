@@ -426,6 +426,13 @@ function on_ranking_request(conn, actor_rank)
     if xpda then xpda:SendRankingResponse(conn, blob, #blob) end
 end
 
+-- A request already sent carried the pre-restore rank; one still pending will carry this one.
+function on_rank_restored()
+    if XrrIsHost() or _ranking_last_request == 0 then return end
+    _ranking_last_request = 0
+    pda.calculate_rankings()
+end
+
 function on_ranking_response(blob)
     if XrrIsHost() then return end
     local place, entries = unpack_ranking_response(blob)

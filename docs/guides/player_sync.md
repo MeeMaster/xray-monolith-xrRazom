@@ -607,7 +607,9 @@ Two rules follow:
 
 **A peer's leaderboard comes from the host.** On a peer, `xrr_patch_pda.script` replaces
 `pda.calculate_rankings` with a `RANKING_REQUEST` carrying the actor's rank (5 s cooldown, plus a
-prefetch 3 s after `actor_on_first_update`). The host's `on_ranking_request` builds the list and the
+prefetch 3 s after `actor_on_first_update`). The first request usually leaves at first update
+(modded-exes `actor_on_first_update_calculate_rankings`), before the `PEER_PROGRESS` rank restore;
+`on_rank_restored` then drops the cooldown and asks again with the restored rank. The host's `on_ranking_request` builds the list and the
 peer's place and answers `RANKING_RESPONSE`. On the host, vanilla's sweep filters on `IsStalker`, so
 avatars are inserted afterwards by rank, read through their client objects (`avatar_entry_obj`). They
 enter the list vanilla refilled in place, fetched once with `pda.get_coc_ranking_list()`. The host's
