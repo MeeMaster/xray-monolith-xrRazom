@@ -16,7 +16,7 @@ namespace XrrPdaSync
 
     void update();
 
-    // Run before CMapManager sees the spot; no-ops under in_remote_apply().
+    // Run before CMapManager sees the spot; no-ops inside a RemoteApplyScope.
     void on_lua_spot_added       (u16 id, pcstr spot_type, pcstr hint, bool serializable);
     void on_lua_spot_removed     (u16 id, pcstr spot_type);
     // Role markers carry no hint on the wire, so their edits are not sent.
@@ -41,7 +41,6 @@ namespace XrrPdaSync
         RemoteApplyScope(const RemoteApplyScope&)            = delete;
         RemoteApplyScope& operator=(const RemoteApplyScope&) = delete;
     };
-    bool in_remote_apply();
 
     // Sterrain spots (circle_*, primary_object, fast_travel): their alife slot ids
     // match on both sides, so the peer applies the host's id directly.

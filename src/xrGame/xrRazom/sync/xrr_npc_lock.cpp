@@ -215,7 +215,6 @@ void xrr_peer_forget_lock(u32 npc_host_id)
 // Peer-side pending lock
 
 u32  xrr_pending_npc_lock_host_id()  { return s_pending_lock_host_id; }
-u16  xrr_pending_npc_lock_local_id() { return s_pending_lock_local_id; }
 XrrLockPurpose xrr_pending_npc_lock_purpose() { return s_pending_lock_purpose; }
 void xrr_clear_pending_npc_lock()
 {

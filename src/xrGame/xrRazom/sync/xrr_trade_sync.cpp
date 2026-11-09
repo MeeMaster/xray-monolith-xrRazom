@@ -42,7 +42,6 @@ static xr_map<u32, u32> s_synced_traders;   // host_id → stock-apply time
 static u32 s_stock_request_sent_ms = 0;
 static constexpr u32 STOCK_REQUEST_RETRY_MS = 5000;
 
-void xrr_trade_set_open_pending(bool v)  { s_trade_open_pending = v; }
 bool xrr_trade_is_open_pending()         { return s_trade_open_pending; }
 u16  xrr_trade_stock_pending_npc()       { return s_stock_pending_npc; }
 void xrr_trade_clear_stock_pending()     { s_stock_pending_npc = u16(-1); }

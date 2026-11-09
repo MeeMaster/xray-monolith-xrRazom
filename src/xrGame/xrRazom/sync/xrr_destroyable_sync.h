@@ -6,7 +6,6 @@ struct XrrReader;
 
 // Destroyed-object tracking
 void xrr_destroyed_add(u16 object_id);
-bool xrr_is_destroyed(u16 object_id);
 void xrr_destroyed_clear();
 // Id recycled by a new spawn — drop the stale join-replay entry so a late
 // joiner never force-destroys the unrelated object the id was re-minted to.

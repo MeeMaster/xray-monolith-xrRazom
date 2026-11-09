@@ -43,7 +43,6 @@ bool xrr_is_trade_transfer(u16 item_id);
 
 // Open-pending flag for StartTrade re-entry
 
-void xrr_trade_set_open_pending(bool v);
 bool xrr_trade_is_open_pending();
 bool xrr_trade_is_synced(u32 host_id);
 

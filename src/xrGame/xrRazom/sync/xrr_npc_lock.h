@@ -34,7 +34,6 @@ enum XrrLockPurpose : u8 { XRR_LOCK_TALK, XRR_LOCK_TRADE };
 void xrr_request_npc_lock(u16 local_npc_id, XrrLockPurpose purpose = XRR_LOCK_TALK);
 void xrr_send_npc_unlock(u32 npc_host_id);
 u32  xrr_pending_npc_lock_host_id();
-u16  xrr_pending_npc_lock_local_id();
 XrrLockPurpose xrr_pending_npc_lock_purpose();
 void xrr_clear_pending_npc_lock();
 

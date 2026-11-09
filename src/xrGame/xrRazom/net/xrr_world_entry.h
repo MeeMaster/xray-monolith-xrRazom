@@ -46,7 +46,6 @@ struct XrrWorldEntry
     // Phase B's TIME_SYNC is too late. recv_ms is Device.TimerAsync().
     void set_pending_clock(u64 game_time_ms, float tf, u32 recv_ms) noexcept
          { m_pending_clock_ms = game_time_ms; m_pending_clock_tf = tf; m_pending_clock_recv_ms = recv_ms; }
-    void clear_pending_clock() noexcept { m_pending_clock_ms = 0; }
     bool take_pending_clock(u64& game_time_ms, float& tf, u32& recv_ms) noexcept
          {
              if (!m_pending_clock_ms) return false;

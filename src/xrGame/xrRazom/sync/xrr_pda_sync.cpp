@@ -54,7 +54,6 @@ void registered_spot_types(SpotFamily family, xr_vector<shared_str>& out)
 
 RemoteApplyScope::RemoteApplyScope()  { tl_in_remote_apply = true;  }
 RemoteApplyScope::~RemoteApplyScope() { tl_in_remote_apply = false; }
-bool in_remote_apply()                { return tl_in_remote_apply;  }
 
 // Lifecycle
 

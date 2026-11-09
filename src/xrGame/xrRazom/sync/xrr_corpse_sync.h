@@ -56,8 +56,6 @@ public:
 
     void on_host_tick(u32 dt_ms, XrrNetManager* mgr);
 
-    bool is_tracked(u16 host_id) const { return m_corpses.count(host_id) != 0; }
-
     void push_pose(u16 id, u32 host_ms, bool settled, u16 ne,
                    const Fvector* pos, const Fquaternion* quat);
     void on_peer_tick(XrrNetManager* mgr);

@@ -34,7 +34,6 @@ static xr_vector<PendingExplosion> s_pending_explosions;
 static constexpr u32 EXPLOSION_WAIT_FRAMES = 600;
 
 void xrr_destroyed_add(u16 object_id)   { s_destroyed_ids.insert(object_id); }
-bool xrr_is_destroyed(u16 object_id)    { return s_destroyed_ids.count(object_id) > 0; }
 void xrr_destroyed_prune(u16 object_id) { s_destroyed_ids.erase(object_id); }
 
 void xrr_destroyed_clear()
