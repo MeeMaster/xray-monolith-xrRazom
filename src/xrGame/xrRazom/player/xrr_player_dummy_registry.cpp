@@ -43,7 +43,8 @@ void XrrPlayerDummyRegistry::defer_player_equipped(u64 sender_netid, pcstr visua
                                                    u8 active_slot, u8 lights,
                                                    pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
                                                    u16 weapon_item_id, u16 outfit_item_id,
-                                                   u16 helmet_item_id, u16 torch_item_id)
+                                                   u16 helmet_item_id, u16 torch_item_id,
+                                                   u16 worn_light_id)
 {
     DeferredPlayerEquipped d;
     d.visual         = visual ? visual : "";
@@ -58,10 +59,11 @@ void XrrPlayerDummyRegistry::defer_player_equipped(u64 sender_netid, pcstr visua
     d.outfit_item_id = outfit_item_id;
     d.helmet_item_id = helmet_item_id;
     d.torch_item_id  = torch_item_id;
+    d.worn_light_id  = worn_light_id;
     m_deferred_equipped[sender_netid] = std::move(d);
-    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%u lights=%u",
+    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%u lights=%u worn_light=%u",
         sender_netid, visual ? visual : "", weapon_sec ? weapon_sec : "",
-        (unsigned)torch_item_id, (unsigned)lights);
+        (unsigned)torch_item_id, (unsigned)lights, (unsigned)worn_light_id);
 }
 
 const DeferredPlayerEquipped* XrrPlayerDummyRegistry::deferred_equipped(u64 netid) const

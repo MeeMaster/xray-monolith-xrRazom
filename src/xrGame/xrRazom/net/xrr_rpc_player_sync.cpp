@@ -218,6 +218,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     const u16  outfit_item_id = rd.r_u16();
     const u16  helmet_item_id = rd.r_u16();
     const u16  torch_item_id  = rd.r_u16();
+    const u16  worn_light_id  = rd.r_u16();
     if (!rd.good())
     {
         Msg("![xrRazom] PLAYER_EQUIPPED from %llu: short packet — dropped", sender_netid);
@@ -250,7 +251,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                                        fire_mode_index, gl_mode,
                                        detector.c_str(), lights,
                                        weapon_item_id, outfit_item_id, helmet_item_id,
-                                       torch_item_id);
+                                       torch_item_id, worn_light_id);
             else
                 Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-avatar '%s' — dropped",
                     client_id, sender_netid, obj->cNameSect().c_str());
@@ -261,7 +262,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                 visual.c_str(), weapon.c_str(), active_slot,
                 lights, detector.c_str(),
                 addon_state, fire_mode_index, gl_mode, weapon_item_id,
-                outfit_item_id, helmet_item_id, torch_item_id);
+                outfit_item_id, helmet_item_id, torch_item_id, worn_light_id);
         }
     }
     else if (!mgr->is_host())
@@ -270,7 +271,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
             visual.c_str(), weapon.c_str(), active_slot,
             lights, detector.c_str(),
             addon_state, fire_mode_index, gl_mode, weapon_item_id,
-            outfit_item_id, helmet_item_id, torch_item_id);
+            outfit_item_id, helmet_item_id, torch_item_id, worn_light_id);
     }
 
     if (mgr->is_host())

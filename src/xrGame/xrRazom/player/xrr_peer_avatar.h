@@ -47,7 +47,8 @@ public:
     void apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                         u8 fire_mode, u8 gl_mode, pcstr detector,
                         u8 lights, u16 weapon_item_id,
-                        u16 outfit_item_id, u16 helmet_item_id, u16 torch_item_id);
+                        u16 outfit_item_id, u16 helmet_item_id, u16 torch_item_id,
+                        u16 worn_light_id);
 
     // An item arriving can complete a pending reconcile_worn_gear.
     void OnItemTake(CInventoryItem* inventory_item) override;
@@ -141,7 +142,12 @@ private:
 
     void reconcile_worn_gear();
     void reconcile_worn_slot(u16 slot, u16 want_id);
+    CInventoryItem* find_inventory_item(u16 id);   // nullptr for 0xFFFF or not arrived
     void restore_seated_pose();
+    // A lit item worn outside every slot: a point light on the forearm, built from
+    // the real item's light_section.
+    void reconcile_worn_light();
+    void update_worn_light();
 
     XrrDeviceTorso m_xrr_device_torso;
 
@@ -150,6 +156,11 @@ private:
     // What is attached; the attachments die with the object.
     xr_string m_xrr_detector_attach_sec;
     xr_string m_xrr_prop_sec;
+
+    ref_light m_xrr_worn_light;
+    u16       m_xrr_worn_light_item{ u16(-1) };   // the item the light was built from
+    // Re-resolved on every reconcile: ChangeVisual may renumber the skeleton.
+    u16       m_xrr_worn_light_bone{ BI_NONE };
 
     // Use-item prop teardown deadline, 0 = none.
     u32 m_xrr_prop_end_ms{ 0 };
@@ -182,6 +193,7 @@ private:
     u16  m_xrr_want_outfit_id{ u16(-1) };
     u16  m_xrr_want_helmet_id{ u16(-1) };
     u16  m_xrr_want_torch_id{ u16(-1) };
+    u16  m_xrr_want_worn_light_id{ u16(-1) };
     // Kept apart from the seat so a torch arriving after its PLAYER_EQUIPPED lights.
     bool m_xrr_want_torch_lit{ false };
 

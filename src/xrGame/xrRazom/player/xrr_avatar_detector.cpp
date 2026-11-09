@@ -20,20 +20,40 @@ namespace
         }
     };
 
-    // Read the way CFlashlight reads light_section. Only the spot casts shadows:
-    // a long beam lighting through walls reads as broken, and omni shadows are costly.
-    AttachmentScriptLight* make_item_light(pcstr sec)
+    // Read the way CFlashlight reads light_section; nullptr when it names no usable light.
+    pcstr item_light_section(pcstr sec)
     {
         if (!pSettings->line_exist(sec, "light_section")) return nullptr;
         pcstr ls = pSettings->r_string(sec, "light_section");
         if (!pSettings->section_exist(ls)) return nullptr;
+        if (!pSettings->line_exist(ls, "color") && !pSettings->line_exist(ls, "color_r2")) return nullptr;
+        if (!pSettings->line_exist(ls, "range") && !pSettings->line_exist(ls, "range_r2")) return nullptr;
+        return ls;
+    }
+
+    Fcolor item_light_color(pcstr ls)
+    {
+        return pSettings->r_fcolor(ls, pSettings->line_exist(ls, "color_r2") ? "color_r2" : "color");
+    }
+
+    float item_light_range(pcstr ls)
+    {
+        return pSettings->r_float(ls, pSettings->line_exist(ls, "range_r2") ? "range_r2" : "range");
+    }
+
+    // Only the spot casts shadows: a long beam lighting through walls reads as broken,
+    // and omni shadows are costly.
+    AttachmentScriptLight* make_item_light(pcstr sec)
+    {
+        pcstr ls = item_light_section(sec);
+        if (!ls) return nullptr;
 
         const int type = READ_IF_EXISTS(pSettings, r_s32, ls, "type", IRender_Light::POINT);
         if (type != IRender_Light::POINT && type != IRender_Light::SPOT) return nullptr;
 
         AttachmentScriptLight* light = xr_new<AttachmentScriptLight>();
-        light->SetColor(pSettings->r_fcolor(ls, pSettings->line_exist(ls, "color_r2") ? "color_r2" : "color"));
-        light->SetRange(pSettings->r_float(ls, pSettings->line_exist(ls, "range_r2") ? "range_r2" : "range"));
+        light->SetColor(item_light_color(ls));
+        light->SetRange(item_light_range(ls));
         if (type == IRender_Light::SPOT)
         {
             light->SetType(IRender_Light::SPOT);
@@ -109,4 +129,51 @@ void CXrrPeerAvatar::ensure_detector(pcstr section, bool lit)
     }
 
     add_attachment("xrr_detector", att);
+}
+
+// No shadow: every observer would pay one shadowed point light per wearer.
+void CXrrPeerAvatar::reconcile_worn_light()
+{
+    IKinematics* K = smart_cast<IKinematics*>(Visual());
+    m_xrr_worn_light_bone = K ? K->LL_BoneID("bip01_l_forearm") : BI_NONE;
+
+    const u16 want = m_xrr_gear_known ? m_xrr_want_worn_light_id : u16(-1);
+    if (want == m_xrr_worn_light_item) return;
+
+    // Not arrived yet: the item's OnItemTake reconciles again.
+    CInventoryItem* item = find_inventory_item(want);
+    if (want != u16(-1) && !item && !m_xrr_worn_light) return;
+
+    Msg("[xrRazom][worn-light] client=%u item %u -> %u%s",
+        (unsigned)ID(), (unsigned)m_xrr_worn_light_item, (unsigned)want, item ? "" : " (not held yet)");
+    m_xrr_worn_light.destroy();
+    m_xrr_worn_light_item = item ? want : u16(-1);
+
+    pcstr ls = item ? item_light_section(item->object().cNameSect().c_str()) : nullptr;
+    if (!ls) return;
+
+    m_xrr_worn_light = ::Render->light_create();
+    m_xrr_worn_light->set_type(IRender_Light::POINT);
+    m_xrr_worn_light->set_shadow(false);
+    m_xrr_worn_light->set_color(item_light_color(ls));
+    m_xrr_worn_light->set_range(item_light_range(ls));
+    m_xrr_worn_light->set_active(true);
+    update_worn_light();
+}
+
+void CXrrPeerAvatar::update_worn_light()
+{
+    if (!m_xrr_worn_light) return;
+
+    Fvector pos;
+    IKinematics* K = smart_cast<IKinematics*>(Visual());
+    if (K && m_xrr_worn_light_bone < K->LL_BoneCount())
+    {
+        Fmatrix M;
+        M.mul_43(XFORM(), K->LL_GetTransform(m_xrr_worn_light_bone));
+        pos = M.c;
+    }
+    else
+        Center(pos);
+    m_xrr_worn_light->set_position(pos);
 }

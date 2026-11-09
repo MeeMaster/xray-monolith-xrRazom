@@ -91,7 +91,7 @@ are spread out: `player/xrr_player_sync.cpp` (state, equipment, death, push),
 | Message | Lane | Route | Carries |
 |---|---|---|---|
 | `PLAYER_STATE` | unreliable | owner → host → others | Pose, health, flags, movement word, lean, radiation, physics slice |
-| `PLAYER_EQUIPPED` | reliable | owner → host → others | Visual, armor, weapon, slot, addons, hand device, fire mode, launcher mode, lights, helmet, item ids |
+| `PLAYER_EQUIPPED` | reliable | owner → host → others | Visual, armor, weapon, slot, addons, hand device, fire mode, launcher mode, lights, helmet, item ids, worn-light item id |
 | `WPN_STATE_EDGE` | reliable | owner → host → others | One state edge of the held item |
 | `ACTOR_SHOTS` | reliable | owner → host → others | Exact shell count this tick, plus the fire ray |
 | `PLAYER_GRENADE_THROW` | reliable | thrower → host → all | Launch origin and velocity; the host mints the missile |
@@ -250,6 +250,20 @@ the torch-slot id and a lights mask (`XRR_LIGHT_HEAD_TORCH`, `player/xrr_player_
 lights its torch from it. On the peer's own actor, `XrrPendingRestore` calls Lua
 `xrr_restore_head_torch` (`xrr_callbacks.script`) once the restore settles, which goes through
 `item_device.toggle_torch` so the device binder keeps it on.
+
+**A light worn outside every slot rides as an item id.** Some mods light an item the
+actor wears with a first-person script light only: Wearable Devices takes a glowstick
+on the bracer out of the detector slot. A mod patch states the lit item's id every
+500 ms through `XrrPlayers():SetWornLight` (`xrr_patch_wearable_devices.script`, by
+WD's own lit rule: mounted, charge at or above `power_critical`, no exoskeleton). The equip
+poll ships it as `PLAYER_EQUIPPED`'s last field, `0xFFFF` for none. The item is a real
+one in the avatar's inventory, like the worn slots' items: `reconcile_worn_light`
+(`player/xrr_avatar_detector.cpp`) runs inside `reconcile_worn_gear`, so a late item
+lights from its `OnItemTake`. It builds a shadowless point light from the item's
+`light_section`, read like the hand device's, and `UpdateCL` keeps it on
+`bip01_l_forearm`. No glowstick model is shown on the avatar's arm. The id is not filed
+into PeerDb: the wearer's own m_data rider puts the glowstick back on after a rejoin,
+and the next poll states it again. †
 
 **The sender reports the weapon the avatar should show, not the raw active item.** An actor holsters
 to fists, so `resolve_avatar_weapon` reports the last in-hand slot as slung, shows the incoming weapon
@@ -1137,6 +1151,9 @@ Behaviour:
 - **Belt and backpack placement do not follow** on the avatar; only weapon, outfit, helmet and torch
   reconcile by id.
 - **Night vision is not restored** after a gear restore: the lights mask has no night-vision bit.
+- **A later joiner misses an earlier peer's hand device and worn light** until that peer changes
+  them. The host relays `PLAYER_EQUIPPED` live and never replays one to a new joiner, and neither
+  field reaches it any other way (a head torch's light rides its own CSE state). †
 - **The first launcher shot after a fresh equip can be a dud** (the asynchronous rocket attach).
 - **PeerDb may drift from the peer's real inventory** †. `XrrPeerDb::store_inventory` replaces the
   record, while `on_item_add` / `on_item_remove` patch it in between without a log, and a save bakes in

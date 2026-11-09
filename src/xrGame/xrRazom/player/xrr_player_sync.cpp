@@ -775,8 +775,14 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_u16(slot_item_id(actor, OUTFIT_SLOT));
     w.w_u16(slot_item_id(actor, HELMET_SLOT));
     w.w_u16(slot_item_id(actor, TORCH_SLOT));
+    w.w_u16(s_player_sync.worn_light_id);
 
     mgr->send_up_or_fanout(XrrMsgType::PLAYER_EQUIPPED, w.buf);
+}
+
+void xrr_player_set_worn_light(u16 item_id)
+{
+    s_player_sync.worn_light_id = item_id;
 }
 
 // Played torso only, so the legs keep walking through it.
@@ -877,6 +883,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_fire_mode_index  = fire_mode_index;
         st.last_gl_mode          = gl_mode;
         st.last_lights           = lights;
+        // Not seeded: Lua may state it after send_full shipped the old value.
         st.equipped_baseline_valid = true;
         if (!st.equipped_force_send)
             return;
@@ -893,13 +900,15 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     bool fire_mode_changed  = (st.last_fire_mode_index  != fire_mode_index);
     bool gl_mode_changed    = (st.last_gl_mode          != gl_mode);
     bool lights_changed     = (st.last_lights           != lights);
+    bool worn_light_changed = (st.last_worn_light_id    != st.worn_light_id);
 
     // The avatar's GL toggle rides WPN_STATE_EDGE; gl_mode is a trigger for the
     // host's per-weapon record.
     if (!st.equipped_force_send
         && !visual_changed && !outfit_changed && !helmet_changed && !torch_changed
         && !weapon_changed && !slot_changed && !addon_changed && !detector_changed
-        && !fire_mode_changed && !gl_mode_changed && !lights_changed)
+        && !fire_mode_changed && !gl_mode_changed && !lights_changed
+        && !worn_light_changed)
         return;
     const bool resync = st.equipped_force_send;
     st.equipped_force_send = false;
@@ -925,6 +934,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     st.last_fire_mode_index  = fire_mode_index;
     st.last_gl_mode          = gl_mode;
     st.last_lights           = lights;
+    st.last_worn_light_id    = st.worn_light_id;
 }
 
 // Recovery only: ITEM_INTENT carries live changes.
