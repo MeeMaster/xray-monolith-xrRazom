@@ -41,7 +41,7 @@ struct XrrPlayerSyncState
     u16       last_outfit_id { u16(-1) };   // by id: swapping two alike still sends
     xr_string last_visual;
     u16       last_helmet_id { u16(-1) };
-    xr_string last_detector_sec;  // "" = no detector showing
+    u16       last_device_id { u16(-1) };  // the hand device showing; 0xFFFF = none
     u8        last_slot { 0xFF };  // 0xFF = uninitialized
     bool      equipped_baseline_valid { false };
     // The equip poll is suppressed during a restore, so without this one-shot the
@@ -66,6 +66,10 @@ struct XrrPlayerSyncState
 
     u8        last_lights { 0 };
     u16       last_torch_id { u16(-1) };
+
+    // A lit body-worn light only a mod script knows of; 0xFFFF = none.
+    u16       worn_light_id { u16(-1) };
+    u16       last_worn_light_id { u16(-1) };
 
     xr_string last_quick_slots[4];
     bool      quick_slots_baseline_valid { false };
@@ -136,6 +140,9 @@ void xrr_player_quickslots_poll(XrrNetManager* mgr);
 // The use gate (_G.CInventory__eat) refused `section`; a use-animation mod may
 // consume it later, once its first-person clip is under way.
 void xrr_player_note_vetoed_use(pcstr section);
+
+// Lua states it every poll; the equip poll ships it when it changes.
+void xrr_player_set_worn_light(u16 item_id);
 
 // Local actor only; the use-animation prop marks the clip's start.
 void xrr_use_gesture_on_item_take(CInventoryItem* item);

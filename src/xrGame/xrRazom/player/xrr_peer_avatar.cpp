@@ -299,6 +299,7 @@ void CXrrPeerAvatar::UpdateCL()
     }
 
     update_strap_transition();
+    update_worn_light();
 
     if (m_xrr_prop_end_ms && Device.dwTimeGlobal > m_xrr_prop_end_ms)
     {
@@ -323,6 +324,8 @@ void CXrrPeerAvatar::net_Destroy()
         else                               m_holder->detach_Actor();
         m_holder = nullptr;
     }
+    m_xrr_worn_light.destroy();
+    release_held_device(find_inventory_item(m_xrr_device_id));
     inherited::net_Destroy();
 }
 
@@ -490,9 +493,10 @@ void CXrrPeerAvatar::restore_seated_pose()
 }
 
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
-                                    u8 fire_mode, u8 gl_mode, pcstr detector,
+                                    u8 fire_mode, u8 gl_mode, u16 device_id,
                                     u8 lights, u16 weapon_item_id,
-                                    u16 outfit_item_id, u16 helmet_item_id, u16 torch_item_id)
+                                    u16 outfit_item_id, u16 helmet_item_id, u16 torch_item_id,
+                                    u16 worn_light_id)
 {
     // The wire visual is the only source: CCustomOutfit::ApplySkinModel skips avatars.
     if (visual && visual[0] && xr_strcmp(cNameVisual().c_str(), visual) != 0)
@@ -506,15 +510,14 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
     m_xrr_want_helmet_id = helmet_item_id;
     m_xrr_want_torch_id  = torch_item_id;
     m_xrr_want_torch_lit = (lights & XRR_LIGHT_HEAD_TORCH) != 0;
+    m_xrr_want_worn_light_id = worn_light_id;
+    m_xrr_want_device_id  = device_id;
+    m_xrr_want_device_lit = (lights & XRR_LIGHT_HAND_LIGHT) != 0;
     reconcile_worn_gear();
 
     if (auto* mgr = XrrNetManager::get())
         mgr->mirrors().ensure_weapon(ID(), active_slot, weapon ? weapon : "", addon_state,
                                      weapon_item_id);
-
-    ensure_detector(detector, (lights & XRR_LIGHT_HAND_LIGHT) != 0);
-
-    note_detector_section(detector);
 
     // Mid slot-switch this may hit the outgoing weapon; the sender re-ships
     // PLAYER_EQUIPPED on any mode change, so it converges.
@@ -538,6 +541,20 @@ void CXrrPeerAvatar::OnItemTake(CInventoryItem* inventory_item)
     reconcile_worn_gear();
 }
 
+void CXrrPeerAvatar::OnItemDrop(CInventoryItem* inventory_item, bool just_before_destroy)
+{
+    if (inventory_item && inventory_item->object().ID() == m_xrr_device_id)
+        release_held_device(inventory_item);
+    inherited::OnItemDrop(inventory_item, just_before_destroy);
+}
+
+bool CXrrPeerAvatar::can_attach(const CInventoryItem* inventory_item) const
+{
+    if (inventory_item && m_xrr_device_attached && inventory_item->object().ID() == m_xrr_device_id)
+        return true;
+    return inherited::can_attach(inventory_item);
+}
+
 void CXrrPeerAvatar::reconcile_worn_gear()
 {
     if (m_xrr_gear_known)
@@ -548,6 +565,8 @@ void CXrrPeerAvatar::reconcile_worn_gear()
         // Vanilla attaches a torch entering the slot and puts it out leaving it.
         reconcile_worn_slot(TORCH_SLOT, m_xrr_want_torch_id);
     }
+    reconcile_worn_light();
+    reconcile_held_device();
 
     CTorch* torch = smart_cast<CTorch*>(inventory().ItemFromSlot(TORCH_SLOT));
     if (!torch) return;
@@ -567,19 +586,8 @@ void CXrrPeerAvatar::reconcile_worn_slot(u16 slot, u16 want_id)
     PIItem current = inventory().ItemFromSlot(slot);
     if ((current ? current->object().ID() : u16(-1)) == want_id) return;
 
-    PIItem wanted = nullptr;
-    if (want_id != u16(-1))
-    {
-        for (PIItem item : inventory().m_all)
-        {
-            if (item && item->object().ID() == want_id)
-            {
-                wanted = item;
-                break;
-            }
-        }
-        if (!wanted) return;   // not arrived yet — OnItemTake retries when it does
-    }
+    PIItem wanted = find_inventory_item(want_id);
+    if (want_id != u16(-1) && !wanted) return;   // not arrived yet — OnItemTake retries when it does
 
     // A strict Slot() overwrites m_slots without moving the occupant, which would
     // leave it in no container at all.
@@ -587,6 +595,15 @@ void CXrrPeerAvatar::reconcile_worn_slot(u16 slot, u16 want_id)
         inventory().Ruck(current);
     if (wanted)
         inventory().Slot(slot, wanted, /*bNotActivate*/true, /*strict_placement*/true);
+}
+
+CInventoryItem* CXrrPeerAvatar::find_inventory_item(u16 id)
+{
+    if (id == u16(-1)) return nullptr;
+    for (PIItem item : inventory().m_all)
+        if (item && item->object().ID() == id)
+            return item;
+    return nullptr;
 }
 
 void CXrrPeerAvatar::mint_local_bolt(pcstr section)
@@ -625,8 +642,9 @@ void CXrrPeerAvatar::on_mirror_setup(u64 netid, u8 weap_slot, pcstr weap_sec)
         const DeferredPlayerEquipped d = *deferred;
         mgr->dummies().clear_deferred_equipped(netid);
         apply_equipped(d.visual.c_str(), d.weapon_sec.c_str(), d.active_slot, d.addon_state,
-                       d.fire_mode, d.gl_mode, d.detector_sec.c_str(), d.lights,
-                       d.weapon_item_id, d.outfit_item_id, d.helmet_item_id, d.torch_item_id);
+                       d.fire_mode, d.gl_mode, d.device_id, d.lights,
+                       d.weapon_item_id, d.outfit_item_id, d.helmet_item_id, d.torch_item_id,
+                       d.worn_light_id);
     }
     else if (weap_sec && weap_sec[0] && weap_slot > 0)
         mgr->mirrors().ensure_weapon(ID(), weap_slot, weap_sec);

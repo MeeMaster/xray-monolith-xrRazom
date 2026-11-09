@@ -91,7 +91,7 @@ are spread out: `player/xrr_player_sync.cpp` (state, equipment, death, push),
 | Message | Lane | Route | Carries |
 |---|---|---|---|
 | `PLAYER_STATE` | unreliable | owner → host → others | Pose, health, flags, movement word, lean, radiation, physics slice |
-| `PLAYER_EQUIPPED` | reliable | owner → host → others | Visual, armor, weapon, slot, addons, hand device, fire mode, launcher mode, lights, helmet, item ids |
+| `PLAYER_EQUIPPED` | reliable | owner → host → others | Visual, armor, weapon, slot, addons, hand-device item id, fire mode, launcher mode, lights, helmet, item ids, worn-light item id |
 | `WPN_STATE_EDGE` | reliable | owner → host → others | One state edge of the held item |
 | `ACTOR_SHOTS` | reliable | owner → host → others | Exact shell count this tick, plus the fire ray |
 | `PLAYER_GRENADE_THROW` | reliable | thrower → host → all | Launch origin and velocity; the host mints the missile |
@@ -126,7 +126,7 @@ coalesces the seed away.
 - `AI_WEAPON_STATE` is sent only by `send_full` ([join seeding](#join-seeding)).
 
 **`PLAYER_EQUIPPED` is polled.** The sender compares its gear every 250 ms and sends on change; a join
-sends it from `send_full`. The detector field holds whatever device is in the hand: detector,
+sends it from `send_full`. The device field is the id of whatever device is in the hand: detector,
 binoculars or PDA. `XRR_WPN_MODE_UNSTATED` means "no fire mode". Item ids of `0xFFFF` mean an empty
 slot. A packet shorter than expected is dropped whole, so it never reads as "naked". The host also
 files each one into PeerDb (`capture_player_equipped`).
@@ -237,8 +237,9 @@ actor, solo included (see [Decisions that stand](#decisions-that-stand)).
 1. `ChangeVisual` to the wire visual. `CCustomOutfit::ApplySkinModel` skips avatars, so the wire is the
    only source of the body model.
 2. `reconcile_worn_gear` slots outfit, helmet and torch by id
-   ([what the avatar carries](../engine/actor-avatar-npc.md#what-the-avatar-carries)).
-3. `MirrorRegistry::ensure_weapon` puts the weapon in the hand by id; `ensure_detector` the device.
+   ([what the avatar carries](../engine/actor-avatar-npc.md#what-the-avatar-carries)), and holds the
+   hand device by id (below).
+3. `MirrorRegistry::ensure_weapon` puts the weapon in the hand by id.
    `PLAYER_STATE`'s slot goes through `reconcile_drawn_weapon`, as an NPC mirror's does, so a pending
    arm keeps the slot until its weapon lands. An arm that timed out keeps its `m_weapons` entry for a
    late item but no longer owns the slot: the stream's slot applies.
@@ -250,6 +251,51 @@ the torch-slot id and a lights mask (`XRR_LIGHT_HEAD_TORCH`, `player/xrr_player_
 lights its torch from it. On the peer's own actor, `XrrPendingRestore` calls Lua
 `xrr_restore_head_torch` (`xrr_callbacks.script`) once the restore settles, which goes through
 `item_device.toggle_torch` so the device binder keeps it on.
+
+**The hand device is the real item, attached to a bone.** `reconcile_held_device`
+(`player/xrr_avatar_detector.cpp`) finds the item `PLAYER_EQUIPPED` names in the avatar's inventory and
+attaches it through the engine's own `CAttachmentOwner`, the mechanism vanilla stalkers use for these
+sections. `CXrrPeerAvatar::can_attach` admits that id, because the actor's `attachable_items` list
+names torches only and the belt rule in `CAttachableItem::can_be_attached` refuses a slot item. It
+admits it only once `hold_device` has chosen to attach it, never for binoculars or a missing bone:
+vanilla's other `attach` callers (`CActor::OnItemDropUpdate` after any drop, `OnItemSlot`) would
+attach those too, and release would never detach them.
+- **Placement:** `attach_bone_name` (else `bip01_l_hand`), with `xrr_hand_offset_pos` / `_rot`
+  (`mod_system_xrr_attachments.ltx`) over the item's `attach_*` rows, written through
+  `CAttachableItem::xrr_set_attach`. A drop or release restores the item's own rows
+  (`load_attach_position`), so an NPC that later attaches it gets its own placement. A section with
+  no `attach_*` rows keeps the avatar's placement, which nothing reads: vanilla never attaches such
+  an item. A bone the avatar's skeleton lacks is refused before the attach: the attachment callback
+  indexes it unchecked.
+- **A ruck move detaches it:** `CInventoryOwner::OnItemRuck` detaches and `CCustomDevice::OnMoveToRuck`
+  puts the light out. The next reconcile (any `PLAYER_EQUIPPED` or item arrival) holds and lights it
+  again; until then it is not shown. †
+- **The device stays inert:** `CCustomDevice::UpdateCL` returns for any parent but the local player,
+  and a device never switched on runs no detection.
+- **Light:** a held `CFlashlight` (glowstick, hand flashlight) lights with its own lights: beam,
+  omni fill, glow, colour animator and flicker. Its first-person path places them on the HUD fire
+  point and puts them out off the HUD, so `CFlashlight::UpdateCL` takes a remote-authored parent
+  through a gated branch that places them on the attached item's `XFORM`.
+  `CFlashlight::xrr_switch_avatar_light`, driven by `XRR_LIGHT_HAND_LIGHT`, switches them. Lit, it
+  clears the local player's volumetric scale (`set_is_playerlight`) and HUD mode, and keeps a shadow
+  only on a spot; switched off, it restores what `net_Spawn` set.
+- **Binoculars** are held, not attached: their model is the weapon channel's. The torso pose class
+  (`XrrDeviceTorso::classify`) reads the real item's section.
+- A late item holds from its `OnItemTake`. †
+
+**A light worn outside every slot rides as an item id.** Some mods light an item the
+actor wears with a first-person script light only: Wearable Devices takes a glowstick
+on the bracer out of the detector slot. A mod patch states the lit item's id every
+500 ms through `XrrPlayers():SetWornLight` (`xrr_patch_wearable_devices.script`, by
+WD's own lit rule: mounted, charge at or above `power_critical`, no exoskeleton). The equip
+poll ships it as `PLAYER_EQUIPPED`'s last field, `0xFFFF` for none. The item is a real
+one in the avatar's inventory, like the worn slots' items: `reconcile_worn_light`
+(`player/xrr_avatar_detector.cpp`) runs inside `reconcile_worn_gear`, so a late item
+lights from its `OnItemTake`. It builds a shadowless point light from the item's
+`light_section`, read like the hand device's, and `UpdateCL` keeps it on
+`bip01_l_forearm`. No glowstick model is shown on the avatar's arm. The id is not filed
+into PeerDb: the wearer's own m_data rider puts the glowstick back on after a rejoin,
+and the next poll states it again. †
 
 **The sender reports the weapon the avatar should show, not the raw active item.** An actor holsters
 to fists, so `resolve_avatar_weapon` reports the last in-hand slot as slung, shows the incoming weapon
@@ -1137,6 +1183,9 @@ Behaviour:
 - **Belt and backpack placement do not follow** on the avatar; only weapon, outfit, helmet and torch
   reconcile by id.
 - **Night vision is not restored** after a gear restore: the lights mask has no night-vision bit.
+- **A later joiner misses an earlier peer's hand device and worn light** until that peer changes
+  them. The host relays `PLAYER_EQUIPPED` live and never replays one to a new joiner, and neither
+  field reaches it any other way (a head torch's light rides its own CSE state). †
 - **The first launcher shot after a fresh equip can be a dud** (the asynchronous rocket attach).
 - **PeerDb may drift from the peer's real inventory** †. `XrrPeerDb::store_inventory` replaces the
   record, while `on_item_add` / `on_item_remove` patch it in between without a log, and a save bakes in

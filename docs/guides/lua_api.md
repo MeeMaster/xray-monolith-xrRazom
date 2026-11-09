@@ -456,6 +456,7 @@ through the peer queries above.
 | --- | --- | --- |
 | `SetLocalStatsBlob(blob)` | `string` | Publish this machine's serialized stats for the party. |
 | `SetLocalConditionBlob(blob)` | `string` | Publish this machine's serialized actor-condition state. |
+| `SetWornLight(id)` | `number` | The id of a lit item the player wears outside any inventory slot (e.g. a glowstick on a bracer); `65535` = none. Other players' copies of this avatar find the item in its inventory and show a shadowless point light on the left forearm, coloured and ranged from the item's `light_section`. Call it every few hundred ms with the current state, not only on change: the engine's copy resets with the session. † |
 
 ### Save / transition coordination
 

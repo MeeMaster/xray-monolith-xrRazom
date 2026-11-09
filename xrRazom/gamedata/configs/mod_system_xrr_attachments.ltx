@@ -55,9 +55,9 @@ xrr_hand_offset_rot = -97.575, -45.436, -114.706
 
 ; ── Hand lights: glowsticks and the hand flashlight ─────────────────────────
 ; Both are CFlashlight (D_FLALIT) in slot 8, so a drawn one reaches the proxy
-; through the detector channel, and ensure_detector hangs the item's own
-; light_section on the in-hand model — a glow for a glowstick, a beam for the
-; flashlight. Tuned live via dbg_adjust_attachable_item.
+; through the detector channel: the proxy attaches the real item and lights it
+; from its light_section — a glow for a glowstick, a beam for the flashlight.
+; Tuned live via dbg_adjust_attachable_item.
 ;
 ; The orange/red/blue glowsticks inherit from [device_glowstick] and need no
 ; row of their own: EvaluateSection resolves a parent through its own !
@@ -65,8 +65,8 @@ xrr_hand_offset_rot = -97.575, -45.436, -114.706
 ; each variant's own light_section, so colour and range follow the variant.
 
 ![device_glowstick]
-xrr_hand_offset_pos = -0.310, 0.451, -0.120
-xrr_hand_offset_rot = -54.593, -33.977, -154.813
+xrr_hand_offset_pos = 0.106, -0.011, 0.014
+xrr_hand_offset_rot = -94.700, -51.166, -86.058
 
 ![device_flashlight]
 xrr_hand_offset_pos = 0.104, -0.027, 0.030
@@ -76,7 +76,7 @@ xrr_hand_offset_rot = 205.234, 111.613, -133.614
 ; Binoculars are armed as a real CWeapon on the proxy (ensure_weapon), so the
 ; in-hand world-model placement comes from the weapon's position/orientation
 ; (CWeapon::Load -> m_Offset, Weapon.cpp), NOT attach_* (those are read only by
-; the script_attachment path, which is_binoc explicitly skips). These keys are
+; the proxy's held-device attach, which skips binoculars). These keys are
 ; GLOBAL to every NPC holding binocs. wpn_binoc_inv inherits from wpn_binoc.
 ;
 ; Vanilla: position = -0.08, -0.05, 0.05 ; orientation = 0, -90, 70

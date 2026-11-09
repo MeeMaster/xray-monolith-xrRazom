@@ -25,22 +25,26 @@ player: the offsets place the item on remote avatars.
 The command un-gates vanilla's DEBUG-only `dbg_adjust_attachable_item` for
 release builds and extends it to three kinds of target:
 
-1. **`CAttachableItem`** on your own actor, by section argument — vanilla
-   behaviour.
+1. **`CAttachableItem`** by section argument: on your own actor (vanilla
+   behaviour), else on the object under the crosshair. An avatar's held
+   detector, PDA, glowstick or hand flashlight is its real item attached this
+   way, so look at the avatar and pass the item's section. The overlay's
+   position and `xrr_hand_offset_rot (deg)` lines are the
+   `xrr_hand_offset_pos` / `xrr_hand_offset_rot` row to copy.
 2. **`script_attachment` props** on the object under the crosshair — the
-   xrRazom pure-visual bone props: `xrr_detector` (a held detector, PDA,
-   glowstick or hand flashlight on an avatar), `xrr_item_prop` (an avatar's
-   use-animation item), `xrr_mirror_prop` (mirror campfire props). Uses
-   `HUD().GetRQ()`, so any distance works (`ObjectWeLookingAt` is gated to
-   2 m — deliberately not used). No argument → picks the only attachment;
-   several → lists their names in the console, run it again with one.
+   xrRazom pure-visual bone prop `xrr_mirror_prop`, an avatar's use-animation
+   item (the rescue injector included). Uses `HUD().GetRQ()`, so
+   any distance works (`ObjectWeLookingAt` is gated to 2 m — deliberately not
+   used). No argument → picks the only attachment; several → lists their names
+   in the console, run it again with one.
 3. **`CWeapon` world offset** (`m_Offset` / `m_StrapOffset`) — for items armed
-   as real weapons on the avatar (binoculars: `is_binoc` skips the
-   script_attachment path). Falls back to the looked-at NPC's armed weapon, or
-   pass the weapon section as the argument.
+   as real weapons on the avatar (binoculars, which the held-device attach
+   skips). Falls back to the looked-at NPC's armed weapon, or pass the weapon
+   section as the argument.
 
-Targets are stored as object id + name and re-resolved on every use, so a
-detach/re-attach mid-tuning cannot dangle.
+Kinds 2 and 3 are stored as object id + name and re-resolved on every use, so a
+detach/re-attach mid-tuning cannot dangle. Kind 1 is vanilla's raw item pointer:
+leave adjust mode before the item is destroyed.
 
 ## Controls (while adjust mode is on)
 
@@ -64,7 +68,7 @@ The overlay prints live values **in config-key format**:
 | --- | --- | --- |
 | script_attachment | `xrr_hand_offset_pos` / `xrr_hand_offset_rot` (+ rad equivalent) | meters / degrees |
 | weapon | `position` / `orientation` (`strap_*` when strapped, tagged `(STRAPPED)`) | meters / degrees |
-| CAttachableItem | `attach_position_offset` / `attach_angle_offset` | meters / radians |
+| CAttachableItem | `attach_position_offset` / `attach_angle_offset`, plus `xrr_hand_offset_rot` | meters / radians, degrees |
 
 ## Caveats
 
@@ -79,5 +83,8 @@ The overlay prints live values **in config-key format**:
 
 - 2026-07-12: `device_pda_1/2/3`, all seven `detector_*` sections (one shared
   offset), `wpn_binoc` (covers `wpn_binoc_inv` via inheritance).
-- 2026-09-24: `device_glowstick` (covers the orange/red/blue variants via
-  inheritance), `device_flashlight`.
+- 2026-09-24: `device_flashlight`.
+- 2026-11-09: `device_glowstick` (covers the orange/red/blue variants via
+  inheritance), re-tuned on the real attached item. The earlier row compensated
+  for the old pure-visual prop, which drew this skinned, motionless model with
+  uncalculated bones.

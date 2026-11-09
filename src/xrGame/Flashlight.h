@@ -47,6 +47,9 @@ public:
 	void ResetLanim();
 	bool torch_active() const;
 
+	// xrRazom: a peer avatar's held light, switched from PLAYER_EQUIPPED's hand-light bit.
+	void xrr_switch_avatar_light(bool on);
+
 protected:
 	virtual void TurnDeviceInternal(bool b);
 };

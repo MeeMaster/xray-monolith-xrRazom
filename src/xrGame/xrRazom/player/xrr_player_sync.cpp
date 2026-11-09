@@ -679,29 +679,29 @@ bool xrr_player_sync_is_afk()
     return s_player_sync.afk_ms >= XRR_PUSH_AFK_MS;
 }
 
-static xr_string read_active_detector_section(CActor* actor)
+static u16 read_active_device_id(CActor* actor)
 {
     if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
     {
         CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
         if (dev && dev->GetState() != CHUDState::eHidden)
-            return det->object().cNameSect().c_str();
+            return static_cast<u16>(det->object().ID());
     }
     if (PIItem binoc = actor->inventory().ItemFromSlot(BINOCULAR_SLOT))
     {
         CHudItemObject* hud = smart_cast<CHudItemObject*>(binoc);
         if (hud && hud->GetState() != CHUDState::eHidden)
-            return binoc->object().cNameSect().c_str();
+            return static_cast<u16>(binoc->object().ID());
     }
     // ActiveItem(), not PDA_SLOT: a PDA looted from the ruck never occupies the slot.
     if (PIItem active = actor->inventory().ActiveItem())
     {
-        // Section via active->object(): CPda::object() is ambiguous.
+        // Id via active->object(): CPda::object() is ambiguous.
         CPda* pda = smart_cast<CPda*>(active);
         if (pda && pda->GetState() != CHUDState::eHidden)
-            return active->object().cNameSect().c_str();
+            return static_cast<u16>(active->object().ID());
     }
-    return xr_string();
+    return u16(-1);
 }
 
 static u16 slot_item_id(CActor* actor, u16 slot)
@@ -752,7 +752,6 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     // under that id, and a device in hand is not the avatar's weapon.
     const WeaponModes modes = read_weapon_modes(
         weapon_item_id != u16(-1) ? Level().Objects.net_Find(weapon_item_id) : nullptr);
-    xr_string detector_sec = read_active_detector_section(actor);
 
     xr_string helmet_sec;
     if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
@@ -765,7 +764,7 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_str(weapon_section ? weapon_section : "");
     w.w_u8(slot);
     w.w_u8(modes.addon_state);
-    w.w_str(detector_sec.c_str());
+    w.w_u16(read_active_device_id(actor));
     w.w_u8(modes.fire_mode);
     w.w_u8(modes.gl_mode);
     w.w_u8(xrr_actor_lights(actor));
@@ -775,8 +774,14 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_u16(slot_item_id(actor, OUTFIT_SLOT));
     w.w_u16(slot_item_id(actor, HELMET_SLOT));
     w.w_u16(slot_item_id(actor, TORCH_SLOT));
+    w.w_u16(s_player_sync.worn_light_id);
 
     mgr->send_up_or_fanout(XrrMsgType::PLAYER_EQUIPPED, w.buf);
+}
+
+void xrr_player_set_worn_light(u16 item_id)
+{
+    s_player_sync.worn_light_id = item_id;
 }
 
 // Played torso only, so the legs keep walking through it.
@@ -859,7 +864,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     const s8          fire_mode_index = static_cast<s8>(modes.fire_mode);
     const u8          gl_mode     = modes.gl_mode;
 
-    xr_string detector_sec = read_active_detector_section(actor);
+    const u16 device_id = read_active_device_id(actor);
 
     u8        lights    = xrr_actor_lights(actor);
 
@@ -873,10 +878,11 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_weapon_sec       = weapon_sec;
         st.last_slot             = slot;
         st.last_addon_state      = addon_state;
-        st.last_detector_sec     = detector_sec;
+        st.last_device_id        = device_id;
         st.last_fire_mode_index  = fire_mode_index;
         st.last_gl_mode          = gl_mode;
         st.last_lights           = lights;
+        // Not seeded: Lua may state it after send_full shipped the old value.
         st.equipped_baseline_valid = true;
         if (!st.equipped_force_send)
             return;
@@ -889,17 +895,19 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     bool weapon_changed     = (st.last_weapon_sec       != weapon_sec);
     bool slot_changed       = (st.last_slot             != slot);
     bool addon_changed      = (st.last_addon_state      != addon_state);
-    bool detector_changed   = (st.last_detector_sec     != detector_sec);
+    bool detector_changed   = (st.last_device_id        != device_id);
     bool fire_mode_changed  = (st.last_fire_mode_index  != fire_mode_index);
     bool gl_mode_changed    = (st.last_gl_mode          != gl_mode);
     bool lights_changed     = (st.last_lights           != lights);
+    bool worn_light_changed = (st.last_worn_light_id    != st.worn_light_id);
 
     // The avatar's GL toggle rides WPN_STATE_EDGE; gl_mode is a trigger for the
     // host's per-weapon record.
     if (!st.equipped_force_send
         && !visual_changed && !outfit_changed && !helmet_changed && !torch_changed
         && !weapon_changed && !slot_changed && !addon_changed && !detector_changed
-        && !fire_mode_changed && !gl_mode_changed && !lights_changed)
+        && !fire_mode_changed && !gl_mode_changed && !lights_changed
+        && !worn_light_changed)
         return;
     const bool resync = st.equipped_force_send;
     st.equipped_force_send = false;
@@ -921,10 +929,11 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     st.last_weapon_sec       = weapon_sec;
     st.last_slot             = slot;
     st.last_addon_state      = addon_state;
-    st.last_detector_sec     = detector_sec;
+    st.last_device_id        = device_id;
     st.last_fire_mode_index  = fire_mode_index;
     st.last_gl_mode          = gl_mode;
     st.last_lights           = lights;
+    st.last_worn_light_id    = st.worn_light_id;
 }
 
 // Recovery only: ITEM_INTENT carries live changes.

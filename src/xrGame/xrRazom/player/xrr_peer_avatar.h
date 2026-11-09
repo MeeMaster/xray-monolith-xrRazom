@@ -45,12 +45,21 @@ public:
     // *_item_id are the sender's ids, 0xFFFF = none (a worn slot is emptied to match).
     // The weapon id disambiguates two same-section items in the avatar's real inventory.
     void apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
-                        u8 fire_mode, u8 gl_mode, pcstr detector,
+                        u8 fire_mode, u8 gl_mode, u16 device_id,
                         u8 lights, u16 weapon_item_id,
-                        u16 outfit_item_id, u16 helmet_item_id, u16 torch_item_id);
+                        u16 outfit_item_id, u16 helmet_item_id, u16 torch_item_id,
+                        u16 worn_light_id);
 
     // An item arriving can complete a pending reconcile_worn_gear.
     void OnItemTake(CInventoryItem* inventory_item) override;
+
+    // The held device leaving the avatar gets its own attach offset back.
+    void OnItemDrop(CInventoryItem* inventory_item, bool just_before_destroy) override;
+
+    // The held device attaches by id: the actor's list names torches only, and the
+    // belt rule refuses a slot item. Never a device hold_device left unattached:
+    // vanilla's drop and slot paths attach whatever this admits.
+    bool can_attach(const CInventoryItem* inventory_item) const override;
 
     // eReload puppets the sender's reload phase; any other state releases the puppet.
     void apply_weapon_state(u8 weapon_state, u8 substate);
@@ -81,9 +90,6 @@ public:
 
     // Use-animation prop (the guitar), visual only; null or "" removes it.
     void ensure_prop(pcstr section);
-
-    // The hand device's model and light, visual only.
-    void ensure_detector(pcstr section, bool lit);
 
     // The player's own bolt is never replicated, so a peer mints the avatar a local one.
     void mint_local_bolt(pcstr section);
@@ -141,15 +147,31 @@ private:
 
     void reconcile_worn_gear();
     void reconcile_worn_slot(u16 slot, u16 want_id);
+    CInventoryItem* find_inventory_item(u16 id);   // nullptr for 0xFFFF or not arrived
     void restore_seated_pose();
+    // A lit item worn outside every slot: a point light on the forearm, built from
+    // the real item's light_section.
+    void reconcile_worn_light();
+    void update_worn_light();
+    // The real hand device, attached to its bone through the engine's attachment owner.
+    void reconcile_held_device();
+    void hold_device(CInventoryItem* item);
+    void release_held_device(CInventoryItem* item);
 
     XrrDeviceTorso m_xrr_device_torso;
 
     xr_string m_xrr_detector_sec;
 
-    // What is attached; the attachments die with the object.
-    xr_string m_xrr_detector_attach_sec;
+    u16       m_xrr_device_id{ u16(-1) };   // the item held; 0xFFFF = none
+    bool      m_xrr_device_attached{ false };   // false for binoculars and a missing bone
+
+    // What is attached; the attachment dies with the object.
     xr_string m_xrr_prop_sec;
+
+    ref_light m_xrr_worn_light;
+    u16       m_xrr_worn_light_item{ u16(-1) };   // the item the light was built from
+    // Re-resolved on every reconcile: ChangeVisual may renumber the skeleton.
+    u16       m_xrr_worn_light_bone{ BI_NONE };
 
     // Use-item prop teardown deadline, 0 = none.
     u32 m_xrr_prop_end_ms{ 0 };
@@ -182,8 +204,11 @@ private:
     u16  m_xrr_want_outfit_id{ u16(-1) };
     u16  m_xrr_want_helmet_id{ u16(-1) };
     u16  m_xrr_want_torch_id{ u16(-1) };
+    u16  m_xrr_want_worn_light_id{ u16(-1) };
+    u16  m_xrr_want_device_id{ u16(-1) };
     // Kept apart from the seat so a torch arriving after its PLAYER_EQUIPPED lights.
     bool m_xrr_want_torch_lit{ false };
+    bool m_xrr_want_device_lit{ false };
 
     // 0 = none, 1 = holstering (slings at the deadline), 2 = drawing.
     u8  m_strap_anim_kind{ 0 };

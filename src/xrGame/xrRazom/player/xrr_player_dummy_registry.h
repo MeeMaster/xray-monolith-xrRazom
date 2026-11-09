@@ -12,7 +12,7 @@ struct DeferredPlayerEquipped {
     xr_string weapon_sec;
     u8        active_slot{ 0 };
     u8        lights{ 0 };
-    xr_string detector_sec;
+    u16       device_id{ u16(-1) };        // the hand device showing; 0xFFFF = none
     u8        addon_state{ 0 };
     u8        fire_mode{ 0 };
     u8        gl_mode{ 0 };
@@ -20,6 +20,7 @@ struct DeferredPlayerEquipped {
     u16       outfit_item_id{ u16(-1) };   // 0xFFFF = slot empty
     u16       helmet_item_id{ u16(-1) };
     u16       torch_item_id{ u16(-1) };
+    u16       worn_light_id{ u16(-1) };
 };
 
 class XrrPlayerDummyRegistry
@@ -58,9 +59,9 @@ public:
     // A PLAYER_EQUIPPED that arrived before its avatar; the avatar's setup applies it.
     void defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
                                u8 active_slot, u8 lights,
-                               pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
+                               u16 device_id, u8 addon_state, u8 fire_mode, u8 gl_mode,
                                u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id,
-                               u16 torch_item_id);
+                               u16 torch_item_id, u16 worn_light_id);
     const DeferredPlayerEquipped* deferred_equipped(u64 netid) const;
     // A newer live-applied PLAYER_EQUIPPED must drop the deferral, or the setup
     // drain later in the same tick replays the older snapshot over it.

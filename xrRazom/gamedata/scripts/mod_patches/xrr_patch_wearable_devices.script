@@ -7,6 +7,9 @@
   save_state, which a peer fires only at level change and session end, so its own
   handlers re-run on the peer every sweep period and a host save sees current state.
 
+  A glowstick worn on the bracer leaves the detector slot and is lit by a first-person
+  script light only; its id goes to the avatar as a body-worn light.
+
   Map marks are point spots with no object behind them, and WD knows spots only by
   object id: its navigation (the Vektor's arrow, Promin's quest marker) follows the
   active task, and Promin's map lists object spots. Each mark is given an id above the
@@ -46,6 +49,26 @@ local function refresh_peer_mdata()
 			fn(m_data)
 		end
 	end
+end
+
+local WORN_LIGHT_MS = 500
+local next_worn_light = 0
+
+-- d_glowstick's own is_lit rule; its charge floor defaults as WD's does.
+local function worn_light_id()
+	local item = wd_slots.get_mounted_object("side")
+	if not item or wd_exo.is_exo() then return 65535 end
+	if item:condition() < ini_sys:r_float_ex(item:section(), "power_critical", 0.03) then return 65535 end
+	return item:id()
+end
+
+-- Stated every period, not on change: the engine's copy resets with the session.
+local function update_worn_light()
+	if not XrrSessionActive then return end
+	local now = time_global()
+	if now < next_worn_light and next_worn_light - now <= WORN_LIGHT_MS then return end
+	next_worn_light = now + WORN_LIGHT_MS
+	XrrPlayers():SetWornLight(worn_light_id())
 end
 
 -- The selected mark stands in as a task target with no object: Promin's spot and
@@ -190,5 +213,6 @@ function on_game_start()
 	if XrrIsConnected() then
 		RegisterScriptCallback("actor_on_update", refresh_peer_mdata)
 	end
+	RegisterScriptCallback("actor_on_update", update_worn_light)
 	install_marks()
 end

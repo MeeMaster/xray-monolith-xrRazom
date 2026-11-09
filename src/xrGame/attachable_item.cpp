@@ -152,9 +152,8 @@ float ATT_ITEM_ROT_CURR = 0.1f;
 float ATT_ITEM_MOVE_STEP = 0.001f;
 float ATT_ITEM_ROT_STEP = 0.01f;
 
-// xrRazom: second tuning target kind — a named script_attachment (pure-visual
-// bone prop: "xrr_detector"/"xrr_item_prop"/"xrr_mirror_prop" on avatars and
-// mirrors).  Stored as object id + name and re-resolved on every use so a
+// xrRazom: second tuning target kind — a named script_attachment (the "xrr_mirror_prop"
+// use-animation prop), stored as object id + name and re-resolved on every use so a
 // detach/re-attach can never leave a dangling pointer.
 u16			g_att_tune_obj_id	= u16(-1);
 shared_str	g_att_tune_att_name;
@@ -312,6 +311,9 @@ void attach_draw_adjust_mode()
 
 		Fvector _ang = CAttachableItem::get_angle_offset();
 		xr_sprintf(_text, "attach_angle_offset IS [%3.3f][%3.3f][%3.3f]", _ang.x, _ang.y, _ang.z);
+		F->OutNext		(_text);
+		// xrRazom: a peer avatar's held device reads its rotation in degrees
+		xr_sprintf(_text, "xrr_hand_offset_rot (deg) IS [%3.3f][%3.3f][%3.3f]", _ang.x * (180.f / PI), _ang.y * (180.f / PI), _ang.z * (180.f / PI));
 		F->OutNext		(_text);
 	}
 }
