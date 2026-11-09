@@ -3,8 +3,8 @@
   Разом нас багато. (Together we are many.)
 
   Story-quest dialogs: a peer delegates their host-side effects. The Yantar psi
-  helmets go through __yan_* pseudo quest ids, the world spawns through
-  xrr_dialog_delegate.
+  helmets go through __yan_* pseudo quest ids; the ISG helmet and the world
+  spawns go through xrr_dialog_delegate.
 ]]
 
 function on_game_start()
@@ -69,6 +69,15 @@ function on_game_start()
         end
         share_psi_helmet(kind)
     end
+
+    -- ISG storyline (Hernandez): free, so the host gives it and fans it out; the
+    -- talking peer receives the fan-out copy like everyone else.
+    local isg_give = dialogs_lostzone.give_actor_good_psi_helmet
+    dialogs_lostzone.give_actor_good_psi_helmet = function(a, b)
+        isg_give(a, b)
+        share_psi_helmet("good")
+    end
+    xrr_dialog_delegate.run_on_host("dialogs_lostzone", "give_actor_good_psi_helmet")
 
     xrr_dialog_delegate.run_on_host("dialogs_mlr", "give_task_fanat_training_2")
     xrr_dialog_delegate.run_on_host("dialogs_mlr", "spawn_1_11_af_medusa_kmb")

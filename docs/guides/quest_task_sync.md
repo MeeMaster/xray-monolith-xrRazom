@@ -590,6 +590,11 @@ hand-in (`__barrier_<variant>_done`) and the arena payout (`__arena_give_reward`
 `__yan_*` pseudo-id. The host's copy runs the original with `relocate_money_from_actor` stubbed, since
 the peer already paid †.
 
+The ISG storyline's free helmet (Hernandez, `dialogs_lostzone.give_actor_good_psi_helmet`) charges nothing
+and gives no task, so it takes the plain `run_on_host` route: the host runs it and then shares the helmet
+with the same `@xrr_give_psi_helmet:good` effect. The peer who talked gets the shared copy like any other
+peer. GAMMA's three overrides of `dialogs_lostzone.script` keep vanilla's body for this function.
+
 ### DRX questlines
 
 DRX keeps its storyline state in the actor pstor (`drx_sl_current_honcho`, `drx_sl_current_task_number`)
@@ -964,6 +969,10 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   it. The scanner's `use_place` drops the facing angle: its channel carries no rotation.
 
 **Rewards**
+- A `QUEST_REWARD` reaches only the peers connected when it is sent, and nothing re-sends it on a join.
+  For the ISG psi helmet that blocks progression: psi zones read the local inventory, and Hernandez's
+  dialog is closed by the replicated `hb_hernandez_search_labs_dialog_done`, so a peer who joins later
+  never gets one. Whether Sakharov's offer stays open to a late peer is not checked.
 - The DRX change-factions tasks (`drx_sl_*_cf_task_1`) charge a fee through
   `drx_sl_money_task_payment`, which is in `SUPPRESS_ON_PEER` with no capture, so the host pays it even
   when a peer did the task. The host's `xrr_local_cf_task_owner` record names the requester for the faction
