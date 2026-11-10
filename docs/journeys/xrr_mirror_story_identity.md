@@ -16,7 +16,7 @@ Chain, in source:
    **host target's real section** (e.g. `jup_b19_freedom_yar`) to give a synced
    task's map spot something to anchor to when the target is not in peer alife.
    The id is a freshly minted peer id (29169, 29157, …).
-2. `D:\Playground\anomaly_unpacked\scripts\se_stalker.script:75-78` — every alife
+2. base-game `se_stalker.script:75-78` — every alife
    create of a stalker (`xrr_create_direct` included; the gate it bypasses is the
    *spawn* gate, not the registration path) fires
    `SendScriptCallback("server_entity_on_register", self, "se_stalker")`.

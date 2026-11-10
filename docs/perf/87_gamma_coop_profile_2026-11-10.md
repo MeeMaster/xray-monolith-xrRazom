@@ -7,7 +7,7 @@ on the `ProfiledDX11` exe: GAMMA host on the main PC, peer on the second PC (GAM
 host for the whole run. Each measure point: 20 s settle, a 10 s Optick capture
 (instrumentation only — the game runs unelevated under MO2, so no sampling), and both roles
 timing their own frames from Lua. Captures, per-capture summaries and diffs:
-`D:\Playground\OptickCaptures\gamma_coop_<stamp>\`. How to read them: `tools\optick\README.md`.
+`<captures>\gamma_coop_<stamp>\`. How to read them: `tools\optick\README.md`.
 
 ## 1. Run 1 (`gamma_coop_20261110-131501`)
 

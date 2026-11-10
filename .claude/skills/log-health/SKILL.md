@@ -29,7 +29,7 @@ Read-only, single pass. 460k lines take about 10 s. Write the digest to the scra
 the digest, not the log. Use the absolute script path, because the shell's cwd drifts:
 
 ```powershell
-& 'D:\Playground\prison\xray-monolith-xrRazom\.claude\skills\log-health\log_health.ps1' -Path '<log>' | Out-File -Encoding utf8 '<scratchpad>\health.txt'
+& '.\.claude\skills\log-health\log_health.ps1' -Path '<log>' | Out-File -Encoding utf8 '<scratchpad>\health.txt'
 ```
 
 (On another checkout, use that checkout's root.)

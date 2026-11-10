@@ -67,7 +67,7 @@ One-time setup:
 1. On the remote PC, allow PowerShell scripts for the session it runs in (the shortcut
    below passes `-ExecutionPolicy Bypass`).
 2. Run any remote test once: `test.ps1` copies the agent to `<share root>\xrr_test_agent\`
-   (`\\192.168.88.210\d` → `D:\xrr_test_agent\` there) and stops, saying none is running.
+   (`\\other-pc\d` → `D:\xrr_test_agent\` there) and stops, saying none is running.
 3. On the remote PC, start it, and put a shortcut to the same line in `shell:startup`:
    `powershell -NoProfile -ExecutionPolicy Bypass -File D:\xrr_test_agent\remote_agent.ps1`.
    `test.ps1` refreshes the file whenever the repo's copy changes and refuses to run until

@@ -60,7 +60,7 @@ defeated by the override-on-mirror semantics.
 
 ### 2. State-driven refactor — v1
 
-[Initial plan](../C:/Users/riabk/.claude/plans/plan-and-implement-mutants-memoized-hejlsberg.md)
+Initial plan
 captured the design. Implemented:
 
 - **Wire format**: monster `vtier` byte repurposed as `[3:0] m_tAction | [5:4] turn_state | [6] stand_turn_right | [7] reserved`.

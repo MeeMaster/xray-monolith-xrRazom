@@ -1,7 +1,7 @@
 # Nito's GAMMA additive-fixes collection — audit of the audit (written 2026-09-21)
 
 Triage of an 18-package third-party compatibility collection:
-`D:\Playground\Nito patches\XRR-GAMMA_Latest_Additive_Fixes_Collection_2026-09-20`
+`XRR-GAMMA_Latest_Additive_Fixes_Collection_2026-09-20`
 (~6000 lines of Lua, 27 `.script` files, 18 MO2-ready mods, plus a 577-mod
 compatibility tracker and copies of our modding guide and Lua API).
 

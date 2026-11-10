@@ -63,8 +63,7 @@ coins.png                                                 coin pile (square, alp
 ```
 
 - Any resolution; the script autocrops borders and scales. RGB or RGBA fine.
-- Default source folder is `C:/Users/riabk/Desktop/prison/Updated money`
-  (override with a CLI arg). Source images are **not** committed.
+- The source folder is passed as the first CLI argument (required). Source images are **not** committed.
 - If `coins.*` is absent, the script leaves `roubles` vanilla (coins skipped).
 
 ## Regenerate

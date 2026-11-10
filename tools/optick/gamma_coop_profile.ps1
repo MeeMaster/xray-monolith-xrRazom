@@ -18,7 +18,7 @@
 #>
 param(
     [string] $PeerEnv = 'remote',
-    [string] $Out = 'D:\Playground\OptickCaptures',
+    [string] $Out = (Join-Path $PSScriptRoot '..\..\_build\OptickCaptures'),
     [int] $TimeoutSec = 2400,
     [int] $CaptureSec = 10
 )

@@ -3,7 +3,7 @@
 Investigation report — **no code changes**. First use of the `ProfiledDX11`
 build (Optick 1.4; the `ProfiledDX11` solution config and the `xrr::*` zones
 were wired the same day) on a GAMMA host. Six captures in
-`D:\Playground\OptickCaptures\`, named `<mode>_host_<w|wo>_gear.opt`:
+`<captures>\`, named `<mode>_host_<w|wo>_gear.opt`:
 
 | mode | meaning |
 |---|---|
@@ -260,7 +260,7 @@ second `CActor` that costs, it is the quest patch above.
 Same save and spot; this time the scene held still (4.0–4.2 NPC thinks/frame,
 64 client updates/frame in all three), so the modes are comparable. Host
 logs of the peerless and one-peer sessions are archived in
-`D:\Playground\OptickCaptures\logs\`.
+`<captures>\logs\`.
 
 | ms / frame, main thread | solo | peerless host | one peer |
 |---|---|---|---|

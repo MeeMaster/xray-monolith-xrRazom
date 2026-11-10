@@ -589,7 +589,7 @@ Walking (1.5 m/s) → target box speed 3 m/s.  Sprint (5 m/s) → 5 m/s
 matches game-feel expectations.
 
 **Bug D is in "improved but not solved" state.**  Visual capture
-(`C:/Users/riabk/Videos/Desktop/Desktop 2026.05.23 - 16.39.07.04.DVR.mp4`
+(a screen recording,
 00:45-00:55) confirms host-side box stays nearly stationary despite log
 showing `box_v` reaching 3+ m/s after our velocity-equalization sets it.
 There's a gap between what we set and what visibly renders / persists.

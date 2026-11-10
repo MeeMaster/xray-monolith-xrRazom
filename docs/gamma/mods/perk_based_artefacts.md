@@ -106,7 +106,7 @@ Base psy regen is 0.0005 per game second (≈ 0.003/s real), and the Scar carrie
 `telepatic_immunity` in this config, so two of the 21 actions kill from full psy on their own. That
 is true in single player. **Yes, intended** — nothing in xrRazom produces it.
 
-Tester evidence (`D:\Playground\xrr-logs\2026-10-01_gamma-long-session_peer-ctd\xray_epilepsy.log`,
+Tester evidence (a tester's peer log from a long GAMMA session,
 peer, mod v1.3 proto 114):
 
 ```

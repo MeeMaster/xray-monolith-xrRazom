@@ -7,9 +7,9 @@ game in-world (`tests\repl.lua`).
 ## Capture
 
 ```powershell
-python -I tools\optick\optick_capture.py 10 D:\Playground\OptickCaptures\host.opt                     # local game
-python -I tools\optick\optick_capture.py 10 D:\Playground\OptickCaptures\peer.opt 3 31319             # second game on this PC
-python -I tools\optick\optick_capture.py 10 D:\Playground\OptickCaptures\peer.opt 3 31318 192.168.88.210   # game on the other PC
+python -I tools\optick\optick_capture.py 10 <captures>\host.opt                     # local game
+python -I tools\optick\optick_capture.py 10 <captures>\peer.opt 3 31319             # second game on this PC
+python -I tools\optick\optick_capture.py 10 <captures>\peer.opt 3 31318 <other-pc-ip>   # game on the other PC
 ```
 
 - It sends the GUI's start and stop messages, then reads the stream until its end marker. It prints

@@ -60,7 +60,7 @@ data, so wrong hand poses = wrong weapon placement, and no IK exists to snap
 hands back onto the grips.
 
 Our `stalker_animation.omf` was therefore patched in-place with
-`D:\Playground\prison\xRazom-anims\patch_xrmpe_rpg_slot4.py` (needs its sibling
+`patch_xrmpe_rpg_slot4.py` (kept outside this repo; needs its sibling
 `extract_omf.py`; vanilla donor bank at
 `C:\tmp\stock_omf\meshes\actors\stalker_animation.omf`): all 58 slot-4 clips
 replaced by the vanilla versions (byte-identical graft; bone partitions of both

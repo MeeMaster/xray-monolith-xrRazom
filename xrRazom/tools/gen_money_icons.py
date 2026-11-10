@@ -23,7 +23,10 @@ Usage:
 import sys, os, glob
 from PIL import Image
 
-SRC_DIR = sys.argv[1] if len(sys.argv) > 1 else r"C:/Users/riabk/Desktop/prison/Updated money"
+if len(sys.argv) < 2:
+    sys.stderr.write("usage: python gen_money_icons.py SRC_DIR\n")
+    sys.exit(2)
+SRC_DIR = sys.argv[1]
 
 # ── Tunables ──────────────────────────────────────────────────────────────────
 CELL     = 50               # px per grid cell (engine INV_GRID_WIDTHF/HEIGHTF)

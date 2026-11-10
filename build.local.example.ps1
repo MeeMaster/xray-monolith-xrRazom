@@ -29,7 +29,7 @@
 #     @{ Name = 'host';   Root = 'D:\Games\Anomaly xrRazom';               Default = $true  }
 #     @{ Name = 'peer';   Root = 'D:\Games\Anomaly xrRazom Peer';          Default = $true  }
 #     @{ Name = 'peer2';  Root = 'D:\Games\Anomaly xrRazom Peer - Copy';   Default = $false }
-#     @{ Name = 'remote'; Root = '\\192.168.88.210\d\Anomaly xrRazom Peer'; Default = $false }
+#     @{ Name = 'remote'; Root = '\\other-pc\d\Anomaly xrRazom Peer'; Default = $false }
 # )
 
 # ── GAMMA environments (build_gamma.ps1 -To) ─────────────────────────────────
@@ -42,7 +42,7 @@
 
 # $XrrGammaEnvs = @(
 #     @{ Name = 'host';   Mo2 = 'D:\GAMMA';                 Game = 'D:\Anomaly';                 Default = $true  }
-#     @{ Name = 'remote'; Mo2 = '\192.168.88.210\d\GAMMA'; Game = '\192.168.88.210\d\Anomaly'; Default = $false }
+#     @{ Name = 'remote'; Mo2 = '\other-pc\d\GAMMA'; Game = '\other-pc\d\Anomaly'; Default = $false }
 # )
 
 # Where the flattened, MO2-less peer install is materialised. Must be on the same
