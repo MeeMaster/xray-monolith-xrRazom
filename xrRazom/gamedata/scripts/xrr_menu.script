@@ -27,9 +27,7 @@ end
 
 local function xrr_end_session_safe()
     local gm = XrrNet()
-    if gm and gm.EndSession then
-        pcall(function() gm:EndSession() end)
-    end
+    pcall(gm.EndSession, gm)
 end
 
 -- Both exits from the "Connecting..." dialog, i.e. the connect succeeded.
@@ -63,7 +61,6 @@ local function install_methods()
         orig_update(self, ...)
 
         local gm = XrrNet()
-        if not gm then return end
 
         -- Auto-rejoin after a same-level reload disconnect: the GNS connection
         -- is still alive.
@@ -143,8 +140,7 @@ local function install_methods()
 
     cls.OnXrrMsgOk = function(self)
         if not self.xrr_connecting then return end
-        local gm = XrrNet()
-        if gm then gm:EndSession() end
+        XrrNet():EndSession()
         self.xrr_connecting = false
         self.mbox_mode = 0
     end
@@ -176,9 +172,7 @@ local function install_methods()
     -- "Last save" stays clickable on a peer: it delegates load_last_save to the host.
     cls.OnButton_last_save = function(self, ...)
         if XrrIsClient and XrrIsClient() then
-            if XrrNet() then
-                XrrPlayers():SendPeerLoadLastSaveRequest()
-            end
+            XrrPlayers():SendPeerLoadLastSaveRequest()
             return
         end
         return orig_last_save(self, ...)
@@ -188,7 +182,7 @@ local function install_methods()
         clear_connecting(self)
 
         local gm = XrrNet()
-        if not (gm and gm:IsConnected() and not gm:IsHost()) then
+        if not (gm:IsConnected() and not gm:IsHost()) then
             return orig_show_faction_ui(self, ...)
         end
 
@@ -219,8 +213,7 @@ local function install_methods()
         clear_connecting(self)
         -- A new game is a new world: the host's session would ride into fake_start,
         -- where a joiner is routed nowhere. A peer's rejoin also comes through here.
-        local gm = XrrNet()
-        if gm and gm:IsListening() then
+        if XrrNet():IsListening() then
             xrr_end_session_safe()
         end
         if alife() ~= nil then

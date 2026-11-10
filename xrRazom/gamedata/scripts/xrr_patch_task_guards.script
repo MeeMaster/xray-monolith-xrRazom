@@ -88,12 +88,11 @@ local function wrap_task_functors()
             if is_peer() and not (local_tasks and local_tasks[task_id]) then
                 if field == "target" then
                     -- Every host update carries its target; none means the host shows no marker.
-                    local synced = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
+                    local synced = _G.xrr_synced_task_targets[task_id]
                     if not synced then return nil end
                     -- Re-resolved every call, so a level transition swaps the
                     -- shadow id for the mirror id on its own.
-                    local resolved = xrr_net_client.xrr_resolve_synced_target and
-                                     xrr_net_client.xrr_resolve_synced_target(task_id)
+                    local resolved = xrr_net_client.xrr_resolve_synced_target(task_id)
                     if resolved and resolved > 0 then
                         return resolved
                     end
@@ -101,8 +100,7 @@ local function wrap_task_functors()
                     return tsk and tsk.current_target
                 elseif field == "title" or field == "descr" then
                     -- The giving machine's text wins: only it has the state the functor reads.
-                    local synced = xrr_net_client.xrr_get_synced_task_text and
-                                   xrr_net_client.xrr_get_synced_task_text(task_id, field)
+                    local synced = xrr_net_client.xrr_get_synced_task_text(task_id, field)
                     if synced ~= nil then return synced end
 
                     -- A throwing text functor must not abort the give.
@@ -230,16 +228,14 @@ local function min_party_dist2d_sqr(pos)
         best = (pos.x - a.x) ^ 2 + (pos.z - a.z) ^ 2
     end
     local players = XrrPlayers()
-    if players then
-        for i = 1, players:GetPeerCount() do
-            local cid = players:GetPeerLocalIdAt(i)
-            if cid and cid > 0 and cid ~= 65535 then
-                local obj = level.object_by_id(cid)
-                if obj and obj:alive() then
-                    local p = obj:position()
-                    local d = (pos.x - p.x) ^ 2 + (pos.z - p.z) ^ 2
-                    if not best or d < best then best = d end
-                end
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then
+            local obj = level.object_by_id(cid)
+            if obj and obj:alive() then
+                local p = obj:position()
+                local d = (pos.x - p.x) ^ 2 + (pos.z - p.z) ^ 2
+                if not best or d < best then best = d end
             end
         end
     end

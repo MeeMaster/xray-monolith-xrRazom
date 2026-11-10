@@ -121,7 +121,7 @@ declare("auto_looter/delete_misc",   "host")
 -- A peer must never push: its map is whatever the host sent. Solo fills the map
 -- anyway — it has to be ready before a peer joins.
 local function may_push()
-    return not (XrrIsConnected and XrrIsConnected())
+    return not XrrIsConnected()
 end
 
 local function walk(gr, prefix, out)
@@ -228,7 +228,7 @@ end
 -- Panel granularity: a mixed panel over-locks its excluded keys' controls, but
 -- their values stay the peer's own — the store overlay is the correctness mechanism.
 local function should_lock(curr_tree, path)
-    if not (XrrIsConnected and XrrIsConnected()) then return false end
+    if not XrrIsConnected() then return false end
     if not (path and curr_tree and curr_tree.gr) then return false end
     local mcm = XrrMcm()
     for i = 1, #curr_tree.gr do

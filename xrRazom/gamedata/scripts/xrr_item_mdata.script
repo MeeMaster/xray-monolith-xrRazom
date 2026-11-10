@@ -36,10 +36,6 @@ local next_poll = 0
 local warned   = {}    -- undeclared inbound keys already named
 local _applied = false
 
-local function in_session()
-	return XrrSessionActive
-end
-
 local function by_key(key)
 	for _, d in ipairs(manifest) do
 		if d.key == key then return d end
@@ -143,7 +139,7 @@ end
 function xrr_item_mdata_capture(id, for_cut)
 	if #manifest == 0 then return nil end
 	local src
-	if in_session() and primed() then
+	if XrrSessionActive and primed() then
 		src = primed_for
 	elseif for_cut then
 		src = alife_storage_manager.get_state()
@@ -203,7 +199,7 @@ local function poll(m)
 end
 
 function actor_on_update()
-	if #manifest == 0 or not in_session() then return end
+	if #manifest == 0 or not XrrSessionActive then return end
 	local tg = time_global()
 	if tg < next_poll then return end
 	next_poll = tg + POLL_MS

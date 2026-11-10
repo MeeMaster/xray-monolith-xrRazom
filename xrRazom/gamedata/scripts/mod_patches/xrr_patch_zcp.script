@@ -40,7 +40,7 @@ function on_game_start()
     local orig_try_spawn_mag = smr_loot.try_spawn_mag
     if type(orig_try_spawn_mag) == "function" then
         smr_loot.try_spawn_mag = function(box)
-            if xrr_host_box_open_for_peer and xrr_host_box_open_for_peer() then return end
+            if xrr_host_box_open_for_peer() then return end
             return orig_try_spawn_mag(box)
         end
     end
@@ -50,8 +50,7 @@ function on_game_start()
     local orig_get_config = smr_loot_mcm and smr_loot_mcm.get_config
     if type(orig_get_config) == "function" then
         smr_loot_mcm.get_config = function(key)
-            if key == "send_message" and xrr_host_box_open_for_peer
-               and xrr_host_box_open_for_peer() then
+            if key == "send_message" and xrr_host_box_open_for_peer() then
                 return false
             end
             return orig_get_config(key)

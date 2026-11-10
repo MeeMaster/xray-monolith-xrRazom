@@ -38,8 +38,7 @@ end
 -- trader/creature luabind methods (rank/character_name resolve nil and crash).
 local function avatar_entry_obj(id)
     if not id or id == 0 then return nil end
-    local players = XrrPlayers()
-    if not (players and players:IsPlayerDummy(id)) then return nil end
+    if not XrrPlayers():IsPlayerDummy(id) then return nil end
     return level.object_by_id(id)
 end
 
@@ -148,7 +147,7 @@ function on_game_start()
         vanilla_calculate_rankings()
         _host_actor_place = nil
         local players = XrrPlayers()
-        local n = players and players:GetPeerCount() or 0
+        local n = players:GetPeerCount()
         if n == 0 then return end
         local list = host_ranking_list()
         if type(list) ~= "table" then return end
@@ -199,9 +198,8 @@ function on_game_start()
         local now = time_global()
         if now - _ranking_last_request < RANKING_COOLDOWN_MS then return end
         _ranking_last_request = now
-        local xpda = XrrPda()   -- not `pda`: this file patches the vanilla pda module
-        if xpda and db.actor then
-            xpda:SendRankingRequest(db.actor:character_rank())
+        if db.actor then
+            XrrPda():SendRankingRequest(db.actor:character_rank())
         end
     end
 
@@ -350,8 +348,7 @@ function on_game_start()
                       .. "\\n%c[default]\\n%c[160,100,100,200]"
                       .. game.translate_string("st_stash_of") .. " "
                       .. (self.contact and self.contact.name or "")
-            local xpda = XrrPda()
-            if xpda then xpda:SendPdaStashReveal(msg.stash, spot_type, hint) end
+            XrrPda():SendPdaStashReveal(msg.stash, spot_type, hint)
         end
     end
 end
@@ -414,7 +411,7 @@ function on_ranking_request(conn, actor_rank)
         end
     end
     local players = XrrPlayers()
-    for i = 1, players and players:GetPeerCount() or 0 do
+    for i = 1, players:GetPeerCount() do
         local av = avatar_entry_obj(players:GetPeerLocalIdAt(i))
         if av and av:alive() and (av:character_rank() or 0) > actor_rank then
             place = place + 1
@@ -422,8 +419,7 @@ function on_ranking_request(conn, actor_rank)
     end
 
     local blob = pack_ranking_response(place, entries)
-    local xpda = XrrPda()
-    if xpda then xpda:SendRankingResponse(conn, blob, #blob) end
+    XrrPda():SendRankingResponse(conn, blob, #blob)
 end
 
 -- A request already sent carried the pre-restore rank; one still pending will carry this one.

@@ -173,7 +173,6 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
         anchor_id = nil
     end
 
-    _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
     if task_mid and task_mid > 0 then
         _G.xrr_synced_task_targets[task_id] = {
             host_id        = task_mid,
@@ -237,9 +236,7 @@ end
 
 -- Not a raw open_door/close_door: that leaves active_section stale and can weld the door.
 function OnLogicSection(obj_id, section)
-    if xrr_apply_logic_section then
-        xrr_apply_logic_section(obj_id, section)
-    end
+    xrr_apply_logic_section(obj_id, section)
 end
 
 function OnPlayerSwitchButton(player_netid, button_id, state)
@@ -316,7 +313,7 @@ end
 
 -- nil lets the caller fall back to tsk.current_target / task_giver_id.
 function xrr_resolve_synced_target(task_id)
-    local synced = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
+    local synced = _G.xrr_synced_task_targets[task_id]
     if not synced then return nil end
 
     if type(synced) ~= "table" or not synced.host_id then return nil end
@@ -430,7 +427,6 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
         anchor_id = nil
     end
 
-    _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
     if target_id and target_id > 0 then
         _G.xrr_synced_task_targets[task_id] = {
             host_id        = target_id,
@@ -621,9 +617,7 @@ end
 function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl, trader_cond)
     -- The plain setters are gated on the peer; the _from_host variants let these through.
     local set_game = xrr_patch_difficulty.set_game_factor_from_host
-                     or game_difficulties.set_game_factor
     local set_eco  = xrr_patch_difficulty.set_eco_factor_from_host
-                     or game_difficulties.set_eco_factor
     local state = alife_storage_manager.get_state()
     local changed = false
     local function apply(tbl, own, set)
@@ -719,9 +713,7 @@ function xrr_ensure_corpse_loot(npc_id)
 end
 
 function OnMutantLootState(local_id, verdict, tbl)
-    if xrr_patch_client.on_mutant_loot_state then
-        xrr_patch_client.on_mutant_loot_state(local_id, verdict, tbl)
-    end
+    xrr_patch_client.on_mutant_loot_state(local_id, verdict, tbl)
 end
 
 -- Both stores: the use-callback gates on the se var, FillList on the pstor one, and so
@@ -746,8 +738,7 @@ local function close_faction_screen(msg)
     local mm = xrr_menu.INSTANCE
     local dlg = mm and mm.peer_faction_dlg
     if not (dlg and dlg:IsShown()) then return false end
-    local gm = XrrNet()
-    if gm and msg and msg ~= "" then gm:SetPendingError(msg) end
+    if msg and msg ~= "" then XrrNet():SetPendingError(msg) end
     dlg:CloseToMenu()
     return true
 end
@@ -777,8 +768,7 @@ local function OnSessionReset(reason)
     end
 
     xrr_session_cleanup()
-    local gm = XrrNet()
-    if gm then gm:SetPendingError(msg) end
+    XrrNet():SetPendingError(msg)
     if db.actor then
         news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
     end
@@ -794,8 +784,7 @@ local function OnCoopBootLost()
     log("[xrRazom] OnCoopBootLost — stranded in fake_start, returning to main menu")
 
     xrr_session_cleanup()
-    local gm = XrrNet()
-    if gm then gm:SetPendingError(msg) end
+    XrrNet():SetPendingError(msg)
     if db.actor then
         news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
     end
@@ -1197,21 +1186,15 @@ function xrr_condition_report_flush()
 end
 
 function OnRankingResponse(blob)
-    if xrr_patch_pda.on_ranking_response then
-        xrr_patch_pda.on_ranking_response(blob)
-    end
+    xrr_patch_pda.on_ranking_response(blob)
 end
 
 function OnRfBind(blob)
-    if xrr_patch_radio.on_rf_bind then
-        xrr_patch_radio.on_rf_bind(blob)
-    end
+    xrr_patch_radio.on_rf_bind(blob)
 end
 
 function OnRadioChannelState(channel, kind, name)
-    if xrr_patch_radio_fm.on_channel_state then
-        xrr_patch_radio_fm.on_channel_state(channel, kind, name)
-    end
+    xrr_patch_radio_fm.on_channel_state(channel, kind, name)
 end
 
 _G.OnStatIncrement      = OnStatIncrement

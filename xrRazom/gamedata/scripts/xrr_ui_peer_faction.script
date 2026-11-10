@@ -11,8 +11,7 @@ local char_cache = ""
 
 -- Host's Progression-difficulty (economy) tier — vanilla's eco_idxs.
 local function host_eco_tier()
-    local gm = XrrNet()
-    local tier = gm and gm.HostEcoTier and gm:HostEcoTier() or 1
+    local tier = XrrNet():HostEcoTier() or 1
     return tostring(math.floor(tier))
 end
 
@@ -152,8 +151,7 @@ end
 -- Called on every show; the cached dialog can hold a stale name across connects.
 function UIPeerFaction:RefreshPlayerName()
     if not self.character_name then return end
-    local gm = XrrNet()
-    local pname = gm and gm:GetNickName() or ""
+    local pname = XrrNet():GetNickName() or ""
     self.character_name:SetText(pname ~= "" and pname or "Player")
 end
 
@@ -412,7 +410,7 @@ function UIPeerFaction:OnQuit()
     if not self.access then return end
 
     local gm = XrrNet()
-    if gm and gm:IsConnected() then
+    if gm:IsConnected() then
         pcall(function() gm:EndSession() end)
     end
 
@@ -480,7 +478,7 @@ function UIPeerFaction:OnStartGame()
     if self.submitted then return end   -- already handed off; waiting for LOAD_LEVEL
 
     local gm = XrrNet()
-    if not (gm and gm:IsConnected() and not gm:IsHost()) then
+    if not (gm:IsConnected() and not gm:IsHost()) then
         self.owner:StartGame()
         return
     end

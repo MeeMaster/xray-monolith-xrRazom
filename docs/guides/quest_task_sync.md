@@ -113,9 +113,9 @@ afterwards, because the vars change while the task runs.
 on_complete)` (`xrr_patch_quests.script`) sends one `QUEST_LIST_REQUEST` per NPC id and calls
 `on_complete` once every id is answered or after `AVAIL_REQ_TIMEOUT` (5 s); the host sends no reply for
 an id `level.object_by_id` cannot resolve or when the generation throws (`OnQuestListRequest`). A second
-call while a batch is in flight returns false; it is not queued. Progress is counted by wrapping the
-`_G.OnQuestListResponse` binding after assignment (the dispatcher resolves it by name on each call) →
-`avail_req_note_answer`; session cleanup drops the batch (`xrr_register_cleanup` in `apply()`). The PDA
+call while a batch is in flight returns false; it is not queued. Progress is counted at the end of
+`OnQuestListResponse` itself (`avail_req_note_answer`, also on the host, where the list is not
+stored); session cleanup drops the batch (`xrr_register_cleanup` in `apply()`). The PDA
 taskboard uses it ([pda_taskboard.md](../gamma/mods/pda_taskboard.md)).
 
 **Host `is_sim`.** `OnQuestListRequest` takes `is_sim` from `_G.xrr_task_sim_overrides[section]`
@@ -884,8 +884,9 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   head-of-line blocking matters.
 - **Lock-first giver precedence**: preferring the argument would send a squad id on the dialog path and
   put the host's peer-dialog window on an id that resolves to nil.
-- **Completion via a post-assignment `_G` wrap** of `OnQuestListResponse`, not a registered callback or
-  a cached reference.
+- **Completion is counted inside `OnQuestListResponse`**, not through a registered callback or a cached
+  reference: the dispatcher resolves `_G.OnQuestListResponse` by name on each call, so a mod that wraps
+  the binding still reaches the count.
 
 **Task state**
 - **No periodic host → peer diff of the essential pstor keys**: it would be per-period Lua work on the

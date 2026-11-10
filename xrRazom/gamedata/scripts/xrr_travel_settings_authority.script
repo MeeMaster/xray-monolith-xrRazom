@@ -31,7 +31,7 @@ local _dirty_at  = nil
 local FLUSH_DELAY_MS = 250
 
 local function may_push()
-    return not (XrrIsConnected and XrrIsConnected())
+    return not XrrIsConnected()
 end
 
 local function push(path)
@@ -65,7 +65,7 @@ function session_rule(id)
     if XrrIsConnected and XrrIsConnected() then
         local mcm = XrrMcm()
         local key = SESSION_PREFIX .. id
-        if mcm and mcm:OverlayTag(key) >= 0 then
+        if mcm:OverlayTag(key) >= 0 then
             if kind == "bool" then return mcm:OverlayBool(key) end
             return mcm:OverlayNumber(key)
         end
@@ -107,7 +107,7 @@ local function actor_on_update()
 end
 
 local function should_lock(curr_tree)
-    if not (XrrIsConnected and XrrIsConnected()) then return false end
+    if not XrrIsConnected() then return false end
     return curr_tree.id == "fast_travel" or curr_tree.id == "backpack_travel"
 end
 

@@ -9,9 +9,6 @@
 
 local _installed
 
--- PEER: [task_id] = { host_id, shadow_* }, the host-authoritative task target.
-_G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
-
 -- PEER: [task_id] = host-rendered offer preview { caption, text, icon, templ }.
 _G.xrr_task_offer_msgs = _G.xrr_task_offer_msgs or {}
 
@@ -218,7 +215,6 @@ local FATE_SEARCH_DIST = 200
 
 local function fate_peer_near(pos)
     local players = XrrPlayers()
-    if not players then return false end
     for i = 1, players:GetPeerCount() do
         local cid = players:GetPeerLocalIdAt(i)
         if cid and cid > 0 and cid ~= 65535 then
@@ -281,7 +277,6 @@ local MEASURE_DIST = 10
 
 local function measure_peer_near(pos)
     local players = XrrPlayers()
-    if not players then return false end
     for i = 1, players:GetPeerCount() do
         local cid = players:GetPeerLocalIdAt(i)
         if cid and cid > 0 and cid ~= 65535 then
@@ -657,10 +652,8 @@ local function capture_offer_message(task_id)
     -- Locale-portable blobs: the peer unpacks at replay and renders in its own locale.
     if captured then
         local mgr = XrrNet()
-        if mgr and mgr.PackI18nText then
-            captured.caption = mgr:PackI18nText(captured.caption)
-            captured.text    = mgr:PackI18nText(captured.text)
-        end
+        captured.caption = mgr:PackI18nText(captured.caption)
+        captured.text    = mgr:PackI18nText(captured.text)
     end
     return captured
 end
@@ -741,10 +734,8 @@ function xrr_peer_task_offer_preview(task_id)
     if not m then return nil end
     local cap, txt = m.caption, m.text
     local mgr = XrrNet()
-    if mgr and mgr.UnpackI18nText then
-        cap = mgr:UnpackI18nText(cap)
-        txt = mgr:UnpackI18nText(txt)
-    end
+    cap = mgr:UnpackI18nText(cap)
+    txt = mgr:UnpackI18nText(txt)
     return { caption = cap, text = txt, icon = m.icon, templ = m.templ }
 end
 
@@ -1822,8 +1813,7 @@ local _measure_tg    = 0
 -- The anomaly is a static all.spawn object at the same id in both worlds, so
 -- the host's pstor target_id resolves it directly.
 local function measure_target_se(tid)
-    local id = xrr_net_client.xrr_resolve_synced_target
-               and xrr_net_client.xrr_resolve_synced_target(tid)
+    local id = xrr_net_client.xrr_resolve_synced_target(tid)
     local se = id and id > 0 and alife_object(id)
     if se then return se end
     local var = load_var(db.actor, tid)
@@ -1831,10 +1821,10 @@ local function measure_target_se(tid)
 end
 
 local function peer_measure_update()
-    if not (XrrIsClient() and db.actor) then return end
     local tg = time_global()
     if tg < _measure_tg then return end
     _measure_tg = tg + 500
+    if not (XrrIsClient() and db.actor) then return end
 
     local det = db.actor:active_detector()
     local sec = det and det:section()
@@ -1945,8 +1935,7 @@ function OnQuestListRequest(sender_conn, npc_host_id)
     end
 end
 
-function OnQuestListResponse(npc_host_id, blob)
-    if XrrIsHost() then return end
+local function store_quest_list(npc_host_id, blob)
     printf("[xrRazom][quest] OnQuestListResponse npc_host=%s blob_len=%s",
         tostring(npc_host_id), tostring(blob and #blob or 0))
 
@@ -1976,6 +1965,11 @@ function OnQuestListResponse(npc_host_id, blob)
     end
 
     xrr_quest_serialize.deserialize_quest_vars(var_blob)
+end
+
+function OnQuestListResponse(npc_host_id, blob)
+    if not XrrIsHost() then store_quest_list(npc_host_id, blob) end
+    avail_req_note_answer(npc_host_id)
 end
 
 -- The dialog's save_ctime ran on the accepting peer only; no host stamp reads as "wait over".
@@ -2097,11 +2091,3 @@ _G.xrr_request_task_availability  = xrr_request_task_availability
 _G.xrr_peer_task_offer_preview    = xrr_peer_task_offer_preview
 _G.xrr_peer_task_long_description = xrr_peer_task_long_description
 _G.xrr_peer_render_fetch_preview  = xrr_peer_render_fetch_preview
-
--- The engine resolves the handler by name on every dispatch, so wrapping the _G
--- binding catches every reply.
-local _dispatch_quest_list_response = _G.OnQuestListResponse
-_G.OnQuestListResponse = function(npc_host_id, blob)
-    _dispatch_quest_list_response(npc_host_id, blob)
-    avail_req_note_answer(npc_host_id)
-end

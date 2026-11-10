@@ -65,7 +65,7 @@ end
 local function on_actor_achievement_earned(achievement, _)
     if not achievement then return end
     if not (XrrIsHosted() or XrrIsConnected()) then return end
-    if XrrPda() and XrrPda():IsApplyingRemoteAchievement() then return end
+    if XrrPda():IsApplyingRemoteAchievement() then return end
     XrrPda():SendAchievementEarned(tostring(achievement))
     log("[xrRazom][achv] forwarded local earn → wire: " .. tostring(achievement))
 end
