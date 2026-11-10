@@ -177,6 +177,24 @@ not hold:
 
 So naming a module is enough to load it; no explicit load call is needed.
 
+**xrRazom: guard a module's existence only when its file may be absent.** A module whose `.script`
+always ships (base Anomaly, repo-root `gamedata/scripts`, `xrRazom/gamedata/scripts`) never reads nil:
+`auto_load` loads it on first read, and the header stores `_G.<namespace>` before the body runs, so
+even a read during a circular load gets the partly filled table. Engine globals exist from
+`CScriptEngine::init` on: `export_classes` registers `level`, `alife` and the accessors of
+`xrr_script_register` (`XrrNet()`, `XrrPlayers()`, …); `CObjectFactory::register_script` adds `clsid`.
+So `if bind_item then` can never be false; it only suggests an optional dependency. A mod that is not
+installed reads nil, which is what `if meat_spoiling then` tests. A vanilla file-local exposed by an
+unlocalizer may still be missing, so check that by its field (`bind_item.item_condition`).
+
+Two exceptions keep a real guard:
+- A `modxml_*` script runs at the main menu even on an exe without the xrRazom dll, where the
+  accessors do not exist. It gates once on `get_console_cmd(0, "xrr_player_name")`
+  (`modxml_xrr_main_menu.script`, `modxml_xrr_options.script`, `modxml_xrr_mcm_authority.script`).
+- A name a script publishes as `_G.X` is no module and does not auto-load: `XrrIsHost`,
+  `XrrIsConnected`, `XrrIsHosted`, `XrrIsClient`, `XrrWillHost` exist only once
+  `xrr_core.script` has run, so code that can run before it keeps `XrrIsClient and XrrIsClient()`.
+
 **Vanilla: a script's live namespace is its lowercased file name.** `axr_main.on_game_start` lists
 scripts with `file:NameShort()`, which the file system returns lowercased, and indexes
 `_G[<lowercased name>]`. So `TB_RF_Receiver_Packages.script` lives at `_G.tb_rf_receiver_packages`.

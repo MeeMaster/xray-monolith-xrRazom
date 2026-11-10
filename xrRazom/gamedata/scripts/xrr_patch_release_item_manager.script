@@ -11,14 +11,14 @@
 ]]
 
 local function on_peer_item_take(avatar_id, item_id)
-    if release_item_manager and release_item_manager.unmark_item then
+    if release_item_manager.unmark_item then
         release_item_manager.unmark_item(item_id)
     end
 end
 
 -- Mirrors the module's own npc_on_item_drop entry: { name, drop time }.
 local function on_peer_item_drop(avatar_id, item_id)
-    local marked = release_item_manager and release_item_manager.items_marked_for_removal
+    local marked = release_item_manager.items_marked_for_removal
     if type(marked) ~= "table" then return end
     local se = alife_object(item_id)
     if not (se and se.parent_id == 65535) then return end
@@ -29,7 +29,7 @@ function on_game_start()
     RegisterScriptCallback("xrr_on_peer_item_take", on_peer_item_take)
     RegisterScriptCallback("xrr_on_peer_item_drop", on_peer_item_drop)
     local m = release_item_manager
-    if m and type(m.items_marked_for_removal) ~= "table" then
+    if type(m.items_marked_for_removal) ~= "table" then
         log("[xrRazom][release] INSTALL FAILED: items_marked_for_removal not reachable — "
             .. "peer drops stay unmarked")
     end

@@ -56,7 +56,7 @@ end
 function on_game_start()
     if not stealth_mcm then return end
     local vmm = visual_memory_manager
-    local orig = vmm and vmm.get_visible_value
+    local orig = vmm.get_visible_value
     if type(orig) ~= "function" then return end
 
     i_jacket = upvalue_index(orig, "jacketmult")

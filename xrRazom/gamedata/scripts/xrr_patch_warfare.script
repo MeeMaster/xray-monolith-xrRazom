@@ -22,7 +22,7 @@ end
 -- player's own locale — the wire carries the raw smart name.
 local function show_capture_tip(smart_name)
     local stw  = smart_terrain_warfare
-    local name = (stw and stw.translate_smart_name(smart_name)) or smart_name
+    local name = stw.translate_smart_name(smart_name) or smart_name
     actor_menu.set_msg(1, string.format(game.translate_string("st_wrfr_smrt_auto_capture"),
                                         tostring(name)), 3)
 end
@@ -109,7 +109,7 @@ end
 -- the count-first shape xrr_lua_collect_table reads.
 function xrr_collect_warfare_squads()
     local out = { 0 }
-    if _G.WARFARE and warfare and warfare.registered_squads then
+    if _G.WARFARE and warfare.registered_squads then
         local n = 0
         for _faction, tbl in pairs(warfare.registered_squads) do
             for id, _tgt in pairs(tbl) do
@@ -125,8 +125,8 @@ end
 -- This install's own, unsynced map-display options; nil makes C++ default to
 -- whole-map, show-all.
 function xrr_get_warfare_display_opts()
-    local o = warfare_options and warfare_options.options
-    if not (o) then return nil end
+    local o = warfare_options.options
+    if not o then return nil end
     return { o.fog_of_war and 1 or 0,
              tonumber(o.fog_of_war_distance) or 0,
              o.hide_unfriendly_squads and 1 or 0 }
@@ -167,8 +167,8 @@ function on_game_start()
         RegisterScriptCallback("actor_on_first_update", mute_commander_menus)
     end
 
-    if not (smart_terrain_warfare and smart_terrain_warfare.process_manual_capture) then
-        log("[xrRazom] xrr_patch_warfare: smart_terrain_warfare missing — skipped")
+    if not smart_terrain_warfare.process_manual_capture then
+        log("[xrRazom] xrr_patch_warfare: smart_terrain_warfare.process_manual_capture missing — skipped")
         return
     end
     -- A double-install would capture our own override as _orig and recurse.

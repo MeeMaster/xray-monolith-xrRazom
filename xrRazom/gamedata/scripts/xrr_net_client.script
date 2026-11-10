@@ -84,7 +84,7 @@ end
 
 -- The Tronex inventory only redraws the money readout on open.
 local function refresh_inventory_money()
-    local gui = ui_inventory and ui_inventory.GUI
+    local gui = ui_inventory.GUI
     if gui and gui:IsShown() then gui:UpdateCharacter() end
 end
 
@@ -619,11 +619,10 @@ function OnTaskEnemySpot(task_id, show, anchor_id, sec, x, y, z, lvid, gvid)
 end
 
 function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl, trader_cond)
-    if not game_difficulties then return end
     -- The plain setters are gated on the peer; the _from_host variants let these through.
-    local set_game = (xrr_patch_difficulty and xrr_patch_difficulty.set_game_factor_from_host)
+    local set_game = xrr_patch_difficulty.set_game_factor_from_host
                      or game_difficulties.set_game_factor
-    local set_eco  = (xrr_patch_difficulty and xrr_patch_difficulty.set_eco_factor_from_host)
+    local set_eco  = xrr_patch_difficulty.set_eco_factor_from_host
                      or game_difficulties.set_eco_factor
     local state = alife_storage_manager.get_state()
     local changed = false
@@ -682,7 +681,7 @@ function xrr_apply_trader_profile(npc_id, cfg)
 end
 
 local function get_active_partner_ui(partner_id)
-    local gui = ui_inventory and ui_inventory.GUI
+    local gui = ui_inventory.GUI
     if not gui or not gui.IsShown or not gui:IsShown() then return nil end
     -- Trade too: a restock respawns items under the window, leaving cells on freed PIItems.
     if gui.mode ~= "loot" and gui.mode ~= "trade" then return nil end
@@ -708,19 +707,19 @@ end
 function xrr_ensure_corpse_loot(npc_id)
     local npc = level.object_by_id(npc_id)
     if not npc then return end
-    if death_manager and death_manager.create_release_item then
+    if death_manager.create_release_item then
         _G.xrr_looting_for_peer = true
         local ok, err = pcall(death_manager.create_release_item, npc)
         _G.xrr_looting_for_peer = false
         if not ok then printe("![xrRazom] create_release_item(%s) failed: %s", npc_id, tostring(err)) end
     end
-    if item_money and item_money.actor_on_loot_money then
+    if item_money.actor_on_loot_money then
         item_money.actor_on_loot_money(npc)
     end
 end
 
 function OnMutantLootState(local_id, verdict, tbl)
-    if xrr_patch_client and xrr_patch_client.on_mutant_loot_state then
+    if xrr_patch_client.on_mutant_loot_state then
         xrr_patch_client.on_mutant_loot_state(local_id, verdict, tbl)
     end
 end
@@ -744,10 +743,10 @@ end
 
 -- Without this the peer faction screen stays up on a dead connection.
 local function close_faction_screen(msg)
-    local mm = xrr_menu and xrr_menu.INSTANCE
+    local mm = xrr_menu.INSTANCE
     local dlg = mm and mm.peer_faction_dlg
     if not (dlg and dlg:IsShown()) then return false end
-    local gm = XrrNet and XrrNet()
+    local gm = XrrNet()
     if gm and msg and msg ~= "" then gm:SetPendingError(msg) end
     dlg:CloseToMenu()
     return true
@@ -761,7 +760,7 @@ local function OnSessionReset(reason)
     end
     log("[xrRazom] OnSessionReset — reason=" .. tostring(reason) .. " msg=" .. msg)
 
-    local mm = xrr_menu and xrr_menu.INSTANCE
+    local mm = xrr_menu.INSTANCE
     if mm and mm.xrr_connecting then
         mm:OnXrrConnectFailed(msg)
         return
@@ -778,7 +777,7 @@ local function OnSessionReset(reason)
     end
 
     xrr_session_cleanup()
-    local gm = XrrNet and XrrNet()
+    local gm = XrrNet()
     if gm then gm:SetPendingError(msg) end
     if db.actor then
         news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
@@ -795,7 +794,7 @@ local function OnCoopBootLost()
     log("[xrRazom] OnCoopBootLost — stranded in fake_start, returning to main menu")
 
     xrr_session_cleanup()
-    local gm = XrrNet and XrrNet()
+    local gm = XrrNet()
     if gm then gm:SetPendingError(msg) end
     if db.actor then
         news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
@@ -817,7 +816,7 @@ local function OnSessionLost(reason)
         return
     end
 
-    local mm = xrr_menu and xrr_menu.INSTANCE
+    local mm = xrr_menu.INSTANCE
 
     -- Not gated on xrr_connecting: a join can land here before the connecting dialog is up.
     if mm and not level.present() then
@@ -894,7 +893,7 @@ end)
 -- Composed here so it resolves in this peer's locale.
 -- kind 2 = transition wait, arg = the nick still loading.
 _G.OnPeerScreenMsg = function(kind, arg)
-    if not (db.actor and actor_menu and actor_menu.set_msg) then return end
+    if not (db.actor and actor_menu.set_msg) then return end
     if kind == 2 then
         actor_menu.set_msg(1, string.format(game.translate_string("st_xrr_transition_waiting"),
                                             tostring(arg)), 4)
@@ -910,10 +909,10 @@ _G.OnWarfareSpotApplied = function(id, spot_type)
 
         local faction = string.sub(spot_type, 8)  -- strip "circle_"
         local stw  = smart_terrain_warfare
-        local name = stw and stw.translate_smart_name(se:name())
+        local name = stw.translate_smart_name(se:name())
         if not name or name == "" then name = se:name() end
 
-        if not se.props and simulation_objects and simulation_objects.get_props then
+        if not se.props and simulation_objects.get_props then
             simulation_objects.get_props(se)
         end
 
@@ -950,7 +949,6 @@ _G.OnWarfareSpotApplied = function(id, spot_type)
 end
 
 function OnStatIncrement(key, count, rank_delta, rep_delta)
-    if not game_statistics then return end
     for i = 1, count do
         game_statistics.increment_statistic(key,
             rank_delta ~= 0 and rank_delta or nil,
@@ -970,7 +968,6 @@ local function sorted_true_keys(t)
 end
 
 function xrr_collect_stats_blob()
-    if not game_statistics then return "" end
     local keys = {}
     for k in pairs(game_statistics.actor_statistics) do keys[#keys + 1] = k end
     table.sort(keys)
@@ -986,7 +983,6 @@ end
 
 -- SET counts, never increment_statistic: restoring N kills must not re-award N× rank/rep.
 function OnPeerStatsRestore(blob)
-    if not game_statistics then return end
     if not blob or blob == "" then return end
     -- A record saved before visited smarts were carried has no third field.
     local counts_str, lv_str, smarts_str = blob:match("^([^|]*)|([^|]*)|?(.*)$")
@@ -1009,7 +1005,7 @@ function OnPeerStatsRestore(blob)
         end
         -- The restore lands after on_game_load, where fast travel built its spots
         -- from an empty visited set.
-        if db.actor and game_fast_travel and game_fast_travel.update_settings then
+        if db.actor and game_fast_travel.update_settings then
             game_fast_travel.update_settings()
         end
     end
@@ -1018,8 +1014,8 @@ end
 -- C++ already set rank/rep; re-baseline so the first increment pops no spurious news.
 -- create_relations_tables covers a restore landing before on_game_start.
 function OnPeerProgressRestore()
-    if xrr_patch_pda then xrr_patch_pda.on_rank_restored() end
-    if not (game_statistics and db.actor) then return end
+    xrr_patch_pda.on_rank_restored()
+    if not db.actor then return end
     game_statistics.create_relations_tables()
     game_statistics.check_for_rank_change(true)
     game_statistics.check_for_reputation_change(true)
@@ -1056,12 +1052,12 @@ function xrr_collect_condition_blob()
     end
 
     local drink, sleep = 0, 0
-    if actor_status_thirst and actor_status_thirst.save_state then
+    if actor_status_thirst.save_state then
         local t = {}
         actor_status_thirst.save_state(t)
         if t.drink then drink = t.drink.last_drink or 0 end
     end
-    if actor_status_sleep and actor_status_sleep.save_state then
+    if actor_status_sleep.save_state then
         local t = {}
         actor_status_sleep.save_state(t)
         if t.sleep then sleep = t.sleep.last_sleep or 0 end
@@ -1113,10 +1109,10 @@ function OnPeerConditionRestore(blob)
     local drink = tonumber(blob:match("drink:(%-?%d+)"))
     local sleep = tonumber(blob:match("sleep:(%-?%d+)"))
 
-    if drink and actor_status_thirst and actor_status_thirst.load_state then
+    if drink and actor_status_thirst.load_state then
         actor_status_thirst.load_state({ drink = { last_drink = drink } })
     end
-    if sleep and actor_status_sleep and actor_status_sleep.load_state then
+    if sleep and actor_status_sleep.load_state then
         actor_status_sleep.load_state({ sleep = { last_sleep = sleep } })
     end
 
@@ -1201,19 +1197,19 @@ function xrr_condition_report_flush()
 end
 
 function OnRankingResponse(blob)
-    if xrr_patch_pda and xrr_patch_pda.on_ranking_response then
+    if xrr_patch_pda.on_ranking_response then
         xrr_patch_pda.on_ranking_response(blob)
     end
 end
 
 function OnRfBind(blob)
-    if xrr_patch_radio and xrr_patch_radio.on_rf_bind then
+    if xrr_patch_radio.on_rf_bind then
         xrr_patch_radio.on_rf_bind(blob)
     end
 end
 
 function OnRadioChannelState(channel, kind, name)
-    if xrr_patch_radio_fm and xrr_patch_radio_fm.on_channel_state then
+    if xrr_patch_radio_fm.on_channel_state then
         xrr_patch_radio_fm.on_channel_state(channel, kind, name)
     end
 end

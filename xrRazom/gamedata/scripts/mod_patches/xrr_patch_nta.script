@@ -98,7 +98,7 @@ local function install_house_of_horrors()
     local hoh = tasks_house_of_horrors
     local configs = house_of_horrors_configs
     local fname = "house_of_horrors_task_status_functor"
-    local orig = task_status_functor and task_status_functor[fname]
+    local orig = task_status_functor[fname]
     if not (hoh and configs and type(orig) == "function") then
         log("[xrRazom] NTA: house_of_horrors functor missing — overlay skipped")
         return
@@ -139,7 +139,7 @@ end
 -- defense holds while any player is still on the battleground.
 local function install_defense(s)
     local mod = s.mod
-    local orig = task_status_functor and task_status_functor[s.fname]
+    local orig = task_status_functor[s.fname]
     if not (mod and type(orig) == "function") then
         log("[xrRazom] NTA: " .. s.fname .. " missing — skipped")
         return
@@ -225,7 +225,7 @@ end
 local function install_big_game()
     local mod = tasks_big_game
     local fname = "big_game_task_status_functor"
-    local orig = task_status_functor and task_status_functor[fname]
+    local orig = task_status_functor[fname]
     if not (mod and big_game_configs and type(orig) == "function") then
         log("[xrRazom] NTA: big_game functor missing — skipped")
         return
@@ -260,7 +260,7 @@ local function install_baba_yaga()
     local mod = tasks_baba_yaga
     local cfg = baba_yaga_configs
     local fname = "baba_yaga_task_status_functor"
-    local orig = task_status_functor and task_status_functor[fname]
+    local orig = task_status_functor[fname]
     if not (mod and cfg and type(orig) == "function"
             and type(mod.teleport) == "function") then
         log("[xrRazom] NTA: baba_yaga functor missing — skipped")
@@ -331,7 +331,7 @@ local function install_mirage()
     local mod = tasks_mirage
     local cfg = mirage_configs
     local fname = "mirage_task_status_functor"
-    local orig = task_status_functor and task_status_functor[fname]
+    local orig = task_status_functor[fname]
     if not (mod and cfg and type(orig) == "function"
             and type(mod.teleport) == "function") then
         log("[xrRazom] NTA: mirage functor missing — skipped")
@@ -445,7 +445,7 @@ end
 local function install_stash_tasks()
     local mod = tasks_nta_stash
     local fname = "nta_stash_task_status_functor"
-    local orig = task_status_functor and task_status_functor[fname]
+    local orig = task_status_functor[fname]
     if not (mod and type(orig) == "function") then
         log("[xrRazom] NTA: " .. fname .. " missing — skipped")
         return
@@ -470,7 +470,7 @@ end
 local function install_intercept_artifact()
     local mod = tasks_intercept_artifact
     local fname = "intercept_artifact_task_status_functor"
-    local orig = task_status_functor and task_status_functor[fname]
+    local orig = task_status_functor[fname]
     if not (mod and type(orig) == "function") then
         log("[xrRazom] NTA: " .. fname .. " missing — skipped")
         return

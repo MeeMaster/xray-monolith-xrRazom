@@ -37,7 +37,7 @@ local map_edge_sections = nil
 local function is_map_edge_route(name)
     if not map_edge_sections then
         map_edge_sections = {}
-        local routes = txr_routes and txr_routes.routes
+        local routes = txr_routes.routes
         if type(routes) == "table" then
             for _, dests in pairs(routes) do
                 for _, sections in pairs(dests) do
@@ -53,7 +53,7 @@ end
 
 -- At the Yes-click: the later ChangeLevel notice lands too late to fade anyone else.
 local function patch_sr_teleport_transition_notice()
-    local cls = ui_sr_teleport and ui_sr_teleport.msg_box_ui
+    local cls = ui_sr_teleport.msg_box_ui
     if not cls or type(cls.OnMsgOk) ~= "function" then
         log("[xrRazom] sr_teleport notice: ui_sr_teleport.msg_box_ui missing — skipped")
         return
@@ -80,7 +80,7 @@ end
 
 function OnTransitionPending()
     if transition_fade_on then return end
-    if not (db and db.actor) then return end
+    if not db.actor then return end
     transition_fade_on = true
     log("[xrRazom] transition pending — fade + input lock applied")
     hide_hud_all()
@@ -126,9 +126,7 @@ local function declare_shared_news_origins()
     xrr_share_news_from(sound_theme.npc_sound.play)
     -- Accompanies a goodwill write on the host actor, which is shared unless own.
     xrr_share_news_from(dialogs_mlr.show_goodwill_change_message)
-    if dialogs_agr_u then
-        xrr_share_news_from(dialogs_agr_u.send_news_agr_u_bandit_boss_on_going)
-    end
+    xrr_share_news_from(dialogs_agr_u.send_news_agr_u_bandit_boss_on_going)
 end
 
 -- A timer armed inside a share scope fires inside one: host-only logic defers its
@@ -222,7 +220,7 @@ _G.XrrPlayerIdentityCall = call_with_player_identity
 -- Vanilla picks the stalker or monster rank table by IsStalker, so the avatar read
 -- the monster names.
 local function patch_rank_name_avatar()
-    if not (AVATAR_CLSID and ranks and ranks.get_obj_rank_name) then return end
+    if not (AVATAR_CLSID and ranks.get_obj_rank_name) then return end
     local orig = ranks.get_obj_rank_name
     ranks.get_obj_rank_name = function(obj)
         if not (obj and obj:clsid() == AVATAR_CLSID) then return orig(obj) end
@@ -264,7 +262,7 @@ end
 -- A mounted gun aims at chest height only for `target:id() == AC_ID`; an avatar falls
 -- to the stalker branch and its stalker-only target_body_state().
 local function patch_minigun_avatar_target()
-    local cls = ph_minigun and ph_minigun.action_mgun
+    local cls = ph_minigun.action_mgun
     if not (cls and cls.fast_update) then
         log("[xrRazom][common] INSTALL FAILED: ph_minigun.action_mgun.fast_update missing")
         return
@@ -286,11 +284,6 @@ local function patch_minigun_avatar_target()
 end
 
 local function patch_combat_ignore_proxy_bypass()
-    if not xr_combat_ignore then
-        log("[xrRazom][combat] INSTALL FAILED: xr_combat_ignore module missing")
-        return
-    end
-
     if not AVATAR_CLSID then
         log("[xrRazom][combat] INSTALL WARNING: clsid.xrr_avatar not exposed; scoped IsStalker swaps will be a no-op")
     end
@@ -353,7 +346,7 @@ local function patch_combat_ignore_proxy_bypass()
     -- Condlists name the player "actor" (check_enemy_name(actor), ~580 base-game logic
     -- sections); an avatar is named xrr_avatar<id>, so under its identity it takes the
     -- player's name.
-    local orig_check_enemy_name = xr_conditions and xr_conditions.check_enemy_name
+    local orig_check_enemy_name = xr_conditions.check_enemy_name
     if orig_check_enemy_name then
         local player_name
         xr_conditions.check_enemy_name = function(enemy, npc, p)
@@ -415,7 +408,7 @@ local function patch_combat_ignore_proxy_bypass()
 
     -- A peer-sourced danger runs under that peer's identity. Others keep the class swap:
     -- is_danger resolves a corpse's killer by id, and IsStalker must admit an avatar there.
-    if xr_danger and xr_danger.evaluator_danger then
+    if xr_danger.evaluator_danger then
         local cls = xr_danger.evaluator_danger
         local orig_eval = cls.evaluate
         function cls:evaluate()
@@ -439,7 +432,7 @@ local function patch_combat_ignore_proxy_bypass()
     end
 
     -- An avatar attacking a camper is an urgent danger only if IsStalker admits it.
-    local camper = xr_camper and xr_camper.action_patrol
+    local camper = xr_camper.action_patrol
     if camper and camper.process_danger then
         local orig_process_danger = camper.process_danger
         function camper:process_danger()
@@ -450,7 +443,7 @@ local function patch_combat_ignore_proxy_bypass()
         end
     end
 
-    local heli_cls = heli_combat and heli_combat.heli_combat
+    local heli_cls = heli_combat.heli_combat
     if heli_cls and heli_cls.is_enemy then
         local orig_heli_is_enemy = heli_cls.is_enemy
         function heli_cls:is_enemy(obj)
@@ -495,7 +488,7 @@ end
 
 -- "Infantile Pleasure": vanilla counts a smashed box only for AC_ID or an IsStalker NPC.
 local function patch_box_smash_attribution()
-    local binder = bind_physic_object and bind_physic_object.generic_physics_binder
+    local binder = bind_physic_object.generic_physics_binder
     if not (binder and binder.death_callback) then
         log("[xrRazom][box] bind_physic_object.generic_physics_binder.death_callback missing — peer box smashes won't count")
         return
@@ -518,7 +511,7 @@ end
 
 -- "Down to Earth": vanilla heli_binder:on_hit credits only AC_ID or an IsStalker NPC.
 local function patch_heli_kill_attribution()
-    local heli_b = bind_heli and bind_heli.heli_binder
+    local heli_b = bind_heli.heli_binder
     if not (heli_b and heli_b.on_hit) then
         log("[xrRazom][heli] bind_heli.heli_binder.on_hit missing — peer heli kills won't credit Down to Earth")
         return
@@ -546,7 +539,7 @@ end
 -- HELI_STATE. Marked as already set up, vanilla's own guards skip its xr_logic, smart
 -- terrain registration and heli_alife sim; immortal keeps check_health from killing it.
 local function patch_peer_heli_binder()
-    local heli_b = bind_heli and bind_heli.heli_binder
+    local heli_b = bind_heli.heli_binder
     if not (heli_b and heli_b.net_spawn) then
         log("[xrRazom][heli] bind_heli.heli_binder.net_spawn missing — peer helis would run host logic")
         return
@@ -564,8 +557,6 @@ end
 
 -- The reward dialogs pay only whoever talks to Arnie: broadcast the captured amount.
 local function patch_arena_reward_all()
-    if not (dialogs and dialogs_bar) then return end
-
     local _capture = nil  -- nil except while an arena reward fn runs
     if type(dialogs.relocate_money_to_actor) == "function" then
         local _orig_relocate = dialogs.relocate_money_to_actor
@@ -693,10 +684,6 @@ end
 
 -- Vanilla tests db.actor only; while hosting, any alive peer avatar counts too.
 local function patch_actor_in_zone_team()
-    if not xr_conditions then
-        log("[xrRazom][zone] INSTALL FAILED: xr_conditions module missing")
-        return
-    end
     local function team_wrap(fname)
         local orig = xr_conditions[fname]
         if type(orig) ~= "function" then
@@ -731,9 +718,9 @@ local function all_players_in_zone(zone)
 end
 
 local function patch_arena_start_gate()
-    local cls = bind_restrictor and bind_restrictor.restrictor_binder
-    if not (cls and xr_conditions) then
-        log("[xrRazom][zone] INSTALL WARNING: arena start gate skipped (module missing)")
+    local cls = bind_restrictor.restrictor_binder
+    if not cls then
+        log("[xrRazom][zone] INSTALL WARNING: arena start gate skipped (bind_restrictor.restrictor_binder missing)")
         return
     end
 
@@ -787,7 +774,7 @@ end
 local _arena_deposit = {}
 
 local function patch_arena_gear_ownership()
-    if not (xr_effects and type(xr_effects.bar_arena_teleport) == "function"
+    if not (type(xr_effects.bar_arena_teleport) == "function"
             and type(xr_effects.bar_arena_teleport_2) == "function") then
         log("[xrRazom] arena gear ownership: bar_arena_teleport effects missing — skipped")
         return
@@ -875,15 +862,15 @@ end
 -- Host. item_tent's tracking is saved and nothing frees it on release. Also called by
 -- handle_despawn_request for a peer's pack-up.
 _G.xrr_forget_bed = function(id, sec)
-    local tracked = item_tent and (sec == "ph_tent" and item_tent.get_spawned_tents
-        or sec == "ph_sleepbag" and item_tent.get_spawned_sleepbags)
+    local tracked = sec == "ph_tent" and item_tent.get_spawned_tents
+        or sec == "ph_sleepbag" and item_tent.get_spawned_sleepbags
     if tracked then tracked()[id] = nil end
 end
 
 -- Teardown rides the stash spot-removal seam, but vanilla releases the prop without
 -- removing its spot through the Lua binding: hence the reimplemented pack-up.
 local function patch_sleepbag_packup()
-    if not (item_tent and item_tent.use_compression_bag) then return end
+    if not item_tent.use_compression_bag then return end
     local SLEEP_SPOT = "ui_pda2_actor_sleep_location"
 
     local function nearest_deployed(section, dist)
@@ -900,7 +887,7 @@ local function patch_sleepbag_packup()
         local host_id = XrrAlife():StashHostId(prop:id())
         if not host_id or host_id == 0 then return end  -- untracked prop: don't half-swap
         XrrAlife():RequestEntityDespawn(host_id)
-        if xrr_spawn_actor_item then xrr_spawn_actor_item(give_section) end
+        xrr_spawn_actor_item(give_section)
         if used_obj then alife_release_id(used_obj:id()) end   -- consume the bag
     end
 
@@ -968,7 +955,7 @@ end
 -- death_callback gates npc_on_death_callback on IsStalker/IsMonster; vanilla's dispatch
 -- stays gated out for an avatar killer, so a listener crediting a peer counts once.
 local function patch_motivator_death_dispatch()
-    local binder = xr_motivator and xr_motivator.motivator_binder
+    local binder = xr_motivator.motivator_binder
     if not binder or type(binder.death_callback) ~= "function" then
         log("[xrRazom][death] INSTALL FAILED: xr_motivator.motivator_binder.death_callback missing")
         return
@@ -990,7 +977,7 @@ end
 -- online_npc_on_death refuses avatar killers at its IsStalker gate, and it is
 -- registered by function value: re-register the wrapper in its place.
 local function patch_game_relations_avatar_killer()
-    local orig = game_relations and game_relations.online_npc_on_death
+    local orig = game_relations.online_npc_on_death
     if type(orig) ~= "function" then
         log("[xrRazom][death] INSTALL FAILED: game_relations.online_npc_on_death missing")
         return
@@ -1013,7 +1000,7 @@ end
 -- Each machine rolls reset_goodwill for its own actor, so the write is that player's own.
 -- change_faction_relations calls it unqualified, which resolves through the module table.
 local function patch_reset_goodwill_own()
-    local orig = game_relations and game_relations.reset_goodwill
+    local orig = game_relations.reset_goodwill
     if type(orig) ~= "function" then
         log("[xrRazom][relations] INSTALL FAILED: game_relations.reset_goodwill missing")
         return
@@ -1030,7 +1017,7 @@ end
 -- Dynamic news drops peer kills at its IsStalker gates. The manager registers `self`, so
 -- methods resolve at dispatch: a class patch covers every instance and the GAMMA override.
 local function patch_dynamic_news_avatar()
-    local cls = dynamic_news_manager and dynamic_news_manager.DynamicNewsManager
+    local cls = dynamic_news_manager.DynamicNewsManager
     if not cls then
         log("[xrRazom][news] INSTALL FAILED: DynamicNewsManager missing")
         return
@@ -1058,7 +1045,7 @@ local function patch_dynamic_news_avatar()
 end
 
 function apply()
-    AVATAR_CLSID = clsid and clsid.xrr_avatar
+    AVATAR_CLSID = clsid.xrr_avatar
     patch_character_community_avatar()
     patch_rank_name_avatar()
     patch_death_manager_proxy_guard()

@@ -133,7 +133,7 @@ end
 -- Inside the tick "actor" is the leader: the beh target, the cover and look
 -- queries, and Useful Idiots' formation code all read db.actor or that story id.
 local function install_leader_swap()
-    local cls = axr_beh and axr_beh.action_beh
+    local cls = axr_beh.action_beh
     if not (cls and type(cls.execute) == "function") then
         printe("![xrRazom][companion] axr_beh.action_beh.execute missing — follow-me not installed")
         return
@@ -571,7 +571,7 @@ end
 -- Host: the escort contract for npc's squad, for the days the peer paid for. The
 -- period lives in a txr_paid_companions file local the peer's take_guard_money set.
 function host_register_contract(npc, days)
-    local squad = txr_paid_companions and get_object_squad(npc)
+    local squad = get_object_squad(npc)
     if not squad then return end
     txr_paid_companions.register_paid_companion(db.actor, npc)
     local contract = txr_paid_companions.paid_companions[squad.id]
@@ -602,11 +602,6 @@ end
 function apply()
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
-    if not (dialogs_axr_companion and axr_companions) then
-        printe("[xrr_patch_companions] axr_companions missing — companions not patched")
-        return
-    end
-
     -- The handlers run on the host only, which never forwards these fields:
     -- looked up at call time so wrappers installed after ours (Useful Idiots'
     -- squad split) run too.
@@ -629,19 +624,17 @@ function apply()
     end
 
     -- The escort contract: the peer pays, the host registers it.
-    if txr_paid_companions then
-        for days = 1, 2 do
-            _G.xrr_story_quest_handlers["__paid_companion:" .. days] = function(npc_host_id)
-                local npc = npc_host_id and level.object_by_id(npc_host_id)
-                if npc then host_register_contract(npc, days) end
-            end
+    for days = 1, 2 do
+        _G.xrr_story_quest_handlers["__paid_companion:" .. days] = function(npc_host_id)
+            local npc = npc_host_id and level.object_by_id(npc_host_id)
+            if npc then host_register_contract(npc, days) end
         end
     end
 
     local specials = {}
     for _, d in ipairs(SPECIAL_DIALOGS) do
         local module, name = _G[d[1]], d[2]
-        if module and type(module[name]) == "function" then
+        if type(module[name]) == "function" then
             local pseudo_id = "__companion_dlg:" .. d[1] .. "." .. name
             _G.xrr_story_quest_handlers[pseudo_id] = function(npc_host_id)
                 local npc = npc_host_id and level.object_by_id(npc_host_id)
@@ -675,27 +668,23 @@ function apply()
         s.module[s.name] = function() forward_quest(s.pseudo_id) end
     end
 
-    if txr_paid_companions then
-        for days = 1, 2 do
-            local name = "take_guard_money_" .. days
-            local orig = txr_paid_companions[name]
-            txr_paid_companions[name] = function(a, b)
-                paid_days = days
-                return orig(a, b)
-            end
+    for days = 1, 2 do
+        local name = "take_guard_money_" .. days
+        local orig = txr_paid_companions[name]
+        txr_paid_companions[name] = function(a, b)
+            paid_days = days
+            return orig(a, b)
         end
-        txr_paid_companions.register_paid_companion = function()
-            local days = take_paid_days()
-            if days then forward_quest("__paid_companion:" .. days) end
-        end
+    end
+    txr_paid_companions.register_paid_companion = function()
+        local days = take_paid_days()
+        if days then forward_quest("__paid_companion:" .. days) end
     end
 
     -- A guide squad is the host's task, so a mirror is never one; the originals also
     -- index a squad that a parked or dropped row leaves nil.
-    if tasks_guide then
-        tasks_guide.is_guider_companion     = function() return false end
-        tasks_guide.is_not_guider_companion = function() return true end
-    end
+    tasks_guide.is_guider_companion     = function() return false end
+    tasks_guide.is_not_guider_companion = function() return true end
 
     RegisterScriptCallback("actor_on_first_update", install_peer_orders)
 end

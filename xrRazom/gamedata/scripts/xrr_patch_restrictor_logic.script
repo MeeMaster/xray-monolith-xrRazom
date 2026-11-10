@@ -400,7 +400,7 @@ end
 
 -- on_value picks run their %effects% before any switch could be refused.
 local function patch_sr_timer_peer_gate()
-    local cls = sr_timer and sr_timer.action_timer
+    local cls = sr_timer.action_timer
     local orig = cls and cls.update
     if type(orig) ~= "function" then return end
     function cls:update(delta)

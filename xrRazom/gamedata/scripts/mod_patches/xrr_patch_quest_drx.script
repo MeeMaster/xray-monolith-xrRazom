@@ -12,14 +12,14 @@ local _orig_drx_mc_give = dialogs.drx_sl_give_mechanic_task
 local _orig_drx_mc_text = dialogs.drx_sl_text_mechanic_has_ordered_task_to_give
 local _orig_drx_sl_text = dialogs.drx_sl_text_honcho_has_storyline_task_to_give
 
-local _orig_meet_random_honcho   = xr_effects and xr_effects.drx_sl_meet_random_honcho
-local _orig_decrease_sl_count    = xr_effects and xr_effects.drx_sl_decrease_sl_tasks_count
+local _orig_meet_random_honcho   = xr_effects.drx_sl_meet_random_honcho
+local _orig_decrease_sl_count    = xr_effects.drx_sl_decrease_sl_tasks_count
 
 -- <disable_info> runs on whoever is TALKING, so a peer-started questline leaves
 -- the host's drx_sl_start_game_<honcho> gate set. Never strip it pre-emptively
 -- at join/load: bidirectional info sync echoes that onto every save.
 local function disable_all_start_game_gates()
-    local main = axr_task_manager and axr_task_manager.drx_sl_main_honcho_table
+    local main = axr_task_manager.drx_sl_main_honcho_table
     if not main then return end
     for _, honcho in pairs(main) do
         local info = "drx_sl_start_game_" .. honcho
@@ -127,7 +127,7 @@ function apply()
 
     -- (0) DRX xr_effects read actor pstor / A-Life honcho state a peer lacks: routed
     --     to the host, and skipped for a host-driven effect the host already ran.
-    if xr_effects and type(xr_effects.drx_sl_meet_random_honcho) == "function" then
+    if type(xr_effects.drx_sl_meet_random_honcho) == "function" then
         xr_effects.drx_sl_meet_random_honcho = function(actor, npc, p)
             if XrrIsHost() then return run_host_meet_gen() end
             if _G.xrr_host_driven_task_effect then
@@ -144,7 +144,7 @@ function apply()
 
     -- (0b) The cf task is host-delegated, so its faction change would land on the
     --      host's actor; it goes to the peer that took the task, or nowhere.
-    if xr_effects and type(xr_effects.drx_sl_change_factions) == "function" then
+    if type(xr_effects.drx_sl_change_factions) == "function" then
         local _orig_change_factions = xr_effects.drx_sl_change_factions
         xr_effects.drx_sl_change_factions = function(actor, npc, p)
             local tid   = _G.xrr_completing_task_id
@@ -161,7 +161,7 @@ function apply()
         end
     end
 
-    if xr_effects and type(xr_effects.drx_sl_decrease_sl_tasks_count) == "function" then
+    if type(xr_effects.drx_sl_decrease_sl_tasks_count) == "function" then
         xr_effects.drx_sl_decrease_sl_tasks_count = function(actor, npc, p)
             if XrrIsHost() then return _orig_decrease_sl_count(actor, npc, p) end
             if _G.xrr_host_driven_task_effect then
@@ -243,10 +243,10 @@ function apply()
     --     precondition that ran on the PEER — regenerate it here, then run the
     --     trigger_*_func pair that saves the pstor var the target functor reads.
     local function run_drx_give_on_host(generator, orig_give, npc, kind)
-        if axr_task_manager and generator then
+        if generator then
             dialogs.last_task_id = generator(npc)
         end
-        if dialogs.last_task_id and axr_task_manager then
+        if dialogs.last_task_id then
             if axr_task_manager.trigger_job_func then
                 axr_task_manager.trigger_job_func(dialogs.last_task_id)
             end
@@ -265,14 +265,14 @@ function apply()
     _G.xrr_story_quest_handlers["__drx_sl"] = function(npc_host_id)
         local npc = level.object_by_id(npc_host_id)
         if not npc then return end
-        run_drx_give_on_host(axr_task_manager and axr_task_manager.drx_sl_generate_random_sl_task,
+        run_drx_give_on_host(axr_task_manager.drx_sl_generate_random_sl_task,
                              _orig_drx_sl_give, npc, "__drx_sl")
     end
     _G.xrr_story_quest_handlers["__drx_cf"] = function(npc_host_id)
         local npc = level.object_by_id(npc_host_id)
         if not npc then return end
         local cf_task_id = run_drx_give_on_host(
-                             axr_task_manager and axr_task_manager.drx_sl_generate_change_factions_task,
+                             axr_task_manager.drx_sl_generate_change_factions_task,
                              _orig_drx_cf_give, npc, "__drx_cf")
         if cf_task_id and _G.xrr_quest_accept_conn then
             record_cf_owner(cf_task_id, _G.xrr_quest_accept_conn)
@@ -281,7 +281,7 @@ function apply()
     _G.xrr_story_quest_handlers["__drx_mc"] = function(npc_host_id)
         local npc = level.object_by_id(npc_host_id)
         if not npc then return end
-        run_drx_give_on_host(axr_task_manager and axr_task_manager.drx_sl_get_mechanic_task,
+        run_drx_give_on_host(axr_task_manager.drx_sl_get_mechanic_task,
                              _orig_drx_mc_give, npc, "__drx_mc")
     end
 

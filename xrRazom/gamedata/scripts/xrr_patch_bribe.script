@@ -144,7 +144,7 @@ end
 
 function on_game_start()
     if installed then return end  -- a VM that outlives a load must not re-wrap
-    if not (xr_bribe and type(xr_bribe.set_bribe) == "function"
+    if not (type(xr_bribe.set_bribe) == "function"
         and xr_bribe.cmd and type(xr_bribe.cmd.bribes_reset) == "function"
         and type(xr_bribe.announce_break) == "function"
         and type(xr_bribe.at_peace) == "function") then

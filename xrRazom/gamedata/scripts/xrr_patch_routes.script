@@ -39,7 +39,7 @@ end
 
 -- Route topology is static and identical on every machine: the peer derives the full set.
 local function open_all_routes_local()
-    if not (_orig_open_route and txr_routes) then return 0 end
+    if not _orig_open_route then return 0 end
     local couples = txr_routes.list_map(false, true, true) or {}
     local n = 0
     for i = 1, #couples do
@@ -102,7 +102,7 @@ end
 -- Lifecycle
 
 function on_game_start()
-    if not (txr_routes and type(txr_routes.open_route) == "function") then
+    if type(txr_routes.open_route) ~= "function" then
         log("[xrRazom] route sync: txr_routes.open_route missing — skipped")
         return
     end

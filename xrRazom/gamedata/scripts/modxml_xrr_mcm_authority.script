@@ -9,7 +9,7 @@
 ]]
 
 local function authored(k)
-    if not (k and XrrNet) then return nil end
+    if not k then return nil end
     local net = XrrNet()
     -- The map also holds the host's own authored values; only a peer may read them here.
     if not (net and net:IsConnected()) then return nil end
@@ -23,8 +23,9 @@ local announced = {}
 -- Wraps the axr_main.config instance above its read cache, so a host value never
 -- reaches the cache or the ltx; the class would hit every ini in the game.
 local function install()
-    if not XrrNet then return end                    -- vanilla exe
-    local cfg = axr_main and axr_main.config
+    -- Vanilla exe / xrRazom dll absent: no session to overlay, and no XrrNet to ask.
+    if not get_console_cmd(0, "xrr_player_name") then return end
+    local cfg = axr_main.config
     if not (cfg and cfg.r_value and cfg.w_value) then return end
 
     local orig_r = cfg.r_value
@@ -33,7 +34,7 @@ local function install()
     -- Session test before the concat: every axr_option read in the game passes here.
     local function overlay_key(s, k)
         if s == "mcm" then return k end
-        if s == "options" and XrrNet and XrrNet():IsConnected() then
+        if s == "options" and XrrNet():IsConnected() then
             return "options/" .. k
         end
         return nil

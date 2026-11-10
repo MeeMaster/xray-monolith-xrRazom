@@ -181,7 +181,7 @@ end
 
 function on_game_start()
     local ft = game_fast_travel
-    if not (ft and type(ft.td) == "table" and type(ft.basecfg) == "table") then return end
+    if not (type(ft.td) == "table" and type(ft.basecfg) == "table") then return end
     for _, name in ipairs(FFT_FUNCTIONS) do
         if type(ft[name]) ~= "function" then
             log("[xrRazom][fair_fast_travel] not installed: game_fast_travel." .. name .. " missing")

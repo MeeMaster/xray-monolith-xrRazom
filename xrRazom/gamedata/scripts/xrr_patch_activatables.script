@@ -93,7 +93,7 @@ function xrr_collect_interactable_states()
     local result = {}
     local n = 0
 
-    if bind_campfire and bind_campfire.campfires_all then
+    if bind_campfire.campfires_all then
         for _, binder in pairs(bind_campfire.campfires_all) do
             if binder and binder.campfire and binder.object then
                 n = n + 1; result[n] = binder.object:id()

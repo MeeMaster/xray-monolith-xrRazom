@@ -93,7 +93,7 @@ local SESSION_PATH = "xrrazom/xrr_session"
 -- Session rules are the host's: visible on a peer, not editable.
 local function lock_session_panel(_, path)
     if path ~= SESSION_PATH then return false end
-    local gm = XrrNet and XrrNet()
+    local gm = XrrNet()
     return (gm and gm:IsConnected()) and true or false
 end
 
@@ -185,7 +185,7 @@ function persist_migration()
     local n = _migrated_count
     _migrated_count = nil
 
-    local cfg = axr_main and axr_main.config
+    local cfg = axr_main.config
     if not cfg then return end
     -- Not before the main menu: a cfg_save ahead of execUserScript() loading
     -- user.ltx would write every console variable at its compiled default.
@@ -200,7 +200,7 @@ end
 
 -- The [mcm] xrrazom/* keys are only read, never removed: they are the rollback path.
 local function migrate_from_mcm()
-    local cfg = axr_main and axr_main.config
+    local cfg = axr_main.config
     if not cfg then return end
     if cfg:r_value("xrrazom", "settings_migrated", 1, false) then return end
 

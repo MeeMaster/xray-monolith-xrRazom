@@ -162,7 +162,7 @@ end
 -- Walk the TREE, not the stored section: a key the host has never opened has no
 -- store line yet, and ui_mcm.get returns (and persists) its default.
 local function collect()
-    if not (ui_mcm and XrrNet) then return end
+    if not ui_mcm then return end
     if #ui_mcm.options == 0 then
         if not ui_mcm.init_opt_base then return end
         ui_mcm.init_opt_base()
@@ -240,7 +240,6 @@ end
 
 function apply()
     if _installed then return end
-    if not XrrNet then return end
 
     if may_push() then collect() end
 

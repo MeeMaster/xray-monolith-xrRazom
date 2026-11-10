@@ -94,9 +94,7 @@ end
 -- the co-op sleep coordination.
 function apply()
     if _installed then return end
-    if not (ui_sleep_dialog
-            and type(ui_sleep_dialog.get_immersive_sleep_hours) == "function"
-            and actor_status_sleep
+    if not (type(ui_sleep_dialog.get_immersive_sleep_hours) == "function"
             and type(actor_status_sleep.get_last_sleep) == "function") then
         log("[xrRazom] imsleep: Immersive Sleep absent — skipped")
         return

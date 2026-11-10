@@ -19,7 +19,7 @@ end
 
 _G.xrr_session_cleanup = function()
     log("[xrRazom] xrr_session_cleanup")
-    local gm = XrrNet and XrrNet()
+    local gm = XrrNet()
     if gm then gm:SetGameLoaded(false) end
     _G.GameLoaded     = false
     -- Emptied, never nil'd: a nil global read is an auto_load file-system probe.
@@ -174,7 +174,7 @@ end
 
 -- PEER: no Lua caller; the engine calls it when an NPC lock result arrives.
 _G.xrr_install_npc_pstor_var = function(id, key, value)
-    local obj = level and level.object_by_id(id)
+    local obj = level.object_by_id(id)
     if obj then save_var(obj, key, value) end
 end
 

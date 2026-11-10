@@ -191,7 +191,7 @@ function UIPeerList:ResolvePortrait(i, faction)
 end
 
 function UIPeerList:PlaceCompanionList(in_session)
-    local chud = axr_companions and axr_companions.HUD
+    local chud = axr_companions.HUD
     if not (chud and chud.dialog) then return end
 
     if in_session and not self._comp_shifted then

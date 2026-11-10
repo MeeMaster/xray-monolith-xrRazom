@@ -235,6 +235,8 @@ Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parame
 
 **Cross-script globals:** write `_G.MyName = value`; read as `MyName`. Never use `setfenv` on xrRazom modules.
 
+**No existence guards on what always ships.** Never write `if bind_item then`, `level and level.x`, `XrrNet and XrrNet()` for a base Anomaly module, a repo-root `gamedata/scripts` module, an xrRazom module or an engine global: a shipped module auto-loads on first read and an engine global is registered at VM init, so neither is ever nil (`docs/engine/lua-script-env.md`, auto-load). Guard the module only for a mod that may be absent (`if meat_spoiling then`); check an unlocalized file-local by its field (`bind_item.item_condition`). Two real exceptions: `modxml_*` code gates once on `get_console_cmd(0, "xrr_player_name")` (it runs at the main menu on exes without the xrRazom dll), and `_G.X` names another script publishes (`XrrIsClient`, …) need their guard where they can run before that script.
+
 **Lua accessor objects** (registered in `xrr_net_script.cpp`):
 
 | Accessor | Lua type | Backed by | Purpose |

@@ -65,10 +65,7 @@ local _orig_surge_start, _orig_surge_stop, _orig_surge_update, _orig_surge_newt
 local _orig_dream2, _orig_dream_cb, _orig_sleep_btn
 local _orig_psi_start, _orig_psi_stop, _orig_psi_update, _orig_psi_newt
 
-local PSI_CLASS
-if psi_storm_manager then
-    PSI_CLASS = psi_storm_manager.CPsiStormManager or psi_storm_manager.PsiStormManager
-end
+local PSI_CLASS = psi_storm_manager.CPsiStormManager or psi_storm_manager.PsiStormManager
 
 -- The winning dream_callback (a sleep mod's rest rate and wakeup roll included)
 -- with its clock jump dropped: the world clock is host-owned.
@@ -228,7 +225,7 @@ end
 
 local function emission_active()
     if surge_manager.is_started() then return true end
-    if psi_storm_manager and psi_storm_manager.is_started() then return true end
+    if psi_storm_manager.is_started() then return true end
     return false
 end
 
@@ -261,7 +258,7 @@ local function _ana_before_hit(s_hit)
     if not s_hit or s_hit.type ~= 4 then return end   -- 4 == Telepatic (matches arszi_psy)
     if not has_alife_info("anabiotic_in_process") then return end
     s_hit.power = 0
-    if arszi_psy and arszi_psy.set_psy_health then
+    if arszi_psy.set_psy_health then
         arszi_psy.set_psy_health(1)
     end
 end
@@ -277,7 +274,6 @@ end
 
 local function apply_anabiotic()
     if _orig_ana_cb then return end  -- already installed (guard re-apply on rejoin)
-    if not bind_stalker_ext then return end
     _orig_ana_cb  = bind_stalker_ext.anabiotic_callback
     _orig_ana_cb2 = bind_stalker_ext.anabiotic_callback2
     if not (_orig_ana_cb and _orig_ana_cb2) then
@@ -599,7 +595,7 @@ function OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s, delta, aY, aM, aD, ah,
     if XrrIsHost() then return end
     local mgr
     if is_psy then
-        mgr = psi_storm_manager and psi_storm_manager.get_psi_storm_manager()
+        mgr = psi_storm_manager.get_psi_storm_manager()
     else
         mgr = surge_manager.get_surge_manager()
     end
@@ -613,7 +609,7 @@ AddScriptCallback("xrr_on_time_advanced")
 -- Without time_forwarded an overdue emission fires the moment the clock jumps.
 function OnTimeAdvanced(minutes, reason)
     surge_manager.get_surge_manager().time_forwarded = true
-    if psi_storm_manager and psi_storm_manager.get_psi_storm_manager then
+    if psi_storm_manager.get_psi_storm_manager then
         psi_storm_manager.get_psi_storm_manager().time_forwarded = true
     end
     SendScriptCallback("xrr_on_time_advanced", minutes, reason)

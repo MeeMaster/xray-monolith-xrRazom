@@ -24,7 +24,7 @@ end
 
 -- C++ owns the flag; key events are rare enough for a facade call each.
 local function is_wounded()
-    return XrrNet and XrrPlayers():IsLocalWounded()
+    return XrrPlayers():IsLocalWounded()
 end
 
 local function on_before_key_press(dik, bind, dis, flags)
@@ -46,7 +46,7 @@ local function on_before_key_hold(dik, bind, dis, flags)
 end
 
 local function on_before_key_release(dik, bind, dis, flags)
-    if bind == key_bindings.kUSE and XrrNet then
+    if bind == key_bindings.kUSE then
         XrrPlayers():RescueKeyUp()
     end
 end

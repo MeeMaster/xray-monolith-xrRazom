@@ -33,6 +33,6 @@ local function on_revived()
 end
 
 function on_game_start()
-    if not (arszi_psy and arszi_psy.get_psy_health and arszi_psy.set_psy_health and arszi_psy.save_state) then return end
+    if not (arszi_psy.get_psy_health and arszi_psy.set_psy_health and arszi_psy.save_state) then return end
     RegisterScriptCallback("xrr_on_actor_revived", on_revived)
 end

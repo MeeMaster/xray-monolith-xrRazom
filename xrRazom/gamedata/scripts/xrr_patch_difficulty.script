@@ -8,9 +8,8 @@
 
 local _installed = false
 
--- Safe at file scope: base scripts load before xrRazom.
-local orig_set_game = game_difficulties and game_difficulties.set_game_factor
-local orig_set_eco  = game_difficulties and game_difficulties.set_eco_factor
+local orig_set_game = game_difficulties.set_game_factor
+local orig_set_eco  = game_difficulties.set_eco_factor
 
 -- One options Apply fires one setter per changed factor plus on_option_change —
 -- debounce to a single send.

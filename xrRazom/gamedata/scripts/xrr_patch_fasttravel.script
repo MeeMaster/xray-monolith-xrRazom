@@ -123,14 +123,14 @@ end
 
 function on_game_start()
     if _installed then return end
-    if not (pda and type(pda.property_box_clicked) == "function") then
+    if type(pda.property_box_clicked) ~= "function" then
         log("[xrRazom] fast-travel: pda.property_box_clicked missing — skipped")
         return
     end
     _installed = true
 
     local ft = game_fast_travel
-    _fft = ft and type(ft.advance_trip_time) == "function" or false
+    _fft = type(ft.advance_trip_time) == "function"
     if _fft then
         _orig_advance = ft.advance_trip_time
         ft.advance_trip_time = advance_trip_time_wrapper

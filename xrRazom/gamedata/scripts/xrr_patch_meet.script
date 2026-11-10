@@ -605,7 +605,7 @@ local function process_npc_usability(npc)
 end
 
 function on_game_start()
-    if not (xr_meet and xr_meet.Cmeet_manager and xr_meet.evaluator_contact
+    if not (xr_meet.Cmeet_manager and xr_meet.evaluator_contact
             and xr_meet.action_meet_wait) then
         log("[xrRazom] meet sync: xr_meet classes missing — skipped")
         return

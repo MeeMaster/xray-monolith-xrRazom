@@ -92,8 +92,7 @@ local function wrap_task_functors()
                     if not synced then return nil end
                     -- Re-resolved every call, so a level transition swaps the
                     -- shadow id for the mirror id on its own.
-                    local resolved = xrr_net_client and
-                                     xrr_net_client.xrr_resolve_synced_target and
+                    local resolved = xrr_net_client.xrr_resolve_synced_target and
                                      xrr_net_client.xrr_resolve_synced_target(task_id)
                     if resolved and resolved > 0 then
                         return resolved
@@ -102,8 +101,7 @@ local function wrap_task_functors()
                     return tsk and tsk.current_target
                 elseif field == "title" or field == "descr" then
                     -- The giving machine's text wins: only it has the state the functor reads.
-                    local synced = xrr_net_client and
-                                   xrr_net_client.xrr_get_synced_task_text and
+                    local synced = xrr_net_client.xrr_get_synced_task_text and
                                    xrr_net_client.xrr_get_synced_task_text(task_id, field)
                     if synced ~= nil then return synced end
 
@@ -146,7 +144,7 @@ local function install_host_after_hooks()
         xr_effects.setup_bounty_task = function(actor, npc, p)
             if is_peer() then return true end
             _orig_bounty(actor, npc, p)
-            if p and p[1] and axr_task_manager and axr_task_manager.bounties_by_id then
+            if p and p[1] and axr_task_manager.bounties_by_id then
                 local tid = axr_task_manager.bounties_by_id[p[1]]
                 local tm = task_manager.get_task_manager()
                 local tsk = tm and tm.task_info and tm.task_info[p[1]]
@@ -277,7 +275,6 @@ local BARRIER_REWARD = {
 }
 
 local function install_barrier_completion_share()
-    if type(tasks_defense) ~= "table" then return end
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
     for variant, reward in pairs(BARRIER_REWARD) do

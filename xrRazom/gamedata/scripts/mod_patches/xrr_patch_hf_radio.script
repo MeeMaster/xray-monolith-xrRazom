@@ -375,7 +375,7 @@ local ACTIONS = {
 }
 
 local function usable()
-    if not (W and bind_hf_base and xrr_use_intent
+    if not (W and bind_hf_base
             and type(P.path_radio_ch) == "table" and type(P.path_radio_session) == "table"
             and type(P.radio_vol) == "number" and type(P.safety_lock) == "boolean"
             and P.radio_frequencies and P.radio_ch_names and #P.path_radio_ch > 0) then

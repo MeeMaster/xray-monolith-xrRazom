@@ -66,7 +66,7 @@ function apply()
 
     -- Vanilla's queue keys on a raw id, so a recycled id releases someone else's
     -- entity; its table is file-local, hence both entry points are replaced.
-    if safe_release_manager and not safe_release_manager._xrr_fingerprinted then
+    if not safe_release_manager._xrr_fingerprinted then
         local pending = {}   -- id -> section fingerprint at queue time
 
         safe_release_manager.release = function(se_obj)
@@ -125,8 +125,7 @@ function apply()
     end
 
     -- Would release host-owned ground items; stays armed so vanilla resumes after the session.
-    if release_item_manager and release_item_manager.clear
-        and not release_item_manager._xrr_peer_gated then
+    if release_item_manager.clear and not release_item_manager._xrr_peer_gated then
         local orig_clear = release_item_manager.clear
         release_item_manager.clear = function()
             if XrrIsConnected() then
@@ -142,7 +141,7 @@ function apply()
     -- Block all alife spawning on the client side.
     _G.alife_create = function(sec, pos, lid, gid, id, state)
         -- item_tent's sleepbag branch derefs se_obj.id inline: forward it, stub id.
-        if not id and sec == "ph_sleepbag" and db.actor and XrrWorld then
+        if not id and sec == "ph_sleepbag" and db.actor then
             local p = pos or db.actor:position()
             XrrWorld():SendPeerStashDeploy(sec, p.x, p.y, p.z,
                 lid or db.actor:level_vertex_id(), gid or db.actor:game_vertex_id(),
@@ -200,7 +199,7 @@ function apply()
     xrr_register_cleanup(function() XrrNet():SetClientCreateGate(false) end)
 
     -- bar_arena_teleport's loadout alife_create is a no-op here: capture and re-spawn.
-    if xr_effects and type(xr_effects.bar_arena_teleport) == "function" then
+    if type(xr_effects.bar_arena_teleport) == "function" then
         local _orig_arena_tp = xr_effects.bar_arena_teleport
         local _orig_ac       = _G.alife_create
         local _capturing     = nil
@@ -480,8 +479,8 @@ function apply()
         self.disabled = true
     end
 
-    clear_mirror_bookmark_on_spawn(xr_motivator and xr_motivator.motivator_binder, "xr_motivator.motivator_binder")
-    clear_mirror_bookmark_on_spawn(bind_monster and bind_monster.generic_object_binder, "bind_monster.generic_object_binder")
+    clear_mirror_bookmark_on_spawn(xr_motivator.motivator_binder, "xr_motivator.motivator_binder")
+    clear_mirror_bookmark_on_spawn(bind_monster.generic_object_binder, "bind_monster.generic_object_binder")
 
     function mob_walker.mob_walker:update() end
     function mob_walker.mob_walker:waypoint_callback() end
@@ -579,7 +578,7 @@ function apply()
     function xr_combat_ignore.action_process_enemy:enemy_callback() return false end
 
     -- Vanilla's alife_create("inv_backpack") returns nil under the block above.
-    if item_backpack and item_backpack.UICreateStash then
+    if item_backpack.UICreateStash then
         function item_backpack.UICreateStash:OnAccept()
             local actor = db.actor
             if not actor then return end
@@ -750,27 +749,25 @@ function apply()
         xrr_use_intent.request{ verb = "xrr:stash_pickup", obj_id = id, state = true }
     end)
 
-    if item_tent then
-        function item_tent.itm_tent_func()
-            local actor = db.actor
-            if not actor then return end
-            local sec = "itm_tent"
-            local placeable = ini_sys:r_string_ex(sec, "placeable_section") or "ph_tent"
-            local dir = actor:direction()
-            local pos = actor:position():add(dir:mul(3))
-            XrrWorld():SendPeerStashDeploy(placeable,
-                pos.x, pos.y, pos.z,
-                level.vertex_id(pos),
-                actor:game_vertex_id(),
-                ui_item.get_sec_name(sec),
-                "ui_pda2_actor_sleep_location", "")
-            alife_create_item("itm_tent_bag", actor)   -- pack-up bag, as vanilla
-        end
+    function item_tent.itm_tent_func()
+        local actor = db.actor
+        if not actor then return end
+        local sec = "itm_tent"
+        local placeable = ini_sys:r_string_ex(sec, "placeable_section") or "ph_tent"
+        local dir = actor:direction()
+        local pos = actor:position():add(dir:mul(3))
+        XrrWorld():SendPeerStashDeploy(placeable,
+            pos.x, pos.y, pos.z,
+            level.vertex_id(pos),
+            actor:game_vertex_id(),
+            ui_item.get_sec_name(sec),
+            "ui_pda2_actor_sleep_location", "")
+        alife_create_item("itm_tent_bag", actor)   -- pack-up bag, as vanilla
     end
 
     -- use_place ("Place" action): vanilla's local alife_create returns nil here
     -- and CTDs. Forwarded with the __no_spot sentinel; facing angle is dropped.
-    if itms_manager and itms_manager.use_place then
+    if itms_manager.use_place then
         function itms_manager.use_place(obj)
             local p = obj and obj:parent()
             if not (db.actor and p and p:id() == AC_ID) then return end

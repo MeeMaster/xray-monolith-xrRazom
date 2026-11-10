@@ -59,11 +59,6 @@ local function host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
 end
 
 function on_game_start()
-    if not txr_mines then
-        printe("![xrRazom][mines] txr_mines module not loaded — skipping patch")
-        return
-    end
-
     -- A peer plants on the host; the source item goes as in vanilla, on a 0 s
     -- time event after the plant.
     local vanilla_plant_bomb = txr_mines.plant_bomb
@@ -114,6 +109,5 @@ end
 -- No Lua caller: the engine calls this on the host when a peer's plant arrives.
 function _G.OnPeerMinePlant(section, mode, delay, x, y, z, lvid, gvid)
     if not XrrIsHost() then return end
-    if not txr_mines then return end
     host_create_planted_mine(section, mode, delay, vector():set(x, y, z), lvid, gvid)
 end

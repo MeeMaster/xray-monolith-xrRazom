@@ -24,7 +24,7 @@ local function apply_pending_restore()
     pending_restore = nil
     reporter_armed  = true
     local gd = gameplay_disguise
-    if comm ~= "" and gd and gd.set_comm then
+    if comm ~= "" and gd.set_comm then
         gd.set_comm(comm)
         last_sent_comm = "actor_" .. comm    -- host already holds this state; no echo report
         printf("[xrRazom][disguise] restored disguise as %s", comm)
@@ -37,7 +37,6 @@ end
 -- six examinate_* values, using the peer's own MCM multipliers.
 local function compute_item_factor()
     local gd = gameplay_disguise
-    if not gd then return 100 end
     local vals = {
         { gd.examinate_active_item(), ui_options.get("gameplay/disguise/active_item_factor") or 1 },
         { gd.examinate_weapon(),      ui_options.get("gameplay/disguise/weapon_factor")      or 1 },
@@ -67,7 +66,7 @@ local function peer_report()
     local bare = cur:match("^actor_(.+)") or cur
 
     local gd = gameplay_disguise
-    local disguised = gd and gd.is_actor_disguised and gd.is_actor_disguised() and true or false
+    local disguised = gd.is_actor_disguised and gd.is_actor_disguised() and true or false
 
     if cur ~= last_sent_comm then
         last_sent_comm = cur
@@ -80,7 +79,7 @@ local function peer_report()
     peer_spike = 0   -- vanilla resets spike every actor-update window
 
     -- Vanilla's actor_on_update slot scan; its disguise_equipment is a file-local too.
-    if not (gd and gd.inside_disguise_zone and gd.inside_disguise_zone()) then
+    if not (gd.inside_disguise_zone and gd.inside_disguise_zone()) then
         for i = 1, 13 do
             if i ~= 10 and i ~= 11 then
                 local item = db.actor:item_in_slot(i)
@@ -111,7 +110,7 @@ function OnHostFactionSet(community)
     if XrrIsHost() then return end
     if not (community and community ~= "" and db.actor) then return end
     local gd = gameplay_disguise
-    if gd and gd.update_default then
+    if gd.update_default then
         gd.update_default(community)
     else
         db.actor:set_character_community("actor_" .. community, 0, 0)
@@ -128,7 +127,7 @@ end
 -- DISGUISE_EXPOSE (host → peer): run the LOCAL half of vanilla expose_actor.
 function OnDisguiseExpose()
     local gd = gameplay_disguise
-    if not (gd and db.actor) then return end
+    if not db.actor then return end
     local def = (gd.get_default_comm and gd.get_default_comm())
                 or (character_community(db.actor):sub(7)) or "stalker"
     if gd.set_msg  then gd.set_msg("st_disguse_actor_exposed", def) end
@@ -148,7 +147,7 @@ local function peer_hud_update()
     local hud = get_hud()
     local hud_d = hud:GetCustomStatic("bar_disguise")
 
-    local disguised = gd and gd.is_actor_disguised and gd.is_actor_disguised()
+    local disguised = gd.is_actor_disguised and gd.is_actor_disguised()
     if (not disguised) or db.actor:is_talking() then
         if hud_d ~= nil then hud:RemoveCustomStatic("bar_disguise") end
         return
@@ -185,7 +184,7 @@ end
 
 local function install_hud_override()
     if hud_override_installed then return end
-    if not (gameplay_disguise and gameplay_disguise.hud_update) then return end
+    if not gameplay_disguise.hud_update then return end
     hud_override_installed = true
     orig_hud_update = gameplay_disguise.hud_update
     gameplay_disguise.hud_update = function()

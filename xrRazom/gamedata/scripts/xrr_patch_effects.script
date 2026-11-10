@@ -124,11 +124,6 @@ end
 
 -- Tier 1: xr_effects entry-point wraps, always relayed
 local function apply_xr_effects_wraps()
-    if not xr_effects then
-        log("[xrRazom][effects] INSTALL FAILED: xr_effects module missing")
-        return
-    end
-
     local _run_cam = xr_effects.run_cam_effector
     xr_effects.run_cam_effector = function(actor, npc, p)
         run_orig(_run_cam, actor, npc, p)

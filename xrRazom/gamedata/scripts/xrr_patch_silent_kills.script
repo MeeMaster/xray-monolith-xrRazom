@@ -11,7 +11,7 @@
 
 function on_game_start()
     local gsk = gameplay_silent_kills
-    local orig = gsk and gsk.feature_enabled
+    local orig = gsk.feature_enabled
     if type(orig) ~= "function" then
         log("[xrRazom][silentkills] INSTALL FAILED: gameplay_silent_kills.feature_enabled missing")
         return

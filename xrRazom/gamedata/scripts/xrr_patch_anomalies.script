@@ -257,18 +257,14 @@ local function on_emission_end_sync(typ, _, name)
     printf("[xrRazom][AnomalySync] HOST emission_end detected, scheduling sync broadcast (3s)")
 
     CreateTimeEvent(0, "xrr_anomaly_sync_post_emission", 3, function()
-        if XrrWorld then
-            printf("[xrRazom][AnomalySync] HOST broadcasting anomaly zones sync post-emission")
-            XrrWorld():SendAnomalyZonesSync()
-        end
+        printf("[xrRazom][AnomalySync] HOST broadcasting anomaly zones sync post-emission")
+        XrrWorld():SendAnomalyZonesSync()
         return true
     end)
 
     CreateTimeEvent(0, "xrr_artifact_paths_post_emission", 5, function()
-        if XrrWorld then
-            printf("[xrRazom][ArtifactSync] HOST broadcasting artifact paths post-emission")
-            XrrWorld():SendArtifactPathsSync()
-        end
+        printf("[xrRazom][ArtifactSync] HOST broadcasting artifact paths post-emission")
+        XrrWorld():SendArtifactPathsSync()
         return true
     end)
 end
@@ -278,7 +274,7 @@ end
 local function on_arrival_sync()
     if not XrrIsHosted() then return end
     CreateTimeEvent(0, "xrr_anomaly_sync_arrival", 2, function()
-        if XrrWorld then XrrWorld():SendAnomalyZonesSync() end
+        XrrWorld():SendAnomalyZonesSync()
         return true
     end)
 end
@@ -452,10 +448,8 @@ end
 
 local function emit_pulse(particle_pos)
     do_pulse(particle_pos)
-    if XrrWorld then
-        XrrWorld():SendPulseAnomaly(level.name(),
-            particle_pos.x, particle_pos.y, particle_pos.z)
-    end
+    XrrWorld():SendPulseAnomaly(level.name(),
+        particle_pos.x, particle_pos.y, particle_pos.z)
 end
 
 -- Throttle state (mirrors vanilla pAno_first / pAno_tg).
@@ -541,7 +535,7 @@ function apply()
 
     -- pulse_anomaly_update is module-global and vanilla calls it by name, so
     -- replacing the field takes over generation.
-    if bind_anomaly_field and type(bind_anomaly_field.pulse_anomaly_update) == "function" then
+    if type(bind_anomaly_field.pulse_anomaly_update) == "function" then
         _orig_pulse_update = bind_anomaly_field.pulse_anomaly_update
         bind_anomaly_field.pulse_anomaly_update = pulse_update_wrapper
         _G.OnPulseAnomaly = on_pulse_anomaly
@@ -549,7 +543,7 @@ function apply()
         printf("[xrRazom][AnomalySync] pulse: bind_anomaly_field.pulse_anomaly_update missing — pulse sync skipped")
     end
 
-    if bind_anomaly_field and type(bind_anomaly_field.dyn_anomalies_update) == "function" then
+    if type(bind_anomaly_field.dyn_anomalies_update) == "function" then
         _orig_dyn_update = bind_anomaly_field.dyn_anomalies_update
         bind_anomaly_field.dyn_anomalies_update = dyn_update_peer_aware
     end

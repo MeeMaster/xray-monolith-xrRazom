@@ -89,13 +89,13 @@ local function pack_rf(is_bulk, stashes, targets, removes)
 end
 
 local function broadcast(blob)
-    local a = XrrAlife and XrrAlife()
+    local a = XrrAlife()
     if a then a:SendRfBind(blob, #blob) end
 end
 
 -- Host: full table, REPLACE semantics, sent at each join.
 function broadcast_bulk()
-    if not (item_radio and XrrIsHosted and XrrIsHosted()) then return end
+    if not (XrrIsHosted and XrrIsHosted()) then return end
     broadcast(pack_rf(true, item_radio.RF_stashes, item_radio.RF_targets))
 end
 
@@ -105,7 +105,7 @@ local _prev_targets = {}
 -- than unregistering it, so only a player's take counts here — any-parent would
 -- also kill the fate task's target while it sits in a corpse.
 local function host_clear_pocketed_target(item_id)
-    if not (item_radio and item_radio.RF_targets[item_id]) then return end
+    if not item_radio.RF_targets[item_id] then return end
     if not (XrrIsHosted and XrrIsHosted()) then return end
     item_radio.clear_target(item_id)
 end
@@ -113,8 +113,6 @@ end
 -- Broadcasts the targets that left RF_targets since the last tick, whoever
 -- removed them (a pickup above, a task, vanilla's gone-entity validation).
 local function host_diff_removals()
-    if not item_radio then return end
-
     local gone = {}
     for host_id in pairs(item_radio.RF_targets) do
         if not alife_object(host_id) then gone[#gone + 1] = host_id end
@@ -137,7 +135,6 @@ end
 
 -- Host: the delta form carries no stash removal, so a cleared stash resends the full table.
 function host_clear_stash(id)
-    if not item_radio then return end
     for lvl, bucket in pairs(item_radio.RF_stashes) do
         if bucket[id] then
             item_radio.clear_stash(lvl, id)
@@ -152,7 +149,6 @@ local _pending = {}   -- [id] = { freq, dist }
 local _recon_tg = 0
 
 local function reconcile_targets()
-    if not item_radio then return end
     for id, v in pairs(_pending) do
         if alife_object(id) then
             item_radio.RF_targets[id] = v
@@ -163,7 +159,6 @@ end
 
 -- No Lua caller: xrr_net_client.OnRfBind delivers it.
 function on_rf_bind(blob)
-    if not item_radio then return end
     if XrrHosting then return end  -- host owns the tables
 
     blob_r_init(blob)
@@ -208,8 +203,6 @@ function on_rf_bind(blob)
 end
 
 function on_game_start()
-    if not item_radio then return end
-
     -- Read back from the table: item_radio defaults a nil freq/dist when storing.
     local _orig_add_target = item_radio.add_target
     item_radio.add_target = function(id, freq, dist)

@@ -33,7 +33,7 @@ end
 
 function on_game_start()
     local m = individually_recruitable_companions
-    if not (m and stalker_cloning_utility and xrr_patch_companions) then return end
+    if not (m and stalker_cloning_utility) then return end
 
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
     _G.xrr_story_quest_handlers["__irc_recruit"] = function(id) recruit_on_host(id, nil) end

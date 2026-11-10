@@ -114,7 +114,6 @@ end
 -- Must run after xrr_mcm_authority installs.
 function apply()
     if _installed then return end
-    if not XrrNet then return end
     _installed = true
 
     if may_push() then collect() end

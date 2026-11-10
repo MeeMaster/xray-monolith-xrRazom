@@ -149,9 +149,9 @@ end
 
 local function install_pump_station_defense()
     local psd = tasks_pump_station_defense
-    local orig = task_status_functor and task_status_functor.gd_task_status_functor
-    if not (psd and psd.save_state and psd.aggro and orig) then
-        log("[xrRazom][quest] pump station defense: module missing, skipped")
+    local orig = task_status_functor.gd_task_status_functor
+    if not (psd.save_state and psd.aggro and orig) then
+        log("[xrRazom][quest] pump station defense: functions missing, skipped")
         return
     end
 
@@ -656,7 +656,7 @@ local function capture_offer_message(task_id)
 
     -- Locale-portable blobs: the peer unpacks at replay and renders in its own locale.
     if captured then
-        local mgr = XrrNet and XrrNet()
+        local mgr = XrrNet()
         if mgr and mgr.PackI18nText then
             captured.caption = mgr:PackI18nText(captured.caption)
             captured.text    = mgr:PackI18nText(captured.text)
@@ -740,7 +740,7 @@ function xrr_peer_task_offer_preview(task_id)
     local m = task_id and _G.xrr_task_offer_msgs and _G.xrr_task_offer_msgs[task_id]
     if not m then return nil end
     local cap, txt = m.caption, m.text
-    local mgr = XrrNet and XrrNet()
+    local mgr = XrrNet()
     if mgr and mgr.UnpackI18nText then
         cap = mgr:UnpackI18nText(cap)
         txt = mgr:UnpackI18nText(txt)
@@ -1443,7 +1443,7 @@ function apply()
 
     -- Tracked by alife id: a peer's pickup looks like item-gone. Complete when a
     -- peer holds it; hold the fail, as holdings can lag a tick.
-    if task_status_functor and task_status_functor.recover_mutant_data_status then
+    if task_status_functor.recover_mutant_data_status then
         local _orig_rmd = task_status_functor.recover_mutant_data_status
         task_status_functor.recover_mutant_data_status = function(tsk, task_id)
             if not XrrHosting then return _orig_rmd(tsk, task_id) end
@@ -1467,7 +1467,7 @@ function apply()
     end
 
     -- RIOC, same by-id shape: stage 1 while a peer holds a candidate; fail held.
-    if task_status_functor and task_status_functor.recover_item_on_corpse_status_functor then
+    if task_status_functor.recover_item_on_corpse_status_functor then
         local _orig_rioc = task_status_functor.recover_item_on_corpse_status_functor
         task_status_functor.recover_item_on_corpse_status_functor = function(tsk, task_id)
             if not XrrHosting then return _orig_rioc(tsk, task_id) end
@@ -1508,7 +1508,7 @@ function apply()
         lttz_hb_task_2_1_guarded_secrets = { secs = { "jupiter_documents" }, info = "has_jupiter_documents",
                                              done = "lttz_hb_jupiter_documents_given" },
     }
-    if task_status_functor and task_status_functor.special_steps_for_lostzone_tasks then
+    if task_status_functor.special_steps_for_lostzone_tasks then
         local _orig_lz = task_status_functor.special_steps_for_lostzone_tasks
         task_status_functor.special_steps_for_lostzone_tasks = function(tsk, task_id)
             local ret = _orig_lz(tsk, task_id)
@@ -1538,7 +1538,7 @@ function apply()
     -- Vanilla removes the package by section from db.actor only. The party consume is
     -- section-keyed too, so it may take an identical copy (GAMMA's RF Receiver hands
     -- out the same quest_package_N): copies of a section are interchangeable.
-    if xr_effects and xr_effects.remove_delivery_item then
+    if xr_effects.remove_delivery_item then
         local _orig_rdi = xr_effects.remove_delivery_item
         xr_effects.remove_delivery_item = function(actor, npc, p)
             if not XrrHosting then return _orig_rdi(actor, npc, p) end
@@ -1557,7 +1557,7 @@ function apply()
 
     -- Tracked by alife id, so a peer-held package reads as gone. Known gap: the
     -- turn-in still needs the host at the target.
-    if task_status_functor and task_status_functor.delivery_task then
+    if task_status_functor.delivery_task then
         local _orig_delivery = task_status_functor.delivery_task
         task_status_functor.delivery_task = function(tsk, task_id)
             if not XrrHosting then return _orig_delivery(tsk, task_id) end
@@ -1588,7 +1588,7 @@ function apply()
     end
 
     -- The turn-in precondition checks the package by id in the host inventory.
-    if dialogs and dialogs.actor_has_package then
+    if dialogs.actor_has_package then
         local _orig_ahp = dialogs.actor_has_package
         dialogs.actor_has_package = function(actor, npc, p)
             if _orig_ahp(actor, npc, p) then return true end
@@ -1610,7 +1610,7 @@ function apply()
 
     -- Same by-id scheme as delivery. The peer runs the measurement itself; the
     -- host sees only <tid>_measurment_finished.
-    if task_status_functor and task_status_functor.measure_task then
+    if task_status_functor.measure_task then
         local _orig_measure = task_status_functor.measure_task
         task_status_functor.measure_task = function(tsk, task_id)
             if not XrrHosting then return _orig_measure(tsk, task_id) end
@@ -1639,7 +1639,7 @@ function apply()
 
     -- Team semantics go around the original, never before it: a pre-granted
     -- `<tid>_target_found` trips its stage-2→4 guard and strands the task at 2.
-    if task_status_functor and task_status_functor.fate_task then
+    if task_status_functor.fate_task then
         local _orig_fate = task_status_functor.fate_task
         task_status_functor.fate_task = function(tsk, task_id)
             if not XrrHosting then return _orig_fate(tsk, task_id) end
@@ -1690,7 +1690,7 @@ function apply()
 
     -- Post-corrected; the anomaly position is captured at stage 1 because the
     -- functor stops exposing it at stage 2.
-    if task_status_functor and task_status_functor.anomaly_scanner_task_status then
+    if task_status_functor.anomaly_scanner_task_status then
         local _orig_scan = task_status_functor.anomaly_scanner_task_status
         local _scan_anom_pos = {}
         task_status_functor.anomaly_scanner_task_status = function(tsk, task_id)
@@ -1731,7 +1731,7 @@ function apply()
     end
 
     -- chimera_scan accrues only with the scanner on the host and the host in 20 m.
-    if tasks_chimera_scan and tasks_chimera_scan.has_id then
+    if tasks_chimera_scan.has_id then
         local _orig_chim_hasid = tasks_chimera_scan.has_id
         tasks_chimera_scan.has_id = function(id)
             if _orig_chim_hasid(id) then return true end
@@ -1739,7 +1739,7 @@ function apply()
             return party_item_count("chimera_scan_device") > 0
         end
     end
-    if tasks_chimera_scan and tasks_chimera_scan.in_range then
+    if tasks_chimera_scan.in_range then
         local _orig_chim_inrange = tasks_chimera_scan.in_range
         tasks_chimera_scan.in_range = function(chid)
             if _orig_chim_inrange(chid) then return true end
@@ -1753,7 +1753,7 @@ function apply()
     install_pump_station_defense()
 
     -- agr_u boss docs: vanilla checks the host inventory only.
-    if dialogs_agr_u and dialogs_agr_u.actor_has_agr_u_docs then
+    if dialogs_agr_u.actor_has_agr_u_docs then
         local _orig_agr_docs = dialogs_agr_u.actor_has_agr_u_docs
         dialogs_agr_u.actor_has_agr_u_docs = function(a, b)
             if _orig_agr_docs(a, b) then return true end
@@ -1761,7 +1761,7 @@ function apply()
             return party_item_count("main_story_1_quest_case") > 0
         end
     end
-    if dialogs_agr_u and dialogs_agr_u.take_agr_u_docs then
+    if dialogs_agr_u.take_agr_u_docs then
         local _orig_agr_take = dialogs_agr_u.take_agr_u_docs
         dialogs_agr_u.take_agr_u_docs = function(a, b)
             if XrrIsHosted() and db.actor
@@ -1822,7 +1822,7 @@ local _measure_tg    = 0
 -- The anomaly is a static all.spawn object at the same id in both worlds, so
 -- the host's pstor target_id resolves it directly.
 local function measure_target_se(tid)
-    local id = xrr_net_client and xrr_net_client.xrr_resolve_synced_target
+    local id = xrr_net_client.xrr_resolve_synced_target
                and xrr_net_client.xrr_resolve_synced_target(tid)
     local se = id and id > 0 and alife_object(id)
     if se then return se end

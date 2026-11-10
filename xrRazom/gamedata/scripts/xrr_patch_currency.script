@@ -26,7 +26,7 @@ function on_game_start()
 	if _applied then return end
 	_applied = true
 
-	if ui_inventory and ui_inventory.UIInventory then
+	if ui_inventory.UIInventory then
 		local UIInv = ui_inventory.UIInventory
 
 		local _UpdateCharacter = UIInv.UpdateCharacter
@@ -44,12 +44,12 @@ function on_game_start()
 		end
 	end
 
-	if pda and pda.get_stat then
+	if pda.get_stat then
 		local _get_stat = pda.get_stat
 		pda.get_stat = function(index) return rebrand(_get_stat(index)) end
 	end
 
-	if utils_ui and utils_ui.UICellItem then
+	if utils_ui.UICellItem then
 		local _Check_TradeMode = utils_ui.UICellItem.Check_TradeMode
 		function utils_ui.UICellItem:Check_TradeMode(obj, sec)
 			local r = _Check_TradeMode(self, obj, sec)
@@ -60,7 +60,7 @@ function on_game_start()
 		end
 	end
 
-	if utils_ui and utils_ui.UIInfoUpgr then
+	if utils_ui.UIInfoUpgr then
 		local _Update = utils_ui.UIInfoUpgr.Update
 		function utils_ui.UIInfoUpgr:Update(upgr, prereq, installed)
 			_Update(self, upgr, prereq, installed)
@@ -68,7 +68,7 @@ function on_game_start()
 		end
 	end
 
-	if ui_companion_inv and ui_companion_inv.UICompanionInv then
+	if ui_companion_inv.UICompanionInv then
 		local _Reset = ui_companion_inv.UICompanionInv.Reset
 		function ui_companion_inv.UICompanionInv:Reset(npc)
 			_Reset(self, npc)
@@ -79,15 +79,13 @@ function on_game_start()
 
 	-- These functors are resolved by name from the module table at call time, so
 	-- a table-field swap is honoured.
-	if inventory_upgrades then
-		if inventory_upgrades.prereq_functor_a then
-			local _orig = inventory_upgrades.prereq_functor_a
-			inventory_upgrades.prereq_functor_a = function(...) return rebrand_amount(_orig(...)) end
-		end
-		if inventory_upgrades.question_repair_item then
-			local _orig = inventory_upgrades.question_repair_item
-			inventory_upgrades.question_repair_item = function(...) return rebrand_amount(_orig(...)) end
-		end
+	if inventory_upgrades.prereq_functor_a then
+		local _orig = inventory_upgrades.prereq_functor_a
+		inventory_upgrades.prereq_functor_a = function(...) return rebrand_amount(_orig(...)) end
+	end
+	if inventory_upgrades.question_repair_item then
+		local _orig = inventory_upgrades.question_repair_item
+		inventory_upgrades.question_repair_item = function(...) return rebrand_amount(_orig(...)) end
 	end
 end
 
@@ -99,7 +97,7 @@ function apply_late()
 	if _applied_late then return end
 	_applied_late = true
 
-	if ui_item and ui_item.build_desc_header then
+	if ui_item.build_desc_header then
 		local _build_desc_header = ui_item.build_desc_header
 		function ui_item.build_desc_header(obj, sec, str)
 			return rebrand_amount(_build_desc_header(obj, sec, str))
@@ -114,7 +112,7 @@ function apply_menu()
 	if _applied_menu then return end
 	_applied_menu = true
 
-	if ui_mm_faction_select and ui_mm_faction_select.UINewGame then
+	if ui_mm_faction_select.UINewGame then
 		local _UpdateMoney = ui_mm_faction_select.UINewGame.UpdateMoney
 		function ui_mm_faction_select.UINewGame:UpdateMoney()
 			_UpdateMoney(self)

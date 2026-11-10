@@ -15,18 +15,18 @@ INSTANCE = nil
 local XRR_IP_SECTION, XRR_IP_KEY = "xrrazom", "last_ip"
 
 local function xrr_saved_ip()
-    if not (axr_main and axr_main.config) then return "" end
+    if not axr_main.config then return "" end
     return axr_main.config:r_value(XRR_IP_SECTION, XRR_IP_KEY, nil, "") or ""
 end
 
 local function xrr_store_ip(ip)
-    if not (axr_main and axr_main.config) then return end
+    if not axr_main.config then return end
     axr_main.config:w_value(XRR_IP_SECTION, XRR_IP_KEY, ip)
     axr_main.config:save()
 end
 
 local function xrr_end_session_safe()
-    local gm = XrrNet and XrrNet()
+    local gm = XrrNet()
     if gm and gm.EndSession then
         pcall(function() gm:EndSession() end)
     end
@@ -62,7 +62,7 @@ local function install_methods()
     cls.Update = function(self, ...)
         orig_update(self, ...)
 
-        local gm = XrrNet and XrrNet()
+        local gm = XrrNet()
         if not gm then return end
 
         -- Auto-rejoin after a same-level reload disconnect: the GNS connection
@@ -143,7 +143,7 @@ local function install_methods()
 
     cls.OnXrrMsgOk = function(self)
         if not self.xrr_connecting then return end
-        local gm = XrrNet and XrrNet()
+        local gm = XrrNet()
         if gm then gm:EndSession() end
         self.xrr_connecting = false
         self.mbox_mode = 0
@@ -187,7 +187,7 @@ local function install_methods()
     cls.ShowFactionUI = function(self, ...)
         clear_connecting(self)
 
-        local gm = XrrNet and XrrNet()
+        local gm = XrrNet()
         if not (gm and gm:IsConnected() and not gm:IsHost()) then
             return orig_show_faction_ui(self, ...)
         end
@@ -219,7 +219,7 @@ local function install_methods()
         clear_connecting(self)
         -- A new game is a new world: the host's session would ride into fake_start,
         -- where a joiner is routed nowhere. A peer's rejoin also comes through here.
-        local gm = XrrNet and XrrNet()
+        local gm = XrrNet()
         if gm and gm:IsListening() then
             xrr_end_session_safe()
         end

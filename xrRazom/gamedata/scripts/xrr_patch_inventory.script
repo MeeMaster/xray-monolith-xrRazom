@@ -74,7 +74,7 @@ local function money_tip(text)
 end
 
 function on_game_start()
-    if not (ui_inventory and ui_inventory.UIInventory) then
+    if not ui_inventory.UIInventory then
         printe("[xrr_patch_inventory] ui_inventory.UIInventory missing — Tronex inventory mod not active; nothing to patch")
         return
     end

@@ -130,8 +130,6 @@ end
 -- Interactivity rows can name a note no category registers (Powered Exos recipes).
 function xrr_collect_encyclopedia()
     local out, seen = {}, {}
-    local enc = ui_pda_encyclopedia_tab
-    if not enc then return out end
 
     local function collect(section)
         if section and section ~= "" and not seen[section] and is_unlocked(section) then
@@ -173,7 +171,7 @@ end
 
 function on_game_start()
     local enc = ui_pda_encyclopedia_tab
-    if not (enc and type(enc.unlock_note) == "function"
+    if not (type(enc.unlock_note) == "function"
                 and type(enc.unlock_article) == "function"
                 and type(enc.is_unlocked_note) == "function"
                 and type(enc.is_unlocked_article) == "function") then

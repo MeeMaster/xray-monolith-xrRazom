@@ -187,7 +187,7 @@ local function get_icon(spot_type)
 end
 
 local function install_marks()
-	if not (wd_compass and wd_map_spots and sticky_pointers) then return end
+	if not (wd_compass and wd_map_spots) then return end
 	if wd_compass.get_target_pos_of == target_pos_of then return end
 
 	for i, icon in ipairs(map_marks.icons()) do

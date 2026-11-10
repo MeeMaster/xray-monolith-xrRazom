@@ -43,7 +43,7 @@ local function avatar_entry_obj(id)
     return level.object_by_id(id)
 end
 
-local _orig_on_select_msg = ui_pda_npc_tab and ui_pda_npc_tab.pda_npc_tab
+local _orig_on_select_msg = ui_pda_npc_tab.pda_npc_tab
     and ui_pda_npc_tab.pda_npc_tab.OnSelectMessage
 
 -- Binary blob helpers
@@ -324,7 +324,7 @@ function on_game_start()
     -- Peer: relay a PDA stash reveal so the host assigns the box's content. The
     -- local vanilla reveal runs unchanged — its own marker plus a content roll
     -- the peer discards. msg.stash is a static all.spawn id, shared by both worlds.
-    if ui_pda_npc_tab and ui_pda_npc_tab.pda_npc_tab and _orig_on_select_msg then
+    if ui_pda_npc_tab.pda_npc_tab and _orig_on_select_msg then
         ui_pda_npc_tab.pda_npc_tab.OnSelectMessage = function(self)
             if not XrrIsConnected() then return _orig_on_select_msg(self) end
             -- Capture before the original: it flips stash_read.
@@ -450,7 +450,7 @@ end
 -- Host half of a peer's stash reveal: assigns the authoritative content.
 function on_pda_stash_reveal(box_id, spot_type, hint)
     if not XrrIsHost() then return end
-    if not (treasure_manager and treasure_manager.caches) then return end
+    if not treasure_manager.caches then return end
     -- false = known treasure box, not yet generated. Anything else is a dupe
     -- reveal, an already-looted box, or a garbage wire id.
     if treasure_manager.caches[box_id] ~= false then

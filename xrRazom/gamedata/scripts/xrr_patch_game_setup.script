@@ -18,7 +18,7 @@ local function bake(id, section, num)
         return true
     elseif utils_item.is_degradable(nil, section) then
         bind_item.item_condition[id] = num
-        if item_device and item_device.dev_condition then
+        if item_device.dev_condition then
             item_device.dev_condition[id] = num
         end
         return XrrAlife():SetItemCondition(id, num)
@@ -89,9 +89,9 @@ end
 
 function on_game_start()
     local gs = game_setup
-    if not (gs and gs.world_itm_on and gs.world_itm_off and gs.world_itm_num
+    if not (gs.world_itm_on and gs.world_itm_off and gs.world_itm_num
             and gs.world_itm_info and gs.limited_uses
-            and bind_item and bind_item.item_condition and bind_item.item_uses) then
+            and bind_item.item_condition and bind_item.item_uses) then
         log("[xrRazom][world-loot] game_setup / bind_item tables not unlocalized — patch skipped")
         return
     end

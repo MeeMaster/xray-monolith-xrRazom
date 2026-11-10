@@ -177,7 +177,7 @@ local function fu_constraints(targets)
     return mapped
 end
 
-if axr_main and not axr_main.__xrr_fu_isolated then
+if not axr_main.__xrr_fu_isolated then
     axr_main.__xrr_fu_isolated = true
     local orig_set   = axr_main.callback_set
     local orig_unset = axr_main.callback_unset
@@ -311,11 +311,11 @@ function on_game_start()
 
     xrr_travel_settings_authority.apply()
 
-    if bind_stalker_ext and bind_stalker_ext.actor_on_first_update and not _orig_first_update then
+    if bind_stalker_ext.actor_on_first_update and not _orig_first_update then
         _orig_first_update                      = bind_stalker_ext.actor_on_first_update
         bind_stalker_ext.actor_on_first_update  = xrr_first_update_guard
         log("[xrRazom] actor_on_first_update chain guard installed (gate-flip backstop active)")
-    elseif not bind_stalker_ext or not bind_stalker_ext.actor_on_first_update then
+    elseif not bind_stalker_ext.actor_on_first_update then
         printe("![xrRazom] actor_on_first_update chain guard FAILED — bind_stalker_ext.actor_on_first_update missing")
     end
 

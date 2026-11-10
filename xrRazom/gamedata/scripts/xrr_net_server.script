@@ -69,7 +69,7 @@ function OnClientReady(player_netid, nickname, first_ready)
     -- RF receiver: REPLACE bulk, overwriting whatever the peer's own item_radio rolled.
     local rf_key = "Sync_RF_" .. tostring(player_netid)
     CreateTimeEvent(0, rf_key, 2, function()
-        if xrr_patch_radio and xrr_patch_radio.broadcast_bulk then
+        if xrr_patch_radio.broadcast_bulk then
             xrr_patch_radio.broadcast_bulk()
         end
         return true
@@ -78,7 +78,7 @@ function OnClientReady(player_netid, nickname, first_ready)
     -- The live FM stream skipped this peer while it was loading.
     local fm_key = "Sync_RadioFM_" .. tostring(player_netid)
     CreateTimeEvent(0, fm_key, 3, function()
-        if xrr_patch_radio_fm and xrr_patch_radio_fm.broadcast_all then
+        if xrr_patch_radio_fm.broadcast_all then
             xrr_patch_radio_fm.broadcast_all()
         end
         return true
@@ -90,7 +90,7 @@ function OnPlayerDisconnected(player_netid, nickname, was_ready)
     player_nicknames[player_netid] = nil
     xrr_release_mutant_loot_locks(player_netid)
     -- Now, not on the throttled poll: that races the next heli AI tick.
-    if xrr_callbacks and xrr_callbacks.heli_purge_proxy_targets then
+    if xrr_callbacks.heli_purge_proxy_targets then
         xrr_callbacks.heli_purge_proxy_targets()
     end
     -- The proxy is already released by the time this fires.
@@ -189,9 +189,9 @@ function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type, item_s
             m_data.player_created_stashes[se_obj.id] = item_section
         end
     elseif spot_type == "ui_pda2_actor_sleep_location" then
-        if section == "ph_tent" and item_tent and item_tent.get_spawned_tents then
+        if section == "ph_tent" and item_tent.get_spawned_tents then
             item_tent.get_spawned_tents()[se_obj.id] = true
-        elseif section == "ph_sleepbag" and item_tent and item_tent.get_spawned_sleepbags then
+        elseif section == "ph_sleepbag" and item_tent.get_spawned_sleepbags then
             item_tent.get_spawned_sleepbags()[se_obj.id] = true
         end
     end
@@ -217,16 +217,14 @@ function xrr_on_stash_cleaned(host_id, peer_netid)
         if type(s) == "string" and s ~= "" then section = s end
         m_data.player_created_stashes[host_id] = nil
     end
-    if item_tent then
-        local tents = item_tent.get_spawned_tents and item_tent.get_spawned_tents()
-        if tents then tents[host_id] = nil end
-        local bags = item_tent.get_spawned_sleepbags and item_tent.get_spawned_sleepbags()
-        if bags then bags[host_id] = nil end
-    end
+    local tents = item_tent.get_spawned_tents and item_tent.get_spawned_tents()
+    if tents then tents[host_id] = nil end
+    local bags = item_tent.get_spawned_sleepbags and item_tent.get_spawned_sleepbags()
+    if bags then bags[host_id] = nil end
     -- true = generated, unfound treasure. Clearing it also stops the host's own
     -- actor_on_item_take_from_box from firing a duplicate.
     local was_treasure = false
-    if treasure_manager and treasure_manager.caches then
+    if treasure_manager.caches then
         was_treasure = treasure_manager.caches[host_id] == true
         treasure_manager.caches[host_id] = nil
     end
@@ -281,8 +279,7 @@ function xrr_host_dispatch_box_open(box_id, avatar_id)
 end
 
 function xrr_is_treasure_box(box_id)
-    return (treasure_manager and treasure_manager.caches
-        and treasure_manager.caches[box_id] == true) or false
+    return (treasure_manager.caches and treasure_manager.caches[box_id] == true) or false
 end
 
 -- Forces the resupply check (never the restock), or a peer opening inside the binder's ~1.75 s
@@ -474,7 +471,7 @@ local _mutant_loot_wrapped = false
 -- Global for the same reason.
 function xrr_wrap_mutant_loot_host()
     if _mutant_loot_wrapped then return end
-    if not (ui_mutant_loot and ui_mutant_loot.UIMutantLoot) then return end
+    if not ui_mutant_loot.UIMutantLoot then return end
     _mutant_loot_wrapped = true
 
     -- Vanilla's open-lock is local only. With EA animations this fires twice, harmlessly.
@@ -589,13 +586,13 @@ function xrr_host_on_peer_new_character(avatar_id)
 end
 
 function OnRankingRequest(conn, actor_rank)
-    if xrr_patch_pda and xrr_patch_pda.on_ranking_request then
+    if xrr_patch_pda.on_ranking_request then
         xrr_patch_pda.on_ranking_request(conn, actor_rank)
     end
 end
 
 function OnPdaStashReveal(box_id, spot_type, hint)
-    if xrr_patch_pda and xrr_patch_pda.on_pda_stash_reveal then
+    if xrr_patch_pda.on_pda_stash_reveal then
         xrr_patch_pda.on_pda_stash_reveal(box_id, spot_type, hint)
     end
 end

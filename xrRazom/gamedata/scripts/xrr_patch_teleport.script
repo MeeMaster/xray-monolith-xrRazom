@@ -60,7 +60,7 @@ local function teleport_actor_wrapper(actor, npc, p)
 end
 
 function on_game_start()
-    if not (xr_effects and type(xr_effects.teleport_actor) == "function") then
+    if type(xr_effects.teleport_actor) ~= "function" then
         log("[xrRazom] teleport sync: xr_effects.teleport_actor missing — skipped")
         return
     end
