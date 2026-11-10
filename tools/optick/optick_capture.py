@@ -4,7 +4,7 @@ usage: python -I optick_capture.py <seconds> <out.opt> [mode] [port] [address]
   mode     capture mode bits, default 3 (instrumentation; sampling needs the game run as admin)
   port     the game's Optick port, default 31318; a second game on one PC binds 31319
   address  default 127.0.0.1; a remote game works over the LAN
-Writes <out.opt> (zlib-compressed stream) and <out.opt>.raw, which OptickZones.cs reads.
+Writes <out.opt>, the zlib-compressed stream, which OptickZones.cs reads.
 The game serves one client: the newest connection replaces the GUI's.
 """
 import socket, struct, sys, time, zlib
@@ -104,8 +104,6 @@ def main():
     blob = b"".join(raw_all)
     with open(out, "wb") as f:
         f.write(zlib.compress(blob, 1))
-    with open(out + ".raw", "wb") as f:
-        f.write(blob)
 
     print(f"stop -> finish in {time.time() - t_stop:.1f} s, {len(blob) / 1e6:.1f} MB raw")
     print("responses:", ", ".join(f"{NAMES.get(k, k)}={v}" for k, v in sorted(counts.items())))

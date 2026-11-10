@@ -1,15 +1,27 @@
-// Zone totals from an optick_capture.py .raw stream; load with Add-Type -Path (see README.md).
-// Run: inclusive time per (thread, zone). Callers: who encloses a zone, or (depth < 0) its children.
-// Diff: per-frame change between two captures. A zone that nests in itself (xrCDB_ray::_stab) is
-// counted once per level, so its inclusive sum over-counts.
+// Zone totals from an optick_capture.py capture (.opt, or an older .raw); load with Add-Type -Path.
+// Run: inclusive time per (thread, zone). Self: exclusive time, children subtracted, which also
+// counts a self-nesting zone (xrCDB_ray::_stab) once. Callers: who encloses a zone, or (depth < 0)
+// what runs directly inside it. Frames: main-thread frame times. Diff: per-frame change between
+// two captures. Summary: the report tools\optick\gamma_coop_profile.ps1 writes per capture.
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 
 public static class OptickZones
 {
+    struct Ev { public long S, E; public string Name; }
+
+    class Capture
+    {
+        public long Freq = 1;
+        public List<string> Threads = new List<string>();
+        public List<string> Descs = new List<string>();
+        public double Ms(long ticks) { return ticks * 1000.0 / Freq; }
+    }
+
     static string Str(byte[] d, ref int o)
     {
         int n = BitConverter.ToInt32(d, o);
@@ -18,94 +30,229 @@ public static class OptickZones
         return s;
     }
 
+    // Each response of the stream: (type, body). An .opt is the stream behind a 2-byte zlib header.
+    static IEnumerable<KeyValuePair<int, byte[]>> Responses(string path)
+    {
+        Stream s = File.OpenRead(path);
+        if (!path.EndsWith(".raw", StringComparison.OrdinalIgnoreCase))
+        {
+            s.ReadByte(); s.ReadByte();
+            s = new DeflateStream(s, CompressionMode.Decompress);
+        }
+        using (var r = new BinaryReader(new BufferedStream(s, 1 << 20)))
+        {
+            while (true)
+            {
+                byte[] h = r.ReadBytes(12);
+                if (h.Length < 12) yield break;
+                int size = BitConverter.ToInt32(h, 4);
+                byte[] b = r.ReadBytes(size);
+                if (b.Length < size) yield break;
+                yield return new KeyValuePair<int, byte[]>(BitConverter.ToUInt16(h, 8), b);
+            }
+        }
+    }
+
+    // Calls onFrame(capture, thread name, events in start order) for every event frame.
+    static Capture Walk(string path, Action<Capture, string, List<Ev>> onFrame)
+    {
+        var c = new Capture();
+        foreach (var kv in Responses(path))
+        {
+            byte[] b = kv.Value;
+            if (kv.Key == 0)
+            {
+                int o = 4;
+                c.Freq = BitConverter.ToInt64(b, o);
+                o += 8 + 8 + 4 + 16;
+                int nth = BitConverter.ToInt32(b, o); o += 4;
+                for (int i = 0; i < nth; ++i) { o += 12; c.Threads.Add(Str(b, ref o)); o += 12; }
+                int fibers = BitConverter.ToInt32(b, o); o += 4 + 8 * fibers;
+                o += 4;
+                int nd = BitConverter.ToInt32(b, o); o += 4;
+                for (int i = 0; i < nd; ++i) { c.Descs.Add(Str(b, ref o)); Str(b, ref o); o += 17; }
+            }
+            else if (kv.Key == 1)
+            {
+                int th = BitConverter.ToInt32(b, 4);
+                string tname = th >= 0 && th < c.Threads.Count ? c.Threads[th] : "?";
+                int p = 32;   // board, thread, fiber, start, finish, frame type
+                int ncat = BitConverter.ToInt32(b, p); p += 4 + 20 * ncat;
+                int nev = BitConverter.ToInt32(b, p); p += 4;
+                var evs = new List<Ev>(nev);
+                for (int i = 0; i < nev; ++i)
+                {
+                    uint idx = BitConverter.ToUInt32(b, p + 16);
+                    evs.Add(new Ev { S = BitConverter.ToInt64(b, p), E = BitConverter.ToInt64(b, p + 8),
+                                     Name = idx < c.Descs.Count ? c.Descs[(int)idx] : "?" });
+                    p += 20;
+                }
+                if (p != b.Length) throw new InvalidDataException("event frame size mismatch");
+                onFrame(c, tname, evs);
+            }
+        }
+        return c;
+    }
+
+    static void Add<T>(Dictionary<T, long> d, T k, long v) { long t; d.TryGetValue(k, out t); d[k] = t + v; }
+    static void Inc<T>(Dictionary<T, int> d, T k) { int t; d.TryGetValue(k, out t); d[k] = t + 1; }
+
+    static int MainFrames(Dictionary<string, int> calls)
+    {
+        int n; return calls.TryGetValue("Main Thread\tCPU Frame", out n) ? n : 0;
+    }
+
+    static string Table(Capture c, Dictionary<string, long> total, Dictionary<string, int> calls, string prefix, int top)
+    {
+        int frames = MainFrames(calls);
+        var sb = new StringBuilder();
+        // The freeze watchdog's one zone spans its whole sleeping life.
+        foreach (var kv in total.Where(k => !k.Key.StartsWith("Freeze detecting thread\t"))
+                                .Where(k => prefix.Length == 0 || k.Key.Split('\t')[1].StartsWith(prefix))
+                                .OrderByDescending(k => k.Value).Take(top))
+        {
+            var parts = kv.Key.Split('\t');
+            double t = c.Ms(kv.Value);
+            sb.AppendLine(string.Format("{0,10:F1} ms {1,8:F3} ms/frame {2,8}x  {3,-22} {4}",
+                t, frames > 0 ? t / frames : 0, calls[kv.Key], parts[0], parts[1]));
+        }
+        return sb.ToString();
+    }
+
+    public static string Run(string path, string prefix, int top)
+    {
+        var total = new Dictionary<string, long>();
+        var calls = new Dictionary<string, int>();
+        var c = Walk(path, (cap, th, evs) =>
+        {
+            foreach (var e in evs) { string k = th + "\t" + e.Name; Add(total, k, e.E - e.S); Inc(calls, k); }
+        });
+        return "main-thread frames: " + MainFrames(calls) + "\n" + Table(c, total, calls, prefix, top);
+    }
+
+    public static string Self(string path, string prefix, int top)
+    {
+        var self = new Dictionary<string, long>();
+        var calls = new Dictionary<string, int>();
+        var c = Walk(path, (cap, th, evs) =>
+        {
+            var stack = new List<int>();
+            var child = new long[evs.Count];
+            Action pop = () =>
+            {
+                int i = stack[stack.Count - 1];
+                stack.RemoveAt(stack.Count - 1);
+                string k = th + "\t" + evs[i].Name;
+                Add(self, k, evs[i].E - evs[i].S - child[i]);
+                Inc(calls, k);
+            };
+            for (int i = 0; i < evs.Count; ++i)
+            {
+                while (stack.Count > 0 && evs[stack[stack.Count - 1]].E <= evs[i].S) pop();
+                if (stack.Count > 0) child[stack[stack.Count - 1]] += evs[i].E - evs[i].S;
+                stack.Add(i);
+            }
+            while (stack.Count > 0) pop();
+        });
+        return "main-thread frames: " + MainFrames(calls) + " (self time)\n" + Table(c, self, calls, prefix, top);
+    }
+
+    // Self time of every zone on every thread inside the longest main-thread frame, clipped to it.
+    public static string Worst(string path, int top)
+    {
+        long fs = 0, fe = 0;
+        Walk(path, (cap, th, evs) =>
+        {
+            if (th != "Main Thread") return;
+            foreach (var e in evs) if (e.Name == "CPU Frame" && e.E - e.S > fe - fs) { fs = e.S; fe = e.E; }
+        });
+        var self = new Dictionary<string, long>();
+        var calls = new Dictionary<string, int>();
+        var c = Walk(path, (cap, th, evs) =>
+        {
+            Func<Ev, long> clip = e => Math.Max(0, Math.Min(e.E, fe) - Math.Max(e.S, fs));
+            var stack = new List<int>();
+            var child = new long[evs.Count];
+            Action pop = () =>
+            {
+                int i = stack[stack.Count - 1];
+                stack.RemoveAt(stack.Count - 1);
+                long t = clip(evs[i]) - child[i];
+                if (clip(evs[i]) > 0) { string k = th + "\t" + evs[i].Name; Add(self, k, t); Inc(calls, k); }
+            };
+            for (int i = 0; i < evs.Count; ++i)
+            {
+                while (stack.Count > 0 && evs[stack[stack.Count - 1]].E <= evs[i].S) pop();
+                if (stack.Count > 0) child[stack[stack.Count - 1]] += clip(evs[i]);
+                stack.Add(i);
+            }
+            while (stack.Count > 0) pop();
+        });
+        calls["Main Thread\tCPU Frame"] = 1;
+        return string.Format("worst frame {0:F1} ms; self time inside it, every thread\n", c.Ms(fe - fs))
+             + Table(c, self, calls, "", top);
+    }
+
     // Time of every <target> event on <thread>, keyed by its enclosing chain (innermost first, <depth> deep);
     // depth < 0 instead keys the zones directly inside <target> by name.
     public static string Callers(string path, string thread, string target, int depth, int top)
     {
         var total = new Dictionary<string, long>();
         var count = new Dictionary<string, int>();
-        long freq = 0;
-        var threads = new List<string>();
-        var descs = new List<string>();
-        using (var f = new BinaryReader(File.OpenRead(path)))
+        var c = Walk(path, (cap, th, evs) =>
         {
-            long len = f.BaseStream.Length;
-            while (f.BaseStream.Position + 12 <= len)
+            if (th != thread) return;
+            var stack = new List<Ev>();
+            foreach (var e in evs)
             {
-                f.ReadUInt32();
-                int size = f.ReadInt32();
-                int type = f.ReadUInt16();
-                f.ReadUInt16();
-                if (type != 0 && type != 1) { f.BaseStream.Seek(size, SeekOrigin.Current); continue; }
-                byte[] b = f.ReadBytes(size);
-                if (type == 0)
+                while (stack.Count > 0 && stack[stack.Count - 1].E <= e.S) stack.RemoveAt(stack.Count - 1);
+                if (depth < 0)
                 {
-                    int o = 4;
-                    freq = BitConverter.ToInt64(b, o);
-                    o += 8 + 8 + 4 + 16;
-                    int nth = BitConverter.ToInt32(b, o); o += 4;
-                    for (int i = 0; i < nth; ++i) { o += 12; threads.Add(Str(b, ref o)); o += 12; }
-                    int fibers = BitConverter.ToInt32(b, o); o += 4 + 8 * fibers;
-                    o += 4;
-                    int nd = BitConverter.ToInt32(b, o); o += 4;
-                    for (int i = 0; i < nd; ++i) { descs.Add(Str(b, ref o)); Str(b, ref o); o += 17; }
-                    continue;
+                    if (stack.Count > 0 && stack[stack.Count - 1].Name == target) { Add(total, e.Name, e.E - e.S); Inc(count, e.Name); }
                 }
-                int th = BitConverter.ToInt32(b, 4);
-                if (th < 0 || th >= threads.Count || threads[th] != thread) continue;
-                int p = 32;
-                int ncat = BitConverter.ToInt32(b, p); p += 4 + 20 * ncat;
-                int nev = BitConverter.ToInt32(b, p); p += 4;
-                var stack = new List<KeyValuePair<long, string>>();
-                for (int i = 0; i < nev; ++i)
+                else if (e.Name == target)
                 {
-                    long s = BitConverter.ToInt64(b, p), e = BitConverter.ToInt64(b, p + 8);
-                    uint idx = BitConverter.ToUInt32(b, p + 16);
-                    p += 20;
-                    string name = idx < descs.Count ? descs[(int)idx] : "?";
-                    while (stack.Count > 0 && stack[stack.Count - 1].Key <= s) stack.RemoveAt(stack.Count - 1);
-                    if (depth < 0)
-                    {
-                        // Children mode: time of each zone whose direct parent is <target>.
-                        if (stack.Count > 0 && stack[stack.Count - 1].Value == target)
-                        {
-                            long t; total.TryGetValue(name, out t); total[name] = t + (e - s);
-                            int c; count.TryGetValue(name, out c); count[name] = c + 1;
-                        }
-                    }
-                    else if (name == target)
-                    {
-                        var chain = new List<string>();
-                        for (int k = stack.Count - 1; k >= 0 && chain.Count < depth; --k)
-                            if (stack[k].Value != target) chain.Add(stack[k].Value);
-                        string key = chain.Count > 0 ? string.Join("  <  ", chain) : "(top level)";
-                        long t; total.TryGetValue(key, out t); total[key] = t + (e - s);
-                        int c; count.TryGetValue(key, out c); count[key] = c + 1;
-                    }
-                    stack.Add(new KeyValuePair<long, string>(e, name));
+                    var chain = new List<string>();
+                    for (int k = stack.Count - 1; k >= 0 && chain.Count < depth; --k)
+                        if (stack[k].Name != target) chain.Add(stack[k].Name);
+                    string key = chain.Count > 0 ? string.Join("  <  ", chain) : "(top level)";
+                    Add(total, key, e.E - e.S); Inc(count, key);
                 }
+                stack.Add(e);
             }
-        }
+        });
         var sb = new StringBuilder();
-        double ms = 1000.0 / freq;
         foreach (var kv in total.OrderByDescending(k => k.Value).Take(top))
-            sb.AppendLine(string.Format("{0,9:F1} ms {1,8}x  {2}", kv.Value * ms, count[kv.Key], kv.Key));
+            sb.AppendLine(string.Format("{0,9:F1} ms {1,8}x  {2}", c.Ms(kv.Value), count[kv.Key], kv.Key));
         return sb.ToString();
+    }
+
+    public static string Frames(string path)
+    {
+        var ticks = new List<long>();
+        var c = Walk(path, (cap, th, evs) =>
+        {
+            if (th != "Main Thread") return;
+            foreach (var e in evs) if (e.Name == "CPU Frame") ticks.Add(e.E - e.S);
+        });
+        if (ticks.Count == 0) return "no main-thread frames";
+        ticks.Sort();
+        Func<double, double> pct = q => c.Ms(ticks[Math.Min(ticks.Count - 1, (int)(q * ticks.Count))]);
+        return string.Format("frames {0}  mean {1:F2} ms  p50 {2:F2}  p95 {3:F2}  p99 {4:F2}  max {5:F2}  over 33 ms {6}",
+            ticks.Count, c.Ms(ticks.Sum()) / ticks.Count, pct(0.50), pct(0.95), pct(0.99), c.Ms(ticks[ticks.Count - 1]),
+            ticks.Count(t => c.Ms(t) > 33.0));
     }
 
     // ms per main-thread frame for every (thread, zone); recursive zones over-count, compare like with like.
     public static Dictionary<string, double> PerFrame(string path)
     {
-        var lines = Run(path, "", int.MaxValue).Split('\n');
         var r = new Dictionary<string, double>();
-        foreach (var l in lines.Skip(1))
+        foreach (var l in Run(path, "", int.MaxValue).Split('\n').Skip(1))
         {
-            if (l.Trim().Length == 0) continue;
             int x = l.IndexOf("x  ");
             if (x < 0) continue;
-            string key = l.Substring(x + 3).TrimEnd('\r');
             var cols = l.Substring(0, x).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            r[key] = double.Parse(cols[2], System.Globalization.CultureInfo.InvariantCulture);
+            r[l.Substring(x + 3).TrimEnd('\r')] = double.Parse(cols[2], System.Globalization.CultureInfo.InvariantCulture);
         }
         return r;
     }
@@ -114,79 +261,27 @@ public static class OptickZones
     {
         var a = PerFrame(basePath);
         var b = PerFrame(testPath);
-        var keys = new HashSet<string>(a.Keys.Concat(b.Keys));
         var sb = new StringBuilder();
-        foreach (var k in keys.Select(k => new { k, d = (b.ContainsKey(k) ? b[k] : 0) - (a.ContainsKey(k) ? a[k] : 0) })
-                              .OrderByDescending(x => x.d).Take(top))
+        foreach (var k in a.Keys.Concat(b.Keys).Distinct()
+                            .Select(k => new { k, d = (b.ContainsKey(k) ? b[k] : 0) - (a.ContainsKey(k) ? a[k] : 0) })
+                            .OrderByDescending(x => x.d).Take(top))
             sb.AppendLine(string.Format("{0,8:F3} ms/frame  base {1,7:F3}  test {2,7:F3}  {3}", k.d,
                 a.ContainsKey(k.k) ? a[k.k] : 0, b.ContainsKey(k.k) ? b[k.k] : 0, k.k));
         return sb.ToString();
     }
 
-    public static string Run(string path, string prefix, int top)
+    public static string Summary(string path)
     {
-        var total = new Dictionary<string, long>();
-        var calls = new Dictionary<string, int>();
-        long freq = 0;
-        var threads = new List<string>();
-        var descs = new List<string>();
-        int mainFrames = 0;
-        using (var f = new BinaryReader(File.OpenRead(path)))
-        {
-            long len = f.BaseStream.Length;
-            while (f.BaseStream.Position + 12 <= len)
-            {
-                f.ReadUInt32();
-                int size = f.ReadInt32();
-                int type = f.ReadUInt16();
-                f.ReadUInt16();
-                if (type != 0 && type != 1) { f.BaseStream.Seek(size, SeekOrigin.Current); continue; }
-                byte[] b = f.ReadBytes(size);
-                if (type == 0)
-                {
-                    int o = 4;
-                    freq = BitConverter.ToInt64(b, o);
-                    o += 8 + 8 + 4 + 16;
-                    int count = BitConverter.ToInt32(b, o); o += 4;
-                    for (int i = 0; i < count; ++i) { o += 12; threads.Add(Str(b, ref o)); o += 12; }
-                    int fibers = BitConverter.ToInt32(b, o); o += 4 + 8 * fibers;
-                    o += 4;
-                    int nd = BitConverter.ToInt32(b, o); o += 4;
-                    for (int i = 0; i < nd; ++i) { descs.Add(Str(b, ref o)); Str(b, ref o); o += 17; }
-                }
-                else
-                {
-                    int thread = BitConverter.ToInt32(b, 4);
-                    string tname = thread >= 0 && thread < threads.Count ? threads[thread] : "?";
-                    int p = 32;
-                    int ncat = BitConverter.ToInt32(b, p); p += 4 + 20 * ncat;
-                    int nev = BitConverter.ToInt32(b, p); p += 4;
-                    for (int i = 0; i < nev; ++i)
-                    {
-                        long s = BitConverter.ToInt64(b, p), e = BitConverter.ToInt64(b, p + 8);
-                        uint idx = BitConverter.ToUInt32(b, p + 16);
-                        p += 20;
-                        string name = idx < descs.Count ? descs[(int)idx] : "?";
-                        if (tname == "Main Thread" && name == "CPU Frame") ++mainFrames;
-                        if (prefix.Length > 0 && !name.StartsWith(prefix)) continue;
-                        string key = tname + "\t" + name;
-                        long t; total.TryGetValue(key, out t); total[key] = t + (e - s);
-                        int c; calls.TryGetValue(key, out c); calls[key] = c + 1;
-                    }
-                    if (p != b.Length) throw new InvalidDataException("event frame size mismatch");
-                }
-            }
-        }
         var sb = new StringBuilder();
-        sb.AppendLine("main-thread frames: " + mainFrames);
-        double ms = 1000.0 / freq;
-        foreach (var kv in total.OrderByDescending(k => k.Value).Take(top))
-        {
-            var parts = kv.Key.Split('\t');
-            double t = kv.Value * ms;
-            sb.AppendLine(string.Format("{0,10:F1} ms {1,8:F3} ms/frame {2,8}x  {3,-22} {4}",
-                t, mainFrames > 0 ? t / mainFrames : 0, calls[kv.Key], parts[0], parts[1]));
-        }
+        sb.AppendLine("== " + Path.GetFileName(path));
+        sb.AppendLine(Frames(path));
+        sb.AppendLine("-- xrRazom zones (inclusive)");
+        sb.Append(Run(path, "xrr", 30));
+        sb.AppendLine("-- Lua and GC (inclusive)");
+        foreach (var name in new[] { "CScriptBinder::shedule_Update", "seqLuaGC", "CLevel::script_gc" })
+            sb.Append(Run(path, name, 4).Split(new[] { '\n' }, 2)[1]);
+        sb.AppendLine("-- top self time, every thread");
+        sb.Append(Self(path, "", 30));
         return sb.ToString();
     }
 }

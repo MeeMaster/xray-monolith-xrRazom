@@ -106,7 +106,8 @@ local function run_role()
     if FN == "peer" then
         t.wait_until(function() return not XrrNet():JoinSettling() end, 180, "join to settle")
     end
-    -- test.ps1 starts the peers on the host's READY, so the host waits for them after it.
+    -- test.ps1 starts the peers on the host's READY, so spec.solo runs with no peer launched yet.
+    if ROLE == "host" and spec.solo then spec.solo(t) end
     out("READY")
     -- The host releases the peers together once all have joined, so none runs (and
     -- leaves) before the last one is in.

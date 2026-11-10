@@ -18,8 +18,9 @@ python -I tools\optick\optick_capture.py 10 D:\Playground\OptickCaptures\peer.op
 - Each game takes the first free port from 31318. It serves one client, so close the GUI's
   connection first.
 - A 10 s capture is about 1.3–2 GB raw; sending it takes 10–15 s locally and over a minute on the LAN.
-- `<out>.opt` is the stream zlib-compressed, as Optick's own file save writes it. Whether the GUI
-  opens it has not been checked; the `.raw` beside it is what the analyzer reads.
+- `<out>.opt` is the stream zlib-compressed, as Optick's own file save writes it (about a quarter
+  of the raw size). Whether the GUI opens it has not been checked; the analyzer reads it, and
+  still reads the `.raw` files older runs wrote.
 - Capture status 5 in the handshake means the kernel tracer was refused (not admin):
   instrumentation only, no sampling.
 
@@ -27,14 +28,31 @@ python -I tools\optick\optick_capture.py 10 D:\Playground\OptickCaptures\peer.op
 
 ```powershell
 Add-Type -Path tools\optick\OptickZones.cs
-[OptickZones]::Run("host.opt.raw", "xrr", 30)                          # inclusive ms and ms/frame per (thread, zone)
-[OptickZones]::Callers("host.opt.raw", "Main Thread", "COLLIDER::ray_query", 3, 10)   # who encloses a zone
-[OptickZones]::Callers("host.opt.raw", "Main Thread", "CActor UpdateCL", -1, 12)      # what runs inside it
-[OptickZones]::Diff("peerless.opt.raw", "coop.opt.raw", 25)             # largest per-frame increases
+[OptickZones]::Run("host.opt", "xrr", 30)                              # inclusive ms and ms/frame per (thread, zone)
+[OptickZones]::Self("host.opt", "", 30)                                # exclusive time: where the time really goes
+[OptickZones]::Frames("host.opt")                                      # mean, p50/p95/p99, max, frames over 33 ms
+[OptickZones]::Callers("host.opt", "Main Thread", "COLLIDER::ray_query", 3, 10)   # who encloses a zone
+[OptickZones]::Callers("host.opt", "Main Thread", "CActor UpdateCL", -1, 12)      # what runs inside it
+[OptickZones]::Diff("peerless.opt", "coop.opt", 25)                    # largest per-frame increases
+[OptickZones]::Summary("host.opt")                                     # the per-capture report
 ```
 
 - A zone that nests in itself, such as `xrCDB_ray::_stab`, is counted once per nesting level, so its
-  inclusive sum over-counts. Use a non-recursive zone around it (`COLLIDER::ray_query`).
+  inclusive sum over-counts; `Self` counts it once.
+- A zone called millions of times per capture (`R_constants::GetCBuffer`) carries Optick's own
+  per-event cost, so its self time is inflated.
+
+## GAMMA co-op scenario
+
+```powershell
+.\build_gamma.ps1 -Config ProfiledDX11 -To host,remote     # Mod Organizer closed on both PCs
+.\tools\optick\gamma_coop_profile.ps1                      # remote agent running on the peer's PC
+```
+
+Runs `tools\xrr_test\tests\gamma_coop_profile.lua` with the peer on the `remote` GAMMA env:
+P0 before the peer is launched, P1 4 m, P2 and P3 at the smart terrains nearest 150 m and
+600 m, P4 a round-trip level transition, 40 extra creatures fighting near the host throughout. Each phase gets a capture, a `.summary.txt`, a diff
+against P0, and the test's own frame and creature counts in `measures.txt`.
 - For a with/without-peer comparison, run the peer on the other PC (`test.ps1 -Peer -PeerTarget
   remote`): with both games on one PC the frame mostly measures the two competing for the GPU.
 - C#, not Python: the installed CPython 3.14.7 crashed in its own GC on these streams.

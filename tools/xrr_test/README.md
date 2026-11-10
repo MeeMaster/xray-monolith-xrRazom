@@ -97,6 +97,7 @@ return {
     join_timeout = 600,                -- host waits for the peers (default 300 s each), peers for its go
     peer_grace = 120,                  -- host waits this long for peers to quit first
     keep_open = false,                 -- true: don't quit at the end (debugging)
+    solo = function(t) ... end,        -- optional: the host, before READY, so no peer is launched yet
     host = function(t) ... end,
     peer = function(t) ... end,        -- runs after the join settles
 }
