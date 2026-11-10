@@ -175,8 +175,11 @@ The build keeps two peer-side sets:
   as host-owned (`xrr_world_rows_peer_owns`), so a peer script cannot release a host static. The set
   is section-fingerprinted, because ids recycle.
 - **`s_row_data_kept`**: ground items on the actor's level that came with `client_data`. A failed
-  switch-online clears `client_data` (`on_failed_switch_online`), and the peer's first switch pass runs
-  right after the build. Without this set, an eatable far from the peer would come up with full uses.
+  switch-online clears `client_data` twice (`on_failed_switch_online`, then
+  `CALifeSwitchManager::try_switch_online`; † both check the set), and the peer's first switch pass
+  runs right after the build. Without this set, an eatable far from the peer would come up with full
+  uses. A row that arrives without `client_data` (an item offline at the host's save) is covered by
+  the `item_remaining_uses` rider instead ([item_sync.md](item_sync.md)).
   The set lasts until the next boot, or until a move of that item.
 
 **Peer Lua creates are gated.** `xrr_patch_client.script` arms the client create gate

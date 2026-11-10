@@ -199,7 +199,8 @@ void CALifeSwitchManager::try_switch_online(CSE_ALifeDynamicObject* I)
 #endif
 		I->try_switch_online();
 
-		if (!I->m_bOnline && !I->keep_saved_data_anyway())
+		// xrRazom: a peer's ground item keeps the host's row data until it comes online.
+		if (!I->m_bOnline && !I->keep_saved_data_anyway() && !xrr_peer_keeps_row_client_data(I->ID))
 			I->clear_client_data();
 
 	STOP_PROFILE
