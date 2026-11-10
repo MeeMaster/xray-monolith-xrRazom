@@ -2,7 +2,8 @@
 // Run: inclusive time per (thread, zone). Self: exclusive time, children subtracted, which also
 // counts a self-nesting zone (xrCDB_ray::_stab) once. Callers: who encloses a zone, or (depth < 0)
 // what runs directly inside it. Frames: main-thread frame times. Diff: per-frame change between
-// two captures. Summary: the report tools\optick\gamma_coop_profile.ps1 writes per capture.
+// two captures. Lanes / Breakdown: self time per frame step and task, by category. Summary: the
+// report tools\optick\gamma_coop_profile.ps1 writes per capture.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -157,6 +158,142 @@ public static class OptickZones
         return "main-thread frames: " + MainFrames(calls) + " (self time)\n" + Table(c, self, calls, prefix, top);
     }
 
+    // Self time keyed by lane instead of thread: a pool thread's events go to the outermost zone
+    // enclosing them ("Secondary Task 2" is the AI task the main thread joins on), since every pool
+    // thread carries the same name; the main thread's go to the step of CPU Frame enclosing them.
+    public static string Lanes(string path, string lane, int top)
+    {
+        var self = new Dictionary<string, long>();
+        var calls = new Dictionary<string, int>();
+        var c = Walk(path, (cap, th, evs) =>
+        {
+            var stack = new List<int>();
+            var child = new long[evs.Count];
+            Action pop = () =>
+            {
+                int i = stack[stack.Count - 1];
+                stack.RemoveAt(stack.Count - 1);
+                string l = th == "X-Ray Worker Thread" ? evs[stack.Count > 0 ? stack[0] : i].Name
+                         : th == "Main Thread" ? "Main: " + evs[stack.Count > 1 ? stack[1] : i].Name : th;
+                string k = l + "\t" + evs[i].Name;
+                Add(self, k, evs[i].E - evs[i].S - child[i]);
+                Inc(calls, k);
+            };
+            for (int i = 0; i < evs.Count; ++i)
+            {
+                while (stack.Count > 0 && evs[stack[stack.Count - 1]].E <= evs[i].S) pop();
+                if (stack.Count > 0) child[stack[stack.Count - 1]] += evs[i].E - evs[i].S;
+                stack.Add(i);
+            }
+            while (stack.Count > 0) pop();
+        });
+        int frames; calls.TryGetValue("Main: CPU Frame\tCPU Frame", out frames);
+        calls["Main Thread\tCPU Frame"] = frames;
+        var lanes = new Dictionary<string, long>();
+        foreach (var kv in self) Add(lanes, kv.Key.Split('\t')[0], kv.Value);
+        var sb = new StringBuilder("main-thread frames: " + frames + "; lanes (self ms/frame)\n");
+        foreach (var kv in lanes.OrderByDescending(k => k.Value).Take(12))
+            sb.AppendLine(string.Format("{0,8:F2}  {1}", c.Ms(kv.Value) / frames, kv.Key));
+        if (lane.Length > 0)
+            sb.Append(Table(c, self.Where(k => k.Key.StartsWith(lane + "\t")).ToDictionary(k => k.Key, k => k.Value),
+                            calls, "", top));
+        return sb.ToString();
+    }
+
+    // First match wins, by substring of the zone name. A Lua callback has no zone of its own: its time
+    // is the self time of the C++ zone that calls it, so those zones are named here one by one.
+    static readonly string[][] Categories =
+    {
+        new[] { "xrRazom", "xrr::" },
+        new[] { "Lua: enemy filter (CEnemyManager::useful)", "CEnemyManager::useful" },
+        new[] { "Lua: stealth visibility (add_visibles)", "add_visibles" },
+        new[] { "Lua: object binders", "CScriptBinder::" },
+        new[] { "Lua: hearing callback", "Lua hearing" },
+        new[] { "Lua: task checks and level.add_call", "fail functor", "complete functor", "CPHCommander::update" },
+        new[] { "Lua GC", "seqLuaGC", "script_gc", "LuaGC" },
+        new[] { "AI planner and brain (with Lua evaluators)", "/think", "proble_solver", "Base Monster/Think",
+                "CAgentManager" },
+        new[] { "AI perception and memory", "Memory Manager", "CMemoryManager", "vision", "feel_", "SoundMemory",
+                "DangerManager", "Sight Manager", "Object Handler", "enemies::" },
+        new[] { "Raycasts and spatial queries", "COLLIDER::", "ISpatial_DB::", "_RayQuery", "Level_Graph", "xrCDB" },
+        new[] { "Movement and paths", "Build Path", "movement", "Restricted Object", "graph_engine/search" },
+        new[] { "Bones and skinning", "CalculateBones", "animations", "Kinematics", "RM_SKINNING", "SEND_MATRICES",
+                "CSkeletonX" },
+        new[] { "A-Life", "ALife" },
+        new[] { "Sound", "Sound" },
+        new[] { "File and texture loads", "r_open_impl", "CTexture::Load" },
+        new[] { "Particles", "Particle" },
+        new[] { "Physics and bullets", "CPH", "Physics", "CBulletManager" },
+        new[] { "UI and HUD (with Lua HUD windows)", "CUI", "CDialogHolder", "Map: Update", "g_hud", "HUD" },
+        new[] { "Render", "r_dsgraph", "Render", "CBackend", "set_Textures", "R_constant", "RM_SINGLE", "CRenderTarget",
+                "CDetailManager", "MT_CALC", "phase_", "HOM", "CSector", "visual", "Visual", "Wallmark", "q_frustum" },
+        new[] { "Object updates, scheduler, game events", "shedule_Update", "UpdateCL", "client_update", "CSheduler",
+                "CObjectList", "net_Update", "seqFrameMT", "GameEvents", "Zone" },
+    };
+
+    static string Category(string zone)
+    {
+        foreach (var c in Categories)
+            for (int i = 1; i < c.Length; ++i) if (zone.Contains(c[i])) return c[0];
+        return "other";
+    }
+
+    // Self ms per frame by category, in four columns: the main thread's serial game step (Frame Move),
+    // the AI task it then joins on, its own render submit (which overlaps the AI task), and every other
+    // pool task. Frame time is about Frame Move + the AI task while the AI task outlasts the render.
+    public static string Breakdown(string path)
+    {
+        var self = new Dictionary<string, long>();
+        var calls = new Dictionary<string, int>();
+        var c = Walk(path, (cap, th, evs) =>
+        {
+            if (th == "Freeze detecting thread") return;
+            var stack = new List<int>();
+            var child = new long[evs.Count];
+            Action pop = () =>
+            {
+                int i = stack[stack.Count - 1];
+                stack.RemoveAt(stack.Count - 1);
+                string col;
+                if (th == "Main Thread")
+                {
+                    string step = evs[stack.Count > 1 ? stack[1] : i].Name;
+                    col = evs[i].Name == "CPU Frame" ? "wait" : step == "Render: Frame Move" ? "move" : "submit";
+                    if (evs[i].Name == "CPU Frame") { Inc(calls, "frames"); Add(self, "frame", evs[i].E - evs[i].S); }
+                }
+                else
+                    col = evs[stack.Count > 0 ? stack[0] : i].Name == "Secondary Task 2" ? "ai" : "pool";
+                string cat = col == "wait" ? "Main thread waiting on the tasks, or unzoned" : Category(evs[i].Name);
+                Add(self, col + "\t" + cat, evs[i].E - evs[i].S - child[i]);
+                if (cat == "other") Add(self, "other\t" + col + "  " + evs[i].Name, evs[i].E - evs[i].S - child[i]);
+            };
+            for (int i = 0; i < evs.Count; ++i)
+            {
+                while (stack.Count > 0 && evs[stack[stack.Count - 1]].E <= evs[i].S) pop();
+                if (stack.Count > 0) child[stack[stack.Count - 1]] += evs[i].E - evs[i].S;
+                stack.Add(i);
+            }
+            while (stack.Count > 0) pop();
+        });
+        int frames; calls.TryGetValue("frames", out frames);
+        var cols = new[] { "move", "ai", "submit", "pool", "wait" };
+        Func<string, string, double> at = (col, cat) => { long v; self.TryGetValue(col + "\t" + cat, out v); return c.Ms(v) / frames; };
+        var cats = Categories.Select(x => x[0]).Concat(new[] { "other", "Main thread waiting on the tasks, or unzoned" })
+                             .OrderByDescending(cat => cols.Take(2).Sum(col => at(col, cat))).ToList();
+        var sb = new StringBuilder(string.Format("{0} frames, mean {1:F2} ms\nself ms/frame   frame-move  AI-task  render-submit  other-pool  | main wait\n",
+                                                 frames, c.Ms(self["frame"]) / frames));
+        foreach (var cat in cats)
+            sb.AppendLine(string.Format("{0,8:F2} {1,9:F2} {2,12:F2} {3,11:F2} {4,9:F2}   {5}",
+                at("move", cat), at("ai", cat), at("submit", cat), at("pool", cat), at("wait", cat), cat));
+        sb.AppendLine(string.Format("{0,8:F2} {1,9:F2} {2,12:F2} {3,11:F2} {4,9:F2}   total",
+            cats.Sum(x => at("move", x)), cats.Sum(x => at("ai", x)), cats.Sum(x => at("submit", x)),
+            cats.Sum(x => at("pool", x)), cats.Sum(x => at("wait", x))));
+        sb.AppendLine("-- largest uncategorised");
+        foreach (var kv in self.Where(k => k.Key.StartsWith("other\t")).OrderByDescending(k => k.Value).Take(10))
+            sb.AppendLine(string.Format("{0,8:F2}  {1}", c.Ms(kv.Value) / frames, kv.Key.Substring(6)));
+        return sb.ToString();
+    }
+
     // Self time of every zone on every thread inside the longest main-thread frame, clipped to it.
     public static string Worst(string path, int top)
     {
@@ -275,6 +412,8 @@ public static class OptickZones
         var sb = new StringBuilder();
         sb.AppendLine("== " + Path.GetFileName(path));
         sb.AppendLine(Frames(path));
+        sb.AppendLine("-- by category");
+        sb.Append(Breakdown(path));
         sb.AppendLine("-- xrRazom zones (inclusive)");
         sb.Append(Run(path, "xrr", 30));
         sb.AppendLine("-- Lua and GC (inclusive)");

@@ -34,6 +34,8 @@ Add-Type -Path tools\optick\OptickZones.cs
 [OptickZones]::Callers("host.opt", "Main Thread", "COLLIDER::ray_query", 3, 10)   # who encloses a zone
 [OptickZones]::Callers("host.opt", "Main Thread", "CActor UpdateCL", -1, 12)      # what runs inside it
 [OptickZones]::Diff("peerless.opt", "coop.opt", 25)                    # largest per-frame increases
+[OptickZones]::Breakdown("host.opt")                                   # self time by category and frame step
+[OptickZones]::Lanes("host.opt", "Secondary Task 2", 40)               # one task's or frame step's zones
 [OptickZones]::Summary("host.opt")                                     # the per-capture report
 ```
 
@@ -41,6 +43,12 @@ Add-Type -Path tools\optick\OptickZones.cs
   inclusive sum over-counts; `Self` counts it once.
 - A zone called millions of times per capture (`R_constants::GetCBuffer`) carries Optick's own
   per-event cost, so its self time is inflated.
+- `Breakdown`'s columns follow `CRenderDevice::on_idle`: the main thread runs "Render: Frame Move",
+  starts the AI task ("Secondary Task 2", `XRay::Engine::GameThread`) and the other pool tasks,
+  submits the render, then waits for them all. While the AI task outlasts the render submit, the
+  frame is about Frame Move + the AI task; what the other columns cost does not reach the frame.
+- A Lua callback has no zone of its own. Its time is the self time of the C++ zone that calls it,
+  which is why `Breakdown` names those zones one by one; Lua inside the AI planner is not separable.
 
 ## GAMMA co-op scenario
 
