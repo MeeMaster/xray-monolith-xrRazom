@@ -491,8 +491,6 @@ void xrr_on_object_use(CGameObject* target, CGameObject* who_use)
 
 void xrr_request_container_contents(u16 id, u8 kind)
 {
-    Msg("[xrRazom] request_container_contents ENTER: id=%u kind=%u", id, kind);
-
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
@@ -505,7 +503,6 @@ void xrr_request_container_contents(u16 id, u8 kind)
         return;
     }
 
-    Msg("[xrRazom] request_container_contents: sending id=%u kind=%u", id, kind);
     XrrWriter w;
     w.w_u8(kind);
     w.w_u32(id);

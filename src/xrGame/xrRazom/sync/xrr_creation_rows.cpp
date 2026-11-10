@@ -7,6 +7,7 @@
 #include "xrr_item_facts_host.h"
 #include "xrr_entity_release.h"
 #include "xrr_item_facts_peer.h"
+#include "xrr_online_bulk.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -32,12 +33,10 @@ namespace
     // A restock or a box fill is hundreds of roots in one host frame.
     constexpr u32 ROOTS_PER_TICK = 128;
     constexpr u32 BATCH_BYTES    = 128 * 1024;
-    // Below GNS's 512 KB reliable limit: a send over it closes the peer's connection.
-    constexpr u32 ENTRY_MAX_BYTES = 480 * 1024;
 
     bool entry_fits(const XrrWriter& entry, CSE_ALifeDynamicObject* top)
     {
-        if (entry.buf.size() <= ENTRY_MAX_BYTES) return true;
+        if (entry.buf.size() <= XRR_ONLINE_ENTRY_MAX_BYTES) return true;
         Msg("![xrRazom][creation] id=%u sec=%s is %u B, over the message cap — not sent",
             u32(top->ID), top->s_name.c_str(), u32(entry.buf.size()));
         return false;

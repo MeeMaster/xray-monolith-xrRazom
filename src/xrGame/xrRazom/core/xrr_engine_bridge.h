@@ -123,8 +123,6 @@ bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element);
 // Call on any release/use-press; true = a relayed drag was released.
 bool xrr_corpse_drag_release();
 
-class CGameObject;
-
 bool xrr_relay_mirror_npc_use(CGameObject* target);
 
 bool xrr_arena_walkin_active();
@@ -136,7 +134,6 @@ bool xrr_friendly_fire();
 void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section);
 
 struct SHit;
-class CGameObject;
 // For a mirror NPC or mirror corpse; the caller then returns without its own hit body.
 void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit);
 
@@ -171,7 +168,6 @@ CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist);
 u32 xrr_player_dummy_ids(u16* out, u32 cap);
 
 // The local actor or, on the host, any avatar sees obj now. In solo: the actor's own sight.
-class CGameObject;
 bool xrr_any_player_sees(const CGameObject* obj);
 
 // For an ability that targets "the player": current_enemy if it is a standing player that
@@ -330,8 +326,6 @@ void xrr_on_weapon_fire_end(u16 weapon_id);
 
 // Call after m_ItemCurrPlace is updated.
 void xrr_on_actor_item_place_changed(CInventoryItem* item);
-
-class CGameObject;
 
 // Call once per shell emitted: the only source of mirror fire.
 void xrr_on_weapon_shot(CGameObject* parent);

@@ -78,7 +78,7 @@ namespace
 void MirrorRegistry::queued_spawn_died(u32 host_id)
 {
     for (auto& e : m_pending_spawns)
-        if (e.host_id == host_id && e.planner_state != 254)
+        if (e.host_id == host_id && e.planner_state != XRR_PLANNER_PLAYER_DUMMY)
         {
             e.alive = 0;
             Msg("[xrRazom][rel] queued mirror spawn host=%u sec=%s forced to corpse "
@@ -89,7 +89,7 @@ void MirrorRegistry::queued_spawn_died(u32 host_id)
 void MirrorRegistry::queued_spawn_moved(u32 host_id, const Fvector& pos, u32 lvid, u16 gvid)
 {
     for (auto& e : m_pending_spawns)
-        if (e.host_id == host_id && e.planner_state != 254)
+        if (e.host_id == host_id && e.planner_state != XRR_PLANNER_PLAYER_DUMMY)
         {
             e.pos  = pos;
             e.lvid = lvid;
@@ -102,7 +102,7 @@ void MirrorRegistry::queued_spawn_moved(u32 host_id, const Fvector& pos, u32 lvi
 void MirrorRegistry::queued_spawn_released(u32 host_id, bool drop_avatars)
 {
     const auto doomed = [host_id, drop_avatars](const PendingMirrorSpawn& e)
-    { return e.host_id == host_id && (drop_avatars || e.planner_state != 254); };
+    { return e.host_id == host_id && (drop_avatars || e.planner_state != XRR_PLANNER_PLAYER_DUMMY); };
 
     for (const auto& e : m_pending_spawns)
         if (doomed(e))
@@ -123,7 +123,7 @@ void MirrorRegistry::enqueue_spawn(PendingMirrorSpawn e)
 
     // Item facts follow on the same stream, and only an existing CSE takes them in
     // order.
-    if (e.planner_state != 254 && register_mirror(e) == MirrorClaim::Drop)
+    if (e.planner_state != XRR_PLANNER_PLAYER_DUMMY && register_mirror(e) == MirrorClaim::Drop)
         return;
     m_pending_spawns.push_back(std::move(e));
 }
@@ -131,7 +131,7 @@ void MirrorRegistry::enqueue_spawn(PendingMirrorSpawn e)
 bool MirrorRegistry::awaiting_online(u16 id) const
 {
     for (const auto& e : m_pending_spawns)
-        if (e.host_id == id && e.planner_state != 254)
+        if (e.host_id == id && e.planner_state != XRR_PLANNER_PLAYER_DUMMY)
             return true;
     return false;
 }
@@ -153,7 +153,7 @@ void MirrorRegistry::drop_pending_setup(u16 client_id)
                 if (s.client_id != client_id) return false;
                 // A stranded avatar deferral would replay over a later setup
                 // for the same netid.
-                if (s.planner_state == 254 && s.netid != 0 && mgr)
+                if (s.planner_state == XRR_PLANNER_PLAYER_DUMMY && s.netid != 0 && mgr)
                     mgr->dummies().clear_deferred_equipped(s.netid);
                 return true;
             }),
@@ -183,7 +183,7 @@ void MirrorRegistry::note_script_anim(u16 id, pcstr name, u8 flags)
     const u8    aflag = clear ? 0 : flags;
     // A queued record overwrites the mirror's clip when it drains, so it takes the edge too.
     for (auto& e : m_pending_spawns)
-        if (e.host_id == id && e.planner_state != 254)
+        if (e.host_id == id && e.planner_state != XRR_PLANNER_PLAYER_DUMMY)
         {
             e.script_anim       = anim;
             e.script_anim_flags = aflag;
@@ -320,14 +320,14 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             if (holds_entity(entry))
             {
                 // Re-onlining an avatar would clear its pin.
-                if (entry.planner_state == 254)
+                if (entry.planner_state == XRR_PLANNER_PLAYER_DUMMY)
                     return true;
                 return online_mirror(entry);
             }
 
             // Registered even when the online must wait: the sets and facts behind
             // this entry on the stream need the CSE, and it creates no client object.
-            if (entry.planner_state != 254)
+            if (entry.planner_state != XRR_PLANNER_PLAYER_DUMMY)
             {
                 const MirrorClaim claim = register_mirror(entry);
                 if (claim == MirrorClaim::Retry)
@@ -399,7 +399,7 @@ bool MirrorRegistry::holds_entity(const PendingMirrorSpawn& entry) const
         return false;
 
     // Every avatar shares one section.
-    if (entry.planner_state == 254 && entry.owner_netid != 0)
+    if (entry.planner_state == XRR_PLANNER_PLAYER_DUMMY && entry.owner_netid != 0)
     {
         XrrNetManager* mgr = XrrNetManager::get();
         return mgr && mgr->dummies().peer_netid(entry.host_id) == entry.owner_netid;
@@ -743,7 +743,7 @@ void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid,
     setup.planner_state = entry.planner_state;
     setup.invulnerable  = entry.invulnerable;
     setup.alive         = entry.alive;
-    if (entry.planner_state == 254)
+    if (entry.planner_state == XRR_PLANNER_PLAYER_DUMMY)
         setup.netid = entry.owner_netid != 0 ? entry.owner_netid : inbound_netid;
 
     // Newest wins: a stale setup must not replay pre-offline state over a re-online.
@@ -840,7 +840,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 return true;
             }
 
-            if (entry.planner_state == 254)
+            if (entry.planner_state == XRR_PLANNER_PLAYER_DUMMY)
             {
                 if (CXrrPeerAvatar* av = smart_cast<CXrrPeerAvatar*>(obj))
                     av->on_mirror_setup(entry.netid, entry.weap_slot, entry.weap_sec.c_str());

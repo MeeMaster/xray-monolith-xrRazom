@@ -3,7 +3,7 @@
 
 struct lua_State;
 class  XrrNetManager;
-class  XrrReader;
+struct XrrReader;
 
 // WORLD_MDATA: mirrors host world-m_data keys to peers, which never save and so
 // read an empty table. Host-authoritative — a peer-local write re-converges on

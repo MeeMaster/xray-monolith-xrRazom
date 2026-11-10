@@ -100,7 +100,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     // Sent in Phase A but dispatched only after the peer's first update, so it
     // lands on the m_data the level load leaves behind.
     xrr_world_mdata_send_join(conn, L);
-    XrrJoinSync::role_markers (conn, netid, L);
+    XrrJoinSync::role_markers (conn, netid);
 
     // Gate-open sentinel: ends Phase A.
     Msg("[xrRazom] HOST: sending JOIN_PRE_COMPLETE to peer %llu", netid);
@@ -112,7 +112,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::weather_sync (conn, netid);
     // After time_sync: emission() reconstructs inited_time = now − elapsed.
     XrrJoinSync::emission     (conn, netid, L);
-    XrrJoinSync::stash_spots    (conn, netid, L);
+    XrrJoinSync::stash_spots  (conn, netid);
     XrrSquadSync::emit_join_bulk(conn, netid);
     xrr_map_mark_send_snapshot(XrrNetManager::get(), conn);
     xrr_player_roster_on_join(XrrNetManager::get(), netid);

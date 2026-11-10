@@ -64,7 +64,7 @@ public:
     // Gates only the relay of player→player hits; avatars stay locally
     // invulnerable either way, so a flip needs nothing re-applied.
     bool friendly_fire() const { return xrr_setting(XRR_SET_FRIENDLY_FIRE); }
-    void set_draw_player_marks(bool marks, bool names);
+    void set_draw_player_marks(bool marks);
 
     void start_host(u16 virtual_port = 0);
     void join_host(u64 host_steam64, u16 virtual_port = 0);

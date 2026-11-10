@@ -260,16 +260,14 @@ static int lua_players_peer_avatar_id(XrrPlayersFacade*, pcstr netid_str)
 static const char* lua_players_peer_nick_by_netid(XrrPlayersFacade*, pcstr netid_str)
 {
     static xr_string nick;
-    const XrrPlayerManager* pm = M()->get_player_manager();
-    nick = pm ? pm->peer_nickname(xrr_str_to_u64(netid_str)) : xr_string();
+    nick = M()->get_player_manager()->peer_nickname(xrr_str_to_u64(netid_str));
     return nick.c_str();
 }
 
 static const char* lua_players_peer_nick_by_conn(XrrPlayersFacade*, u32 conn)
 {
     static xr_string nick;
-    const XrrPlayerManager* pm = M()->get_player_manager();
-    nick = pm ? pm->peer_nickname_by_conn(static_cast<HSteamNetConnection>(conn)) : xr_string();
+    nick = M()->get_player_manager()->peer_nickname_by_conn(static_cast<HSteamNetConnection>(conn));
     return nick.c_str();
 }
 
@@ -277,8 +275,7 @@ static const char* lua_players_peer_nick_by_conn(XrrPlayersFacade*, u32 conn)
 static const char* lua_players_peer_netid_by_conn(XrrPlayersFacade*, u32 conn)
 {
     static char buf[32];
-    const XrrPlayerManager* pm = M()->get_player_manager();
-    const u64 netid = pm ? pm->netid_by_conn(static_cast<HSteamNetConnection>(conn)) : 0;
+    const u64 netid = M()->get_player_manager()->netid_by_conn(static_cast<HSteamNetConnection>(conn));
     snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(netid));
     return buf;
 }
@@ -356,8 +353,7 @@ static u32 lua_players_peer_local_id_at(XrrPlayersFacade* f, u32 idx_1based)
 
 static u32 lua_players_peer_local_id_by_conn(XrrPlayersFacade*, u32 conn)
 {
-    const XrrPlayerManager* pm = M()->get_player_manager();
-    const u64 netid = pm ? pm->netid_by_conn(static_cast<HSteamNetConnection>(conn)) : 0;
+    const u64 netid = M()->get_player_manager()->netid_by_conn(static_cast<HSteamNetConnection>(conn));
     if (netid == 0) return 0;
     const u16 cid = M()->dummies().client_id(netid);
     return (cid == u16(-1)) ? 0 : static_cast<u32>(cid);
@@ -620,8 +616,7 @@ static const char* lua_players_get_peer_faction_at(XrrPlayersFacade* f, u32 idx_
 
     if (M()->is_host())
     {
-        const XrrPlayerManager* pm = M()->get_player_manager();
-        const xr_string nick = pm ? pm->peer_nickname(netid) : xr_string();
+        const xr_string nick = M()->get_player_manager()->peer_nickname(netid);
         const PeerPlayerData* pd = nick.empty() ? nullptr : M()->peer_db().find(nick.c_str());
         if (pd && !pd->faction.empty())
             strncpy_s(buf, sizeof(buf), pd->faction.c_str(), _TRUNCATE);

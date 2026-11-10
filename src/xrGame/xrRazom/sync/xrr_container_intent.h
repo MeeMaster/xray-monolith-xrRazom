@@ -48,13 +48,13 @@ void xrr_tick_intent_takes();
 void xrr_tick_window_creates();
 
 // Host: a resolve failure refuses; nothing is destroyed.
-void xrr_apply_container_take(XrrIntentContKind kind, u16 local_cont_id,
+void xrr_apply_container_take(u16 local_cont_id,
                               const xr_vector<std::pair<u16, xr_string>>& items,
                               u16 taker_avatar_id, u32 sender_conn);
 
 // Host: moves the item out of taker_avatar_id into the container. The sender
 // already moved its own copy, so the facts exclude it.
-void xrr_apply_container_put(XrrIntentContKind kind, u16 local_cont_id,
+void xrr_apply_container_put(u16 local_cont_id,
                              const XrrItemSnapshot& snap,
                              u16 taker_avatar_id = u16(-1),
                              u32 sender_conn = 0);

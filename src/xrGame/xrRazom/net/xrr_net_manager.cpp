@@ -168,7 +168,7 @@ void XrrNetManager::set_game_loaded(bool loaded)
             xrr::idspace::peer_apply_stashed_lease();
 
         // From here a LOAD_LEVEL is a new move, not this boot's request.
-        xrr_world_entry().clear_boot_latches();
+        xrr_world_entry().clear_boot_in_flight();
 
         // This call is the binder's first update, ahead of every actor_on_first_update
         // reader, and m_game_loaded is already true, so the held messages dispatch now.
@@ -245,7 +245,7 @@ static pcstr xrr_lookup_dummy_name(u16 client_id)
     return "";
 }
 
-void XrrNetManager::set_draw_player_marks(bool marks, bool /*names*/)
+void XrrNetManager::set_draw_player_marks(bool marks)
 {
     if (m_show_marks == marks) return;
     m_show_marks = marks;

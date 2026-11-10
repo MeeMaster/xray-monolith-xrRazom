@@ -5,7 +5,7 @@
 struct lua_State;
 struct XrrWriter;
 class  XrrNetManager;
-class  XrrReader;
+struct XrrReader;
 
 // Key → opaque PSTOR-codec bytes, as both PEER_PSTOR buckets store them.
 using XrrPstorByteMap = std::map<xr_string, xr_vector<u8>>;

@@ -75,9 +75,7 @@ std::unordered_set<u64> s_wounded_netids;
 
 // Rescuer-side hold state.
 bool  s_key_held            = false;
-// volatile against a suspected LTCG fold of every read to false (never isolated; a
-// stale obj is as likely). Drop it only after a clean build passes a rescue hold.
-volatile bool s_hold_was_valid = false;
+bool  s_hold_was_valid      = false;
 u32   s_hold_start_ms       = 0;
 u64   s_hold_target         = 0;
 pcstr s_hold_medkit         = "";  // latched at begin_hold: the skin shown is the medkit spent

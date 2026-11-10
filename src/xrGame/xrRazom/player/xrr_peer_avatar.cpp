@@ -924,8 +924,6 @@ static const u16 XRR_TORSO_PART = 1;
 void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
                                    pcstr item_section)
 {
-    auto* mgr = XrrNetManager::get();
-
     // Ahead of the cancel branch: 0x08 on a phased set is its EXIT edge.
     if (flags & XRR_PEER_ANIM_PHASED)
     {
@@ -1007,7 +1005,7 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         xrr_play_torso_overlay(m, force_torso, duration_sec);
     }
 
-    if (mgr && item_section && item_section[0])
+    if (item_section && item_section[0])
     {
         ensure_prop(item_section);
         m_xrr_prop_end_ms = Device.dwTimeGlobal + u32(duration_sec * 1000.f) + 250u;

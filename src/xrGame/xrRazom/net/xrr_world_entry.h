@@ -94,10 +94,9 @@ struct XrrWorldEntry
 
     // Peer: spans all three boot shapes (auto-rejoin, pre-game StartGame,
     // host-directed ChangeLevel); pending_world_sync is reset per LOAD_LEVEL.
-    void arm_boot_in_flight() noexcept { m_boot_in_flight = true; }
+    void arm_boot_in_flight() noexcept   { m_boot_in_flight = true; }
+    void clear_boot_in_flight() noexcept { m_boot_in_flight = false; }
     bool boot_in_flight() const noexcept { return m_boot_in_flight; }
-
-    void clear_boot_latches() noexcept { m_boot_in_flight = false; }
 
     // Survives reset() once booted: a session dying mid-boot is what it catches.
     void arm_coop_boot_latch() noexcept { m_coop_boot_latch = true; }

@@ -527,10 +527,8 @@ static void handle_world_create(XrrReader& rd)
 static void handle_load_level(lua_State* L, XrrReader& rd)
 {
     // Host → peer only: on the host it would issue a disconnect.
-    {
-        auto* mgr = XrrNetManager::get();
-        if (!mgr || mgr->is_host()) return;
-    }
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
 
     XrrStrView level_name = rd.r_str();
     u32        lvid       = rd.r_u32();
@@ -549,34 +547,32 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
 
     // Kept in C++: it must survive the Lua VM restart.
     xr_string level_str(level_name.ptr, level_name.len);
-    if (auto* mgr = XrrNetManager::get())
-    {
-        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
-        mgr->set_host_directed_level_change(true);
+    mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
+    mgr->set_host_directed_level_change(true);
 
-        // Transitions and save loads wait for PEER_LIVE, a CLIENT_READY redirect does not.
-        // A dead actor sends PEER_LIVE with its restore pending by design, hence g_Alive().
-        CActor* actor = g_pGameLevel ? Actor() : nullptr;
-        if (mgr->pending_restore().has_pending() && actor && actor->g_Alive())
-            Msg("! [xrRazom] LOAD_LEVEL | the gear restore is still pending — "
-                "money and slots will not survive it");
+    // Transitions and save loads wait for PEER_LIVE, a CLIENT_READY redirect does not.
+    // A dead actor sends PEER_LIVE with its restore pending by design, hence g_Alive().
+    CActor* actor = g_pGameLevel ? Actor() : nullptr;
+    if (mgr->pending_restore().has_pending() && actor && actor->g_Alive())
+        Msg("! [xrRazom] LOAD_LEVEL | the gear restore is still pending — "
+            "money and slots will not survive it");
 
-        mgr->reset_level_state();
+    mgr->reset_level_state();
 
-        // Held messages describe the world this one replaces, which the snapshot
-        // behind it covers; a union snapshot could not undo a held give.
-        xrr_world_entry().drop_held_actor_state("LOAD_LEVEL");
+    // Held messages describe the world this one replaces, which the snapshot
+    // behind it covers; a union snapshot could not undo a held give.
+    xrr_world_entry().drop_held_actor_state("LOAD_LEVEL");
 
-        // Every boot that expects a bundle starts here, so an id-space latch or a
-        // world cut left by a boot that failed before its world step dies here too.
-        xrr::idspace::peer_reset_world_ids_latch();
-        xrr::worldrows::peer_reset("LOAD_LEVEL");
+    // Every boot that expects a bundle starts here, so an id-space latch or a
+    // world cut left by a boot that failed before its world step dies here too.
+    xrr::idspace::peer_reset_world_ids_latch();
+    xrr::worldrows::peer_reset("LOAD_LEVEL");
 
-        // Every LOAD_LEVEL has a WORLD_CREATE and an actor-state group behind it;
-        // the one branch that builds no world disarms this below.
-        xrr_world_entry().arm_await_bundle();
-        xrr_world_entry().set_own_pstor_kept(false);
-    }
+    // Every LOAD_LEVEL has a WORLD_CREATE and an actor-state group behind it;
+    // the one branch that builds no world disarms this below.
+    xrr_world_entry().arm_await_bundle();
+    xrr_world_entry().set_own_pstor_kept(false);
+
     XrrPdaSync::invalidate_stale_stash_anchors();
     // Registry entries are kept: the host resyncs them delta-only on re-ready.
     XrrSquadSync::invalidate_local_anchors();
@@ -586,7 +582,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "xrr_release_level_shadows", 1);
 
     // Not level.present(): that is already true inside a boot, before any world exists.
-    const bool was_in_game = XrrNetManager::get() && XrrNetManager::get()->is_game_loaded();
+    const bool was_in_game = mgr->is_game_loaded();
     const bool same_level  = was_in_game && g_pGameLevel
                              && level_str == Level().name().c_str();
 
@@ -594,76 +590,73 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     // ever minted, and the host's fresh-world gear-id bound would collide with them.
     const bool fresh_rejoin = was_in_game && (same_level || is_save_load);
 
-    if (auto* mgr = XrrNetManager::get())
+    if (fresh_rejoin)
     {
-        if (fresh_rejoin)
+        // No ChangeLevel: its autosave captures stale xrRazom state that
+        // crashes on reload. Execute only defers the disconnect to the event pump.
+        Console->Execute("disconnect");
+        mgr->set_game_loaded(false);
+        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
+        mgr->set_host_directed_level_change(true);
+        xrr_world_entry().set_pending_auto_rejoin(true);
+        xrr_world_entry().arm_boot_in_flight();
+        xrr_world_entry().arm_coop_boot_latch();
+        xrr::worldrows::peer_arm_expected();
+        // The queued backlog describes the world this message discards.
+        xrr_msg_queue_drop_preceding(false);
+
+        xrr_world_entry().set_pending_world_sync(true);
+        Msg("[xrRazom] LOAD_LEVEL | %s — disconnect + fresh rejoin, "
+            "load-screen hold armed  game_loaded=%d",
+            same_level ? "same-level reload" : "save load (cross-level)",
+            (int)mgr->is_game_loaded());
+    }
+    else if (!was_in_game && !mgr->is_game_loaded())
+    {
+        xrr_world_entry().set_pending_world_sync(true);
+        xrr::worldrows::peer_arm_expected();
+        // A queued auto-rejoin boots in this same menu tick; a second StartGame
+        // would start a second level boot and trip R_ASSERT(0 == g_pGameLevel).
+        if (!xrr_world_entry().auto_rejoin_pending())
         {
-            // No ChangeLevel: its autosave captures stale xrRazom state that
-            // crashes on reload. Execute only defers the disconnect to the event pump.
-            Console->Execute("disconnect");
-            mgr->set_game_loaded(false);
-            mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
-            mgr->set_host_directed_level_change(true);
-            xrr_world_entry().set_pending_auto_rejoin(true);
             xrr_world_entry().arm_boot_in_flight();
             xrr_world_entry().arm_coop_boot_latch();
-            xrr::worldrows::peer_arm_expected();
-            // The queued backlog describes the world this message discards.
-            xrr_msg_queue_drop_preceding(false);
-
-            xrr_world_entry().set_pending_world_sync(true);
-            Msg("[xrRazom] LOAD_LEVEL | %s — disconnect + fresh rejoin, "
-                "load-screen hold armed  game_loaded=%d",
-                same_level ? "same-level reload" : "save load (cross-level)",
-                (int)mgr->is_game_loaded());
+            try_start_game(L);
         }
-        else if (!was_in_game && !mgr->is_game_loaded())
+        else
+            Msg("[xrRazom] LOAD_LEVEL | pre-game boot skipped — auto-rejoin already pending");
+    }
+    else if (was_in_game && !fresh_rejoin)
+    {
+        // The RESTORE was minted before this peer's level-change flush reached
+        // the host; a refused ChangeLevel keeps the live pstor, which is newer too.
+        xrr_world_entry().set_own_pstor_kept(true);
+        if (lua_change_level(L, x, y, z, yaw, lvid, gvid))
         {
+            // Only after the call returned: a refused one leaves the peer
+            // playing this world.
+            mgr->set_game_loaded(false);
             xrr_world_entry().set_pending_world_sync(true);
-            xrr::worldrows::peer_arm_expected();
-            // A queued auto-rejoin boots in this same menu tick; a second StartGame
-            // would start a second level boot and trip R_ASSERT(0 == g_pGameLevel).
-            if (!xrr_world_entry().auto_rejoin_pending())
-            {
-                xrr_world_entry().arm_boot_in_flight();
-                xrr_world_entry().arm_coop_boot_latch();
-                try_start_game(L);
-            }
-            else
-                Msg("[xrRazom] LOAD_LEVEL | pre-game boot skipped — auto-rejoin already pending");
+            // No coop-boot latch: a ChangeLevel from a live world never ends at fake_start.
+            xrr_world_entry().arm_boot_in_flight();
+            // The reload keeps this world: its deltas still apply, after it.
+            xrr_msg_queue_drop_preceding(true);
+            Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
         }
-        else if (was_in_game && !fresh_rejoin)
+        else
         {
-            // The RESTORE was minted before this peer's level-change flush reached
-            // the host; a refused ChangeLevel keeps the live pstor, which is newer too.
-            xrr_world_entry().set_own_pstor_kept(true);
-            if (lua_change_level(L, x, y, z, yaw, lvid, gvid))
-            {
-                // Only after the call returned: a refused one leaves the peer
-                // playing this world.
-                mgr->set_game_loaded(false);
-                xrr_world_entry().set_pending_world_sync(true);
-                // No coop-boot latch: a ChangeLevel from a live world never ends at fake_start.
-                xrr_world_entry().arm_boot_in_flight();
-                // The reload keeps this world: its deltas still apply, after it.
-                xrr_msg_queue_drop_preceding(true);
-                Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
-            }
-            else
-            {
-                // Left armed, these gates make the next changer transition the
-                // peer alone with CLIENT_READY suppressed.
-                mgr->set_host_directed_level_change(false);
-                mgr->pending_join().clear();
-                xrr_world_entry().clear_await_bundle();
-                xrr_world_entry().clear_await_group();
-                // Its WORLD_CREATE is discarded with no boot in flight, so this
-                // re-arms the m_data sweep the level-change flush disarmed.
-                xrr_peer_mdata_apply(L, xr_vector<u8>(), 0);
-                Msg("! [xrRazom] LOAD_LEVEL | ChangeLevel not issued — "
-                    "transition gates rolled back (peer stays on %s)",
-                    g_pGameLevel ? Level().name().c_str() : "<no level>");
-            }
+            // Left armed, these gates make the next changer transition the
+            // peer alone with CLIENT_READY suppressed.
+            mgr->set_host_directed_level_change(false);
+            mgr->pending_join().clear();
+            xrr_world_entry().clear_await_bundle();
+            xrr_world_entry().clear_await_group();
+            // Its WORLD_CREATE is discarded with no boot in flight, so this
+            // re-arms the m_data sweep the level-change flush disarmed.
+            xrr_peer_mdata_apply(L, xr_vector<u8>(), 0);
+            Msg("! [xrRazom] LOAD_LEVEL | ChangeLevel not issued — "
+                "transition gates rolled back (peer stays on %s)",
+                g_pGameLevel ? Level().name().c_str() : "<no level>");
         }
     }
 }

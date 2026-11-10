@@ -392,9 +392,8 @@ void weather_sync(HSteamNetConnection conn, u64 netid)
         weather_name ? weather_name : "(null)", from ? from : "-", to ? to : "-", weight, netid);
 }
 
-void role_markers(HSteamNetConnection conn, u64 netid, lua_State* L)
+void role_markers(HSteamNetConnection conn, u64 netid)
 {
-    (void)L;
     Msg("[xrRazom][PDA] SyncJoinRoleMarkers: enter peer=%llu", netid);
 
     JoinBulkChunker c(conn, XrrMsgType::JOIN_MAP_SPOTS);
@@ -406,7 +405,7 @@ void role_markers(HSteamNetConnection conn, u64 netid, lua_State* L)
         total, c.chunks(), netid);
 }
 
-void stash_spots(HSteamNetConnection conn, u64 netid, lua_State* /*L*/)
+void stash_spots(HSteamNetConnection conn, u64 netid)
 {
     XrrPdaSync::emit_stash_join_bulk(conn, netid);
 }

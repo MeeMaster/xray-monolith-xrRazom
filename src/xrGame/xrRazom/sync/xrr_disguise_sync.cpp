@@ -32,6 +32,16 @@
 #include "script_engine.h"
 #include "character_info.h"
 
+// Proxies, like the actor, carry an "actor_<faction>" community; the peer reports
+// the bare name.
+static bool proxy_community(pcstr bare_community, CHARACTER_COMMUNITY& community)
+{
+    string128 full;
+    strconcat(sizeof(full), full, "actor_", bare_community);
+    community.set(full);
+    return community.index() >= 0;
+}
+
 void xrr_apply_disguise_community(u16 obj_id, pcstr bare_community)
 {
     if (!bare_community || !bare_community[0]) return;
@@ -41,14 +51,8 @@ void xrr_apply_disguise_community(u16 obj_id, pcstr bare_community)
     CEntity*         ent  = smart_cast<CEntity*>(obj);
     if (!iown || !ent) return;
 
-    // Proxies, like the actor, carry an "actor_<faction>" community; the peer reports
-    // the bare name.
-    string128 full;
-    strconcat(sizeof(full), full, "actor_", bare_community);
-
     CHARACTER_COMMUNITY community;
-    community.set(full);
-    if (community.index() < 0) return;
+    if (!proxy_community(bare_community, community)) return;
 
     iown->SetCommunity(community.index());
     ent->ChangeTeam(community.team(), ent->g_Squad(), ent->g_Group());
@@ -62,12 +66,8 @@ void xrr_seed_cse_community(CSE_Abstract* se, pcstr bare_community)
     auto* creature = smart_cast<CSE_ALifeCreatureAbstract*>(se);
     if (!trader || !creature) return;
 
-    string128 full;
-    strconcat(sizeof(full), full, "actor_", bare_community);
-
     CHARACTER_COMMUNITY community;
-    community.set(full);
-    if (community.index() < 0) return;
+    if (!proxy_community(bare_community, community)) return;
 
     trader->m_community_index = community.index();
     creature->s_team          = community.team();

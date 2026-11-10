@@ -230,7 +230,7 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
         if (!rd.good() || items.empty()) return;
         // Its facts include the sender, whose ITEM_MOVE is its only confirmation;
         // a PUT's exclude it.
-        xrr_apply_container_take(kind, static_cast<u16>(cont_id), items,
+        xrr_apply_container_take(static_cast<u16>(cont_id), items,
                                  taker_avatar_id, static_cast<u32>(sender));
         return;   // refresh scheduled inside the apply
     }
@@ -238,7 +238,7 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 
-    xrr_apply_container_put(kind, static_cast<u16>(cont_id), snap,
+    xrr_apply_container_put(static_cast<u16>(cont_id), snap,
                             taker_avatar_id, static_cast<u32>(sender));
 
     xrr_schedule_container_refresh(static_cast<u16>(cont_id));

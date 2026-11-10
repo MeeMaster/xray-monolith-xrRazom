@@ -25,7 +25,7 @@ bool   s_arm_failed = false;
 u32    s_next_ms = 0;
 size_t s_rot = 0;
 xr_vector<xr_string> s_keys;
-std::map<xr_string, xr_vector<u8>> s_cache;
+XrrPstorByteMap s_cache;
 
 // Absent ships as a delete, so an unreadable m_data must not fold into it.
 enum class KeyRead { Value, Absent, Failed };

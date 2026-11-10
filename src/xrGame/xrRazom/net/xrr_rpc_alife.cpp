@@ -14,6 +14,7 @@
 #include "../player/xrr_peer_proxy.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_npc_info_sync.h"
+#include "../sync/xrr_online_bulk.h"
 #include "../core/xrr_perf_stats.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
@@ -127,8 +128,8 @@ static bool read_online_entry(XrrNetManager* mgr, XrrReader& rd)
         return false;
 
     xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
-    // 254 = player dummy; this peer's own is its actor.
-    if (entry.planner_state == 254 && entry.owner_netid == mgr->get_my_snetid())
+    // This peer's own avatar record is its actor.
+    if (entry.planner_state == XRR_PLANNER_PLAYER_DUMMY && entry.owner_netid == mgr->get_my_snetid())
         return true;
     mgr->mirrors().enqueue_spawn(std::move(entry));
     return true;

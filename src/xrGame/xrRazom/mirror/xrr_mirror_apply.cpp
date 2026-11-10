@@ -11,9 +11,6 @@
 #include "../core/xrr_perf_stats.h"
 #include "../player/xrr_peer_proxy.h"
 
-// Logs thousands of lines per minute per active monster.
-static const bool XRR_TRACE_MONSTER_APPLY = false;
-
 namespace {
     std::unordered_map<u16, u8>  s_last_ability;
     std::unordered_map<u16, u32> s_shield_particle_time;
@@ -83,7 +80,6 @@ void xrr_erase_monster_ability_state(u16 client_id)
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include "../core/xrr_buf.h"
-#include <cstring>
 #include <unordered_map>
 
 using namespace MonsterSpace;
@@ -388,12 +384,6 @@ static void apply_monster_visibility(CBaseMonster* bm, u8 prev_flags, u8 flags)
     }
 }
 
-// The jump itself is driven by MONSTER_CONTROL_EDGE.
-static bool apply_monster_jump(CBaseMonster* /*bm*/, u8 /*prev_flags*/, u8 flags)
-{
-    return (flags & FLAG_MONSTER_JUMP) != 0;
-}
-
 // True while an ability owns the override animation.
 static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
                                   u16 client_id)
@@ -469,8 +459,7 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
 
 // vtier: bits 0-3 m_tAction (0x0F = ACT_NONE), bits 4-5 turn state
 // (0 none, 1 run-turn-L, 2 run-turn-R, 3 stand-turn), bit 6 stand-turn right.
-static void apply_monster_locomotion(CBaseMonster* bm, u8 /*flags*/, u8 vtier,
-                                     bool clear_override)
+static void apply_monster_locomotion(CBaseMonster* bm, u8 vtier, bool clear_override)
 {
     const u8 act_bits = vtier & 0x0F;
     const u8 ts       = (vtier >> 4) & 0x03;
@@ -495,36 +484,7 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
     u8 prev = lf.count(client_id) ? lf[client_id] : 0;
     lf[client_id] = flags;
 
-    if (XRR_TRACE_MONSTER_APPLY)
-    {
-        EMotionAnim before   = bm->anim().GetCurAnim();
-        EMotionAnim ovr      = bm->anim().get_override_animation();
-        const u8    act_bits = vtier & 0x0F;
-        const u8    ts       = (vtier >> 4) & 0x03;
-        const u8    sr       = (vtier >> 6) & 0x01;
-
-        static std::unordered_map<u16, u8> s_last_ts;
-        const u8 prev_ts = s_last_ts.count(client_id) ? s_last_ts[client_id] : 0;
-        const bool ts_changed = (ts != prev_ts);
-        if (ts_changed) s_last_ts[client_id] = ts;
-
-        const bool now_jump = (flags & FLAG_MONSTER_JUMP) != 0;
-        if (ts != 0 || ts_changed || ability != MA_NONE || now_jump)
-        {
-            Msg("[xrRazom][monster-apply] [%s] id=%u flags=0x%02x vtier=0x%02x "
-                "(act=%u ts=%u sr=%u) ability=%u cur_anim=%d override=%d "
-                "m_state_atk=%d jump=%d runturn=%d/%d",
-                bm->cNameSect().c_str(), (unsigned)client_id, (unsigned)flags,
-                (unsigned)vtier, (unsigned)act_bits, (unsigned)ts, (unsigned)sr,
-                (unsigned)ability, (int)before, (int)ovr,
-                (int)bm->anim().is_attacking(), now_jump ? 1 : 0,
-                (int)bm->m_bRunTurnLeft, (int)bm->m_bRunTurnRight);
-        }
-    }
-
     apply_monster_visibility(bm, prev, flags);
-
-    apply_monster_jump(bm, prev, flags);
 
     u8 prev_ability = s_last_ability.count(client_id) ? s_last_ability[client_id] : MA_NONE;
     s_last_ability[client_id] = ability;
@@ -533,7 +493,7 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
 
     // Locomotion inputs stay current even during a jump or ability, so
     // SelectAnimation has fresh data the frame they end.
-    apply_monster_locomotion(bm, flags, vtier, /*clear_override=*/ !in_ability);
+    apply_monster_locomotion(bm, vtier, /*clear_override=*/ !in_ability);
 }
 
 // Null for an id that is not our mirror or not online: callers drop the message.
@@ -828,21 +788,14 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
 
     CObject* obj = xrr_resolve_mirror_obj(mgr, npc_id);
     if (!obj) return;
-    const u16 client_id = static_cast<u16>(obj->ID());
 
     CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
     if (!st || !st->g_Alive()) return;
-
-    auto* io = smart_cast<CInventoryOwner*>(st);
-    const char* npc_name = io ? io->Name() : "";
-    const bool trace = npc_name && std::strstr(npc_name, "Fanatic");
 
     // flags sentinel: 0xFF clears all.
     if (flags == 0xFFu)
     {
         st->animation().clear_script_animations();
-        if (trace)
-            Msg("[xrRazom][AI-trace][PEER SCRIPT_ANIM clear %s id=%u]", npc_name, client_id);
         return;
     }
 
@@ -853,9 +806,6 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
     if (is_add_anim)
     {
         xrr_mirror_add_script_anim(st, anim_name, mix_in_or_hand, use_movement_ctrl);
-        if (trace)
-            Msg("[xrRazom][AI-trace][PEER SCRIPT_ANIM add %s id=%u] anim=%s hand=%d move_ctrl=%d",
-                npc_name, client_id, anim_name, (int)mix_in_or_hand, (int)use_movement_ctrl);
     }
     else
     {
@@ -864,12 +814,7 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
         {
             MotionID m = sa->ID_Cycle_Safe(anim_name);
             if (m)
-            {
                 sa->PlayCycle(m, (BOOL)mix_in_or_hand);
-                if (trace)
-                    Msg("[xrRazom][AI-trace][PEER SCRIPT_ANIM play_cycle %s id=%u] anim=%s mix=%d",
-                        npc_name, client_id, anim_name, (int)mix_in_or_hand);
-            }
         }
     }
 }

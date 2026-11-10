@@ -690,8 +690,8 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
         w.w_str(sender_nick.c_str());
         snap.write(w);
         mgr->send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, w.buf);
-        Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s id=%u moved=%d",
-            sender_netid, target_netid, snap.section.c_str(), snap.item_id, moved ? 1 : 0);
+        Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s id=%u (transferred)",
+            sender_netid, target_netid, snap.section.c_str(), snap.item_id);
         return;
     }
 

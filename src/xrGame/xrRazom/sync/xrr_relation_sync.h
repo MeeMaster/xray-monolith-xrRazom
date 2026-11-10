@@ -2,7 +2,7 @@
 
 #include <steam/steamnetworkingtypes.h>
 
-class XrrReader;
+struct XrrReader;
 struct PeerPlayerData;
 
 // Relations and goodwill between host NPCs and a peer's proxy.

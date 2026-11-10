@@ -314,7 +314,7 @@ static XrrBootHold boot_abort_superseded(XrrNetManager* mgr, pcstr reason)
     }
     mgr->requeue_superseded_boot(front);
 
-    xrr_world_entry().clear_boot_latches();
+    xrr_world_entry().clear_boot_in_flight();
     xrr_world_entry().drop_held_actor_state("boot superseded");
     xrr::worldrows::peer_reset("boot superseded");
     xrr::worldseed::peer_drop_pending();

@@ -989,8 +989,6 @@ The stream is quiet by design. What there is:
   …` (the PBA peer half stayed off); `momopate_pba_tweaks missing …`.
 - `[xrRazom][companion] npcx snapshot: N infos (M chunks) -> peer …` at a join with companions;
   `[xrRazom][companion] trade-buy: … is not assigned … — refused`.
-- `XRR_TRACE_MONSTER_LOCO` (`ai/xrr_ai_broadcast.cpp`) turns on `[xrRazom][monster-bcast]` per-monster
-  traces; it is a compile-time switch.
 
 To see what an install was running with, read the `xrr_` console-variable block near the top of its
 log: a reset `user.ltx` (for example `xrr_host_session off`) shows there before it shows as a join
