@@ -28,6 +28,17 @@ namespace CPU
 
 static u32 init_counter = 0;
 
+#if XRCORE_PROFILER == PROFILER_OPTICK
+static DWORD s_prof_main_thread = 0;
+
+void xr_prof_worker_thread()
+{
+	if (GetCurrentThreadId() == s_prof_main_thread)
+		return;
+	static thread_local Optick::ThreadScope scope("X-Ray Worker Thread");
+}
+#endif
+
 //extern char g_application_path[256];
 
 //. extern xr_vector<shared_str>* LogFile;
@@ -44,6 +55,9 @@ void xrCore::_initialize(LPCSTR _ApplicationName, xrLogger::LogCallback cb, BOOL
 	xr_strcpy(ApplicationName, _ApplicationName);
 	if (0 == init_counter)
 	{
+#if XRCORE_PROFILER == PROFILER_OPTICK
+		s_prof_main_thread = GetCurrentThreadId();
+#endif
 #ifdef XRCORE_STATIC
 		_clear87();
 		_control87(_PC_53, MCW_PC);

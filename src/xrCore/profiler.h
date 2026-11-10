@@ -14,6 +14,10 @@
 #if XRCORE_PROFILER == PROFILER_OPTICK
 #	include "../3rd party/optick-git/src/optick.h"
 #	define PROF_THREAD(Name) OPTICK_THREAD(Name)
+// From a task body: registers a pool thread once, for its life, and never the main thread. A scope
+// per task leaves Optick's per-thread storage pointer on a record it marks dead, then frees.
+void xr_prof_worker_thread();
+#	define PROF_WORKER_THREAD() xr_prof_worker_thread()
 #	define PROF_START_CAPTURE() OPTICK_START_CAPTURE()
 #	define PROF_STOP_CAPTURE() OPTICK_STOP_CAPTURE()
 #	define PROF_SAVE_CAPTURE(Name) OPTICK_SAVE_CAPTURE(Name)
@@ -29,6 +33,7 @@
 #	define STOP_PROFILE		}
 
 #	define PROF_THREAD(Name)
+#	define PROF_WORKER_THREAD()
 #	define PROF_START_CAPTURE()
 #	define PROF_STOP_CAPTURE()
 #	define PROF_SAVE_CAPTURE(Name)

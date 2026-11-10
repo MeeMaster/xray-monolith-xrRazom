@@ -86,7 +86,7 @@ void CALifeGraphRegistry::setup_current_level()
 	this_thread_id = GetCurrentThreadId();
 	level_load.run([=]()
 	{
-		if (this_thread_id != GetCurrentThreadId()) { PROF_THREAD("X-Ray PPL Thread") }
+		if (this_thread_id != GetCurrentThreadId()) { PROF_WORKER_THREAD(); }
 		Level().Load(levelid);
 	});
 

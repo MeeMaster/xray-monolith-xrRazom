@@ -30,7 +30,8 @@ BOOL mt_SchedulerRT = FALSE;
 
 void XRay::Engine::PreRenderThread()
 {
-	PROF_THREAD("Secondary Task 1");
+	PROF_WORKER_THREAD();
+	PROF_EVENT("Secondary Task 1");
 
 	if (g_pGamePersistent && g_pGamePersistent->pEnvironment && g_pGamePersistent->pEnvironment->eff_Rain)
 	{
@@ -47,7 +48,8 @@ void XRay::Engine::PreRenderThread()
 
 void XRay::Engine::PreRenderPostTransformsThread()
 {
-    PROF_THREAD("Secondary Task 1.1");
+    PROF_WORKER_THREAD();
+    PROF_EVENT("Secondary Task 1.1");
     {
         PROF_EVENT("seqParallelRender");
         for (auto& it : Device.seqParallelRender)
@@ -65,8 +67,7 @@ struct SpatialSnapshot
 };
 void XRay::Engine::CalculateBonesThread()
 {
-	PROF_THREAD("Secondary Task 3");
-
+	PROF_WORKER_THREAD();
 	PROF_EVENT("CalculateBones");
 
 	if (!g_SpatialSpace) return;
@@ -228,8 +229,9 @@ extern BOOL psLua_ParallelGC;
 int psLua_ParallelGC_CallAmount = 25;
 void XRay::Engine::GameThread()
 {
-	PROF_THREAD("Secondary Task 2")
-		
+	PROF_WORKER_THREAD();
+	PROF_EVENT("Secondary Task 2");
+
 	// we has granted permission to execute
 	if (g_hud)
 	{

@@ -20,6 +20,36 @@ Where files live: `xrDebug_macros.h`, `net_utils.h` and `blackbox/` are in `src/
 - [The vanilla engine baseline](#the-vanilla-engine-baseline) — the commit the 1.5.3 exe came from.
 - [When the exe disagrees with the source](#when-the-exe-disagrees-with-the-source) — link-time
   optimization folded a flag, and how to check the shipped code.
+- [Optick threads in ProfiledDX11](#optick-threads-in-profileddx11) — why a pool thread registers
+  once for its life, not per task.
+
+## Optick threads in ProfiledDX11
+
+**Vanilla: the `PROF_*` macros (`src/xrCore/profiler.h`) reach Optick only in `ProfiledDX11`**, which
+defines `XRCORE_PROFILER`; every other configuration compiles them to nothing. `PROF_THREAD` is a scoped
+`Optick::ThreadScope`: it registers the thread and unregisters it when the scope ends.
+
+**MT upstream registered task bodies per task**: `{ PROF_THREAD("X-Ray PPL Thread") }` in eight PPL
+tasks, a scope that ends at once, and `PROF_THREAD("Secondary Task 1/1.1/2/3")` in the four
+`EngineThreading.cpp` task functions, which `Device.secondary_tasks` runs on pool threads. In Optick 1.4
+(`optick_core.cpp`) a per-task scope breaks a capture:
+1. During a capture `Core::UnRegisterThread` only marks the record dead (`isAlive = false`). The
+   thread's `Core::storage` still points at it, and `Event::Start` checks nothing but that pointer, so
+   the thread keeps appending events.
+2. On stop, `ThreadEntry::Activate(OFF)` skips dead records, so those pointers survive. `DumpFrames`
+   then serializes buffers the workers are still appending to, with no lock between them.
+3. `CleanupThreadsAndFibers` frees the dead records after the dump; the next event on that worker
+   writes into freed memory.
+
+Observed on `develop-mt`: one capture arrived intact, then 13 s later the game crashed in
+`Optick::Event::Start` under `PreRenderThread`, on a freed "Secondary Task" record.
+
+**xrRazom: a task body calls `PROF_WORKER_THREAD()`** (`xr_prof_worker_thread` in `xrCore.cpp`): one
+`static thread_local` scope named "X-Ray Worker Thread", so each pool thread has one live record,
+unregistered at thread exit. It skips the main thread, recorded at `xrCore::_initialize`, because a
+`task_group::wait()` there can run a task inline. One pool thread runs every kind of task, so the task's
+name is a `PROF_EVENT` on the timeline, not a thread name. `PROF_THREAD` stays for a thread whose whole
+body is the scope (`thread_spawn` in `_math.cpp`, the logger).
 
 ## When the exe disagrees with the source
 
