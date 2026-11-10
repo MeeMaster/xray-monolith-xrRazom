@@ -391,4 +391,35 @@
 	<string id="st_xrr_hf_stove_syncing">
 		<text>Хранилище печи ещё синхронизируется - попробуйте снова.</text>
 	</string>
+
+	<!-- Session notices -->
+	<string id="st_xrr_connected_as_host">
+		<text>Подключено к серверу как хост</text>
+	</string>
+	<string id="st_xrr_connected_as_client">
+		<text>Подключено к серверу как клиент</text>
+	</string>
+	<string id="st_xrr_host_steam_active">
+		<text>xrRazom: кооперативный хостинг через Steam активен\nДрузья могут присоединиться через оверлей Steam</text>
+	</string>
+	<string id="st_xrr_host_lan_started">
+		<text>xrRazom: LAN-сервер запущен на порту %s</text>
+	</string>
+	<string id="st_xrr_host_start_failed">
+		<text>xrRazom: не удалось запустить сервер</text>
+	</string>
+	<string id="ui_xrr_unnamed_peer">
+		<text>игрок %s</text>
+	</string>
+	<string id="st_xrr_npc_busy_talking">
+		<text>NPC занят разговором с другим игроком</text>
+	</string>
+
+	<!-- Texts base Anomaly and mods hardcode in English -->
+	<string id="st_xrr_bribe_too_close">
+		<text>Вы подходите слишком близко к группировке %s!</text>
+	</string>
+	<string id="st_xrr_hf_no_fuel">
+		<text>У меня нет для этого топлива.</text>
+	</string>
 </string_table>

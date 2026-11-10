@@ -392,4 +392,35 @@
 	<string id="st_xrr_hf_stove_syncing">
 		<text>The stove's storage is still syncing - try again.</text>
 	</string>
+
+	<!-- Session notices -->
+	<string id="st_xrr_connected_as_host">
+		<text>Connected to server as host</text>
+	</string>
+	<string id="st_xrr_connected_as_client">
+		<text>Connected to server as client</text>
+	</string>
+	<string id="st_xrr_host_steam_active">
+		<text>xrRazom: Steam co-op hosting active\nFriends can join via the Steam overlay</text>
+	</string>
+	<string id="st_xrr_host_lan_started">
+		<text>xrRazom: LAN server started on port %s</text>
+	</string>
+	<string id="st_xrr_host_start_failed">
+		<text>xrRazom: failed to start server</text>
+	</string>
+	<string id="ui_xrr_unnamed_peer">
+		<text>peer %s</text>
+	</string>
+	<string id="st_xrr_npc_busy_talking">
+		<text>NPC is busy talking to another player</text>
+	</string>
+
+	<!-- Texts base Anomaly and mods hardcode in English -->
+	<string id="st_xrr_bribe_too_close">
+		<text>You are getting too close to a %s!</text>
+	</string>
+	<string id="st_xrr_hf_no_fuel">
+		<text>I don't have any fuel for this.</text>
+	</string>
 </string_table>

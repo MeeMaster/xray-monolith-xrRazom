@@ -90,7 +90,8 @@ function OnPlayerDisconnected(player_netid, nickname, was_ready)
     -- The proxy is already released by the time this fires.
     xrr_peer_hud.refresh_party()
     if db.actor then
-        local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))
+        local name = (nickname and nickname ~= "") and nickname
+            or string.format(game.translate_string("ui_xrr_unnamed_peer"), tostring(player_netid))
         if was_ready then
             deferred_tip(tostring(player_netid) .. "_left",
                 string.format(game.translate_string("ui_xrr_join_left"), name), 10000)

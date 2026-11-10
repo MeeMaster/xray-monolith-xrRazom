@@ -51,7 +51,8 @@ function OnConnected(state)
         role, tostring(level.present()), tostring(GameLoaded))
     local on_fake = level.present() and level.name() == "fake_start"
     if level.present() and not on_fake then
-        news_manager.send_tip(db.actor, "Connected to server as " .. role, nil, "nano", 20000)
+        local text_id = state and "st_xrr_connected_as_host" or "st_xrr_connected_as_client"
+        news_manager.send_tip(db.actor, game.translate_string(text_id), nil, "nano", 20000)
     elseif not GameLoaded or on_fake then
         log("[xrRazom] OnConnected | client pre-game: awaiting host level info")
     else
@@ -64,11 +65,12 @@ function OnHostAutoStarted(mode, port)
     CreateTimeEvent("xrr", "xrr_host_notify", 5, function()
         if not (db.actor and db.actor:alive()) then return true end
         if mode == 2 then
-            news_manager.send_tip(db.actor, "xrRazom: Steam co-op hosting active\nFriends can join via the Steam overlay", nil, nil, 10000)
+            news_manager.send_tip(db.actor, game.translate_string("st_xrr_host_steam_active"), nil, nil, 10000)
         elseif mode == 1 then
-            news_manager.send_tip(db.actor, "xrRazom: LAN server started on port " .. tostring(port), nil, nil, 10000)
+            news_manager.send_tip(db.actor, string.format(game.translate_string("st_xrr_host_lan_started"),
+                tostring(port)), nil, nil, 10000)
         else
-            news_manager.send_tip(db.actor, "xrRazom: failed to start server", nil, nil, 10000)
+            news_manager.send_tip(db.actor, game.translate_string("st_xrr_host_start_failed"), nil, nil, 10000)
         end
         return true
     end)
@@ -869,7 +871,7 @@ end
 
 _G.xrr_on_npc_lock_denied = function()
     if db.actor then
-        news_manager.send_tip(db.actor, "NPC is busy talking to another player", nil, "nano", 4000)
+        news_manager.send_tip(db.actor, game.translate_string("st_xrr_npc_busy_talking"), nil, "nano", 4000)
     end
 end
 
