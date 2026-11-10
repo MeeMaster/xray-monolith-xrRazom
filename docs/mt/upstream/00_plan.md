@@ -70,7 +70,8 @@ then carries upstream's changelog for the release doc.
   shared with the peer's no-mirror fallback in `xrr_apply_monster_ability_effect`
   (`net/xrr_rpc_monster_ability.cpp`) ([`02_2026.7.13.md`](02_2026.7.13.md)).
 - `SPAWN_VERSION` (`xrServerEntities/xrServer_Objects.h`): ours is 129 (the modular-scope STATE
-  byte, [decisions.md](../decisions.md#engine-edits-that-change-single-player)), upstream's is 128. On
+  byte, row S1 of [upstream-divergence.md](../../engine/upstream-divergence.md#formats), owed: the
+  format rule forbids spending an upstream version number), upstream's is 128. Until S1 is fixed, on
   any upstream change to `SPAWN_VERSION` or to a `STATE_Read` / `STATE_Write` version branch,
   renumber ours above upstream's. The `static_assert` in `spawn_packs.cpp` catches only a bump to a
   value other than 129; an upstream bump to 129 merges silently, so read this file every merge

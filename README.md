@@ -17,19 +17,21 @@ xrRazom lives in two trees:
 - `src/xrGame/xrRazom/` — C++ (XrrNetManager, mirror/proxy registries, RPC handlers, sync modules).
 - `xrRazom/gamedata/scripts/` — Lua callbacks, MCM, RPC handler shims, UI overrides.
 
-A small number of engine files are edited directly, but every edit is gated
-behind `xrr_engine_bridge.h` predicates so the baseline path is byte-for-byte
-unchanged when xrRazom is inactive. See [CLAUDE.md](CLAUDE.md) for the full
-architecture, message protocol, and contribution rules.
+Engine files are edited directly too. Co-op hooks sit behind
+`xrr_engine_bridge.h` predicates, so solo play runs the upstream path; engine
+fixes and features that change solo play on purpose are listed in
+[docs/engine/upstream-divergence.md](docs/engine/upstream-divergence.md).
+See [CLAUDE.md](CLAUDE.md) for the full architecture, message protocol, and
+contribution rules.
 
 ## Building the engine
 
 Toolchain: VS2022 + Windows SDK 10.0.22621.0 + v143 + `/std:c++17`.
 Solution `src/engine-vs2022.sln`, project `src/xrGame/xrRazom/xrRazom.vcxproj`.
 
-The [build.ps1](build.ps1) script handles MSBuild + deploy to the two test
-installs (`D:\Games\Anomaly xrRazom\` host, `D:\Games\Anomaly xrRazom Peer\`
-Sandboxie peer).
+The [build.ps1](build.ps1) script handles MSBuild + deploy to the
+install roots declared in the gitignored `build.local.ps1` (see
+`build.local.example.ps1`).
 
 ```powershell
 .\build.ps1                  # DX11-AVX + deploy
@@ -39,7 +41,7 @@ Sandboxie peer).
 ```
 
 Script edits always go in `xrRazom/gamedata/scripts/` — never edit the
-`D:\Games\...` install directly; `build.ps1 -SkipBuild` is the deploy path.
+an install's `gamedata` directly; `build.ps1 -SkipBuild` is the deploy path.
 
 ## Building GameNetworkingSockets from source
 
@@ -124,7 +126,7 @@ Two artifacts move into `xray-monolith-xrRazom`:
 
 Then bump [`src/xrGame/xrRazom/core/xrr_gns_version.h`](src/xrGame/xrRazom/core/xrr_gns_version.h)
 with the new DLL's SHA256, rebuild the engine (`build.ps1`), and verify the
-standalone-GNS path (the Sandboxie peer install) connects cleanly. The
+standalone-GNS path (a peer install running without Steam) connects cleanly. The
 relinked engine's PE import table now references `GameNetworkingSockets.dll`
 directly — no rename hack at deploy time.
 

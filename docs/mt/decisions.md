@@ -40,57 +40,12 @@ and no cherry-picks in either direction. MT-origin failures (races, tick orderin
 in their own commits, never mixed with mod patches or gap fixes. Recorded: `CLAUDE.md`, "GAMMA
 mod-issue triage".
 
-**An engine edit is an xrRazom addition or an attributable fix; anything else is restored to
-upstream.** Every engine-side change either sits behind an `xrr_engine_bridge.h` predicate or names
-the commit that explains it. A deviation with neither is restored. Never rewrite an engine file from
+**An engine edit is a co-op hook, a recorded fix or feature, or it is restored to upstream.** Every
+engine-side change either sits behind an `xrr_engine_bridge.h` predicate or has a row in
+[../engine/upstream-divergence.md](../engine/upstream-divergence.md). A deviation with neither is
+restored. Never rewrite an engine file from
 a non-MT reference copy; edit it in place. A three-way merge keeps a deletion silently, which is how
 two `creationGuard` calls were lost. Checked per batch by [upstream/00_plan.md](upstream/00_plan.md) §5.
-
-## Engine edits that change single-player
-
-The rule above asks for solo to be byte-for-byte upstream. These edits are not gated and change solo
-or the host. Checked against upstream MT `871e24912` (2026.10.11).
-
-**Accepted.** Each stays ungated on purpose:
-- **Relaxed stance and binocular torso slot** (`CActor::g_SetAnimation`, `ActorAnimation.cpp`;
-  `9bb4c2e4c`, `f0539eac1`, `fa63c5331`): the binocular torso slot is fixed at 13, the relaxed
-  `norm_*_1` overlays and the relaxed-safemode torso apply to the solo player. (A strapped active
-  weapon also poses as unarmed, but only stalkers, mirrors and avatars set `strapped_mode`.) User
-  decision 2026-07-09.
-- **Modular scope index on the server entity** (`af1ec8f78`): `CSE_ALifeItemWeapon` carries
-  `u8 m_cur_scope`; `STATE_Write` appends it after the grenade byte, `STATE_Read` reads it only for
-  spawn version > 128 with bytes left (a Lua-built `utils_stpk` packet ends at the grenade byte).
-  `CWeapon::net_Spawn` takes it instead of the random roll, and `sync_cur_scope_to_server` writes the
-  client index back (also from `CWeapon::set_cur_scope`, `CWeaponMagazined::Attach`, `DetachScope`).
-  In solo a modular optic now survives an offline switch, which used to clear the client data and
-  re-roll it (save/load already kept it through `CWeapon::save` / `load`). `SPAWN_VERSION` is 129
-  (upstream 128), so every save is stamped 129; pre-129 saves load with one roll. Whether an upstream
-  128 exe reads a 129 save is unverified.
-- **Deterministic CRC32** (`crc32`, `xrCore/crc32.cpp`; `80fccc934`): the SSE4.2 dispatch is gone
-  because that path computes CRC-32C, so results differed across CPUs and the HELLO fingerprint could
-  not compare. Costs a slower CRC and one shader-cache rebuild.
-- **Name-translation map** (`TranslateName`, `xrServer_Objects_ALife_Monsters.cpp` →
-  `xrr_note_name_translation`, `sync/xrr_news_i18n.cpp`; `bca999231`): a lock and a map insert per
-  translated name (capped at 8192). Names translate at NPC load, often before a session starts, so
-  the map must fill regardless.
-- **Attachment tuner in release** (`UIGameSP.cpp`, `attachable_item.cpp`, `console_commands.cpp`
-  `dbg_adjust_attachable_item`; `ddea217ee`): hooked on every key press and render, inert until an
-  item is picked. Upstream keeps it under `#ifdef DEBUG`.
-- **Branding and two key actions**: `CStringTable::Init` appends the xrRazom version to the game
-  version and load-screen header; `kXRR_TAG` / `kXRR_CHAT` sit before `kLASTACTION`
-  (`xr_level_controller.h`).
-
-**Owed — gate or restore:**
-
-| Edit | Function (file), commit | Solo / host effect | Fix |
-| --- | --- | --- | --- |
-| L1 | `CControlAnimationBase::update` (`control_animation_base_update.cpp`), `select_animation` (`control_animation_base.cpp`); `f91c15cdf`, `fafbefdb5` | Attack no longer early-returns while an override animation is set, and `SelectVelocities()` is skipped whenever one is: burer gravi/shield/tele, chimera, controller, bloodsucker sleep, attack-on-run | Gate the override term on `xrr_mirror_anim` |
-| L2 | `CCustomZone::net_Spawn` (`CustomZone.cpp`); `fdddf4c77` via merge `450270b66` | `\|\| !xrr_zone_state_is_remote()` is always true off-peer, so a zone loaded disabled plays idle particles in solo and on the host. Written on ST, where vanilla had no test; on MT it undoes upstream's `034bcccb9` | Restore plain `if (IsEnabled())` |
-| L3 | `CPolterTele::update_schedule`, `tele_raise_objects`, `tele_fire_objects` (`poltergeist_telekinesis.cpp`); `150863434` | Telekinesis needs `EnemyMan.get_enemy()`: a polter with no registered enemy stops throwing, and one with an NPC enemy throws at the NPC instead of the actor. `tele_find_objects` already falls back to `Actor()` | Fall back to `Actor()` at the other three |
-| L4 | `CPoltergeist::update_detection` (`poltergeist.cpp`; `3029e05a5`); `CControllerPsyHit::check_start_conditions` (`controller_psy_hit.cpp`), `CController::net_Relcase` (`controller.cpp`; `17f7d3036`) | `m_last_actor_pos` is not refreshed during an ignore window, so the first speed sample after it spans the whole window; the detection post-process threshold changed; psy-hit needs a live actor and deactivates when its target is released | Review against upstream |
-| L5 | `CActor::net_Spawn` (`Actor_Network.cpp`); `9e5571a32` | Money is set only when the balance is 0, so a balance Lua gave earlier beats the saved one | Gate on session |
-| L6 | `CWeapon::shedule_Scale` (`Weapon.cpp`); `e71553f5d` | Any held weapon schedules by its owner's distance, not its own; near-zero visible effect | Owner path only when `xrr_nearest_peer_dist_sq() >= 0` |
-| L7 | `CInifile::record_loaded_file` (`xrCore/Xr_ini.cpp`); `9c5fdf4fe` | Every ini load CRCs the file and inserts into a map, used only by the HELLO config diff | Gate or make lazy |
 
 **True multicore Lua is a non-goal.** One `lua_State` cannot run on two cores. Real parallelism
 needs isolated VMs that exchange copied messages, and Anomaly is built the other way:
@@ -145,4 +100,4 @@ it only if a profile shows A* spikes.
 - Clamping the a-life switch distance during a session. A Lua `alife():set_switch_distance` also
   moves the NPC view range (`CCustomMonster::update_range_fov` uses the online distance as the view
   far plane), and nothing clamps it.
-- The owed single-player edits L1–L7 above.
+- The owed engine edits in [../engine/upstream-divergence.md](../engine/upstream-divergence.md#owed).

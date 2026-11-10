@@ -4,9 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-xrRazom is a peer-to-peer co-op networking layer bolted onto STALKER Anomaly (xray-monolith engine). Its own code lives in `src/xrGame/xrRazom/` (C++) and `xrRazom/gamedata/scripts/` (Lua), but it **does** modify engine files directly where needed — added methods (e.g. `CWeaponMagazined::RefillMagazineForMirror`), gated branches (e.g. the mirror path in `CAI_Stalker::OnItemDrop`), and small defensive fixes.
+xrRazom is a peer-to-peer co-op networking layer bolted onto STALKER Anomaly (xray-monolith engine). Its own code lives in `src/xrGame/xrRazom/` (C++) and `xrRazom/gamedata/scripts/` (Lua), and it modifies engine files where that is the right place — added methods (e.g. `CWeaponMagazined::RefillMagazineForMirror`), gated branches (e.g. the mirror path in `CAI_Stalker::OnItemDrop`), engine fixes, and engine features.
 
-The constraint is **behavioural, not territorial**: never change vanilla / single-player behaviour unless that *is* the task. Every engine-side edit must be guarded by the `xrr_engine_bridge.h` predicates (`xrr_is_host()`, `xrr_peer_world()`, `xrr_is_npc_mirror(obj)`, `xrr_is_remote_authored(obj)`, `xrr_is_player_dummy(id)`, session-active checks) so the baseline code path is byte-for-byte unchanged when xrRazom is inactive. Prefer `xrr_engine_bridge.h` free-function injection for non-trivial logic (keeps engine files clean); keep inline engine edits minimal, guarded, and commented as xrRazom.
+### Engine edits: three kinds
+
+Sort every engine edit by one test: **is it correct with no co-op session at all?**
+
+- **Co-op hook** — no: it is only right because a host, peer or mirror exists. Gate it on the `xrr_engine_bridge.h` predicates (`xrr_is_host()`, `xrr_peer_world()`, `xrr_is_npc_mirror(obj)`, `xrr_is_remote_authored(obj)`, `xrr_is_player_dummy(id)`, session-active checks) so solo runs the upstream path. Non-trivial logic goes behind a bridge free function; the engine file keeps a call and a few lines, commented as xrRazom.
+- **Engine fix** — yes, it corrects a defect (crash, race, use-after-free, plainly wrong behaviour). Ungated and inline, with no xrRazom include, in its own `fix(engine):` commit that carries no co-op work, so it stays portable to upstream as-is.
+- **Engine feature** — yes, an intended change or extension that solo is better for, e.g. one actor animation state machine serving both the avatar and the third-person actor, or MP paths the engine never finished. Ungated, in its own commit. Where a solo player would notice and might not want it, prefer a config default that keeps upstream behaviour.
+
+Every ungated behaviour change — fix or feature — gets a row in `docs/engine/upstream-divergence.md` in the same commit. An edit that is neither gated nor recorded there is a defect: gate it, record it, or restore upstream.
+
+**Formats are stricter.** A save, spawn or wire format change never spends upstream's version numbers (`SPAWN_VERSION` and its kin): extend with a length-checked trailing field or tag that an upstream reader never reaches, so neither side misreads the other's saves when upstream bumps its own version.
+
+Merge cost comes from hunk size inside upstream functions, not from whether a hunk is gated: a 100-line gated block conflicts on every merge, a one-line fix does not. "Engine feature" is no way around *align with vanilla* below — extending what the engine left unfinished qualifies; rewriting a working vanilla mechanism because co-op found it awkward is a co-op hook in disguise.
 
 ---
 
@@ -162,6 +174,7 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
 - `docs/engine/networking.md` — network threads, the dispatch pumps and when a message may dispatch, sending and reach, clock sync, the NPC stream, wire traps.
 - `docs/engine/render-physics-anim.md` — objects never drawn after a load-time spawn, outfit visuals and bone callbacks, torso hold clips, corpse and grab physics, throws, weather switching, the `rs_stats` profiler.
 - `docs/engine/threads-timing.md` — the MT frame and what runs on which thread, the scheduler's two queues, Lua on workers, which xrRazom hooks run on a worker (and the rules for a new one), the threading console variables, the level loader, frame time during a join, MT upstream merges. The MT track's standing decisions and merge record are in `docs/mt/`.
+- `docs/engine/upstream-divergence.md` — every ungated engine change from upstream (fixes, features, formats) and the ones still owed a gate or a restore; the upstream-merge checklist.
 - `docs/engine/ui-dxml-fonts.md` — script windows and their callbacks, the Lua inventory and trade windows, dxml and XML loading, the options store and console variables, map spots, fonts and HUD text.
 - `docs/engine/vanilla-game-logic.md` — info portions and their replication, the encyclopedia funnel, relations and goodwill, the `reset_all_relations` bug, level-transition seams, time events, level sizes.
 
