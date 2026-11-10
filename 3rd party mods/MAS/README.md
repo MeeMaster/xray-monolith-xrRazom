@@ -22,7 +22,8 @@ other into `3rd party mods/MAS/gamedata/`:
    scope re-roll visible)
 
 `2. Vanilla weapons (optional)` (HUD meshes and animations for the vanilla
-rifles) and `5. Dev Kit (optional)` are not staged.
+rifles) and `5. Dev Kit (optional)` are not staged. `tools\fetch_mods.ps1 -From <folder>`
+does this from the downloaded zip.
 
 ## Deployment
 

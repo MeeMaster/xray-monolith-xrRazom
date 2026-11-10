@@ -14,6 +14,8 @@ are **gitignored**: it's another author's redistributable content. To build with
 it, download the package above and extract the FOMOD **Main** plugin's `gamedata`
 to `3rd party mods/FDDA/gamedata/`. Optional FOMOD addon "Asnens cig animation"
 goes to `addons/` (not deployed). This README is the only tracked file here.
+`tools\fetch_mods.ps1 -From <folder>` extracts the Main `gamedata` from the
+downloaded package.
 
 ## Deployment
 
