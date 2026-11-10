@@ -47,6 +47,9 @@ void xrr_erase_monster_ability_state(u16 client_id)
     s_shield_particle_time.erase(client_id);
 }
 #include "CustomMonster.h"
+#include "CharacterPhysicsSupport.h"
+#include "PHMovementControl.h"
+#include "../../../xrPhysics/PHCharacter.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/stalker/ai_stalker_impl.h"
 #include "stalker_movement_manager_smart_cover.h"
@@ -187,6 +190,35 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
     {
         mon->NET.back().fHealth = health;
     }
+}
+
+void xrr_mirror_follow_capsule(CCustomMonster* mon)
+{
+    CCharacterPhysicsSupport* cps = mon->character_physics_support();
+    if (!cps || !cps->movement()->CharacterExist()) return;
+    CPHMovementControl* mc = cps->movement();
+
+    // The stream's own velocity, so a prop the capsule touches takes real momentum. XZ
+    // only: overwriting Y each frame cancels gravity, and the disabling tracker then
+    // sleeps the body, which stops its contacts.
+    const auto& net = mon->NET;
+    if (net.size() >= 2)
+    {
+        const auto& a = net[net.size() - 2];
+        const auto& b = net.back();
+        CPHCharacter* ch = mc->PHCharacter();
+        if (ch && b.dwTimeStamp > a.dwTimeStamp)
+        {
+            Fvector v;
+            v.sub(b.p_pos, a.p_pos).mul(1000.f / float(b.dwTimeStamp - a.dwTimeStamp));
+            ch->SetMaximumVelocity(_sqrt(v.x * v.x + v.z * v.z));
+            ch->SetAcceleration(Fvector().set(v.x * 10.f, 0.f, v.z * 10.f));  // |accel| = 10 × max speed
+        }
+    }
+    mc->EnableCharacter();
+
+    // Not TryPosition: its DoCollideObj guard holds the body while any dynamic contact exists.
+    mc->SetPosition(mon->Position());
 }
 
 void apply_strapped_mode(CAI_Stalker* st, u8 flags)

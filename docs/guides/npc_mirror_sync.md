@@ -189,6 +189,13 @@ that buffer are in [NPC refresh and interpolation](../engine/actor-avatar-npc.md
   update pass ([networking.md](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)). A raw
   write to a mirror that `UpdateCL` drives is drawn for one frame and then snaps back to the
   interpolated pose: a visible twitch.
+- **The capsule follows the drawn pose.** Launcher rounds, props and the actor hit a creature's capsule,
+  which only the AI path step a mirror skips would move
+  ([render-physics-anim.md](../engine/render-physics-anim.md#physics)); without a follow it stays where
+  the mirror spawned. `xrr_mirror_follow_capsule` (`mirror/xrr_mirror_apply.cpp`) runs from the
+  live-mirror branch of `CAI_Stalker::UpdateCL` and `CBaseMonster::UpdateCL`: it feeds the stream's XZ
+  velocity, keeps the body enabled and `SetPosition`s it to `Position()`. A dormant or stale mirror,
+  posed by the apply above, keeps its old capsule †.
 
 **The torch.** `ITEM_STATE`'s `INV_F_ATTACHED` owns the torch's attach; the stream's torch bit only
 switches the light, and only while the mirror is alive. `MirrorRegistry::apply_npc_torch`

@@ -380,6 +380,8 @@ void CBaseMonster::UpdateCL()
 			XFORM().mulB_43(M);
 		}
 		XFORM().translate_over(saved_pos);
+
+		xrr_mirror_follow_capsule(this);
 	}
 
 	m_pPhysics_support->in_UpdateCL();

@@ -13,7 +13,6 @@
 #include "../../hit.h"
 #include "../../phdestroyable.h"
 #include "../../CharacterPhysicsSupport.h"
-#include "../../../xrPhysics/PHCharacter.h"  // CPHCharacter::SetAcceleration for mirror velocity-feed
 #include "../../script_entity_action.h"
 #include "../../game_level_cross_table.h"
 #include "../../game_graph.h"
@@ -1178,61 +1177,7 @@ void CAI_Stalker::UpdateCL()
 				// mirrors; g_fireParams fires from eye_matrix.
 				eye_pp_s0();
 
-				if (character_physics_support() && character_physics_support()->movement()->CharacterExist())
-				{
-					// Feed real linear XZ velocity to the mirror's ODE body so
-					// prop contact transfers true momentum (not the
-					// teleport-stomp default where dBodyGetLinearVel ≈ 0).
-					//
-					// XZ-only: replacing the body's full velocity each frame wipes
-					// gravity (Y component), which collapses CPHDisablingTranslational's
-					// mean-velocity tracker → ODE auto-disables the body → contacts
-					// stop firing → barrels/walls pass through the mirror at low
-					// horizontal velocity.  Preserve Y from the body itself; gravity
-					// + ground contact keep settling naturally.
-					//
-					// NET-sample delta is the only XZ source.
-					auto* mc = character_physics_support()->movement();
-					Fvector v;
-					bool have_xz = false;
-					if (NET.size() >= 2)
-					{
-						const auto& a = NET[NET.size() - 2];
-						const auto& b = NET.back();
-						const u32 dt_ms = (b.dwTimeStamp > a.dwTimeStamp)
-							? b.dwTimeStamp - a.dwTimeStamp : 0;
-						if (dt_ms > 0)
-						{
-							v.sub(b.p_pos, a.p_pos);
-							v.mul(1000.f / float(dt_ms));
-							have_xz = true;
-						}
-					}
-					if (have_xz)
-					{
-						if (auto* ch = mc->PHCharacter())
-						{
-							const float v_mag = std::sqrt(v.x*v.x + v.z*v.z);
-							ch->SetMaximumVelocity(v_mag);
-							Fvector accel;
-							accel.x = v.x * 10.f;  // engine convention: |accel| = 10 × max_vel
-							accel.y = 0.f;
-							accel.z = v.z * 10.f;
-							ch->SetAcceleration(accel);
-						}
-					}
-					// Belt+suspenders: explicit EnableCharacter() each frame so
-					// the body can't slip into the disabling tracker's "should
-					// disable" state on a brief low-motion window.
-					mc->EnableCharacter();
-
-					// NPC mirrors: hard-set body position to NET_Last each frame.
-					// Vanilla-MP pattern (Actor_Network.cpp:1324): remote actor
-					// position is set directly per-frame rather than via
-					// TryPosition, whose DoCollideObj guard (PHAICharacter.cpp:36)
-					// refuses to advance the body while a dynamic contact exists.
-					mc->SetPosition(NET_Last.p_pos);
-				}
+				xrr_mirror_follow_capsule(this);
 			}
 
 			if (g_Alive())

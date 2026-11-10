@@ -140,6 +140,11 @@ class CGameObject;
 // For a mirror NPC or mirror corpse; the caller then returns without its own hit body.
 void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit);
 
+// Live mirror, each UpdateCL once XFORM holds the drawn pose. Missiles, props and the
+// actor collide with the capsule, which vanilla moves only from the skipped AI path step.
+class CCustomMonster;
+void xrr_mirror_follow_capsule(CCustomMonster* mon);
+
 // Call before the invulnerability gate: the proxy stays immune, the peer takes the hit.
 void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
 

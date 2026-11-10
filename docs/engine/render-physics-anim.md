@@ -31,7 +31,7 @@ what this repo adds.
   list, the shared `m_FPCam`, the pick follows the camera, HUD FOV, script hand anims and stopping
   them, movement bob, `hud_adjust` scope, `custom_ui_func`, input order.
 - [Physics](#physics) — dead-body collision, kinematic ragdoll playback, grabs, the weapon grafted
-  into a corpse, a throw's first contact.
+  into a corpse, a throw's first contact, the live creature's capsule.
 - [Weather](#weather) — `SetWeather` forced and deferred.
 - [The frame profiler](#the-frame-profiler) — `rs_stats`, what it measures, why its timers read 0,
   extending it.
@@ -285,6 +285,16 @@ and the arc deflects.
 
 **xrRazom:** `CMissile::peer_activate_throw` re-launches a peer's throw from the sent origin and
 velocity. It sets the thrower as callback data in the same way.
+
+**Vanilla: a live creature's physics collision is its capsule, and only its path step moves it.**
+Rockets and grenade-launcher rounds explode on an ODE contact (`CCustomRocket::ObjectContactCallback`),
+and props and the actor also collide with a live creature's `CPHMovementControl` capsule. Bullets do not:
+they trace the visual's collision model. The AI's path step (`CMovementManager`,
+`movement_manager_physic.cpp`) moves the capsule and copies the position back to the object. Writing
+`XFORM` moves only the model and the bullet target; the capsule stays put.
+
+**xrRazom:** a mirror skips that path step, so `xrr_mirror_follow_capsule` sets the capsule to the
+drawn pose each frame ([npc_mirror_sync.md](../guides/npc_mirror_sync.md#peer-applying-a-sample)).
 
 ## Weather
 
