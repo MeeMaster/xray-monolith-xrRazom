@@ -55,6 +55,7 @@
 #include <iterator>
 
 void xrr_set_news_sound(LPCSTR sound);
+void xrr_tick_wnd_script_register(lua_State* L);
 
 using namespace luabind;
 
@@ -1434,4 +1435,5 @@ void xrr_script_register(lua_State* L)
     lua_register(L, "xrr_share_news_from", &lua_share_news_from);
     lua_register(L, "xrr_news_share_scope_open", &lua_news_share_scope_open);
     xrr_news_origins_clear();
+    xrr_tick_wnd_script_register(L);
 }

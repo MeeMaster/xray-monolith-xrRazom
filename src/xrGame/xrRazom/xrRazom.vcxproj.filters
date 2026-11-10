@@ -670,5 +670,8 @@
     <ClCompile Include="ui\xrr_message_box_bridge.cpp">
       <Filter>ui</Filter>
     </ClCompile>
+    <ClCompile Include="ui\xrr_tick_wnd.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
   </ItemGroup>
 </Project>

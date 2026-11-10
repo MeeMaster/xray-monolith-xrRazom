@@ -29,21 +29,25 @@ local DEFAULT_ICON = "ui_inGame2_neutral_0"
 HUD = nil
 local armed = false
 
--- The engine calls a rendered script window's Update every frame, whatever its body
--- does, so the panel is in the render list only while there is a party to draw. A
--- peer always has the host's slot; the host has one once a peer's avatar spawns.
+-- The panel is in the render list only while there is a party to draw. A peer
+-- always has the host's slot; the host has one once a peer's avatar spawns.
 function refresh_party()
     if not armed then return end
     if XrrIsConnected() or XrrPlayers():GetPeerCount() > 0 then
         if HUD == nil then
             HUD = UIPeerList()
-            get_hud():AddDialogToRender(HUD)
+            get_hud():AddDialogToRender(HUD.wnd)
         end
     elseif HUD ~= nil then
         HUD:PlaceCompanionList(false)
-        get_hud():RemoveDialogToRender(HUD)
+        get_hud():RemoveDialogToRender(HUD.wnd)
         HUD = nil
     end
+end
+
+-- XrrTickWnd's tick, every REFRESH_MS from C++.
+function repaint()
+    if HUD then HUD:Repaint() end
 end
 
 function activate_hud()
@@ -55,7 +59,7 @@ end
 
 function deactivate_hud()
     if HUD ~= nil then
-        get_hud():RemoveDialogToRender(HUD)
+        get_hud():RemoveDialogToRender(HUD.wnd)
         HUD = nil
     end
     armed = false
@@ -65,7 +69,7 @@ end
 
 function on_console_execute(name)
     if name == "hud_draw" and HUD then
-        HUD:Update(true)
+        HUD:Repaint()
     end
 end
 
@@ -80,11 +84,12 @@ local function slot_width(s)
     return w
 end
 
-class "UIPeerList" (CUIScriptWnd)
+-- Not a CUIScriptWnd: the engine would call its Lua Update every frame.
+class "UIPeerList"
 
-function UIPeerList:__init() super()
+function UIPeerList:__init()
+    self.wnd   = XrrTickWnd(REFRESH_MS, "xrr_peer_hud.repaint")
     self.slots = {}
-    self._tmr  = time_global()
     -- Mirrors axr_companions.clr_list; built here so GetARGB is bound by call time.
     self.clr_list = {
         def      = GetARGB(255, 255, 255, 255),
@@ -112,14 +117,12 @@ function UIPeerList:__init() super()
     self:InitControls()
 end
 
-function UIPeerList:__finalize() end
-
 function UIPeerList:InitControls()
     local xml = CScriptXmlInit()
     xml:ParseFile("ui_xrrazom_hud.xml")
     local hud_xml = utils_xml.get_hud_xml()
 
-    self.dialog = hud_xml:InitStatic("companion_list", self)
+    self.dialog = hud_xml:InitStatic("companion_list", self.wnd)
 
     for i = 1, MAX_SLOTS do
         local s = {}
@@ -205,14 +208,7 @@ function UIPeerList:PlaceCompanionList(in_session)
     end
 end
 
-function UIPeerList:Update(force)
-    CUIScriptWnd.Update(self)
-
-    local tg = time_global()
-    if force then self._tmr = tg - 1 end
-    if self._tmr >= tg then return end
-    self._tmr = tg + REFRESH_MS
-
+function UIPeerList:Repaint()
     local in_session = XrrIsHosted() or XrrIsConnected()
     local show = main_hud_shown() and get_console_cmd(1, "xrr_show_players_hp") and in_session
 

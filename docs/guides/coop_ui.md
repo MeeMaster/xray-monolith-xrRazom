@@ -47,14 +47,19 @@ column is moved left to make room (`PlaceCompanionList`); `axr_companions` itsel
 - A wounded player's portrait and name are tinted red
   ([wounded and rescue](player_sync.md#wounded-and-rescue)).
 
-**The panel is in the HUD render list only while there is a party.** The engine calls a rendered
-script window's `Update` every frame (`CWrapperBase::Update` in `ui/uiscriptwnd_script.h`), so the
-render list is the only gate that costs nothing. `xrr_peer_hud.refresh_party` adds the window when the
-player is connected (a peer always has the host's slot) or `XrrPlayers():GetPeerCount() > 0`, and
-removes it, putting the companion column back, when neither holds. It runs at `actor_on_first_update`
-and at the host's `OnClientReady` and `OnPlayerDisconnected`; a host alone runs no panel code. While
-added, `Update` repaints at most every 500 ms (`REFRESH_MS`), as vanilla's `axr_companions` list does
-every 2 s, and each slot skips setters whose value has not changed.
+**The panel has no per-frame Lua entry.** It is not a `CUIScriptWnd`, whose Lua `Update` the engine
+calls every frame (`CWrapperBase::Update` in `ui/uiscriptwnd_script.h`). Its slots hang under an
+`XrrTickWnd` (`ui/xrr_tick_wnd.cpp`): a plain C++ window that updates its children every frame, so the
+health bar's inertia still animates, and calls `xrr_peer_hud.repaint` every 500 ms (`REFRESH_MS`).
+Vanilla's `axr_companions` list repaints every 2 s. The repaint stays in Lua because its visibility gate
+`main_hud_shown()` and the companion-column shift are Lua state. Each slot skips setters whose value
+has not changed.
+
+**The panel is in the HUD render list only while there is a party.** `xrr_peer_hud.refresh_party` adds
+the window when the player is connected (a peer always has the host's slot) or
+`XrrPlayers():GetPeerCount() > 0`, and removes it, putting the companion column back, when neither
+holds. It runs at `actor_on_first_update` and at the host's `OnClientReady` and `OnPlayerDisconnected`;
+a host alone runs no panel code.
 
 A new texture descriptor such as `ui_xrr_solid` needs a full game restart: descriptors are parsed once
 at launch.

@@ -101,6 +101,14 @@ only hides and disables. A window hidden while it, or a child, holds keyboard ca
 **Vanilla: `Register_UI` / `Unregister_UI` (`_g.script`) keep the registry of live script windows,**
 in `_GUIs` and `_GUIsInstances`.
 
+**Vanilla: a `CUIScriptWnd` in the HUD render list costs a Lua call every frame.** Every Lua subclass
+is wrapped in `CWrapperBase` (`ui/uiscriptwnd_script.h`), whose `Update` is `call_member("Update")`;
+`CDialogHolder::OnFrame` (`UIDialogHolder.cpp`) updates each enabled render-list window each frame.
+Disabling the window stops its children's `Update` too, and `CUIProgressBar::Update` is where a bar's
+inertia animates. `AddDialogToRender` takes any `CUIWindow*`, so a plain C++ window there costs no Lua.
+xrRazom's `XrrTickWnd(period_ms, "module.fn")` (`xrRazom/ui/xrr_tick_wnd.cpp`) is such a window that
+also calls one Lua function at most every period; the party panel uses it.
+
 ## The inventory and trade windows
 
 **Vanilla: Lua draws the inventory, not `CUIActorMenu`.** Anomaly's `ui_inventory.script` (Tronex)
