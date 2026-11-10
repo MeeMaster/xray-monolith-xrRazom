@@ -9,7 +9,7 @@
 
 // Grenade throw send. An NPC throw goes host -> peers; a player throw goes
 // peer -> host -> every peer, thrower included. The wire carries the host's
-// missile id, which receivers adopt, so physics sync needs no id translation.
+// missile id, which receivers adopt.
 
 void xrr_send_player_grenade_throw(pcstr section, u32 grenade_id,
                                    float ox, float oy, float oz,
@@ -62,9 +62,9 @@ void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section)
         mgr->phys_broadcast().mark_interesting(u16(grenade_id));
 }
 
-void xrr_on_missile_destroy(u16 local_id)
+void xrr_on_missile_destroy(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    mgr->phys_broadcast().on_object_destroyed(local_id);
+    mgr->phys_broadcast().on_object_destroyed(id);
 }

@@ -38,10 +38,10 @@ void xrr_clear_monster_ability_state()
     s_bulk_tl = {};
 }
 
-void xrr_erase_monster_ability_state(u16 client_id)
+void xrr_erase_monster_ability_state(u16 id)
 {
-    s_last_ability.erase(client_id);
-    s_shield_particle_time.erase(client_id);
+    s_last_ability.erase(id);
+    s_shield_particle_time.erase(id);
 }
 #include "CustomMonster.h"
 #include "CharacterPhysicsSupport.h"
@@ -265,11 +265,11 @@ bool xrr_dummy_is_scoped(CObject* dummy)
 }
 
 // Knife and reload edges only: bullets arrive on NPC_SHOTS.
-void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id)
+void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 id)
 {
     auto& last_flags = mgr->mirrors().last_flags();
 
-    u8 prev_flags = last_flags.count(client_id) ? last_flags[client_id] : 0;
+    u8 prev_flags = last_flags.count(id) ? last_flags[id] : 0;
     bool was_firing = (prev_flags & FLAG_FIRING) != 0;
     bool now_firing = (flags & FLAG_FIRING) != 0;
 
@@ -332,10 +332,10 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
         }
     }
 
-    last_flags[client_id] = flags;
+    last_flags[id] = flags;
 }
 
-void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id)
+void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 id)
 {
     EBodyState body = decode_body_state(flags);
     EMentalState mental = decode_mental_state(flags);
@@ -359,11 +359,11 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
 
     apply_strapped_mode(st, flags);
 
-    apply_firing_state(mgr, st, flags, client_id);
+    apply_firing_state(mgr, st, flags, id);
 
     // GetActiveSlot lags Activate by the hide/draw animation, hence the next-slot check.
     if (slot != st->inventory().GetActiveSlot() && slot != st->inventory().GetNextActiveSlot())
-        mgr->mirrors().reconcile_drawn_weapon(client_id, slot);
+        mgr->mirrors().reconcile_drawn_weapon(id, slot);
 }
 
 static void apply_monster_visibility(CBaseMonster* bm, u8 prev_flags, u8 flags)
@@ -386,7 +386,7 @@ static void apply_monster_visibility(CBaseMonster* bm, u8 prev_flags, u8 flags)
 
 // True while an ability owns the override animation.
 static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
-                                  u16 client_id)
+                                  u16 id)
 {
     if (prev_ability == MA_BURER_SHIELD && ability != MA_BURER_SHIELD)
     {
@@ -396,7 +396,7 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
                 burer->CParticlesPlayer::StopParticles(
                     burer->m_shield_keep_particle, BI_NONE, true);
         }
-        s_shield_particle_time.erase(client_id);
+        s_shield_particle_time.erase(id);
     }
 
     if (ability == MA_NONE) return false;
@@ -411,7 +411,7 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
             if (burer->m_shield_keep_particle)
             {
                 u32 now = Device.dwTimeGlobal;
-                u32& last = s_shield_particle_time[client_id];
+                u32& last = s_shield_particle_time[id];
                 if (prev_ability != MA_BURER_SHIELD || now >= last + burer->m_shield_keep_particle_period)
                 {
                     burer->CParticlesPlayer::StartParticles(
@@ -478,18 +478,18 @@ static void apply_monster_locomotion(CBaseMonster* bm, u8 vtier, bool clear_over
 }
 
 static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
-                                 u8 ability, u8 vtier, u16 client_id)
+                                 u8 ability, u8 vtier, u16 id)
 {
     auto& lf = mgr->mirrors().last_flags();
-    u8 prev = lf.count(client_id) ? lf[client_id] : 0;
-    lf[client_id] = flags;
+    u8 prev = lf.count(id) ? lf[id] : 0;
+    lf[id] = flags;
 
     apply_monster_visibility(bm, prev, flags);
 
-    u8 prev_ability = s_last_ability.count(client_id) ? s_last_ability[client_id] : MA_NONE;
-    s_last_ability[client_id] = ability;
+    u8 prev_ability = s_last_ability.count(id) ? s_last_ability[id] : MA_NONE;
+    s_last_ability[id] = ability;
 
-    const bool in_ability = apply_monster_ability(bm, ability, prev_ability, client_id);
+    const bool in_ability = apply_monster_ability(bm, ability, prev_ability, id);
 
     // Locomotion inputs stay current even during a jump or ability, so
     // SelectAnimation has fresh data the frame they end.
@@ -652,15 +652,14 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_TORCH)         { torch_on = rd.r_u8(); has_torch = true; }
         if (mask & AI_AIM_TARGET)    { aim_target_host_id = rd.r_u16(); }
 
-        const u16 client_id = npc_id;
-        CObject* obj = Level().Objects.net_Find(client_id);
+        CObject* obj = Level().Objects.net_Find(npc_id);
         if (!obj)
         {
             // Offline here but online on the host: keep the CSE positioned so it onlines
             // at the right spot. Position only, never AI/anim/health state on an offline entity.
-            if ((mask & AI_POS) && xrr_host_creature_at(client_id))
+            if ((mask & AI_POS) && xrr_host_creature_at(npc_id))
                 if (const CALifeSimulator* ca = ai().get_alife())
-                    if (CSE_Abstract* se = ca->objects().object(client_id, true))
+                    if (CSE_Abstract* se = ca->objects().object(npc_id, true))
                         se->o_Position = pos;
             continue;
         }
@@ -712,10 +711,10 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_FLAGS)
         {
             if (auto* st = smart_cast<CAI_Stalker*>(mon))
-                apply_stalker_flags(mgr, st, flags, slot, vtier, client_id);
+                apply_stalker_flags(mgr, st, flags, slot, vtier, npc_id);
             else if (auto* bm = smart_cast<CBaseMonster*>(mon))
                 // Monsters have no weapon slots; the slot byte carries the ability code.
-                apply_monster_flags(mgr, bm, flags, /*ability=*/slot, vtier, client_id);
+                apply_monster_flags(mgr, bm, flags, /*ability=*/slot, vtier, npc_id);
         }
 
         if (mask & AI_WEAPON_STATE)

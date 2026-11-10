@@ -41,17 +41,17 @@ namespace {
 
 // This machine's copy of a player: the live object for nameplate and chat, the
 // CSE so later spawns, join bulks and the PDA ranking carry the name too.
-void set_player_display_name(u16 client_id, pcstr name)
+void set_player_display_name(u16 avatar_id, pcstr name)
 {
-    if (client_id == u16(-1) || client_id == 0 || !name || !name[0]) return;
+    if (avatar_id == u16(-1) || avatar_id == 0 || !name || !name[0]) return;
 
-    CObject* obj = Level().Objects.net_Find(client_id);
+    CObject* obj = Level().Objects.net_Find(avatar_id);
     if (CInventoryOwner* iown = smart_cast<CInventoryOwner*>(obj))
         iown->ChangeName(name);
 
     if (const CALifeSimulator* alife = ai().get_alife())
     {
-        CSE_Abstract* se = alife->objects().object(client_id, true);
+        CSE_Abstract* se = alife->objects().object(avatar_id, true);
         if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
         {
             trader->m_character_name_str = name;
@@ -216,7 +216,7 @@ void host_apply_name_change(XrrNetManager* mgr, lua_State* L, u64 netid,
             Msg("![xrRazom][rename] peer_db has no entry for '%s' — identity not re-keyed",
                 current.c_str());
         players.rename_peer(netid, new_name.c_str());
-        set_player_display_name(mgr->dummies().client_id(netid), new_name.c_str());
+        set_player_display_name(mgr->dummies().avatar_id(netid), new_name.c_str());
     }
 
     Msg("[xrRazom][rename] '%s' → '%s' (netid=%llu%s)",
@@ -290,7 +290,7 @@ void xrr_handle_player_name_change(lua_State* L, XrrReader& rd, HSteamNetConnect
         {
             // Best-effort: if the clone isn't spawned yet, its spawn reads the
             // current (already renamed) name from the host anyway.
-            set_player_display_name(mgr->dummies().client_id(netid), new_name.c_str());
+            set_player_display_name(mgr->dummies().avatar_id(netid), new_name.c_str());
         }
 
         fire_on_name_changed(L, netid, old_name.c_str(), new_name.c_str(), is_self);

@@ -83,7 +83,7 @@ void xrr_render_nameplates()
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    const auto& dummies = mgr->dummies().netid_to_client();
+    const auto& dummies = mgr->dummies().netid_to_id();
     if (dummies.empty()) return;
 
     if (!s_show_names.load(std::memory_order_relaxed)) return;
@@ -96,9 +96,9 @@ void xrr_render_nameplates()
 
     for (const auto& kv : dummies)
     {
-        const u16 client_id = kv.second;
+        const u16 avatar_id = kv.second;
 
-        CObject* obj = Level().Objects.net_Find(client_id);
+        CObject* obj = Level().Objects.net_Find(avatar_id);
         if (!obj || obj->getDestroy()) continue;
 
         CEntityAlive* alive = smart_cast<CEntityAlive*>(obj);

@@ -324,12 +324,12 @@ static void push_detection_tick(CActor* actor, XrrNetManager* mgr,
     }
 
     // The dummy registry, not XrrPlayerManager::peers(): that is empty on a peer.
-    for (const auto& kv : mgr->dummies().netid_to_client())
+    for (const auto& kv : mgr->dummies().netid_to_id())
     {
         const u64 target_netid = kv.first;
-        const u16 client_id    = kv.second;
+        const u16 avatar_id    = kv.second;
 
-        CObject* obj = Level().Objects.net_Find(client_id);
+        CObject* obj = Level().Objects.net_Find(avatar_id);
         CEntityAlive* dummy = smart_cast<CEntityAlive*>(obj);
         if (!dummy || !dummy->g_Alive()) continue;
 

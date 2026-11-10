@@ -278,7 +278,7 @@ static void bulk_add_creature_rows(XrrNetManager* mgr, u32& entities, u32& creat
     for (const auto& kv : alife->objects().objects())
     {
         CSE_ALifeDynamicObject* se = kv.second;
-        if (!se->m_bOnline || !xrr_creature_rides_rows(se) || mgr->dummies().is_dummy_local(static_cast<u16>(se->ID)))
+        if (!se->m_bOnline || !xrr_creature_rides_rows(se) || mgr->dummies().is_dummy(static_cast<u16>(se->ID)))
             continue;
         CCustomMonster* live = smart_cast<CCustomMonster*>(Level().Objects.net_Find(static_cast<u16>(se->ID)));
         bytes += mgr->online_bulk().add_creature_rows(se, live && !live->getDestroy() ? live : nullptr);

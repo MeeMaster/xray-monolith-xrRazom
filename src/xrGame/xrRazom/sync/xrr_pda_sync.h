@@ -67,7 +67,7 @@ namespace XrrPdaSync
     bool role_spot_on_srv(u32 srv_id);
 
     // Removes a dead mirror's role markers; a no-op on the host.
-    void on_entity_died(u16 local_id);
+    void on_entity_died(u16 id);
 
     // Stash spots (treasure / tent / sleepbag), shadow-anchored.
 

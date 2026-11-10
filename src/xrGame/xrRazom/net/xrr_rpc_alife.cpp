@@ -185,22 +185,22 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteam
         auto* mgr = XrrNetManager::get();
         if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return true;
 
-        const u16 client_id = u16(host_id);
+        const u16 id = u16(host_id);
 
-        if (!xrr_is_host_creature_se(xrr_server_entity(client_id)))
+        if (!xrr_is_host_creature_se(xrr_server_entity(id)))
         {
             mgr->mirrors().queued_spawn_died(host_id);
             return true;
         }
 
-        mgr->mirrors().on_mirror_died(client_id);
+        mgr->mirrors().on_mirror_died(id);
 
-        CObject* obj = Level().Objects.net_Find(client_id);
+        CObject* obj = Level().Objects.net_Find(id);
         // m_bOnline, not net_Find: a CObject offlined this frame still resolves,
         // and Die() on it skips the health-zero branch, re-onlining it alive.
         if (obj)
             if (const CALifeSimulator* ca = ai().get_alife())
-                if (auto* ao = smart_cast<CSE_ALifeObject*>(ca->objects().object(client_id, true)))
+                if (auto* ao = smart_cast<CSE_ALifeObject*>(ca->objects().object(id, true)))
                     if (!ao->m_bOnline)
                         obj = nullptr;
 
@@ -231,7 +231,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteam
         CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
         if (ea && ea->g_Alive())
         {
-            XrrHostDeathScope host_death(client_id);
+            XrrHostDeathScope host_death(id);
             ea->Die(killer ? killer : ea);
         }
         else if (CEntity* ent = smart_cast<CEntity*>(obj))
@@ -239,7 +239,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteam
             // CAI_Crow inherits CEntity, not CEntityAlive.
             if (ent->g_Alive())
             {
-                XrrHostDeathScope host_death(client_id);
+                XrrHostDeathScope host_death(id);
                 ent->Die(killer ? killer : ent);
             }
         }
@@ -248,16 +248,16 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteam
             // Zero health so the mirror onlines dead; an offline one also moves to
             // where it fell. Not a mid-spawn one: teleport_object would offline an
             // entity whose CObject is still in the net queue.
-            mgr->mirrors().mark_pending_setup_dead(client_id);
+            mgr->mirrors().mark_pending_setup_dead(id);
             if (const CALifeSimulator* ca = ai().get_alife())
             {
-                CSE_Abstract* se = ca->objects().object(client_id, true);
+                CSE_Abstract* se = ca->objects().object(id, true);
                 auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(se);
                 if (cr && rd.good() && !cr->m_bOnline
                     && ai().game_graph().valid_vertex_id(gvid)
                     && ai().game_graph().vertex(gvid)->level_id() == ai().level_graph().level_id())
                 {
-                    const_cast<CALifeSimulator*>(ca)->teleport_object(client_id, gvid, lvid, pos);
+                    const_cast<CALifeSimulator*>(ca)->teleport_object(id, gvid, lvid, pos);
                     // A queued online would teleport it back to where it was alive.
                     mgr->mirrors().queued_spawn_moved(host_id, pos, lvid, gvid);
                 }
@@ -387,8 +387,8 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteam
             if (!e.read(rd)) break;   // truncated packet
 
             if (e.host_id > 0xFFFF) continue;
-            const u16 local_id = static_cast<u16>(e.host_id);
-            if (!g_pGameLevel || !Level().Objects.net_Find(local_id)) continue;
+            const u16 id = static_cast<u16>(e.host_id);
+            if (!g_pGameLevel || !Level().Objects.net_Find(id)) continue;
 
             char path_buf[256];
             xrr_copy_strview(path_buf, e.path);
@@ -396,7 +396,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteam
             lua_getglobal(L, "OnArtifactPath");
             if (lua_isfunction(L, -1))
             {
-                lua_pushnumber(L, local_id);
+                lua_pushnumber(L, id);
                 lua_pushstring(L, path_buf);
                 lua_pushnumber(L, e.waypoint);
                 lua_pushnumber(L, e.force_xz);

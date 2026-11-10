@@ -5,7 +5,7 @@
 void XrrPlayerDummyRegistry::add(u64 peer_netid, u16 id)
 {
     // Re-registering a netid onto a new id must not orphan the previous one in the
-    // set — is_dummy/is_dummy_local and GetPeerCount answer from it.
+    // set — is_dummy and GetPeerCount answer from it.
     auto it = m_netid_to_id.find(peer_netid);
     if (it != m_netid_to_id.end() && it->second != id)
         m_ids.erase(it->second);
@@ -84,7 +84,7 @@ xr_string XrrPlayerDummyRegistry::community(u64 peer_netid) const
     return (it != m_community.end()) ? it->second : xr_string();
 }
 
-u16 XrrPlayerDummyRegistry::client_id(u64 netid) const
+u16 XrrPlayerDummyRegistry::avatar_id(u64 netid) const
 {
     auto it = m_netid_to_id.find(netid);
     return (it != m_netid_to_id.end()) ? it->second : u16(-1);
@@ -96,10 +96,10 @@ u32 XrrPlayerDummyRegistry::host_id(u64 netid) const
     return (it != m_netid_to_id.end()) ? it->second : 0;
 }
 
-u64 XrrPlayerDummyRegistry::peer_netid(u32 host_id) const
+u64 XrrPlayerDummyRegistry::peer_netid(u32 id) const
 {
     for (const auto& kv : m_netid_to_id)
-        if (kv.second == host_id) return kv.first;
+        if (kv.second == id) return kv.first;
     return 0;
 }
 

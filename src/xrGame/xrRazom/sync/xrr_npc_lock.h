@@ -31,7 +31,7 @@ enum XrrLockPurpose : u8 { XRR_LOCK_TALK, XRR_LOCK_TRADE };
 // The peer has one interaction at a time, so "pending" doubles as "held": the
 // entry survives the grant and is what the unlock later names.
 
-void xrr_request_npc_lock(u16 local_npc_id, XrrLockPurpose purpose = XRR_LOCK_TALK);
+void xrr_request_npc_lock(u16 npc_id, XrrLockPurpose purpose = XRR_LOCK_TALK);
 void xrr_send_npc_unlock(u32 npc_host_id);
 u32  xrr_pending_npc_lock_host_id();
 XrrLockPurpose xrr_pending_npc_lock_purpose();
@@ -39,9 +39,9 @@ void xrr_clear_pending_npc_lock();
 
 // NPCs locked on THIS machine: a record Anomaly scripts re-enabling talk cannot undo.
 
-void xrr_npc_busy_add(u16 local_id);
-void xrr_npc_busy_remove(u16 local_id);
-bool xrr_npc_is_busy(u16 local_id);
+void xrr_npc_busy_add(u16 npc_id);
+void xrr_npc_busy_remove(u16 npc_id);
+bool xrr_npc_is_busy(u16 npc_id);
 
 // NPC_FLAGS: host-computed facts a mirror cannot derive, because the schemes
 // producing them never run on it.
@@ -55,13 +55,13 @@ void xrr_npc_flags_set(u16 npc_id, bool talkable, bool trader);  // host: Lua-fe
 u8   xrr_npc_flags_get(u16 npc_id);                 // host: snapshot writers (default: talkable)
 void xrr_npc_flags_forget(u16 npc_id);              // host: entity released (NOT offlined — flags outlive that)
 void xrr_npc_flags_apply(u16 npc_id, u8 flags);     // peer: inbound edge / spawn entry
-bool xrr_npc_is_trader(u16 local_id);
+bool xrr_npc_is_trader(u16 npc_id);
 
 // Trade takes the same lock without a dialog, at CUIGameSP::StartTrade.
 
 // True = do NOT open the trade window: a lock request is in flight (its grant
 // re-enters the open), or the NPC is taken by someone else.
-bool xrr_trade_acquire_lock(u16 npc_local_id);
+bool xrr_trade_acquire_lock(u16 npc_id);
 
 // Close releases only a lock this machine took FOR the trade and whose window
 // actually opened.

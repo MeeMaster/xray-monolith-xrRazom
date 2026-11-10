@@ -15,27 +15,27 @@
 // and returns its stored remainder; a fresh corpse is rolled by the peer's vanilla
 // code, so the looter's own hunt kit applies. The table itself is Lua-owned.
 
-bool xrr_mutant_loot_send_request(XrrNetManager* mgr, u16 local_corpse_id)
+bool xrr_mutant_loot_send_request(XrrNetManager* mgr, u16 corpse_id)
 {
     if (mgr->is_host() || !mgr->is_session_active()) return false;
-    if (!xrr_host_creature_at(local_corpse_id)) return false;
+    if (!xrr_host_creature_at(corpse_id)) return false;
     XrrWriter w;
     w.w_u8(XRR_MLOOT_REQUEST);
-    w.w_u16(local_corpse_id);
+    w.w_u16(corpse_id);
     mgr->send_to_host_reliable(XrrMsgType::MUTANT_LOOT, w.buf);
     return true;
 }
 
-void xrr_mutant_loot_send_close(XrrNetManager* mgr, u16 local_corpse_id, bool more_loot)
+void xrr_mutant_loot_send_close(XrrNetManager* mgr, u16 corpse_id, bool more_loot)
 {
     if (mgr->is_host() || !mgr->is_session_active()) return;
-    if (!xrr_host_creature_at(local_corpse_id)) return;
+    if (!xrr_host_creature_at(corpse_id)) return;
     lua_State* L = ai().script_engine().lua();
     if (!L) return;
 
     XrrWriter w;
     w.w_u8(XRR_MLOOT_CLOSE);
-    w.w_u16(local_corpse_id);
+    w.w_u16(corpse_id);
     w.w_u8(more_loot ? 1 : 0);
 
     lua_getglobal(L, "xrr_get_mutant_close_table");

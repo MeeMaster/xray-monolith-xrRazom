@@ -168,7 +168,7 @@ void xrr_debug_goodwill_write(u16 from, u16 to, int goodwill, const char* src)
     if (!rel_dbg_active(mgr)) return;
 
     // Negative writes toward the actor too: the proxy fallback inherits them.
-    const bool to_dummy = mgr->dummies().is_dummy_local(to);
+    const bool to_dummy = mgr->dummies().is_dummy(to);
     bool neg_to_actor = false;
     if (!to_dummy && goodwill < 0)
     {
@@ -307,7 +307,7 @@ void xrr_on_community_goodwill_written(int community, u16 to, int value, bool is
     const char* kind = is_delta ? "delta" : "set";
     const bool  own  = s_own_depth > 0;
 
-    if (mgr->dummies().is_dummy_local(to))
+    if (mgr->dummies().is_dummy(to))
     {
         if (s_apply_depth > 0) return;
         Msg("[xrRazom][goodwill] %s %d %s -> avatar %u (own-scope=%d)",
@@ -639,7 +639,7 @@ void xrr_on_npc_community_change(u16 npc_id, pcstr bare_community)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
     if (!bare_community || !bare_community[0]) return;
-    if (mgr->dummies().is_dummy_local(npc_id)) return;   // disguise channel owns proxies
+    if (mgr->dummies().is_dummy(npc_id)) return;   // disguise channel owns proxies
     if (!g_pGameLevel) return;
     if (!smart_cast<CAI_Stalker*>(Level().Objects.net_Find(npc_id))) return;  // excludes the actor too
 

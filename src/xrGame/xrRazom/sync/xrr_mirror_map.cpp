@@ -54,8 +54,8 @@ XrrIdClaim xrr_claim_host_id(u16 id, pcstr section, pcstr site, bool spawns_onli
     return XrrIdClaim::Claimed;
 }
 
-CObject* xrr_resolve_host_id(u16 host_id)
+CObject* xrr_net_find(u16 id)
 {
     if (!g_pGameLevel) return nullptr;
-    return Level().Objects.net_Find(host_id);
+    return Level().Objects.net_Find(id);
 }

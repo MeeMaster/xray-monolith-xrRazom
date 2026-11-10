@@ -50,7 +50,7 @@ bool xrr_is_world_object_se(CSE_Abstract* se)
 
 struct PendingObjectFixup
 {
-    u16     local_id;
+    u16     id;
     Fvector pos;
     Fquaternion quat;
     u32     frame;
@@ -154,27 +154,27 @@ static void broadcast_world_object_remove(u16 object_id, XrrReach reach)
         mgr->send_rpc_all(XrrMsgType::WORLD_OBJECT_REMOVE, w.buf);
 }
 
-static void release_local_object(u16 local_id)
+static void release_local_object(u16 id)
 {
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    CSE_Abstract* se = alife->objects().object(local_id, true);
+    CSE_Abstract* se = alife->objects().object(id, true);
     if (!se) return;
 
     // A mirror, proxy or item wearing a colliding id must survive a stray remove.
     if (!xrr_is_world_object_se(se))
     {
         Msg("![xrRazom] WorldObjectRemove BLOCKED: local=%u sec=%s parent=%u — not a world object",
-            local_id, se->s_name.c_str(), se->ID_Parent);
+            id, se->s_name.c_str(), se->ID_Parent);
         return;
     }
 
     // The peer has no xrServer destroy hook to drop this entity's phys-sync state.
     if (XrrNetManager* mgr = XrrNetManager::get())
-        mgr->phys_broadcast().on_object_destroyed(local_id);
+        mgr->phys_broadcast().on_object_destroyed(id);
 
-    xrr_release_entity(local_id);
+    xrr_release_entity(id);
 }
 
 // `visual` is a debris piece's destroyed_vis_name override; empty for a plain
@@ -338,7 +338,7 @@ static void apply_pending_fixups()
     {
         if (now <= r->frame) { if (w != r) *w = std::move(*r); ++w; continue; }
 
-        CObject* obj = Level().Objects.net_Find(r->local_id);
+        CObject* obj = Level().Objects.net_Find(r->id);
         CPhysicsShellHolder* psh = obj ? smart_cast<CGameObject*>(obj)->cast_physics_shell_holder() : nullptr;
         if (psh && psh->PPhysicsShell() && psh->PHGetSyncItemsNumber() > 0)
         {

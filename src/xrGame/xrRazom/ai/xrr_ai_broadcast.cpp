@@ -382,7 +382,7 @@ void XrrAiBroadcast::backfill_alive_npcs(XrrNetManager* mgr)
     {
         CObject* obj = list.o_get_by_iterator(i);
         if (!obj || !obj->Local()) continue;
-        if (mgr->dummies().is_dummy_local(static_cast<u16>(obj->ID()))) continue;
+        if (mgr->dummies().is_dummy(static_cast<u16>(obj->ID()))) continue;
         if (!smart_cast<CAI_Stalker*>(obj) && !smart_cast<CBaseMonster*>(obj))
             continue;
         NpcClass& nc = m_alive_npcs[static_cast<u32>(obj->ID())];
@@ -491,7 +491,7 @@ void xrr_on_weapon_shot(CGameObject* parent)
 
     if (!mgr->is_host() || !mgr->has_active_peers()) return;
     if (!smart_cast<CAI_Stalker*>(parent)) return;          // monsters don't fire guns
-    if (mgr->dummies().is_dummy_local(static_cast<u16>(parent->ID()))) return;  // proxy replay
+    if (mgr->dummies().is_dummy(static_cast<u16>(parent->ID()))) return;  // proxy replay
 
     mgr->ai_broadcast().note_npc_shot(parent->ID());
 }
@@ -831,7 +831,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
         if (!obj) { to_prune.push_back(host_id); continue; }
         if (!obj->Local()) continue;
-        if (mgr->dummies().is_dummy_local(static_cast<u16>(host_id))) continue;
+        if (mgr->dummies().is_dummy(static_cast<u16>(host_id))) continue;
 
         if (!nc.classified || nc.obj != obj)
             classify_npc(obj, nc);

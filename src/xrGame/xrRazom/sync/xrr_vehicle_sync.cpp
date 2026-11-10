@@ -178,7 +178,7 @@ static bool local_drives(CCar* car)
 
 static CActor* avatar_of(XrrNetManager* mgr, u64 netid)
 {
-    const u16 id = mgr->dummies().client_id(netid);
+    const u16 id = mgr->dummies().avatar_id(netid);
     return id != u16(-1) ? smart_cast<CActor*>(Level().Objects.net_Find(id)) : nullptr;
 }
 
@@ -1275,7 +1275,7 @@ static void seat_tick(XrrNetManager* mgr)
         leave_lost_car();
 
     bool any_seated = false;
-    for (const auto& kv : mgr->dummies().netid_to_client())
+    for (const auto& kv : mgr->dummies().netid_to_id())
     {
         CActor* avatar = smart_cast<CActor*>(Level().Objects.net_Find(kv.second));
         if (!avatar) continue;
@@ -1333,7 +1333,7 @@ void xrr_vehicle_send_join(HSteamNetConnection conn)
 
     send_join_states(mgr, conn);
     send_join_seat(mgr, conn, Actor(), mgr->get_my_snetid());
-    for (const auto& kv : mgr->dummies().netid_to_client())
+    for (const auto& kv : mgr->dummies().netid_to_id())
         send_join_seat(mgr, conn, smart_cast<CActor*>(Level().Objects.net_Find(kv.second)), kv.first);
 }
 

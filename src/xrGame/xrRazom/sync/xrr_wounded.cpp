@@ -132,9 +132,9 @@ xr_string nick_of(XrrNetManager* mgr, u64 netid)
         pcstr n = mgr->get_nickname();
         return n ? n : "";
     }
-    const u16 cid = mgr->dummies().client_id(netid);
-    if (cid != u16(-1) && g_pGameLevel)
-        if (CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(cid)))
+    const u16 avatar_id = mgr->dummies().avatar_id(netid);
+    if (avatar_id != u16(-1) && g_pGameLevel)
+        if (CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(avatar_id)))
             if (LPCSTR n = io->Name())
                 return n;
     return "?";
@@ -334,7 +334,7 @@ u64 pick_rescue_target()
     const collide::rq_result& RQ = pick.result;
     if (!RQ.O || RQ.range > XRR_RESCUE_DIST) return 0;
     CGameObject* go = static_cast<CGameObject*>(RQ.O);
-    if (!mgr->dummies().is_dummy_local(go->ID())) return 0;
+    if (!mgr->dummies().is_dummy(go->ID())) return 0;
     const u64 netid = mgr->dummies().peer_netid(go->ID());
     if (!netid || !s_wounded_netids.count(netid)) return 0;
     CEntityAlive* ea = smart_cast<CEntityAlive*>(go);
@@ -351,9 +351,9 @@ bool hold_target_in_reach(XrrNetManager* mgr)
 {
     if (!g_pGameLevel || !g_actor || !g_actor->g_Alive()) return false;
     if (!s_wounded_netids.count(s_hold_target)) return false;
-    const u16 cid = mgr->dummies().client_id(s_hold_target);
-    if (cid == u16(-1)) return false;
-    CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(cid));
+    const u16 avatar_id = mgr->dummies().avatar_id(s_hold_target);
+    if (avatar_id == u16(-1)) return false;
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(avatar_id));
     if (!ea || !ea->g_Alive()) return false;
     return ea->Position().distance_to(g_actor->Position())
         <= XRR_RESCUE_DIST + XRR_RESCUE_HOLD_SLACK;
@@ -410,7 +410,7 @@ void begin_hold(XrrNetManager* mgr, u64 target, pcstr medkit, bool first_person)
         xrr_attach_prop(g_actor, XRR_RESCUE_PROP);
     if (first_person)
         xrr_wounded_view_start(rescue_hud_section(medkit),
-                               mgr->dummies().client_id(target), s_pick_anchor);
+                               mgr->dummies().avatar_id(target), s_pick_anchor);
 }
 
 void end_hold()

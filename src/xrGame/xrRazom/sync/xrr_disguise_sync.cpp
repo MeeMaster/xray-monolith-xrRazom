@@ -442,7 +442,7 @@ namespace
         for (u32 i = 0; i < n; ++i)
         {
             CObject* o = Level().Objects.o_get_by_iterator(i);
-            if (!o || mgr->dummies().is_dummy_local(static_cast<u16>(o->ID()))) continue;
+            if (!o || mgr->dummies().is_dummy(static_cast<u16>(o->ID()))) continue;
             CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
             if (!st || !st->g_Alive()) continue;
             CInventoryOwner* io = smart_cast<CInventoryOwner*>(o);
@@ -530,7 +530,7 @@ namespace
         for (const auto& kv : mgr->ai_broadcast().alive_npcs())
         {
             const u16 id = static_cast<u16>(kv.first);
-            if (mgr->dummies().is_dummy_local(id)) continue;
+            if (mgr->dummies().is_dummy(id)) continue;
             CObject* o = Level().Objects.net_Find(id);
             if (!o) continue;
             const NpcClass& nc = kv.second;
@@ -640,7 +640,7 @@ void xrr_disguise_host_tick()
     if (tg < s_disguise_next_tg) return;
     s_disguise_next_tg = tg + 250;   // ~4 Hz; suspicion accumulates via stay_time, not poll rate
 
-    for (u32 hid : mgr->dummies().host_ids())
+    for (u32 hid : mgr->dummies().ids())
     {
         if (hid == 0xFFFFFFFFu) continue;
         const u16 proxy_id = static_cast<u16>(hid);
@@ -710,9 +710,9 @@ void xrr_handle_disguise_mirror(XrrReader& rd)
     // avatars spawn, and the party HUD reads this map rather than the entity.
     mgr->dummies().set_community(player_netid, bare.c_str());
 
-    const u16 local_id = mgr->dummies().client_id(player_netid);
-    if (local_id == u16(-1)) return;
-    if (CActor* a = Actor(); a && a->ID() == local_id) return;
+    const u16 avatar_id = mgr->dummies().avatar_id(player_netid);
+    if (avatar_id == u16(-1)) return;
+    if (CActor* a = Actor(); a && a->ID() == avatar_id) return;
 
-    xrr_apply_disguise_community(local_id, bare.c_str());
+    xrr_apply_disguise_community(avatar_id, bare.c_str());
 }

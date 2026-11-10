@@ -17,7 +17,7 @@ void xrr_handle_item_state(XrrReader& rd);
 void xrr_apply_host_move(u16 item_id, u16 dest, const XrrItemPlacement& pl);
 
 // For an item already online whose pose no fact carries. Applies the anti-sink lift.
-void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector& angle);
+void xrr_queue_world_item_fixup(u16 id, const Fvector& pos, const Fvector& angle);
 
 // Peer: sets / clears XRR_ROW_* client-only state, applied once the copy is online.
 void xrr_queue_client_flags(u16 id, u8 set, u8 clear);
@@ -35,7 +35,7 @@ void xrr_release_bolts_of(u16 holder_id);
 u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl);
 
 // Refuses anything but a free-standing item: a raw host id may name an unrelated entity.
-void xrr_release_ground_item_copy(u16 local_id);
+void xrr_release_ground_item_copy(u16 id);
 
 void xrr_item_facts_peer_tick();
 void xrr_item_facts_peer_clear(const char* reason);

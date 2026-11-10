@@ -282,7 +282,7 @@ void xrr_peer_progress_delta_tick()
     if (tg < s_next_tg) return;
     s_next_tg = tg + 500;   // matches the peer's own PEER_PROGRESS report cadence
 
-    for (u32 hid : mgr->dummies().host_ids())
+    for (u32 hid : mgr->dummies().ids())
     {
         if (hid == 0 || hid == 0xFFFFFFFFu) continue;
         PeerPlayerData* pd = xrr_peer_data_for_proxy(hid);

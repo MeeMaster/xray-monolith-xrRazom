@@ -353,15 +353,15 @@ static void write_npc_start_dialog(u32 npc_host_id, XrrWriter& w)
     w.w_str(dm ? dm->GetStartDialog().c_str() : nullptr);
 }
 
-static void apply_npc_start_dialog(u16 local_id, const XrrStrView& dialog)
+static void apply_npc_start_dialog(u16 npc_id, const XrrStrView& dialog)
 {
-    CObject* obj = Level().Objects.net_Find(local_id);
+    CObject* obj = Level().Objects.net_Find(npc_id);
     auto* dm = smart_cast<CAI_PhraseDialogManager*>(obj);
     if (!dm) return;
     // A docked "" is non-null, and UpdateAvailableDialogs would add a dialog named "".
     const shared_str id = dialog.len ? shared_str(xr_string(dialog.ptr, dialog.len).c_str()) : shared_str();
     dm->SetStartDialog(id);
-    Msg("[xrRazom] NPC_LOCK_RESULT: start dialog '%s' -> local_id=%u", id.size() ? id.c_str() : "<none>", local_id);
+    Msg("[xrRazom] NPC_LOCK_RESULT: start dialog '%s' -> local_id=%u", id.size() ? id.c_str() : "<none>", npc_id);
 }
 
 static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
@@ -441,11 +441,11 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
         return;
     }
 
-    const u16 local_id = static_cast<u16>(npc_host_id);
+    const u16 npc_id = static_cast<u16>(npc_host_id);
 
-    xrr_npc_busy_add(local_id);
+    xrr_npc_busy_add(npc_id);
 
-    CObject* obj = Level().Objects.net_Find(local_id);
+    CObject* obj = Level().Objects.net_Find(npc_id);
     if (obj)
     {
         CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
@@ -453,7 +453,7 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
         {
             owner->DisableTalk();
             owner->DisableTrade();
-            Msg("[xrRazom] handle_npc_lock PEER: disabled talk on local_id=%u (host_id=%u)", local_id, npc_host_id);
+            Msg("[xrRazom] handle_npc_lock PEER: disabled talk on id=%u", npc_id);
         }
     }
 }
@@ -483,7 +483,7 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
         // Before resuming the dialog, so the phrase list sees the host's pstor.
         if (rd.good())
         {
-            const u16 lid = static_cast<u16>(npc_host_id);
+            const u16 npc_id = static_cast<u16>(npc_host_id);
 
             const u16 count = rd.r_u16();
             u16 applied = 0;
@@ -494,7 +494,7 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
                 lua_getglobal(L, "xrr_install_npc_pstor_var");
                 if (lua_isfunction(L, -1))
                 {
-                    lua_pushnumber(L, lid);
+                    lua_pushnumber(L, npc_id);
                     lua_pushlstring(L, key.ptr, key.len);
                     lua_pushvalue(L, -4);
                     if (xrr_lua_pcall(L, 3, 0, "xrr_install_npc_pstor_var"))
@@ -506,7 +506,7 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
             }
             if (count)
                 Msg("[xrRazom] NPC_LOCK_RESULT: npc pstor snapshot %u/%u vars -> local_id=%u",
-                    applied, count, lid);
+                    applied, count, npc_id);
         }
 
         const XrrStrView start_dialog = rd.r_str();
@@ -539,11 +539,11 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
 
 static void xrr_enable_npc_talk(u32 npc_host_id)
 {
-    const u16 local_id = static_cast<u16>(npc_host_id);
+    const u16 npc_id = static_cast<u16>(npc_host_id);
 
-    xrr_npc_busy_remove(local_id);
+    xrr_npc_busy_remove(npc_id);
 
-    CObject* obj = Level().Objects.net_Find(local_id);
+    CObject* obj = Level().Objects.net_Find(npc_id);
     if (obj)
     {
         CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
@@ -551,7 +551,7 @@ static void xrr_enable_npc_talk(u32 npc_host_id)
         {
             owner->EnableTalk();
             owner->EnableTrade();
-            Msg("[xrRazom] NPC_UNLOCK: re-enabled talk on local_id=%u (host_id=%u)", local_id, npc_host_id);
+            Msg("[xrRazom] NPC_UNLOCK: re-enabled talk on id=%u", npc_id);
         }
     }
 }

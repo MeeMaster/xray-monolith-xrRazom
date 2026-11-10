@@ -284,7 +284,7 @@ static bool visit_alive_players(const XrrNetManager* mgr, Visit visit)
     if (actor && actor->g_Alive() && !visit(actor->Position()))
         return false;
 
-    for (u32 host_id : mgr->dummies().host_ids())
+    for (u32 host_id : mgr->dummies().ids())
     {
         CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(host_id)));
         if (ea && ea->g_Alive() && !visit(ea->Position()))

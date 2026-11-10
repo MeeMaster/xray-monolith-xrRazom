@@ -128,12 +128,12 @@ CObject* MirrorRegistry::resolve_obj(u16 id) const
     return xrr_is_remote_authored_or_corpse(o) ? o : nullptr;
 }
 
-void MirrorRegistry::remove_client(u16 client_id)
+void MirrorRegistry::remove(u16 id)
 {
     const CALifeSimulator* ca = ai().get_alife();
     if (ca)
     {
-        CSE_Abstract* se = ca->objects().object(client_id, true);
+        CSE_Abstract* se = ca->objects().object(id, true);
         if (se)
         {
             // Copy: the release path mutates se->children in place.
@@ -143,19 +143,14 @@ void MirrorRegistry::remove_client(u16 client_id)
         }
     }
 
-    cancel_pending_arm(client_id);
+    cancel_pending_arm(id);
 
-    m_weapons.erase(client_id);
-    m_actor_goodwill.erase(client_id);
-    m_script_anims.erase(client_id);
-    m_npc_torches.erase(client_id);
-    m_last_flags.erase(client_id);
-    xrr_erase_monster_ability_state(client_id);
-}
-
-void MirrorRegistry::remove(u16 id)
-{
-    remove_client(id);
+    m_weapons.erase(id);
+    m_actor_goodwill.erase(id);
+    m_script_anims.erase(id);
+    m_npc_torches.erase(id);
+    m_last_flags.erase(id);
+    xrr_erase_monster_ability_state(id);
 }
 
 void MirrorRegistry::teardown_registered(u16 id)
@@ -180,9 +175,9 @@ void MirrorRegistry::teardown_registered(u16 id)
     xrr_release_entity(id);
 }
 
-void MirrorRegistry::forget_attachments(u16 client_id)
+void MirrorRegistry::forget_attachments(u16 id)
 {
-    m_npc_torches.erase(client_id);
+    m_npc_torches.erase(id);
 }
 
 void MirrorRegistry::sample_stats() const
@@ -202,18 +197,18 @@ void MirrorRegistry::sample_stats() const
     }
 }
 
-void MirrorRegistry::on_mirror_died(u16 client_id)
+void MirrorRegistry::on_mirror_died(u16 id)
 {
     // The inventory stays: the host's item facts own corpse loot, the torch
     // included; only its light goes.
-    put_out_npc_torch(client_id);
+    put_out_npc_torch(id);
 
     // Tracking only, no destroy: the weapon stays on the corpse.
-    m_weapons.erase(client_id);
+    m_weapons.erase(id);
 
-    m_script_anims.erase(client_id);
-    m_last_flags.erase(client_id);
-    xrr_erase_monster_ability_state(client_id);
+    m_script_anims.erase(id);
+    m_last_flags.erase(id);
+    xrr_erase_monster_ability_state(id);
 }
 
 void MirrorRegistry::begin_level_teardown()
@@ -244,11 +239,11 @@ void MirrorRegistry::clear()
 }
 
 // Set, not Change: the host sends the absolute value, so a replay is idempotent.
-static void apply_mirror_goodwill_toward_actor(u16 client_id, s32 goodwill)
+static void apply_mirror_goodwill_toward_actor(u16 id, s32 goodwill)
 {
     CActor* actor = Actor();
     if (!actor) return;
-    RELATION_REGISTRY().SetGoodwill(client_id, actor->ID(), goodwill);
+    RELATION_REGISTRY().SetGoodwill(id, actor->ID(), goodwill);
 }
 
 void MirrorRegistry::set_actor_goodwill(u16 id, s32 goodwill)
@@ -258,17 +253,17 @@ void MirrorRegistry::set_actor_goodwill(u16 id, s32 goodwill)
         apply_mirror_goodwill_toward_actor(id, goodwill);
 }
 
-void MirrorRegistry::apply_actor_goodwill(u16 client_id)
+void MirrorRegistry::apply_actor_goodwill(u16 id)
 {
-    auto it = m_actor_goodwill.find(client_id);
+    auto it = m_actor_goodwill.find(id);
     if (it != m_actor_goodwill.end())
-        apply_mirror_goodwill_toward_actor(client_id, it->second);
+        apply_mirror_goodwill_toward_actor(id, it->second);
 }
 
 bool xrr_is_player_dummy(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    return mgr && mgr->dummies().is_dummy_local(id);
+    return mgr && mgr->dummies().is_dummy(id);
 }
 
 bool xrr_is_remote_actor(const CActor* a)
@@ -503,7 +498,7 @@ u32 xrr_player_dummy_ids(u16* out, u32 cap)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return 0;
     u32 n = 0;
-    for (u32 host_id : mgr->dummies().host_ids())
+    for (u32 host_id : mgr->dummies().ids())
     {
         if (n >= cap) break;
         out[n++] = u16(host_id);
@@ -511,12 +506,12 @@ u32 xrr_player_dummy_ids(u16* out, u32 cap)
     return n;
 }
 
-void xrr_mirror_forget(u16 local_id)
+void xrr_mirror_forget(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    if (xrr_host_creature_at(local_id))
-        mgr->mirrors().remove(local_id);
+    if (xrr_host_creature_at(id))
+        mgr->mirrors().remove(id);
 }
 
 void xrr_send_entity_released(u16 host_id)
@@ -621,7 +616,7 @@ bool xrr_peer_blocks_online(u16 id)
     // corpse the peer offlined by distance has no other way back.
     if (xrr_host_creature_at(id))
         return false;
-    if (mgr->dummies().is_dummy_local(id))
+    if (mgr->dummies().is_dummy(id))
         return false;
     return true;
 }
@@ -676,7 +671,7 @@ CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return nullptr;
 
-    const auto& ids = mgr->dummies().host_ids();
+    const auto& ids = mgr->dummies().ids();
     if (ids.empty()) return nullptr;
 
     CEntityAlive* best = nullptr;
@@ -706,7 +701,7 @@ static u32 live_players(CEntityAlive** out, u32 cap)
     if (g_actor && g_actor->g_Alive() && n < cap) out[n++] = g_actor;
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return n;
-    for (u32 host_id : mgr->dummies().host_ids())
+    for (u32 host_id : mgr->dummies().ids())
     {
         if (n >= cap) break;
         CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(u16(host_id)));
@@ -868,7 +863,7 @@ void xrr_crow_set_rebuild()
     if (pv.empty()) return;
 
     // Player dummies are always members; their held weapons crow via owner id.
-    for (u32 hid : mgr->dummies().host_ids())
+    for (u32 hid : mgr->dummies().ids())
         s_crow_set.push_back(static_cast<u16>(hid));
     const u32 n_dummy = static_cast<u32>(s_crow_set.size());
 

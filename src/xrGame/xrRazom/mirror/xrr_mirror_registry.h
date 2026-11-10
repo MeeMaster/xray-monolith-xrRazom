@@ -63,7 +63,7 @@ struct NpcTorchState {
 };
 
 struct PendingSlotActivate {
-    u16  client_id{ 0 };
+    u16  id{ 0 };
     bool spawned{ false };     // the avatar bolt mint has already run for this arm
     u32  deadline_ms{ 0 };
 };
@@ -133,7 +133,7 @@ enum class XrrRowsApply : u8 { Enqueue, Skip, Malformed };
 // No deadline: waits on net_Find as long as it takes, bounded by the despawn
 // edges and teardown. A waiting entry deliberately holds the join load screen.
 struct PendingMirrorSetup {
-    u16       client_id{ 0 };
+    u16       id{ 0 };
     u8        weap_slot{ 0 };
     xr_string weap_sec;
     u8        body_state{ 1 };     // eBodyStateStand
@@ -215,25 +215,25 @@ public:
     void refill_weapon(CInventoryOwner* st, bool force = false);
     // Activates an item already in the inventory; never destroys the previous
     // weapon. slot 0 = holster; item_id 0xFFFF/0 = unknown, bind by section.
-    void ensure_weapon(u16 client_id, u8 slot, pcstr section,
+    void ensure_weapon(u16 id, u8 slot, pcstr section,
                        u8 addon_state = XRR_ADDONS_UNSTATED, u16 item_id = u16(-1));
 
     // A-life OFFLINE edge: drops tracking, destroys nothing.
-    void forget_attachments(u16 client_id);
+    void forget_attachments(u16 id);
 
     // Walks the level's objects — call only on a tick that will log.
     void sample_stats() const;
 
-    // No-op unless a weapon is still pending for this client.
-    void rearm(u16 client_id);
+    // No-op unless a weapon is still pending for this id.
+    void rearm(u16 id);
 
     // AI_FLAGS slot convergence. Never queues: AI_FLAGS arrives up to ~60 Hz, so
     // queueing here would re-run the avatar bolt mint every arm timeout.
-    void reconcile_drawn_weapon(u16 client_id, u8 slot);
+    void reconcile_drawn_weapon(u16 id, u8 slot);
 
     // GE_DESTROY is async: a queued arm would read the emptied inventory as
     // "weapon missing" and mint a bolt into a dying avatar. m_weapons stays.
-    void cancel_pending_arm(u16 client_id);
+    void cancel_pending_arm(u16 id);
 
     void apply_weapon_change(u16 id, u8 slot, pcstr section);
 
@@ -244,7 +244,7 @@ public:
     // Mirror→actor relation: the host's npc→proxy goodwill applied as
     // mirror→actor (crosshair colour). Cached because it can precede the CObject.
     void set_actor_goodwill(u16 id, s32 goodwill);
-    void apply_actor_goodwill(u16 client_id);
+    void apply_actor_goodwill(u16 id);
 
     // Per-tick drains
     void drain_pending_slot_activations();
@@ -279,8 +279,8 @@ public:
     // A non-avatar spawn entry is still queued for this id.
     bool awaiting_online(u16 id) const;
 
-    void mark_pending_setup_dead(u16 client_id);
-    void drop_pending_setup     (u16 client_id);
+    void mark_pending_setup_dead(u16 id);
+    void drop_pending_setup     (u16 id);
 
     // Every script-anim add (flags & 0x01) or clear (0xFF) edge: a mirror's CObject
     // comes and goes with the peer's distance, and a looped clip's edge is sent once.
@@ -289,10 +289,9 @@ public:
     void drain_spawned_script_anims();
 
 private:
-    void remove_client(u16 client_id);
-    void put_out_npc_torch(u16 client_id);
+    void put_out_npc_torch(u16 id);
 
-    void push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid, u64 inbound_netid);
+    void push_mirror_setup(const PendingMirrorSpawn& entry, u16 id, u64 inbound_netid);
     void set_script_anim(u16 id, pcstr name, u8 flags);
 
     // True when it switched the mirror online.
@@ -320,12 +319,12 @@ private:
 
     // False while the desired weapon isn't in the inventory yet; true drops the
     // entry. Never spawns or destroys.
-    bool reconcile_active_weapon(u16 client_id);
-    void spawn_weapon_entity(u16 client_id);
+    bool reconcile_active_weapon(u16 id);
+    void spawn_weapon_entity(u16 id);
     // Held but not yet active: a mint now would be a literal duplicate.
-    bool owner_already_holds_desired(u16 client_id) const;
-    void queue_arm(u16 client_id);
-    bool arm_queued(u16 client_id) const;
+    bool owner_already_holds_desired(u16 id) const;
+    void queue_arm(u16 id);
+    bool arm_queued(u16 id) const;
 
     std::unordered_map<u16, u8>          m_last_flags;
 

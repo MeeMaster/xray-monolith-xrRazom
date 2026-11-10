@@ -37,27 +37,27 @@ static bool npc_torch_state_holds(CAI_Stalker* st, const NpcTorchState& state, b
 // The light only: ITEM_STATE's INV_F_ATTACHED owns the attach, as for any item.
 void MirrorRegistry::apply_npc_torch(CAI_Stalker* st, bool on)
 {
-    const u16 client_id = static_cast<u16>(st->ID());
-    const auto it = m_npc_torches.find(client_id);
+    const u16 id = static_cast<u16>(st->ID());
+    const auto it = m_npc_torches.find(id);
     if (it != m_npc_torches.end() && npc_torch_state_holds(st, it->second, on))
         return;
 
     CTorch* torch = head_torch(st);
     if (!torch)
     {
-        if (!on) m_npc_torches[client_id] = NpcTorchState{};
+        if (!on) m_npc_torches[id] = NpcTorchState{};
         return;
     }
 
     torch->Switch(on);
-    m_npc_torches[client_id] = NpcTorchState{ static_cast<u16>(torch->ID()), on };
+    m_npc_torches[id] = NpcTorchState{ static_cast<u16>(torch->ID()), on };
 }
 
-void MirrorRegistry::put_out_npc_torch(u16 client_id)
+void MirrorRegistry::put_out_npc_torch(u16 id)
 {
-    m_npc_torches.erase(client_id);
+    m_npc_torches.erase(id);
     if (!g_pGameLevel) return;
-    if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(Level().Objects.net_Find(client_id)))
+    if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(Level().Objects.net_Find(id)))
         if (CTorch* torch = head_torch(st))
             torch->Switch(false);
 }

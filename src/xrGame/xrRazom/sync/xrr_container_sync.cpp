@@ -455,20 +455,20 @@ void xrr_refresh_open_partner_on_arrival(u16 item_id)
 }
 
 // Self-gating, so the UI caller carries no session logic.
-void xrr_request_container_open(u16 container_local_id, bool is_corpse)
+void xrr_request_container_open(u16 container_id, bool is_corpse)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
 
     if (is_corpse)
     {
-        CObject* obj = g_pGameLevel ? Level().Objects.net_Find(container_local_id) : nullptr;
+        CObject* obj = g_pGameLevel ? Level().Objects.net_Find(container_id) : nullptr;
         CEntityAlive* ea = obj ? smart_cast<CEntityAlive*>(obj) : nullptr;
         Msg("[xrRazom] StartCarBody(corpse): other_id=%u alive=%d",
-            container_local_id, ea ? (ea->g_Alive() ? 1 : 0) : -1);
+            container_id, ea ? (ea->g_Alive() ? 1 : 0) : -1);
     }
 
-    xrr_request_container_contents(container_local_id, is_corpse ? 1 : 0);
+    xrr_request_container_contents(container_id, is_corpse ? 1 : 0);
 }
 
 void xrr_on_object_use(CGameObject* target, CGameObject* who_use)

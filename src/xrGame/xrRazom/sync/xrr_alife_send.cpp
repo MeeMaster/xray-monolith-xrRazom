@@ -373,7 +373,7 @@ void xrr_on_alife_npc_offline(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
-    if (mgr->dummies().is_dummy_local(id)) return;
+    if (mgr->dummies().is_dummy(id)) return;
 
     if (!g_pGameLevel) return;
     const CALifeSimulator* alife = ai().get_alife();
@@ -393,7 +393,7 @@ void xrr_on_alife_npc_online(u16 id)
 
     const CALifeSimulator* alife = ai().get_alife();
     CSE_ALifeDynamicObject* root = alife ? alife->objects().object(id, true) : nullptr;
-    if (!xrr_creature_rides_rows(root) || mgr->dummies().is_dummy_local(id)) return;
+    if (!xrr_creature_rides_rows(root) || mgr->dummies().is_dummy(id)) return;
     // Its loadout rides this edge or a joiner's bulk, never single creation rows.
     xrr_creation_rows_forget_subtree(root);
 
@@ -582,7 +582,7 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     }
 
     const u16 id = static_cast<u16>(se->ID);
-    if (mgr->dummies().is_dummy_local(id)) return;   // proxy teardown owns dummy release
+    if (mgr->dummies().is_dummy(id)) return;   // proxy teardown owns dummy release
 
     mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
     mgr->corpse_broadcast().on_object_removed(static_cast<u16>(id));
@@ -616,11 +616,11 @@ void xrr_on_entity_die(CGameObject* victim, CGameObject* killer)
         mgr->ai_broadcast().prune_entity(static_cast<u32>(victim->ID()));
 
         // A dummy's death rides PLAYER_DIED; NPC_DIED too would Die() it twice on peers.
-        if (mgr->dummies().is_dummy_local(victim->ID())) return;
+        if (mgr->dummies().is_dummy(victim->ID())) return;
 
         // An avatar killer is the one case the recipient cannot address itself.
         const u16 kid = killer ? static_cast<u16>(killer->ID()) : u16(-1);
-        const u64 self_netid = (killer && mgr->dummies().is_dummy_local(kid))
+        const u64 self_netid = (killer && mgr->dummies().is_dummy(kid))
                                ? mgr->dummies().peer_netid(kid) : 0;
         send_npc_died(mgr, victim, wire_killer_id(killer), self_netid);
 

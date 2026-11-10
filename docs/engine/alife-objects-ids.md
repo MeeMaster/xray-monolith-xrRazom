@@ -855,8 +855,8 @@ its holder is one: `PendingParentedSpawn` with `PARENTED_WAIT_FRAMES` 3600 (abou
 
 **Mirror setup waits with no deadline.** `PendingMirrorSetup` (`mirror/xrr_mirror_registry.h`) has no
 deadline field; `MirrorRegistry::drain_pending_mirror_setups` (`mirror/xrr_mirror_spawn.cpp`) keeps an
-entry until `net_Find(client_id)` resolves. Its bounds:
-- `MirrorRegistry::push_mirror_setup` keeps one entry per `client_id`, newest wins.
+entry until `net_Find(id)` resolves. Its bounds:
+- `MirrorRegistry::push_mirror_setup` keeps one entry per `id`, newest wins.
 - `MirrorRegistry::drop_pending_setup` runs on the despawn edges: `xrr_offline_mirror`
   (`net/xrr_rpc_alife.cpp`) and `MirrorRegistry::teardown_registered` (`mirror/xrr_mirror_registry.cpp`,
   reached from `xrr_teardown_mirror`). It also clears a stranded avatar's deferred equipped state
@@ -872,7 +872,7 @@ wire), and holding beats handing over a half-spawned world.
 is applied by `MirrorRegistry::drain_pending_weapon_changes` (`mirror/xrr_mirror_weapon.cpp`) once
 `resolve_obj(id)` succeeds. `MirrorRegistry::cancel_pending_arm` bounds it: it runs unconditionally in
 `MirrorRegistry::teardown_registered` (before the registered/avatar check, since a change can target an id
-whose mirror is still only queued), in `MirrorRegistry::remove_client` and in `xrr_offline_mirror`;
+whose mirror is still only queued), in `MirrorRegistry::remove` and in `xrr_offline_mirror`;
 `begin_level_teardown` clears `m_pending_weapon_changes`. The release edge rides the reliable stream ahead
 of any re-mint of the id (see the comment on `xrr_teardown_mirror`), which is what makes waiting without
 a deadline safe against id reuse.

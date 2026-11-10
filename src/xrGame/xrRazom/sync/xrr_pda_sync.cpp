@@ -156,12 +156,12 @@ void recv_delta_spot_hint(u32 host_id, pcstr spot_type, pcstr hint)
     ml->SetHint(hint ? hint : "");
 }
 
-void on_entity_died(u16 local_id)
+void on_entity_died(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
 
-    detail::role_peer_entity_died(local_id);
+    detail::role_peer_entity_died(id);
 }
 
 // Outbound sends

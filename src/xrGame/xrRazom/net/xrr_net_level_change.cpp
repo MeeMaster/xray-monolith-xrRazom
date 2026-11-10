@@ -463,7 +463,7 @@ void XrrNetManager::reset_level_state()
 // QuickLoad (which never reaches net_Stop); idempotent across both.
 void XrrNetManager::on_level_objects_removed()
 {
-    const size_t dummies = m_dummies.client_ids().size();
+    const size_t dummies = m_dummies.ids().size();
     m_mirrors.clear();
     m_dummies.clear();
     xrr_peer_world_end();

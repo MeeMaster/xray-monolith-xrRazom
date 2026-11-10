@@ -8,7 +8,7 @@ struct XrrItemSnapshot;
 
 // Outbound sends (peer → host)
 
-void xrr_request_trader_stock(u16 local_npc_id);
+void xrr_request_trader_stock(u16 npc_id);
 void xrr_send_trader_buy(u32 npc_host_id, const XrrItemSnapshot& snap);
 void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap);
 
@@ -18,9 +18,9 @@ void xrr_trader_ready_arrived(u16 npc_id, u32 money, const char* cfg, size_t cfg
 
 // Deferred trade UI open
 
-void xrr_schedule_trade_open(u16 local_npc_id);
+void xrr_schedule_trade_open(u16 npc_id);
 
-void xrr_trade_open_after_lock(u16 local_npc_id);
+void xrr_trade_open_after_lock(u16 npc_id);
 
 void xrr_tick_trade_open();
 

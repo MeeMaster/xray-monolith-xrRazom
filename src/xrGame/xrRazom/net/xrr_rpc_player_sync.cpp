@@ -62,8 +62,8 @@ static u32 gns_lag_ms(HSteamNetConnection sender)
 static CObject* resolve_dummy_object(XrrNetManager* mgr, u64 sender_netid, const char* tag)
 {
     auto& logged = xrr_player_sync_state().no_avatar_logged;
-    const u16 client_id = mgr->dummies().client_id(sender_netid);
-    if (client_id == u16(-1))
+    const u16 avatar_id = mgr->dummies().avatar_id(sender_netid);
+    if (avatar_id == u16(-1))
     {
         if (logged.insert({ sender_netid, tag }).second)
             Msg("![xrRazom][player-sync] %s: no avatar for peer=%llu (logged once until it registers)",
@@ -73,7 +73,7 @@ static CObject* resolve_dummy_object(XrrNetManager* mgr, u64 sender_netid, const
 
     logged.erase(logged.lower_bound({ sender_netid, nullptr }),
                  logged.lower_bound({ sender_netid + 1, nullptr }));
-    return Level().Objects.net_Find(client_id);
+    return Level().Objects.net_Find(avatar_id);
 }
 
 // PLAYER_STATE
@@ -235,10 +235,10 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
 
     mgr->dummies().set_armor(sender_netid, armor.c_str());
 
-    u16 client_id = mgr->dummies().client_id(sender_netid);
-    if (client_id != u16(-1))
+    u16 avatar_id = mgr->dummies().avatar_id(sender_netid);
+    if (avatar_id != u16(-1))
     {
-        if (CObject* obj = Level().Objects.net_Find(client_id))
+        if (CObject* obj = Level().Objects.net_Find(avatar_id))
         {
             // The setup drain runs after RPC dispatch in the same tick and would
             // replay an older deferred snapshot on top of this one.
@@ -253,7 +253,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                                        torch_item_id, worn_light_id);
             else
                 Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-avatar '%s' — dropped",
-                    client_id, sender_netid, obj->cNameSect().c_str());
+                    avatar_id, sender_netid, obj->cNameSect().c_str());
         }
         else
         {

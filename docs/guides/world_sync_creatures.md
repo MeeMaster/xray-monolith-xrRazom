@@ -279,7 +279,7 @@ default): the item keeps the scope, silencer and launcher flags it came with.
 ## MirrorRegistry
 
 `MirrorRegistry` (`mirror/xrr_mirror_registry.*`) holds the spawn and setup queues and the per-mirror
-state (weapon binding, torch, script anim, goodwill, input edges). `remove_client` erases all of it, and
+state (weapon binding, torch, script anim, goodwill, input edges). `remove` erases all of it, and
 releases the children, when the mirror goes: keyed on the id, a leftover entry would apply to the next
 creature at that id. **It keeps no list of mirrors**, and avatars are not in it. On a peer every creature is
 the host's except the peer's own actor, task shadows and psy-field phantoms (`CPhantom`, not a
@@ -301,7 +301,7 @@ in [actor-avatar-npc.md](../engine/actor-avatar-npc.md#which-predicate-a-site-as
 is `net_Find` accepted only for `xrr_is_remote_authored_or_corpse`: every handler that *drives* a mirror
 (state bulk, corpse pose, weapon, monster ability, the attacker of a relayed NPC hit, trade, grenade throw)
 uses it, so a wire id this peer does not mirror never reaches an unrelated local object wearing it.
-Read-only resolvers stay bare `net_Find`, and so does physics sync (`xrr_resolve_host_id`), whose targets are
+Read-only resolvers stay bare `net_Find`, and so does physics sync (`xrr_net_find`), whose targets are
 not only creatures.
 
 - **The flag outlives the session.** The session goes false at disconnect, before the level's objects are

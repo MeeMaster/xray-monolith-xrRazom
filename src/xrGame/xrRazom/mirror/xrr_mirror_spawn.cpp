@@ -136,21 +136,21 @@ bool MirrorRegistry::awaiting_online(u16 id) const
     return false;
 }
 
-void MirrorRegistry::mark_pending_setup_dead(u16 client_id)
+void MirrorRegistry::mark_pending_setup_dead(u16 id)
 {
     for (auto& s : m_pending_setups)
-        if (s.client_id == client_id)
+        if (s.id == id)
             s.alive = 0;
 }
 
-void MirrorRegistry::drop_pending_setup(u16 client_id)
+void MirrorRegistry::drop_pending_setup(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     m_pending_setups.erase(
         std::remove_if(m_pending_setups.begin(), m_pending_setups.end(),
-            [mgr, client_id](const PendingMirrorSetup& s)
+            [mgr, id](const PendingMirrorSetup& s)
             {
-                if (s.client_id != client_id) return false;
+                if (s.id != id) return false;
                 // A stranded avatar deferral would replay over a later setup
                 // for the same netid.
                 if (s.planner_state == XRR_PLANNER_PLAYER_DUMMY && s.netid != 0 && mgr)
@@ -360,11 +360,11 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             CSE_Abstract* se = create_mirror_cse(entry, a);
             if (!se)
                 return drop();
-            const u16 cid = static_cast<u16>(se->ID);
+            const u16 id = static_cast<u16>(se->ID);
 
-            on_player_dummy(owner, cid);
+            on_player_dummy(owner, id);
             Msg("[xrRazom][Client] PlayerDummySpawn: owner_netid=%llu id=%u sec=%s",
-                owner, cid, entry.section.c_str());
+                owner, id, entry.section.c_str());
 
             // After registration, so the first net_Spawn is already gated.
             if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
@@ -374,10 +374,9 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 dyn->can_switch_online(false);
             }
 
-            push_mirror_setup(entry, cid, inbound_source_netid);
+            push_mirror_setup(entry, id, inbound_source_netid);
 
-            Msg("[xrRazom][Client] MirrorSpawn: host=%u → client=%u sec=%s",
-                entry.host_id, cid, entry.section.c_str());
+            Msg("[xrRazom][Client] MirrorSpawn: host=%u sec=%s", entry.host_id, entry.section.c_str());
             return true;
         });
 
@@ -387,7 +386,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
 bool MirrorRegistry::holds_id(u16 id) const
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    return xrr_host_creature_at(id) || (mgr && mgr->dummies().is_dummy_local(id));
+    return xrr_host_creature_at(id) || (mgr && mgr->dummies().is_dummy(id));
 }
 
 bool MirrorRegistry::holds_entity(const PendingMirrorSpawn& entry) const
@@ -730,10 +729,10 @@ void MirrorRegistry::refresh_from_rows(CALifeSimulator* a, CSE_ALifeDynamicObjec
         u32(id), rec->s_name.c_str(), alive ? "alive" : "dead", kept_n, registered, released, dropped);
 }
 
-void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid, u64 inbound_netid)
+void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 id, u64 inbound_netid)
 {
     PendingMirrorSetup setup;
-    setup.client_id     = cid;
+    setup.id            = id;
     setup.weap_slot     = entry.weap_slot;
     setup.weap_sec      = entry.weap_sec;
     setup.body_state    = entry.body_state;
@@ -748,7 +747,7 @@ void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid,
 
     // Newest wins: a stale setup must not replay pre-offline state over a re-online.
     for (auto& s : m_pending_setups)
-        if (s.client_id == cid)
+        if (s.id == id)
         {
             s = std::move(setup);
             return;
@@ -759,12 +758,12 @@ void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid,
 bool MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimulator* a,
                                      u64 inbound_netid)
 {
-    const u16 cid = u16(entry.host_id);
+    const u16 id = u16(entry.host_id);
     auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(
-        static_cast<const CALifeSimulator*>(a)->objects().object(cid, true));
+        static_cast<const CALifeSimulator*>(a)->objects().object(id, true));
     if (!dyn) return false;
 
-    set_script_anim(cid, entry.script_anim.c_str(), entry.script_anim_flags);
+    set_script_anim(id, entry.script_anim.c_str(), entry.script_anim_flags);
 
     dyn->can_switch_online(true);   // cleared on the host's offline edge and when the record is pinned
 
@@ -785,7 +784,7 @@ bool MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
 
     // Not a field write: the graph registry buckets by m_tGraphID. Also undoes the
     // peer's own offline a-life drift while the mirror was held.
-    a->teleport_object(cid, entry.gvid, entry.lvid, entry.pos);
+    a->teleport_object(id, entry.gvid, entry.lvid, entry.pos);
     // The CSE stores the negated body yaw, as create_mirror_cse writes it.
     dyn->o_Angle.y = -entry.yaw;
     if (auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(dyn))
@@ -798,7 +797,7 @@ bool MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
     // A setup push into a corpse would re-mint into the loadout its rows already carry.
     const auto* cr = smart_cast<const CSE_ALifeCreatureAbstract*>(dyn);
     if (!cr || cr->g_Alive())
-        push_mirror_setup(entry, cid, inbound_netid);
+        push_mirror_setup(entry, id, inbound_netid);
 
     ++xrr_stats().mir_on;
     Msg("[xrRazom][Client] MirrorOnline: host=%u sec=%s", entry.host_id, entry.section.c_str());
@@ -816,7 +815,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
         [this, a](PendingMirrorSetup& entry)
         {
             // No timeout: the state is sent once and unrecoverable.
-            CObject* obj = Level().Objects.net_Find(entry.client_id);
+            CObject* obj = Level().Objects.net_Find(entry.id);
             if (!obj)
                 return false;
 
@@ -828,15 +827,15 @@ void MirrorRegistry::drain_pending_mirror_setups()
                     {
                         if (ent->g_Alive())
                         {
-                            on_mirror_died(entry.client_id);
-                            XrrHostDeathScope host_death(entry.client_id);
+                            on_mirror_died(entry.id);
+                            XrrHostDeathScope host_death(entry.id);
                             ent->Die(ent);
                             Msg("[xrRazom][Client] MirrorSetup crow corpse: id=%u",
-                                entry.client_id);
+                                entry.id);
                         }
                     }
                 }
-                Msg("[xrRazom][Client] MirrorSetup crow done: client=%u", entry.client_id);
+                Msg("[xrRazom][Client] MirrorSetup crow done: client=%u", entry.id);
                 return true;
             }
 
@@ -849,14 +848,14 @@ void MirrorRegistry::drain_pending_mirror_setups()
                     if (XrrNetManager* mgr = XrrNetManager::get())
                         mgr->dummies().clear_deferred_equipped(entry.netid);
                     Msg("![xrRazom][Client] MirrorSetup: client=%u is not an avatar — dropped",
-                        entry.client_id);
+                        entry.id);
                 }
-                apply_actor_goodwill(entry.client_id);
+                apply_actor_goodwill(entry.id);
                 return true;
             }
 
             if (!entry.weap_sec.empty() && entry.weap_slot > 0)
-                ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
+                ensure_weapon(entry.id, entry.weap_slot, entry.weap_sec.c_str());
 
             CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
             if (st)
@@ -926,16 +925,16 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 {
                     if (ea->g_Alive())
                     {
-                        on_mirror_died(entry.client_id);
-                        XrrHostDeathScope host_death(entry.client_id);
+                        on_mirror_died(entry.id);
+                        XrrHostDeathScope host_death(entry.id);
                         ea->Die(ea);
                         Msg("[xrRazom][Client] MirrorSetup corpse: id=%u",
-                            entry.client_id);
+                            entry.id);
                     }
                 }
             }
 
-            apply_actor_goodwill(entry.client_id);
+            apply_actor_goodwill(entry.id);
 
             return true;
         });

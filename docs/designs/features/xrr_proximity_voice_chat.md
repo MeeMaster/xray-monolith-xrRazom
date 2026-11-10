@@ -502,8 +502,7 @@ Unreliable primitives used: `send_to_host_unreliable` (`xrr_net_manager.h:247`) 
 `send_rpc_to_conn_unreliable` (`:246`). `route_any_to_any` untouched.
 
 **D. Spatialisation.** Lookup: speaker netid → `XrrNetManager::dummies().host_id(netid)` on the
-host, `.client_id(netid)` on a peer (same number since wave 5,
-`xrr_player_dummy_registry.h:25-26,53-56`); netid 0 on a peer → the host avatar via
+host, `.avatar_id(netid)` on a peer (the same number; `u16(-1)` instead of 0 when unknown); netid 0 on a peer → the host avatar via
 `xrr_proxy_host_avatar_host_id` (`xrr_peer_proxy.cpp:711-715`); then `Level().Objects.net_Find`.
 Occlusion cost and cadence, falloff choice: §3.4.
 

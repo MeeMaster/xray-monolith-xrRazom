@@ -133,10 +133,10 @@ void xrr_queue_client_flags(u16 id, u8 set, u8 clear)
 static void note_spawn_fixed(u16 id)  { xrr_queue_client_flags(id, XRR_ROW_FIXED, 0); }
 static void forget_spawn_fixed(u16 id) { xrr_queue_client_flags(id, 0, XRR_ROW_FIXED); }
 
-void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector& angle)
+void xrr_queue_world_item_fixup(u16 id, const Fvector& pos, const Fvector& angle)
 {
     // Placed ON the resting spot, not sunk into it.
-    s_pending_fixups.push_back({ { local_id, Device.dwFrame, Device.dwFrame + FIXUP_WAIT_FRAMES },
+    s_pending_fixups.push_back({ { id, Device.dwFrame, Device.dwFrame + FIXUP_WAIT_FRAMES },
                                  { pos.x, pos.y + 0.15f, pos.z }, angle });
 }
 
@@ -345,26 +345,26 @@ u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& p
     return spawn_ground_copy(snap, pl);
 }
 
-void xrr_release_ground_item_copy(u16 local_id)
+void xrr_release_ground_item_copy(u16 id)
 {
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    CSE_Abstract* se = alife->objects().object(local_id, true);
+    CSE_Abstract* se = alife->objects().object(id, true);
     if (!se) return;
 
     if (se->ID_Parent != u16(-1) || !smart_cast<CSE_ALifeItem*>(se))
     {
         Msg("![xrRazom] WorldItemRemove BLOCKED: local=%u sec=%s parent=%u — not a "
-            "free-standing item", local_id, se->s_name.c_str(), se->ID_Parent);
+            "free-standing item", id, se->s_name.c_str(), se->ID_Parent);
         return;
     }
 
     // The peer has no xrServer-event seam for the phys-sync cleanup.
     if (XrrNetManager* mgr = XrrNetManager::get())
-        mgr->phys_broadcast().on_object_destroyed(local_id);
+        mgr->phys_broadcast().on_object_destroyed(id);
 
-    xrr_release_entity(local_id);
+    xrr_release_entity(id);
 }
 
 // Parented facts
@@ -559,9 +559,9 @@ static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement&
 
     const XrrItemSnapshot snap = std::move(it->snap);
     s_pending_parented.erase(it);
-    const u16 local_id = xrr_place_ground_item(snap, pl);
-    if (local_id != u16(-1))
-        xrr_defer_item_props(local_id, snap);
+    const u16 id = xrr_place_ground_item(snap, pl);
+    if (id != u16(-1))
+        xrr_defer_item_props(id, snap);
     return true;
 }
 
@@ -717,10 +717,10 @@ void xrr_handle_item_spawn(XrrReader& rd)
     }
 
     drop_parked_spawn(item_id);
-    const u16 local_id = xrr_place_ground_item(snap, pl);
-    if (local_id == u16(-1)) return;
+    const u16 id = xrr_place_ground_item(snap, pl);
+    if (id == u16(-1)) return;
 
-    xrr_defer_item_props(local_id, snap);
+    xrr_defer_item_props(id, snap);
 }
 
 void xrr_handle_item_move(XrrReader& rd)

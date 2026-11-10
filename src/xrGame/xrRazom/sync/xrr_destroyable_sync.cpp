@@ -166,7 +166,7 @@ void xrr_handle_destroyable_destroy(XrrReader& rd)
     if (!g_pGameLevel) return;
     xrr_destroyed_add(object_id);
 
-    CObject* obj = xrr_resolve_host_id(object_id);
+    CObject* obj = xrr_net_find(object_id);
     if (!obj) return;
 
     if (xrr_force_destroy_object(obj, hit_dir)) return;
@@ -186,7 +186,7 @@ void xrr_handle_explosive_explode(XrrReader& rd)
     if (!g_pGameLevel) return;
     xrr_destroyed_add(object_id);
 
-    CObject* obj = xrr_resolve_host_id(object_id);
+    CObject* obj = xrr_net_find(object_id);
     if (obj)
     {
         replay_explosion(obj, initiator_id, pos, normal);
@@ -211,7 +211,7 @@ void xrr_tick_pending_explosions()
     xrr_drain_deferred(s_pending_explosions, "EXPLOSIVE_EXPLODE(deferred)",
                        [](PendingExplosion& e, bool)
     {
-        CObject* obj = xrr_resolve_host_id(e.id);
+        CObject* obj = xrr_net_find(e.id);
         if (!obj) return false;
         if (obj->cNameSect() != e.section)
         {
@@ -260,7 +260,7 @@ void xrr_handle_join_destroyed_objects(XrrReader& rd)
         const u16 object_id = rd.r_u16();
         xrr_destroyed_add(object_id);
 
-        CObject* obj = xrr_resolve_host_id(object_id);
+        CObject* obj = xrr_net_find(object_id);
         if (!obj) { ++matched; continue; }
 
         const bool intact = join_destroy_target_intact(obj);
