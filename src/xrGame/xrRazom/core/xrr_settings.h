@@ -28,6 +28,8 @@ enum XrrSettingsFlag : u32
     XRR_SET_RESCUE               = 1u << 13,  // xrr_rescue
     // Off: a rescue spends no medkit and applies none, even if one is carried.
     XRR_SET_RESCUE_MEDKIT        = 1u << 14,  // xrr_rescue_medkit
+    // Console only: the host logs [rel-dbg] goodwill writes and NPC attitudes.
+    XRR_SET_DEBUG_RELATIONS      = 1u << 15,  // xrr_debug_relations
 };
 
 extern Flags32  g_xrr_flags;

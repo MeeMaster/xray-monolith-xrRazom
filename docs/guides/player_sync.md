@@ -752,8 +752,9 @@ goodwill thresholds), so a peer starting from the ltx defaults would disagree.
 - An NPC that comes online gets its personal goodwill toward each avatar pushed
   (`xrr_send_npc_goodwill_on_online`).
 
-The `[rel-dbg]` tracers are kept on purpose: `xrr_debug_goodwill_write` (personal writes, host only,
-deduplicated) and `xrr_debug_log_npc_attitude` (once per NPC and avatar per 30 s).
+The `[rel-dbg]` tracers stay, behind the console variable `xrr_debug_relations` (default off):
+`xrr_debug_goodwill_write` (personal writes, host only, deduplicated) and `xrr_debug_log_npc_attitude`
+(once per NPC and avatar per 30 s).
 
 ### Ceasefire (bribe)
 

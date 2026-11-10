@@ -2961,6 +2961,7 @@ void CCC_RegisterCommands()
 
 	// xrRazom: wounded/rescue solo debug.
 	CMD1(CCC_XrrWoundedDebug, "xrr_wounded_debug");
+	CMD3(CCC_XrrMask, "xrr_debug_relations", &g_xrr_flags, XRR_SET_DEBUG_RELATIONS);
 	CMD1(CCC_XrrGoto, "xrr_goto");
 
     // Moved lua_gcstep outside of DEBUG to allow for easier experimentation.

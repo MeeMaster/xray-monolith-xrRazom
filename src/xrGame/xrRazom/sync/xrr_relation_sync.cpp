@@ -124,7 +124,7 @@ void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd)
 static bool rel_dbg_active(XrrNetManager*& mgr)
 {
     mgr = XrrNetManager::get();
-    return mgr && mgr->is_host() && mgr->is_session_active();
+    return xrr_setting(XRR_SET_DEBUG_RELATIONS) && mgr && mgr->is_host() && mgr->is_session_active();
 }
 
 void xrr_debug_log_npc_attitude(u16 npc_id, u16 proxy_id)
