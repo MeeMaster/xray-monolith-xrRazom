@@ -243,11 +243,11 @@ void XrrPeerDb::clear()
 // Sidecar format
 
 static const u32 XRR_PEERS_MAGIC   = 0x52525058;
-// Fields since v9 are appended to the per-peer record, so an older record reads
+// Fields since v12 are appended to the per-peer record, so an older record reads
 // as a prefix. Exceptions: v14 replaced v12's single mdata blob with a per-key
 // map; v16 dropped the torch section; v18 moved the fire and GL mode into the items.
 static const u32 XRR_PEERS_VERSION        = 19;
-static const u32 XRR_PEERS_VERSION_MIN    = 9;
+static const u32 XRR_PEERS_VERSION_MIN    = 12;   // v1.3
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 // A trailer after the records, not a version bump: every loader stops after `count` records,
 // while an older one rejects a newer version's whole file.
@@ -613,108 +613,101 @@ void XrrPeerDb::load(pcstr save_name)
 
         r->r_stringZ(pd.condition_blob);
 
-        if (version >= 10)
-            r->r_stringZ(pd.disguise_faction);
+        r->r_stringZ(pd.disguise_faction);
 
-        if (version >= 11)
+        u16 var_count = r->r_u16();
+        for (u16 vi = 0; vi < var_count; ++vi)
         {
-            u16 var_count = r->r_u16();
-            for (u16 vi = 0; vi < var_count; ++vi)
-            {
-                xr_string k, v;
-                r->r_stringZ(k);
-                r->r_stringZ(v);
-                pd.vars[k] = std::move(v);
-            }
+            xr_string k, v;
+            r->r_stringZ(k);
+            r->r_stringZ(v);
+            pd.vars[k] = std::move(v);
         }
 
         // save() writes only capped data, so an over-cap length means a corrupt
         // file: stop parsing rather than trust it.
-        if (version >= 12)
+        u16 pstor_count = r->r_u16();
+        if (pstor_count > XRR_PEER_PSTOR_COUNT_MAX)
         {
-            u16 pstor_count = r->r_u16();
-            if (pstor_count > XRR_PEER_PSTOR_COUNT_MAX)
+            Msg("! [xrRazom][PeerDb] '%s' pstor_count=%u exceeds cap, skipping rest",
+                full_path, pstor_count);
+            FS.r_close(r);
+            return;
+        }
+        for (u16 pi = 0; pi < pstor_count; ++pi)
+        {
+            xr_string k;
+            r->r_stringZ(k);
+            if (k.size() > XRR_PEER_PSTOR_KEY_MAX)
             {
-                Msg("! [xrRazom][PeerDb] '%s' pstor_count=%u exceeds cap, skipping rest",
-                    full_path, pstor_count);
+                Msg("! [xrRazom][PeerDb] '%s' pstor key %u B exceeds cap, skipping rest",
+                    full_path, static_cast<u32>(k.size()));
                 FS.r_close(r);
                 return;
             }
-            for (u16 pi = 0; pi < pstor_count; ++pi)
+            u16 len = r->r_u16();
+            if (len > XRR_PEER_PSTOR_VALUE_MAX)
+            {
+                Msg("! [xrRazom][PeerDb] '%s' pstor value %u B exceeds cap, skipping rest",
+                    full_path, len);
+                FS.r_close(r);
+                return;
+            }
+            xr_vector<u8> bytes(len);
+            if (len)
+                r->r(bytes.data(), len);
+            pd.pstor[std::move(k)] = std::move(bytes);
+        }
+        if (version >= 14)
+        {
+            u16 mdata_count = r->r_u16();
+            if (mdata_count > XRR_PEER_PSTOR_COUNT_MAX)
+            {
+                Msg("! [xrRazom][PeerDb] '%s' mdata_count=%u exceeds cap, skipping rest",
+                    full_path, mdata_count);
+                FS.r_close(r);
+                return;
+            }
+            for (u16 mi = 0; mi < mdata_count; ++mi)
             {
                 xr_string k;
                 r->r_stringZ(k);
-                if (k.size() > XRR_PEER_PSTOR_KEY_MAX)
-                {
-                    Msg("! [xrRazom][PeerDb] '%s' pstor key %u B exceeds cap, skipping rest",
-                        full_path, static_cast<u32>(k.size()));
-                    FS.r_close(r);
-                    return;
-                }
                 u16 len = r->r_u16();
-                if (len > XRR_PEER_PSTOR_VALUE_MAX)
+                if (k.size() > XRR_PEER_PSTOR_KEY_MAX || len > XRR_PEER_MDATA_VALUE_MAX)
                 {
-                    Msg("! [xrRazom][PeerDb] '%s' pstor value %u B exceeds cap, skipping rest",
-                        full_path, len);
+                    Msg("! [xrRazom][PeerDb] '%s' mdata entry over cap (key %u B, value %u B), "
+                        "skipping rest", full_path, static_cast<u32>(k.size()), len);
                     FS.r_close(r);
                     return;
                 }
                 xr_vector<u8> bytes(len);
                 if (len)
                     r->r(bytes.data(), len);
-                pd.pstor[std::move(k)] = std::move(bytes);
+                pd.mdata[std::move(k)] = std::move(bytes);
             }
-            if (version >= 14)
+            pd.mdata_at = r->r_u64();
+        }
+        else
+        {
+            u32 mdata_len = r->r_u32();
+            if (mdata_len > XRR_PEER_PSTOR_TOTAL_MAX)
             {
-                u16 mdata_count = r->r_u16();
-                if (mdata_count > XRR_PEER_PSTOR_COUNT_MAX)
-                {
-                    Msg("! [xrRazom][PeerDb] '%s' mdata_count=%u exceeds cap, skipping rest",
-                        full_path, mdata_count);
-                    FS.r_close(r);
-                    return;
-                }
-                for (u16 mi = 0; mi < mdata_count; ++mi)
-                {
-                    xr_string k;
-                    r->r_stringZ(k);
-                    u16 len = r->r_u16();
-                    if (k.size() > XRR_PEER_PSTOR_KEY_MAX || len > XRR_PEER_MDATA_VALUE_MAX)
-                    {
-                        Msg("! [xrRazom][PeerDb] '%s' mdata entry over cap (key %u B, value %u B), "
-                            "skipping rest", full_path, static_cast<u32>(k.size()), len);
-                        FS.r_close(r);
-                        return;
-                    }
-                    xr_vector<u8> bytes(len);
-                    if (len)
-                        r->r(bytes.data(), len);
-                    pd.mdata[std::move(k)] = std::move(bytes);
-                }
-                pd.mdata_at = r->r_u64();
+                Msg("! [xrRazom][PeerDb] '%s' mdata_len=%u exceeds cap, skipping rest",
+                    full_path, mdata_len);
+                FS.r_close(r);
+                return;
             }
-            else
+            xr_vector<u8> blob(mdata_len);
+            if (mdata_len)
             {
-                u32 mdata_len = r->r_u32();
-                if (mdata_len > XRR_PEER_PSTOR_TOTAL_MAX)
+                r->r(blob.data(), mdata_len);
+                if (xrr_peer_mdata_split_blob(blob, pd.mdata))
+                    trim_migrated_mdata(pd.mdata, pd.nickname.c_str());
+                else
                 {
-                    Msg("! [xrRazom][PeerDb] '%s' mdata_len=%u exceeds cap, skipping rest",
-                        full_path, mdata_len);
-                    FS.r_close(r);
-                    return;
-                }
-                xr_vector<u8> blob(mdata_len);
-                if (mdata_len)
-                {
-                    r->r(blob.data(), mdata_len);
-                    if (xrr_peer_mdata_split_blob(blob, pd.mdata))
-                        trim_migrated_mdata(pd.mdata, pd.nickname.c_str());
-                    else
-                    {
-                        pd.mdata.clear();
-                        Msg("! [xrRazom][PeerDb] '%s' pre-v14 mdata blob did not split — peer '%s' "
-                            "starts with none", full_path, pd.nickname.c_str());
-                    }
+                    pd.mdata.clear();
+                    Msg("! [xrRazom][PeerDb] '%s' pre-v14 mdata blob did not split — peer '%s' "
+                        "starts with none", full_path, pd.nickname.c_str());
                 }
             }
         }

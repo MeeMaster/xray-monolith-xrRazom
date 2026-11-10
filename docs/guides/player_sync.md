@@ -518,7 +518,9 @@ shotgun reloads stay on a raw-state puppet for this reason.
 **PeerDb is keyed by nickname and saved in the sidecar.** Each peer's row is a `PeerPlayerData`
 (`player/xrr_peer_data.h`), saved by `player/xrr_peer_db.cpp`. New fields are appended last, so an
 older sidecar reads as a strict prefix. A change to an existing field's shape needs a version bump
-(`XRR_PEERS_VERSION`).
+(`XRR_PEERS_VERSION`). The oldest sidecar still loaded is v12, the version v1.3 wrote
+(`XRR_PEERS_VERSION_MIN`); an older one is skipped whole, and its peers start fresh while the host's
+world loads normally.
 
 **The peer reports; the host persists and restores.** `sync/xrr_peer_report.cpp` holds all of these:
 
