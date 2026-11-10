@@ -670,11 +670,7 @@ functors; `rescue_medkit` is enabled only while `rescue` is ticked (`install_med
 reading the captured `_Check`). The peer's join screen persists show marks, names and players' HP
 (`exec_console_cmd` + `cfg_save`, `xrr_ui_peer_faction.script`).
 
-**The settings moved off MCM once.** Unless `axr_options.ltx` `[xrrazom] settings_migrated` is set,
-`migrate_from_mcm` reads the old `[mcm] xrrazom/<id>` keys at dxml gather and executes each as a
-console command; `persist_migration` runs `cfg_save` at `main_menu_on_init` (only if something moved)
-and writes the marker. The old keys stay as the rollback path. The keybind group `kb_grp_xrrazom` is
-injected into `ui\ui_keybinding.xml` (`inject_keybinds`); no whole-file copy ships.
+The keybind group `kb_grp_xrrazom` is injected into `ui\ui_keybinding.xml` (`inject_keybinds`); no whole-file copy ships.
 
 ### The MCM overlay
 
@@ -1077,8 +1073,7 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 
 **Host-authored rules**
 - **All of xrRazom's settings are console variables in `user.ltx`;** none is in `axr_options.ltx`. A
-  value lives where C++ reads it, and MCM stays optional. They moved off MCM by migration, not reset,
-  because players set the name and the hosting values deliberately.
+  value lives where C++ reads it, and MCM stays optional. The old `[mcm] xrrazom/*` keys are not read.
 - **A received value is never written to the peer's store,** `user.ltx` or `axr_options.ltx`. The peer
   reads the overlay with its own cvar as the fallback.
 - **A page is an authority class and a lock boundary.** Pages are appended, never inserted, and

@@ -2,8 +2,8 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Options → xrRazom page, the co-op keybind group, and the one-shot MCM → console-var
-  migration. The modxml_ filename is load-bearing: dxml_core globs it for on_xml_read.
+  Options → xrRazom page and the co-op keybind group. The modxml_ filename is
+  load-bearing: dxml_core globs it for on_xml_read.
 ]]
 
 -- No option declares a def: a def forks a second copy of the value into
@@ -139,88 +139,9 @@ local function inject_keybinds()
     end)
 end
 
--- One-shot migration off the MCM store
-local MIGRATE = {
-    { "player_name",          "xrr_player_name",          "str"  },
-    { "host_session",         "xrr_host_session",         "bool" },
-    { "host_steam",           "xrr_host_steam",           "bool" },
-    { "host_lan_port",        "xrr_host_lan_port",        "num"  },
-    { "max_players",          "xrr_max_players",          "num"  },
-    { "friendly_fire",        "xrr_friendly_fire",        "bool" },
-    { "allow_peer_save_load", "xrr_allow_peer_save_load", "bool" },
-    { "sync_teleport",        "xrr_sync_teleport",        "bool" },
-    { "teleport_radius",      "xrr_teleport_radius",      "num"  },
-    { "tag_duration",         "xrr_tag_duration",         "num"  },
-    { "show_marks",           "xrr_show_marks",           "bool" },
-    { "show_name",            "xrr_show_names",           "bool" },
-    { "show_players_hp",      "xrr_show_players_hp",      "bool" },
-    { "show_net_health",      "xrr_show_net_health",      "bool" },
-    { "chat_enable",          "xrr_chat_enable",          "bool" },
-    { "chat_sound",           "xrr_chat_sound",           "bool" },
-}
-
-local function migrated_value(cfg, mcm_id, kind)
-    -- def = nil so a missing key reads as nil and the compiled default stands.
-    if kind == "bool" then
-        local v = cfg:r_value("mcm", "xrrazom/" .. mcm_id, 1, nil)
-        return v ~= nil and (v and "on" or "off") or nil
-    end
-    if kind == "num" then
-        local v = cfg:r_value("mcm", "xrrazom/" .. mcm_id, 2, nil)
-        return v and tostring(v) or nil
-    end
-    -- The name was stored quoted for CInifile; user.ltx is raw console lines.
-    local v = cfg:r_value("mcm", "xrrazom/" .. mcm_id, nil, nil)
-    if not v then return nil end
-    v = (v:match('^"(.*)"$') or v):match("^%s*(.-)%s*$")
-    return v ~= "" and v or nil
-end
-
-local _migrated_count = nil
-
--- Registered as a module function, not a closure: the callback registry keys on
--- the function object, so a fresh closure per launch could not be matched again.
-function persist_migration()
-    if not _migrated_count then return end
-    local n = _migrated_count
-    _migrated_count = nil
-
-    local cfg = axr_main.config
-    if not cfg then return end
-    -- Not before the main menu: a cfg_save ahead of execUserScript() loading
-    -- user.ltx would write every console variable at its compiled default.
-    if n > 0 then
-        exec_console_cmd("cfg_save")
-        log("[xrRazom] settings: migrated " .. n .. " values from MCM")
-    end
-    -- The marker goes down either way, or a fresh install re-scans every launch.
-    cfg:w_value("xrrazom", "settings_migrated", true)
-    cfg:save()
-end
-
--- The [mcm] xrrazom/* keys are only read, never removed: they are the rollback path.
-local function migrate_from_mcm()
-    local cfg = axr_main.config
-    if not cfg then return end
-    if cfg:r_value("xrrazom", "settings_migrated", 1, false) then return end
-
-    local n = 0
-    for _, row in ipairs(MIGRATE) do
-        local value = migrated_value(cfg, row[1], row[3])
-        if value then
-            exec_console_cmd(row[2] .. " " .. value)
-            n = n + 1
-        end
-    end
-    _migrated_count = n
-    RegisterScriptCallback("main_menu_on_init", persist_migration)
-end
-
 function on_xml_read()
     -- Vanilla exe / xrRazom dll absent: no variables to bind, so ship no page.
     if not get_console_cmd(0, "xrr_player_name") then return end
-
-    migrate_from_mcm()
 
     local base = ui_options.init_opt_base
     ui_options.init_opt_base = function()
