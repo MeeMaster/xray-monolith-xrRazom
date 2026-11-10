@@ -153,6 +153,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [82_avatar_inventory_dematerialization.md](perf/82_avatar_inventory_dematerialization.md) | abandoned | Dependency map and candidate design for not materializing the avatar inventory |
 | [83_complexity_audit.md](perf/83_complexity_audit.md) | reference | Code-only sweep for algorithmic-complexity hot spots across the xrRazom tree |
 | [86_optick_host_captures_2026-09-15.md](perf/86_optick_host_captures_2026-09-15.md) | reference | Optick captures comparing solo, peerless host and one-peer host frame costs |
+| [87_gamma_coop_profile_2026-11-10.md](perf/87_gamma_coop_profile_2026-11-10.md) | reference | Scripted GAMMA co-op profile: host cost by peer position, across a transition, and the engine waste it found |
 
 ## gamma/
 

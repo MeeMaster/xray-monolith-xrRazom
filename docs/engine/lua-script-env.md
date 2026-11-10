@@ -126,6 +126,13 @@ takes effect from the next world entry.
 `xrr_patch_client.apply()` replaces vanilla functions in place with no undo. When the peer leaves the
 session, the next world entry builds a fresh VM with the vanilla functions back.
 
+**Vanilla (modded exes): `collectgarbage("stop")` does not hold in a running level.** The engine steps
+the collector itself every frame: `CLevel::script_gc` (`Level.cpp`, `lua_gcstep`) or, under
+`lua_parallel_gc`, `CLevel::LuaGC` on a worker (`lua_parallel_gcstep`); both variables have a minimum
+of 1 KB. LuaJIT's `LUA_GCSTEP` (`lj_api.c`) resets the threshold and runs `lj_gc_step` whatever
+`stop` set, so a count taken across frames under `stop` misses whatever those steps freed. A count
+around work inside one call (`tests/is_enemy_cost.lua`) is unaffected.
+
 **Vanilla: `on_game_start` runs inside the `CALifeSimulator` constructor, before the registry loads.**
 Never touch world state from it; see [alife-objects-ids.md](alife-objects-ids.md#create-spawn-register).
 

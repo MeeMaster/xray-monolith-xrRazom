@@ -133,6 +133,13 @@ so they run first next frame. The step stops early when its time budget is spent
 - `shedule_Update` receives the elapsed time clamped to `max(t_max, 1000)` ms, so an item that runs
   later than that loses simulated time.
 
+So with a standing backlog of due items the budget climbs until the step stops overrunning, up to
+66 ms, and the main thread waits for it at the frame join: the deferred scheduler fills whatever frame
+time the backlog sustains. Frame time then tracks where the budget settled, not how much work ran. On a
+GAMMA host with 40 extra fighters the step did the same work per 10 s (5.2 s) at 13.5 and at 17.3 ms
+per frame, and the same phase differed by 5–8 ms between runs (`docs/perf/87_*`). The 66 ms cap has no
+console variable.
+
 `scheduler_log 1` prints one line per step. `level.scheduler_flush(true)` raises the cap to 65536 (see
 [The level loader](#the-level-loader)).
 
