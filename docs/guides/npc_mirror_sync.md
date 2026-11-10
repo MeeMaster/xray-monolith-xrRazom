@@ -1112,7 +1112,16 @@ timeout.
 - **The peer's raise over-grants before-hit procs** to a stalker in a smart cover.
 - **Only the shooter gets the echo.** No mirror raises `eHit` for the host's hits or another peer's.
 - **A peer's non-actor hit on a mirror is dropped.** `xrr_on_mirror_hit` relays only hits whose `who`
-  is the local actor. Whether the peer's own explosives carry the actor as `who` has not been checked.
+  is the local actor. A peer's own launcher round is not such a hit: `LaunchGrenade` sets the actor as
+  the initiator, so its fragments are relayed. Its blast never reaches a mirror; see the next entry.
+- **A peer's explosive splits its damage by target.** A peer's thrown grenade and launcher round each
+  explode on two machines: the peer's copy names the peer's actor as initiator, the host's copy names the
+  avatar. Fragments come from the peer's copy (the host copy's are off, `CExplosive::Explode`). Blast on
+  a player comes from the peer's copy; blast on anything else (creatures, breakables, barrels, lamps,
+  cars, props) only from the host's (`CExplosive::ExplodeWaveProcessObject`). So a launcher shot the
+  avatar fails to replay (a [dud](../engine/actor-avatar-npc.md#replaying-weapons-on-the-avatar)) deals
+  its fragments but no blast to the world, and a mod's Lua `explode` run on a peer blasts no one but
+  players †.
 - **An echo-raised `eHit` reaches the mirror's set-up scheme handlers.** A mirror's `net_spawn` sets up
   `xr_logic` ([callbacks past the binder gate](../engine/actor-avatar-npc.md#callbacks-past-the-binder-gate)),
   so the hit reaches `st.hit` and `st.combat_ignore` on the peer. Section switches are refused there.

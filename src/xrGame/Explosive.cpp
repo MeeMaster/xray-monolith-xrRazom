@@ -764,10 +764,11 @@ void CExplosive::ExplodeWaveProcessObject(collide::rq_results& storage, CPhysics
 	float l_impuls = m_fBlastHitImpulse * l_effect;
 	float l_hit = m_fBlastHit * l_effect;
 
-	// xrRazom: a remote-authored thrower's blast still reaches NPCs, but not
-	// players (avatars included): their damage comes from the thrower's machine.
+	// xrRazom: blast on a player (avatars included) is dealt on the thrower's machine,
+	// blast on anything else by the host's copy: so a remote thrower's skips players,
+	// and every explosive on a peer skips the rest.
 	bool send_blast = (l_impuls > .001f || l_hit > 0.001);
-	if (send_blast && smart_cast<CActor*>(l_pGO) && xrr_remote_initiator())
+	if (send_blast && (smart_cast<CActor*>(l_pGO) ? xrr_remote_initiator() : xrr_peer_world()))
 		send_blast = false;
 	if (send_blast)
 	{

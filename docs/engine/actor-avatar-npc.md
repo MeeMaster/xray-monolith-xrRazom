@@ -843,8 +843,10 @@ scripted health writes are refused.
 **xrRazom: a grenade remembers who threw it.** `CExplosive::SetInitiator` sets `m_xrr_remote_initiator` when
 `xrr_is_remote_authored_or_corpse_at(id)` holds while the initiator still resolves; `xrr_remote_initiator()`
 is the latch or a live lookup. The frag `SendHits` gate in `CExplosive::Explode` and the blast-to-actor
-gate read it. The latch is needed because `CExplosive::net_Relcase` resets the initiator to the explosive
-once the thrower's object is destroyed (offline or released). Callers: `Grenade.cpp`, `WeaponRG6.cpp`,
+gate (`CExplosive::ExplodeWaveProcessObject`) read it. That gate also sends no blast to a non-actor on a
+peer: a peer's own explosive has a host copy (the minted grenade, the avatar's replayed round), whose
+blast is the one that counts there. The latch is needed because `CExplosive::net_Relcase` resets the
+initiator to the explosive once the thrower's object is destroyed (offline or released). Callers: `Grenade.cpp`, `WeaponRG6.cpp`,
 `WeaponRPG7.cpp`, `WeaponMagazinedWGrenade.cpp`, and the grenade replay drain (`mirror/xrr_mirror_spawn.cpp`);
 `HelicopterWeapon.cpp` sets its own id and marks the rocket through `xrr_mark_remote_initiator` when the heli
 is a mirror (`xrr_is_mirror_heli`), which the creature predicates do not cover. A thrower's own relayed throw names
