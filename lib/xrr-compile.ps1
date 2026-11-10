@@ -25,6 +25,9 @@ function Invoke-XrrCompile {
         throw "MSBuild not found. Install VS 2022 Build Tools (VCTools + MSVC v143 + Windows11SDK.22621), or set `$MSBuildPath in $($Xrr.LocalConfig)."
     }
     if (-not (Test-Path -LiteralPath $Xrr.Sln)) { throw "Solution not found: $($Xrr.Sln)" }
+    if (-not (Test-Path -LiteralPath (Join-Path $Xrr.Root '3rd party\gns\include\steam\steam_api.h'))) {
+        throw "Steamworks SDK not installed. Download it from https://partner.steamgames.com/downloads/list, then run .\tools\setup_steamworks.ps1 -Sdk <zip or folder>."
+    }
 
     foreach ($cfg in $Configs) {
         if (-not $XrrExeMap.Contains($cfg)) {

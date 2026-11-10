@@ -63,6 +63,7 @@ function New-XrrStage {
         if (-not (Test-Path -LiteralPath $src)) { throw "Networking runtime missing from $($Xrr.XrrBinDir): $f" }
         Copy-Item $src $bin -Force
     }
+    Copy-XrrLicenses -Xrr $Xrr -DestDir $bin
 
     if (-not (Test-Path -LiteralPath $Xrr.EngineGamedata)) { throw "Companion gamedata not found: $($Xrr.EngineGamedata)" }
     Copy-Item (Join-Path $Xrr.EngineGamedata '*') $companion -Recurse -Force

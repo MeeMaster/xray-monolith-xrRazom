@@ -19,10 +19,13 @@ docs/moddb/out/
 # exclude binaries and temporary files
 _build/
 /src/*.tss
+/src/build_log.txt
 /**/x64/
-# Whitelist third-party import libs (redistributables required to link)
+# Whitelist the GameNetworkingSockets import lib (built from its BSD source)
 !3rd party/gns/lib/x64/
-!3rd party/steamworks/lib/x64/
+# Steamworks SDK: Valve's, installed by tools/setup_steamworks.ps1
+3rd party/gns/include/steam/
+3rd party/steamworks/
 **/.vs/
 *.pdb
 *.ilk
@@ -68,7 +71,10 @@ xrRazom/tools/_*.png
 # Other authors' redistributable mods (~hundreds of MB of binaries). NOT
 # committed — each mod's README records the source URL + version to reconstruct
 # the working tree. Our own patches are kept tracked via the exceptions below.
-# (MCM stays tracked: small, and already in pushed history.)
+#
+# MCM — keep only the README.
+3rd party mods/MCM/*
+!3rd party mods/MCM/README.md
 #
 # FDDA — keep only the README.
 3rd party mods/FDDA/*

@@ -185,6 +185,7 @@ if ($Zip) {
         if (-not (Test-Path -LiteralPath $src)) { throw "Networking runtime missing from $($xrr.XrrBinDir): $f" }
         Copy-Item $src $stgBin -Force
     }
+    Copy-XrrLicenses -Xrr $xrr -DestDir $stgBin
 
     Copy-XrrRobocopy -Source $xrr.EngineGamedata -Dest $stgGd -What 'zip companion'
     Copy-XrrRobocopy -Source (Get-XrrFlatGamedata -Xrr $xrr) -Dest (Join-Path $stgMod "$XrrCoopModName\gamedata") -What 'zip co-op mod'

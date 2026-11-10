@@ -159,7 +159,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [BLOCKER_PLAN.md](gamma/BLOCKER_PLAN.md) | implemented | Remediation plan for the MVP GAMMA blockers B0 to B4 (MO2 deploy, file shadows, peer release sweep) |
 | [HOOK_SURFACE.md](gamma/HOOK_SURFACE.md) | reference | Inventory of every vanilla hook xrRazom touches, ordered by GAMMA collision risk |
 | [INVESTIGATION_GUIDE.md](gamma/INVESTIGATION_GUIDE.md) | reference | Method, verdict vocabulary and brief template for the broad GAMMA compat investigation |
-| [INVESTIGATION_PROMPT.md](gamma/INVESTIGATION_PROMPT.md) | implemented | One-shot kickoff prompt for the broad GAMMA investigation session |
 | [INVESTIGATION_RESULTS.md](gamma/INVESTIGATION_RESULTS.md) | superseded | Per-mod verdicts for 577 GAMMA mods from the first investigation pass |
 | [PEER_PERSISTENCE.md](gamma/PEER_PERSISTENCE.md) | reference | Survey of GAMMA mods whose saved state is per-player versus world |
 | [SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |

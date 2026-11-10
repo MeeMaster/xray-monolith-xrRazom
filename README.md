@@ -24,10 +24,36 @@ fixes and features that change solo play on purpose are listed in
 See [CLAUDE.md](CLAUDE.md) for the full architecture, message protocol, and
 contribution rules.
 
+## Getting the dependencies
+
+A fresh clone needs three things the repo does not carry:
+
+1. **Submodules** (the Optick profiler): `git submodule update --init --recursive`.
+2. **The Steamworks SDK.** It is Valve's and sits behind a Steamworks partner
+   login, so download it from
+   [partner.steamgames.com/downloads](https://partner.steamgames.com/downloads/list),
+   then install it into the checkout:
+
+   ```powershell
+   .\tools\setup_steamworks.ps1 -Sdk <steamworks_sdk zip or extracted folder>
+   ```
+
+   The script copies the headers, `steam_api64.lib` and `steam_api64.dll` into
+   place and warns if the SDK's interface versions differ from the ones the code
+   is written against. `build.ps1` stops with a pointer to it while the SDK is
+   missing.
+3. **`GameNetworkingSockets.dll`** in `xrRazom\bin\`: build it as described
+   [below](#building-gamenetworkingsockets-from-source) (v1.5.1; the pinned
+   SHA256 is in `src/xrGame/xrRazom/core/xrr_gns_version.h`), or copy it from an
+   xrRazom release zip's `bin\`.
+
+The upstream engine's own prerequisites are in
+[README-modded-exes.md](README-modded-exes.md).
+
 ## Building the engine
 
 Toolchain: VS2022 + Windows SDK 10.0.22621.0 + v143 + `/std:c++17`.
-Solution `src/engine-vs2022.sln`, project `src/xrGame/xrRazom/xrRazom.vcxproj`.
+Solution `src/engine.sln`, project `src/xrGame/xrRazom/xrRazom.vcxproj`.
 
 The [build.ps1](build.ps1) script handles MSBuild + deploy to the
 install roots declared in the gitignored `build.local.ps1` (see
@@ -40,8 +66,8 @@ install roots declared in the gitignored `build.local.ps1` (see
 .\build.ps1 -Zip             # also stage a release zip
 ```
 
-Script edits always go in `xrRazom/gamedata/scripts/` — never edit the
-an install's `gamedata` directly; `build.ps1 -SkipBuild` is the deploy path.
+Script edits always go in `xrRazom/gamedata/scripts/` — never edit an
+install's `gamedata` directly; `build.ps1 -SkipBuild` is the deploy path.
 
 ## Building GameNetworkingSockets from source
 
@@ -130,17 +156,25 @@ standalone-GNS path (a peer install running without Steam) connects cleanly. The
 relinked engine's PE import table now references `GameNetworkingSockets.dll`
 directly — no rename hack at deploy time.
 
-### Headers are not replaced
+### Headers come from the Steamworks SDK
 
-The headers under [`3rd party/gns/include/steam/`](3rd%20party/gns/include/steam/)
-are the **full Steam partner SDK**, not the GNS-only subset that the open-source
-tree ships. They serve double duty: the Steam transport path needs
+`3rd party/gns/include/steam/` holds the **full Steamworks SDK headers** that
+`tools/setup_steamworks.ps1` installs, not the GNS-only subset that the
+open-source tree ships. They serve double duty: the Steam transport path needs
 `isteamuser.h` / `isteamfriends.h` / `steam_api.h`; the standalone GNS path
 needs the three networking interfaces (`Sockets012` / `Utils004` /
 `Messages002`). The relevant struct layouts and vtable order are stable across
-GNS releases at the same interface version, so the partner-SDK headers continue
-to drive newer GNS DLLs correctly. **Do not overwrite this directory from the
-GNS source drop** — you would lose the Steam-side headers.
+GNS releases at the same interface version, so the SDK headers continue to
+drive newer GNS DLLs correctly. **Do not overwrite this directory from the GNS
+source drop** — you would lose the Steam-side headers.
+
+## License
+
+The engine is GSC Game World's, under the non-commercial terms in
+[License.txt](License.txt); xrRazom's own code is distributed under the same
+terms. [NOTICE.txt](NOTICE.txt) lists the third-party components in a build,
+and their license texts are in [`3rd party/licenses/`](3rd%20party/licenses/);
+release zips carry all of them in `bin\licenses\`.
 
 ## Commit discipline
 

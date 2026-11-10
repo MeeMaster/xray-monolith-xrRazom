@@ -239,6 +239,22 @@ function Copy-XrrBuiltExe {
     }
 }
 
+function Copy-XrrLicenses {
+    <#
+        Put the engine license, xrRazom's NOTICE and the license of every library
+        linked into the shipped DLLs in <DestDir>\licenses\. A subfolder, so a
+        deploy (which copies bin's files only) leaves test installs alone.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][object] $Xrr,
+        [Parameter(Mandatory = $true)][string] $DestDir
+    )
+    $dir = Join-Path $DestDir 'licenses'
+    New-Item -Path $dir -ItemType Directory -Force | Out-Null
+    Copy-Item (Join-Path $Xrr.Root 'License.txt'), (Join-Path $Xrr.Root 'NOTICE.txt') $dir -Force
+    Copy-Item (Join-Path $Xrr.Root '3rd party\licenses\*.txt') $dir -Force
+}
+
 function New-XrrZip {
     <#
         Forward-slash entry names: some extractors mangle backslash separators.

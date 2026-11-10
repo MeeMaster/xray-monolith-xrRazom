@@ -1,0 +1,20 @@
+xrRazom
+Copyright (c) 2026 the xrRazom authors
+
+xrRazom is a modification of the X-Ray engine as distributed by
+themrdemonized/xray-monolith. The code xrRazom adds or changes is distributed
+under the same terms as the engine: see License.txt. Contributions are accepted
+under those terms.
+
+Third-party components in xrRazom builds:
+
+- GameNetworkingSockets (Valve Corporation), BSD 3-Clause:
+  GameNetworkingSockets.dll. The DLL statically links OpenSSL (Apache 2.0),
+  protobuf (BSD 3-Clause), abseil (Apache 2.0) and utf8_range (MIT).
+- Steamworks API (Valve Corporation): steam_api64.dll, redistributed under the
+  Steamworks SDK Access Agreement. The SDK is not part of the source tree.
+- The libraries the upstream engine already ships (LuaJIT, luabind, ODE,
+  OpenAL Soft and others) keep their own licenses; see src/3rd party/.
+
+Their license texts are in 3rd party/licenses/ in the source tree; a release
+carries them beside this file, in bin\licenses\.
