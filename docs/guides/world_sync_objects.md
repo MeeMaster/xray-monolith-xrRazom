@@ -741,7 +741,7 @@ registrations ([modding_guide.md](modding_guide.md#49-cutscenes-and-restrictor-e
 
 Physics-object logic (`ph_door`, `ph_idle`, `ph_button`) still runs on both machines; making it
 host-authoritative is the open design
-[xrr_host_authoritative_restrictors.md](../designs/world/xrr_host_authoritative_restrictors.md). Until
+[xrr_host_authoritative_ph_logic.md](../designs/world/xrr_host_authoritative_ph_logic.md). Until
 then, a peer's `create_squad` self-latch info stays off the wire (`xrr_suppress_condlist_info_sync`,
 `xrr_patch_quest_story_effects.script`).
 

@@ -263,8 +263,8 @@ is now that doc's row-owned park (C3).
 - **Acting player.** Give C++ a scoped acting-player context, the counterpart of Lua's
   `call_with_player_identity`, so host-side credit, fees and witness checks ask "who acted" instead
   of `Actor()`.
-- **Related:** [xrr_npc_player_parity.md](../world/xrr_npc_player_parity.md), which applies the
-  identity swap to NPC perception.
+- **Related:** [the Lua enemy filter](../../engine/actor-avatar-npc.md#the-lua-enemy-filter), which
+  applies the identity swap to NPC perception.
 
 **F3: one writer per row, replace-not-merge, digests for drift.**
 - **Row flags.** The row-flags tail (`XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`) is written only by
@@ -278,11 +278,8 @@ is now that doc's row-owned park (C3).
   `on_mirror_net_spawn`) should become one per-id park, invalidated on release, covering the
   messages addressed to an avatar that is not there yet (`WPN_STATE_EDGE`, `ACTOR_SHOTS`,
   `PEER_ANIM`, mirror edges).
-- **Related:**
-  - [xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md), the deadline rule
-    for those queues;
-  - [xrr_mirror_spawn_cse_blob.md](../ids/xrr_mirror_spawn_cse_blob.md), one creature spawn
-    serializer.
+- **Related:** [xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md), the
+  deadline rule for those queues.
 
 ## 7. Open questions
 

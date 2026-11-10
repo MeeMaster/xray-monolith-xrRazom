@@ -278,7 +278,7 @@ Two halves, one per language, both set from the sender E2 resolved and neither a
   machine's player.
 
 **Two uses of one identity primitive, named.** `XrrPlayerIdentityCall` already serves
-[xrr_npc_player_parity.md](../world/xrr_npc_player_parity.md), where an NPC's perception of an
+[the Lua enemy filter](../../engine/actor-avatar-npc.md#the-lua-enemy-filter), where an NPC's perception of an
 avatar runs vanilla's body under that avatar's identity. That is the *perceived player* ("whom is
 this NPC judging"); A5 is the *acting player* ("who did this"). The acting identity comes from the
 dispatch context; the perceived one from the NPC-side hook; a site asks the one that matches its
@@ -368,7 +368,7 @@ serialize the same thing, they call one function.
 | Kind | Today | Under C1 |
 |---|---|---|
 | Non-creature rows | The cut's `write_subtree` and the creation rows' `write_creation_subtree` (`sync/xrr_world_rows.cpp`) share the row format, but only `xrr_write_creation_rows` appends the flags tail (`xrr_creation_row_flags`: `XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`) | the tail moves into the shared row writer, so the cut and `xrr_write_creature_rows`' children carry it; `read_rows` already replaces (`xrr_queue_client_flags` is set-and-clear) |
-| Creatures | one entry builder for the join bulk and the online edge (`OnlineBulkAccumulator`), but its content is a hand-built record | [xrr_mirror_spawn_cse_blob.md](../ids/xrr_mirror_spawn_cse_blob.md): the engine's `Spawn_Write` + `UPDATE_Write` pair, as rows already are |
+| Creatures | one entry builder for the join bulk and the online edge (`xrr_write_creature_online_entry`, `sync/xrr_online_bulk.cpp`): the creature's rows, then the live-state tail (`PendingMirrorSpawn::write_tail`) | unchanged; its children gain the flags tail with the row above |
 | Players | the `PLAYER_STATE` join seed and the heartbeat share the full mask | unchanged |
 | Snapshot domains (tasks, stash spots, role and sterrain spots, map marks, companion infos, relations, encyclopedia, info portions, essential pstor) | each has a join writer — the `XrrJoinSync::*` emitters run by `sync_join_all` after `CLIENT_READY`, and `xrr_send_actor_snapshot` sent with `WORLD_CREATE` (`net/xrr_net_send_level.cpp`) — and separate delta writers | one explicit `xrr_snapshot_emit(peer)` lists exactly the digest domains' writers (C4) and is what the join calls for them. Deltas stay deltas, with the rule that a delta's apply function is the snapshot entry's apply function, so a rebuild cannot land differently from the live stream |
 
@@ -607,9 +607,8 @@ doc already covers.
 | [xrr_gns_lane_separation.md](xrr_gns_lane_separation.md) | a `lane` column under E1, if its trigger fires | it breaks "one ordered stream" ([world_sync_overview.md](../../guides/world_sync_overview.md#rules-every-path-follows)), which C3 and the reliable digest lean on. Its own §4 names the ordering audit as the cost; E1's classification pass is that audit's first half |
 | [xrr_script_fingerprint.md](xrr_script_fingerprint.md) | the handshake, beside the table fingerprint | none |
 | [xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md) | C3 answers its "classify the three parks": one park, the row's. Its materialize and grenade rows stay as written | none |
-| [xrr_mirror_spawn_cse_blob.md](../ids/xrr_mirror_spawn_cse_blob.md) | C1 for creatures, and the record C3 writes creature facts to; its envelope is where C3's overlay fields go | none |
-| [xrr_npc_player_parity.md](../world/xrr_npc_player_parity.md) | the *perceived player* use of the identity primitive (A5) | the two uses share `XrrPlayerIdentityCall`; A5 names them so a site picks the right one |
-| [xrr_host_authoritative_restrictors.md](../world/xrr_host_authoritative_restrictors.md), [xrr_psy_phantoms.md](../world/xrr_psy_phantoms.md) | A1 applied to physics-object logic and phantoms: a Lua-only simulation of host-owned state on the peer (A4 kind 1) replaced by a host fact | none |
+| NPC-player parity (built: [NPCs against players](../../engine/actor-avatar-npc.md#npcs-against-players)) | the *perceived player* use of the identity primitive (A5) | the two uses share `XrrPlayerIdentityCall`; A5 names them so a site picks the right one |
+| [xrr_host_authoritative_ph_logic.md](../world/xrr_host_authoritative_ph_logic.md), [xrr_psy_phantoms.md](../world/xrr_psy_phantoms.md) | A1 applied to physics-object logic and phantoms: a Lua-only simulation of host-owned state on the peer (A4 kind 1) replaced by a host fact | none |
 
 ## 6. Migration
 
@@ -681,7 +680,7 @@ peer kill with no avatar credits nobody. Wire: none.
 4. The setter gates: the pre-write goodwill refusal (community, then personal), NPC infos with the
    replicated set widened (A1). Needs 3. Gate as in 2.
 
-**D — Rows and records.** No dependency. Four steps.
+**D — Rows and records.** No dependency. Three steps; creatures already come online from their rows.
 1. The flags tail into the shared row writer (C1). Gate: a torch lit before the join is lit for
    the joiner; a `fix()` pin holds after a join. Wire: bump (rows).
 2. The row's park: facts for a record in transit attach to its `ParkedEntry`; the client-flags,
@@ -694,8 +693,6 @@ peer kill with no avatar credits nobody. Wire: none.
    mirror maps deleted (C3). Wire: bump where a field is added. Gate per kind: a fact applied to an
    offline copy is identical after the copy's online; a mirror that re-onlines after a stall shows
    its clip and the actor's goodwill with the maps gone.
-4. The CSE blob for creatures ([xrr_mirror_spawn_cse_blob.md](../ids/xrr_mirror_spawn_cse_blob.md)),
-   with that design's gates. Last, because it is a design of its own.
 
 **E — Requests.** Needs B. One step, in the semantics doc's migration order: `RESULT`, the pending
 table, then each request pessimistic with its deferred host replies carrying the token, the item

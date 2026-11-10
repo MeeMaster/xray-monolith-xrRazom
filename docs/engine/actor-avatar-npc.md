@@ -1243,8 +1243,9 @@ by target id; -1 disables). A change in what the callback returns reaches the NP
 
 How a host NPC picks, sees, aims at and shoots a player, and where the host's actor and a peer's
 avatar are treated differently. Everything here runs on the host; a mirror never targets anyone
-([What a mirror still runs](#what-a-mirror-still-runs)). Fixes for the differences are proposed in
-[xrr_npc_player_parity.md](../designs/world/xrr_npc_player_parity.md).
+([What a mirror still runs](#what-a-mirror-still-runs)). NPCs shoot the host's copy of the avatar,
+which trails the peer by the stream delay, so a peer can be hit just behind cover; closing that needs
+lag compensation.
 
 ### Choosing an enemy
 

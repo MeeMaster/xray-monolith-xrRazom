@@ -9,7 +9,7 @@ Where a design doc already describes one part in detail, this guide gives the ru
 
 | Design | What it holds |
 |---|---|
-| [xrr_host_authoritative_restrictors.md](../designs/world/xrr_host_authoritative_restrictors.md) | Proposed: host-authoritative physics-object logic, the remainder of the restrictor work (built model: [restrictors and doors](world_sync_objects.md#restrictors-and-doors)) |
+| [xrr_host_authoritative_ph_logic.md](../designs/world/xrr_host_authoritative_ph_logic.md) | Proposed: host-authoritative physics-object logic, the remainder of the restrictor work (built model: [restrictors and doors](world_sync_objects.md#restrictors-and-doors)) |
 
 Engine and vanilla facts this guide relies on are in [docs/engine/](../engine/); it links to them
 instead of repeating them. Lua paths are under `xrRazom/gamedata/scripts/`, C++ paths under
