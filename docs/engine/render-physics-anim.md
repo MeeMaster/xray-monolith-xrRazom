@@ -296,6 +296,22 @@ they trace the visual's collision model. The AI's path step (`CMovementManager`,
 **xrRazom:** a mirror skips that path step, so `xrr_mirror_follow_capsule` sets the capsule to the
 drawn pose each frame ([npc_mirror_sync.md](../guides/npc_mirror_sync.md#peer-applying-a-sample)).
 
+**Vanilla: `Fix()` pins a body by mass, not by a flag.** `CPHElement::Fix` (`PHElement.cpp`) sets
+`flFixed`, which makes the element's force, impulse, velocity and gravity setters return early, and
+calls `FixBody` (`Physics.cpp`), which gives the ODE body `fix_mass_param` (1e8 kg), gravity off and
+zero velocity. `ReleaseFixed` restores the element's own mass tensor (`getMassTensor`). Joints built
+while an element was fixed attach it to the world (`body_for_joint`, `PHJoint.cpp`); joints built
+before keep both bodies.
+
+**Vanilla: a character's collision damage reads the other body's ODE mass.**
+`CPHSimpleCharacter::UpdateDynamicDamage` (`PHSimpleCharacterInline.h`) counts the kinetic energy the
+contact destroys, with the other body's term scaled by `object_damage_factor` (squared at load: 1.44),
+so the damage grows with the other body's mass at a given approach speed. `CPHMovementControl::UpdateCollisionDamage`
+maps it onto `ph_crash_speed_min..max` with no clamp; the actor sends the result as a strike hit
+(`CActor::UpdateCL`). Against a `Fix()`ed body with a written speed the effective crash speed is
+about 680× the approach speed, so 2 cm/s already hurts (vanilla actor `ph_mass` 94, crash speeds
+15..41, the other material's `fBounceDamageFactor` taken as 1).
+
 ## Weather
 
 **Vanilla: an unforced weather switch waits for the next weather keyframe.**

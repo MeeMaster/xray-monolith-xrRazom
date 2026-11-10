@@ -277,8 +277,9 @@ static void take_parts(CCar* car, CPhysicsShell* shell, VehicleNet& n)
     }
 }
 
-// A fixed body outweighs every joint row, so nothing holds a part to the chassis: put each one
-// back where freeze found it. A wheel keeps its own steer and spin; turn_wheels sets those.
+// A frozen part's joints work on a body with no gravity or ground, so they do not keep it where the
+// driver's car has it: put each one back where freeze found it. A wheel keeps its own steer and
+// spin; turn_wheels sets those.
 static void hold_parts(CCar* car, CPhysicsShell* shell, VehicleNet& n)
 {
     const u16 count = shell->get_ElementsNumber();
@@ -330,8 +331,8 @@ static float steer_target(const CCar::SWheelSteer& s, CCar::eStateSteer state)
     return (state == CCar::left) == (s.pos_right < 0.f) ? s.hi_limit : s.lo_limit;
 }
 
-// A fixed wheel is beyond its joint's motors and stops, so the replay turns its pose. Steer
-// before roll: one integrated steer+roll rate tilts the axle off the steer axis for good.
+// A copy's wheels touch no ground to roll on, so the replay turns their poses. Steer before
+// roll: one integrated steer+roll rate tilts the axle off the steer axis for good.
 static bool turn_wheels(CCar* car, const Fvector& up, const Fvector& vel)
 {
     const float dt = Device.fTimeDelta;
@@ -377,8 +378,10 @@ static u8 rpm_byte(const CCar* car)
     return u8(iFloor(clampr(car->xrr_rpm_share(), 0.f, 1.f) * 255.f + 0.5f));
 }
 
-// The scripted freeze: pinned by mass, no gravity, through level geometry, so only the
-// replayed transform moves it. play_back keeps the bodies enabled while someone sits.
+// The scripted freeze, no gravity, through level geometry, so only the replayed transform moves
+// it, but each body keeps its own mass: Fix()'s 1e8 kg times the written speed is what a
+// character's collision damage and every contact read. play_back keeps the bodies enabled while
+// someone sits.
 static void freeze(CCar* car, VehicleNet& n)
 {
     CPhysicsShell* shell = active_shell(car);
@@ -398,10 +401,12 @@ static void freeze(CCar* car, VehicleNet& n)
         for (u16 i = 0; i < count; ++i)
         {
             CPhysicsElement* el = shell->get_ElementByStoreOrder(i);
-            if (el->isActive()) el->Fix();
+            if (!el->isActive()) continue;
+            el->Fix();
+            if (dBodyID body = body_of(el)) dBodySetMass(body, el->getMassTensor());
         }
         shell->collide_class_bits().set(CB_NC_STATIC, TRUE);
-        // Joint feedback scales with the pinned mass: a copy would shed parts the driver's car keeps.
+        // The per-frame pose writes strain the joints: a copy would shed parts the driver's car keeps.
         shell->BlockBreaking();
     }
     take_parts(car, shell, n);
@@ -509,6 +514,17 @@ static void host_take_over(CCar* car, VehicleNet& n)
     release(car, n, vel);
 }
 
+// A copy at its own mass with nothing under it keeps any push it gets; one that moved is re-posed.
+static bool shell_at(CPhysicsShell* shell, const Fvector& pos, const Fquaternion& q)
+{
+    Fmatrix cur;
+    shell->GetGlobalTransformDynamic(&cur);
+    Fquaternion cq;
+    cq.set(cur);
+    return cur.c.distance_to_sqr(pos) < KIN_NOOP_POS_EPS_SQ
+        && _abs(cq.x * q.x + cq.y * q.y + cq.z * q.z + cq.w * q.w) > KIN_NOOP_QUAT_DOT;
+}
+
 static void play_back(CCar* car, VehicleNet& n, u32 clock_now, bool clock_valid)
 {
     KinObjectState& r = n.ring;
@@ -538,7 +554,8 @@ static void play_back(CCar* car, VehicleNet& n, u32 clock_now, bool clock_valid)
     if (r.has_applied && n.applied_vel.square_magnitude() == 0.f && !car->HasOccupant() && !n.wheels_turning
         && r.applied_pos.distance_to_sqr(pos) < KIN_NOOP_POS_EPS_SQ
         && _abs(r.applied_quat.x * q.x + r.applied_quat.y * q.y
-              + r.applied_quat.z * q.z + r.applied_quat.w * q.w) > KIN_NOOP_QUAT_DOT)
+              + r.applied_quat.z * q.z + r.applied_quat.w * q.w) > KIN_NOOP_QUAT_DOT
+        && shell_at(shell, r.applied_pos, r.applied_quat))
         return;
 
     if (!shell->isEnabled()) shell->Enable();

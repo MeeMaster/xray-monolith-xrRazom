@@ -218,8 +218,9 @@ car, the parked-copy skip and `xrr_vehicle_held_by`.
 the host, only a car whose driver seat holds someone else (`Engaged()`) is a copy. Authority follows
 the driver seat alone; passengers change nothing (`motion_tick`).
 
-**Freeze** (`freeze`): the scripted-freeze recipe, `Fix()` on every active element, the `cbNCStatic`
-collide bit and `BlockBreaking()`, applied only if no script froze the car first (`we_froze`). It
+**Freeze** (`freeze`): the scripted-freeze recipe, `Fix()` on every active element with each body's
+own mass put back over `Fix()`'s 1e8 kg, the `cbNCStatic` collide bit and `BlockBreaking()`, applied
+only if no script froze the car first (`we_froze`). It
 records each part's transform in the chassis frame (`take_parts`) and hands a running engine to the
 replay (`CCar::xrr_engine_to_replay`: exhausts off, `b_engine_on = false`), so fuel, stalls and drive
 forces stay inert on a copy.
@@ -234,8 +235,9 @@ forces stay inert on a copy.
    axle by `(up × v)/r`.
 5. `InterpolateGlobalTransform` into `XFORM`.
 
-A parked copy with no occupant, no speed, no wheel turning and an unchanged pose skips the apply, so
-the shell can sleep. Closed doors have no body and are skipped (`body_of`); a door that breaks open
+A parked copy with no occupant, no speed, no wheel turning, an unchanged pose and a body still at
+that pose (`shell_at`) skips the apply, so the shell can sleep; a contact that moved it gets it
+re-posed. Closed doors have no body and are skipped (`body_of`); a door that breaks open
 after the freeze swings free, since `hold_parts` only moves parts fixed at freeze.
 
 **Release** (`release`): undo the fixes and the collide bit, unblock breaking on the host only (peers
@@ -541,9 +543,17 @@ failed driver-seat reattach of a standing actor has no fallback.
   converge ([physics_push_sync_journey.md](../journeys/physics_push_sync_journey.md)). Freezing by
   `set_State(enabled=false)` would stop the seat glue; `CPHShell::SetTransform` collapses every
   element onto one matrix.
-- **A frozen copy blocks breaking:** joint feedback scales with the pinned mass and would shed parts
-  the driver's car keeps. The cost: no part ever breaks off a peer-driven car on any machine, since
+- **A frozen copy blocks breaking:** the per-frame pose writes strain its joints and would shed
+  parts the driver's car keeps. The cost: no part ever breaks off a peer-driven car on any machine, since
   the driver's copy stays blocked (peers never unblock) and the host's copy is frozen.
+- **A copy weighs what the car weighs.** `Fix()` pins by mass (`FixBody`, 1e8 kg). With a written
+  speed, that mass is what a character's collision damage (`CPHSimpleCharacter::UpdateDynamicDamage`)
+  and every contact read: a light touch from another player's car downed the victim and wrecked their
+  armour, and it is the likely reason host debris touched by a peer-driven car was flung. So freeze
+  keeps `Fix()`'s flag and gravity-off but puts each body's own mass back. A copy is then pushable,
+  with no gravity or ground to stop it, so the parked skip also checks the body against its pose.
+  The alternative, pinned at rest and real mass only while moving, stays open if this shakes.
+  Car-vs-actor contact beyond the damage fix is open for later.
 - **Wheels on a frozen copy steer, then roll:** one combined rate tilts the axle off the steer axis
   for good.
 - **No velocities on the wire:** speed comes from the ring, as for props.
@@ -609,9 +619,15 @@ failed driver-seat reattach of a standing actor has no fallback.
 - A broken-off part: a joiner never receives an unsaved split copy, and an all.spawn source reaches
   it with the part attached. A split copy is dropped when its source is not live yet, and a ghost
   copy remains when the source is gone. Unconfirmed; this is the physics split path.
-- A frozen copy has gravity off, so its wheels may sit a few centimetres in the ground, and its huge
-  pinned mass with a written speed may shove host NPCs hard. Whether it deals contact damage to
-  others was never traced.
+- A frozen copy has gravity off, so its wheels may sit a few centimetres in the ground.
+- A copy at real mass has live joints on a body with no gravity or ground: its suspension may
+  relax between pose writes, a little shake that `hold_parts` undoes each frame, worse at a low
+  frame rate, and a parked copy whose springs keep moving it is re-posed every frame and never
+  sleeps. Its steer motors also turn the front wheels alongside `turn_wheels`. A contact shoves it
+  for a frame before the next pose. A copy spawned on a peer before its first state has no pose to
+  return to. None of this showed in the first in-game test; not looked for specifically.
+- On the driving peer, debris is a host-replayed prop placed by `set_State` every frame, through
+  the car if it stands there; a copy's real mass does not touch that half of the debris launches. †
 - A bones-thread race on an active car gun: `CCarWeapon::UpdateCL` runs `CalculateBones(TRUE)` on
   the main thread while the bones thread may calculate the same model. Sync makes guns active on
   peers that were inactive. Reported by review, unconfirmed.
