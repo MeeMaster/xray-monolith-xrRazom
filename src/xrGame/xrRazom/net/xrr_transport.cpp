@@ -105,12 +105,16 @@ namespace
 
     void pump_loop()
     {
+        PROF_THREAD("xrRazom Net Pump");
         while (g_pump_running.load(std::memory_order_relaxed))
         {
-            if (g_mode == xrr::transport::Mode::Steam)
-                SteamAPI_RunCallbacks();
-            else if (auto* s = SteamNetworkingSockets_LibV12())
-                s->RunCallbacks();   // standalone GNS has no SteamAPI pipe
+            {
+                PROF_EVENT("xrr::net_callbacks");
+                if (g_mode == xrr::transport::Mode::Steam)
+                    SteamAPI_RunCallbacks();
+                else if (auto* s = SteamNetworkingSockets_LibV12())
+                    s->RunCallbacks();   // standalone GNS has no SteamAPI pipe
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }

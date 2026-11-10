@@ -230,6 +230,7 @@ void set_show(bool on)
 // Render slot: never touches GNS or Lua.
 void xrr_render_net_health()
 {
+    PROF_EVENT("xrr::net_health");
     using namespace xrr::nethealth;
 
     if (s_entry_count == 0 || !s_show) return;

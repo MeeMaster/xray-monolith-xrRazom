@@ -79,6 +79,7 @@ bool project_head(CObject* obj, IKinematics* K, u16 head_bone,
 
 void xrr_render_nameplates()
 {
+    PROF_EVENT("xrr::nameplates");
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 

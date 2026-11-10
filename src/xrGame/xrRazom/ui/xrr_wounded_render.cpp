@@ -128,6 +128,7 @@ void draw_ring(float cx, float cy, float r_in, float r_out, float frac, u32 colo
 
 void xrr_render_wounded()
 {
+    PROF_EVENT("xrr::wounded");
     if (!g_pGameLevel) return;
 
     if (xrr_wounded_local())

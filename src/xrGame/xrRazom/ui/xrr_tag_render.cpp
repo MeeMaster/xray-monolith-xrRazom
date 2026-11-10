@@ -136,6 +136,7 @@ u32 tag_alpha(float px, float py, float aim_fade)
 
 void xrr_render_tags()
 {
+    PROF_EVENT("xrr::tags");
     const xr_vector<XrrTag>& tags = xrr_tags();
     if (tags.empty())
     {

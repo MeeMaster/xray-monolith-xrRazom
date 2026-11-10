@@ -34,6 +34,7 @@ inline u32 with_alpha(u32 rgb, u8 a) { return (u32(a) << 24) | (rgb & 0x00ffffff
 // Runs in the render slot: never touch GNS or Lua here.
 void xrr_render_chat()
 {
+    PROF_EVENT("xrr::chat");
     xr_vector<XrrChatLine>& lines = xrr_chat_lines();
     if (lines.empty()) return;
 
