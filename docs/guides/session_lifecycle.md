@@ -571,7 +571,9 @@ After a save, `HOST_GAME_SAVED` shows the native "Game saved" message on every p
 `xrr_callbacks.script`, which vetoes and sends `SendPeerLoadLastSaveRequest()`. It is registered
 `RegisterScriptCallbackPost` and sends nothing when another handler already vetoed; the menu's "Last save"
 and an argument-less `load_last_save` (`CCC_LoadLastSave`) send the same `PEER_LOAD_LAST_SAVE_REQUEST`. A peer's
-`load <name>` (`CCC_ALifeLoadFrom`) is refused ("Load blocked").
+`load <name>` (`CCC_ALifeLoadFrom`) is refused ("Load blocked"). The host refuses a settings denial silently,
+so `xrr_menu.script` `on_main_menu_init` greys out "Last save" on a peer while the host's
+`allow_peer_save_load` rule (read through `session_rule`) is off. F9 still sends the request.
 
 **The peer's smart terrains keep only geometry.** `xrr_patch_client.script` replaces
 `se_smart_terrain:update` on a peer with one that keeps `dist_to_actor` and

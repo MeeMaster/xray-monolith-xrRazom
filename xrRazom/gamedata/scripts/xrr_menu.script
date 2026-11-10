@@ -260,6 +260,10 @@ function on_main_menu_init(menu)
     if XrrIsClient and XrrIsClient() and level.present() then
         menu.shniaga:SetButtonDisabled("btn_save", true)
         menu.shniaga:SetButtonDisabled("btn_load", true)
+        -- The host still refuses on its own value; this only stops a silent no-op.
+        if not xrr_travel_settings_authority.session_rule("allow_peer_save_load") then
+            menu.shniaga:SetButtonDisabled("btn_lastsave", true)
+        end
     end
 
     -- The faction screen is pre-game, so on_game_start is too late. Idempotent.
