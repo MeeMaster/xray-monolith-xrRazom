@@ -47,6 +47,11 @@ struct XrrItemPlacement
     void read(XrrReader& rd);          // the caller checks rd.good()
 };
 
+// The live object's, else on the host for a plain degradable item the m_data table
+// vanilla bind_item / item_device restore from: single player exports no plain item's
+// condition, so its CSE keeps the spawn value, and net_Spawn overrides the saved one.
+float xrr_item_condition_of_se(CSE_Abstract* se, bool* from_table = nullptr);
+
 // Prefers the live object, which is richer; the CSE fallback serves the online
 // hook, which fires before the object registers in Level().Objects.
 XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data = true);

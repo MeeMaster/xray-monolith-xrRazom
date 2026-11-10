@@ -242,6 +242,19 @@ a delta. One codec reads and writes the fields for every message (`xrr_read_inv_
 The delta has three bits with no snapshot field: `INV_F_SLOT`, `INV_F_PLACE` (where the owner keeps
 the item) and `INV_F_FIXED` (a pinned physics shell).
 
+**An offline item's condition is resolved, not read off the CSE.** A plain degradable item's CSE
+keeps its spawn condition, and vanilla carries the real one in `bind_item`'s m_data table
+([engine](../engine/alife-objects-ids.md#items)). On the host, `xrr_item_condition_of_se` returns the
+live object's value, else that table's, else the CSE's; a peer's CSE is host-fed, so a peer reads only
+the live object and the CSE. The table is m_data's until the binder's `load_state` aliases it, and the
+module's own in a game never saved or loaded. `xrr_item_snapshot_of_se` uses it, and every host row
+write bakes it into the host CSE; the cut's `refresh:` log line counts the values a table corrected.
+Without that, an item the cut sends from a loaded save (a stashed multitool or swiss knife) arrives
+on the peer at full condition. `item_condition` is not in the peer's m_data manifest, so the peer's
+own `bind_item` has no entry for a host item and nothing corrects it later. Devices are resolved the
+same way from `item_device`'s `m_data.device_condition` (`xrr_item_saved_condition`). Multi-use items
+are skipped: `bind_item` keeps their uses, not their condition.
+
 Two constructors matter. `from_item(itm)` captures everything, the Lua blob included.
 `matcher_of(itm)` captures without the blob, for an item this machine does not hold (container detach
 and unload, trade `BUY`). Only the item's holder may send its blob. The blob's m_data part is a
@@ -436,6 +449,7 @@ item can carry it without any `se_object` entry. Declaring a key, its rules and 
 | `expiration_table` | Meat Spoiling | `declare_builtins` |
 | `pouches`, `speed_loaders` | GAMMA Mags Reloaded | `declare_builtins` |
 | `saved_lasers_id` | BaS / GAMMA Laser Settings | `declare_builtins` |
+| `item_remaining_uses` | vanilla `bind_item`: uses have no CSE home. Its `get` sends only an offline item's (a live one's are `INV_F_REMAINING_USES`'s), its `apply` sets the live object | `declare_builtins` |
 | `mags_storage`, `xrr_vested` | Mags Redux | `xrr_patch_mags_redux` |
 | `filters`, `tanks`, `tank_cond`, `suit_tanks` | Toxic Air | `xrr_patch_toxic_air` |
 
@@ -1126,7 +1140,7 @@ acceptance of a dead avatar stay in the tree.
 - **Content signature, not table identity**, bounded to the local inventory; a whole-table walk was
   measured at about 1000× the cost. The baseline advances at detection, not at send: a voice dropped as
   an unknown pid is restated by the `ADD` that follows.
-- **Not declared, on purpose:** `device_condition` (the engine condition already carries it) and
+- **Not declared, on purpose:** `device_condition` (the snapshot's resolved condition carries it) and
   `cond_t` (Artefacts Reinvention adopts the live condition).
 - **No peer-side fallback parts mint.** Minting a missing table locally fixes the crash and makes the
   peer improvise host state; a host item without a table is a delivery bug. Host settings are
@@ -1246,6 +1260,11 @@ Item data:
 - **A gifted or looted weapon may record an empty launcher.** The recipient's `ADD` captures the
   launcher before `apply_to` refills it, so its PeerDb record can say 0 rounds.
 - **`remaining_uses == 0` cannot be stated** in a snapshot: `apply_to` treats zero as "not set".
+- **A plain degradable item read in its first update after spawn gives the stale CSE condition.**
+  `xrr_item_condition_of_se` trusts the live object before its binder has restored it. A cut built
+  inside a save load has no live objects, so it is not affected.
+- **An offline host item's uses ride only the rows' rider**: `xrr_item_snapshot_of_se` leaves
+  `remaining_uses` at 0, so a single item fact for an offline item does not correct them.
 - **The prime still runs every mod's `save_state` once per world.** The scratch table only stops
   writes through the argument; handlers that write `get_state()` or the world directly still act
   (vanilla binders, NPE, Soulslike's `set_spawn(false)`, Laser Settings' `flush_user_cfg()`), and one

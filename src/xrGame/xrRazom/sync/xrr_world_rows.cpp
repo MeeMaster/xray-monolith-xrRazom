@@ -4,6 +4,7 @@
 #include "xrr_world_objects.h"
 #include "xrr_item_se_data.h"
 #include "xrr_creation_rows.h"
+#include "xrr_item_facts.h"
 #include "xrr_item_facts_host.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
@@ -112,7 +113,7 @@ namespace
         xr_map<u32, LevelStat> levels;   // the root's level; u32(-1) = no valid vertex
         FilterStat         filtered;
         Census             unsaved, redundant, child_unsaved, refresh_mismatch, refresh_unsaved;
-        u32                refreshed = 0, mismatched = 0;
+        u32                refreshed = 0, mismatched = 0, conditions_rebaked = 0;
         u64                refresh_us = 0;
         u32                largest_row = 0;
         shared_str         largest_row_section;
@@ -231,6 +232,19 @@ namespace
         return true;
     }
 
+    // Kept on the host CSE too: a later save or snapshot of it is then right as well.
+    // True when a binder table corrected a stale CSE value.
+    bool bake_item_condition(CSE_ALifeDynamicObject* se)
+    {
+        CSE_ALifeInventoryItem* ii = se->cast_inventory_item();
+        if (!ii) return false;
+        bool from_table = false;
+        const float c = xrr_item_condition_of_se(se, &from_table);
+        const bool corrected = from_table && c != ii->m_fCondition;
+        ii->m_fCondition = c;
+        return corrected;
+    }
+
     // CALifeObjectRegistry::save's row, children skipped by its rule. False: no row.
     bool write_subtree(const CALifeSimulator* alife, CSE_ALifeDynamicObject* se, u32 level, RowsBuild& b)
     {
@@ -245,6 +259,7 @@ namespace
             ++b.refresh_unsaved[se->s_name];
             return false;
         }
+        if (bake_item_condition(se)) ++b.conditions_rebaked;
         NET_Packet pkt;
         se->Spawn_Write(pkt, TRUE);
         if (refreshed) kept.put(se);
@@ -286,6 +301,7 @@ namespace
     {
         xr_vector<u8> kept_data;
         if (strip_client_data) kept_data.swap(se->client_data);
+        bake_item_condition(se);
         NET_Packet pkt;
         se->Spawn_Write(pkt, TRUE);
         if (strip_client_data) se->client_data.swap(kept_data);
@@ -439,9 +455,10 @@ namespace
         const FilterStat& f = b.filtered;
         Msg("[xrRazom][rows]   filtered roots: actor %u, creatures %u, squads %u, debris %u",
             f.actor, f.creatures, f.squads, f.debris);
-        Msg("%s[xrRazom][rows]   refresh: %u live objects in %u ms, %u load/save mismatches; largest row %u B (%s)",
+        Msg("%s[xrRazom][rows]   refresh: %u live objects in %u ms, %u load/save mismatches, "
+            "%u stale item conditions re-baked; largest row %u B (%s)",
             b.mismatched ? "!" : "", b.refreshed, u32(b.refresh_us / 1000),
-            b.mismatched, b.largest_row, b.largest_row_section.c_str());
+            b.mismatched, b.conditions_rebaked, b.largest_row, b.largest_row_section.c_str());
         log_census("written unrefreshed (load/save mismatch)", b.refresh_mismatch);
         log_census("skipped (not saveable once refreshed)", b.refresh_unsaved);
         log_census("skipped (not saveable)", b.unsaved);

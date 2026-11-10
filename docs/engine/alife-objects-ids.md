@@ -687,13 +687,30 @@ Details: [what the peer saves](../guides/world_sync_objects.md#what-the-peer-sav
 ## Items
 
 **Vanilla: a degradable item's condition has three authorities**, lowest to highest:
-1. The CSE's `m_fCondition`, copied in `CInventoryItem::net_Spawn`.
-2. The `client_data` blob: `CGameObject::net_Spawn` loads it next and `CInventoryItem::load` overwrites
-   the condition with the blob's value.
+1. The `client_data` blob: `CGameObject::net_Spawn` loads it, and `CInventoryItem::load` sets the
+   condition from it.
+2. The CSE's `m_fCondition`. `CInventoryItemObject::net_Spawn` runs `CPhysicItem::net_Spawn` (the
+   blob) first and `CInventoryItem::net_Spawn` second, so the CSE value overwrites the blob's.
 3. `bind_item.script`'s `item_condition[id]` / `item_uses[id]` (actor m_data). On its first update
    after every spawn, the binder calls `set_condition` / `set_remaining_uses` from these tables. It then
    refreshes them from the live object each tick and saves them. Devices go through
    `item_device.script`.
+
+**Vanilla: a plain item's CSE condition is its spawn value.** Single player sends no condition for
+it: `CInventoryItem::net_Export` writes an empty state under `IsGameTypeSingle()`. Weapons, outfits
+and helmets differ, because their CSE `UPDATE_Read` carries `m_fCondition` (q8). In single player,
+`SendUpdatesToAll` is off server→client only: `CLevel::ClientSend` still exports every local
+object's `M_UPDATE` each frame into `xrServer::Process_update`. Devices (`item_device.bind`) are plain
+items too and keep theirs in `item_device`'s `m_data.device_condition`. For a plain degradable
+item (the GAMMA multitool and swiss knife), the only current copy outside the live object is
+`bind_item`'s table, even right after a load. xrRazom's host resolves it through
+`xrr_item_condition_of_se` (`sync/xrr_item_facts.cpp`): the live object's value, else the table
+entry, else the CSE value. Every host row bakes that value into the CSE (`bake_item_condition`,
+`sync/xrr_world_rows.cpp`), and an offline snapshot reads it (`xrr_item_snapshot_of_se`).
+
+**Vanilla: remaining uses have no CSE home.** `CEatableItem::save` / `load` keep them in
+`client_data` only, and nothing overwrites them after it loads. An item offline at save, or since a
+vanilla offline clear, spawns at `max_uses` until `bind_item` restores `m_data.item_remaining_uses`.
 
 So a value that must survive the item's next spawn has to be written into both the table and the
 entity; a live `set_condition` alone lasts only until the next spawn. Remaining uses persist only in

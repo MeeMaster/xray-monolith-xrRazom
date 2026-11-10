@@ -9,6 +9,9 @@
 #include "../core/xrr_engine_bridge.h"  // xrr_is_player_dummy
 #include "../core/xrr_buf.h"
 #include "../net/xrr_net_rpc.h"         // XrrIntentContKind
+#include "../core/xrr_lua_call.h"
+#include "ai_space.h"
+#include "script_engine.h"
 #include "Level.h"
 #include "InventoryBox.h"
 #include "Inventory_item.h"
@@ -87,6 +90,36 @@ void XrrItemPlacement::read(XrrReader& rd)
     gvid    = rd.r_u16();
 }
 
+float xrr_item_condition_of_se(CSE_Abstract* se, bool* from_table)
+{
+    if (from_table) *from_table = false;
+    CSE_ALifeInventoryItem* ii = se->cast_inventory_item();
+    if (!ii) return 1.f;
+    if (CInventoryItem* itm = smart_cast<CInventoryItem*>(xrr_live_object(se->ID)))
+        return itm->GetCondition();
+
+    // Weapons, outfits and helmets refresh the CSE through their UPDATE packet. A
+    // peer's CSE is host-fed; its own table is a local cache. bind_item keeps uses,
+    // not condition, for a multi-use item.
+    if (xrr_is_peer_session()
+        || se->cast_item_weapon() || smart_cast<CSE_ALifeItemCustomOutfit*>(se)
+        || smart_cast<CSE_ALifeItemHelmet*>(se)
+        || !READ_IF_EXISTS(pSettings, r_bool, se->s_name, "use_condition", FALSE)
+        || READ_IF_EXISTS(pSettings, r_u8, se->s_name, "max_uses", 1) >= 2)
+        return ii->m_fCondition;
+
+    lua_State* L = ai().script_engine().lua();
+    lua_getglobal(L, "xrr_item_saved_condition");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return ii->m_fCondition; }
+    lua_pushnumber(L, se->ID);
+    if (!xrr_lua_pcall(L, 1, 1, "xrr_item_saved_condition")) return ii->m_fCondition;
+    const bool found = lua_isnumber(L, -1) != 0;
+    const float c = found ? static_cast<float>(lua_tonumber(L, -1)) : ii->m_fCondition;
+    lua_pop(L, 1);
+    if (from_table) *from_table = found;
+    return c;
+}
+
 XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data)
 {
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(se->ID) : nullptr;
@@ -99,7 +132,7 @@ XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data)
     s.section = se->s_name.c_str();
     if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
     {
-        s.condition = ii->m_fCondition;
+        s.condition = xrr_item_condition_of_se(se);
         s.upgrades.reserve(ii->m_upgrades.size());
         for (const shared_str& upg : ii->m_upgrades)
             s.upgrades.emplace_back(upg.c_str());

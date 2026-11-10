@@ -242,7 +242,8 @@ main thread during the render and call no Lua. xrRazom registers nothing on `seq
 added there, or in `CActor::net_Export`, would run beside the Lua GC task.
 
 **xrRazom: Lua is entered from `GameThread` too.** `xrr_on_alife_npc_online` writes the creature's row
-with `Spawn_Write`, whose `STATE_Write` is Lua for script-derived server classes. NPC binders and the
+with `Spawn_Write`, whose `STATE_Write` is Lua for script-derived server classes, and bakes each offline
+plain degradable child's condition through Lua `xrr_item_saved_condition` (`xrr_item_condition_of_se`). NPC binders and the
 enemy callback run vanilla Lua that xrRazom wraps: `xr_combat_ignore.is_enemy` in
 `xrr_patch_common.script`, `xr_meet.Cmeet_manager.update` in `xrr_patch_meet.script`. The wrappers call
 `XrrPlayers()` readers. All of this is the window vanilla already uses for scheduler Lua, before the
