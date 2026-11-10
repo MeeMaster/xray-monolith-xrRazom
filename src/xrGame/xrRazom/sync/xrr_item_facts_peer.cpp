@@ -33,6 +33,18 @@ static CSE_Abstract* fact_entity(u16 item_id)
     return xrr_server_entity(item_id);
 }
 
+bool xrr_client_spawn_queued(u16 id)
+{
+    if (!g_pGameLevel || Level().Objects.net_Find(id)) return false;
+    const auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(xrr_server_entity(id));
+    if (!dyn || !dyn->m_bOnline) return false;
+#ifdef SPAWN_ANTIFREEZE
+    return Level().SpawnQueued(id);
+#else
+    return false;
+#endif
+}
+
 // Our own actor by raw id resolves to None: a gift to us arrives as DEST_SELF, and
 // only XRR_PARENT_OWN_ACTOR lands in our actor.
 struct FactHolder
@@ -468,7 +480,14 @@ struct PendingMove : XrrDeferred
 {
     u16              dest;   // 0xFFFF = the world; the host-actor sentinel is decoded at read time
     XrrItemPlacement pl;
+    shared_str       section;   // the item's when queued, or when its entity first shows
 };
+
+static shared_str fact_section(u16 item_id)
+{
+    const CSE_Abstract* se = fact_entity(item_id);
+    return se ? se->s_name : shared_str();
+}
 static xr_vector<PendingMove> s_pending_moves;
 static constexpr u32 MOVE_WAIT_FRAMES = 120;
 static u32 s_move_defer_lines = 0;
@@ -489,7 +508,7 @@ static void park_world_move(u16 id, const XrrItemPlacement& pl)
     if (xrr_log_budget(s_move_defer_lines, 32))
         Msg("[xrRazom][possess] ItemMove %u -> world: in flight — deferred", id);
     s_pending_moves.push_back({ { id, Device.dwFrame, Device.dwFrame + MOVE_WAIT_FRAMES },
-                                u16(-1), pl });
+                                u16(-1), pl, fact_section(id) });
 }
 
 void xrr_release_bolts_of(u16 holder_id)
@@ -729,7 +748,8 @@ void xrr_apply_host_move(u16 item_id, u16 dest, const XrrItemPlacement& pl)
     if (retarget_parked_spawn(item_id, dest, pl)) return;
 
     const u32 wait = (dest == XRR_PARENT_HOST_ACTOR) ? PARENTED_WAIT_FRAMES : MOVE_WAIT_FRAMES;
-    const PendingMove mv{ { item_id, Device.dwFrame, Device.dwFrame + wait }, dest, pl };
+    const PendingMove mv{ { item_id, Device.dwFrame, Device.dwFrame + wait }, dest, pl,
+                         fact_section(item_id) };
     if (apply_item_move(mv) != XrrMoveResult::InFlight) return;
 
     if (xrr_log_budget(s_move_defer_lines, 32))
@@ -888,6 +908,19 @@ void xrr_item_facts_peer_tick()
             return false;
         }
         if (!last) return false;
+        // The verb waits on the item's client object or the destination's. The section
+        // stops the hold from passing to the id's next tenant.
+        if (CSE_Abstract* se = fact_entity(m.id))
+        {
+            if (!m.section.size()) m.section = se->s_name;
+            const FactHolder dest = resolve_fact_holder(m.dest);
+            if (se->s_name == m.section
+                && (xrr_client_spawn_queued(m.id) || (dest.ok() && xrr_client_spawn_queued(dest.id))))
+            {
+                m.deadline = Device.dwFrame + MOVE_WAIT_FRAMES;
+                return false;
+            }
+        }
         if (m.dest == XRR_PARENT_HOST_ACTOR && !resolve_fact_holder(m.dest).ok())
         {
             Msg("![xrRazom] ItemMove %u: the host actor's avatar mirror never registered — "
@@ -897,7 +930,7 @@ void xrr_item_facts_peer_tick()
         CSE_Abstract* se = xrr_server_entity(m.id);
         Msg("![xrRazom][possess] ItemMove %u -> %u: online with no client object after %u "
             "frames (CSE parent %u) — fact dropped, this is a divergence",
-            m.id, m.dest, m.deadline - m.queued, se ? se->ID_Parent : u16(-1));
+            m.id, m.dest, Device.dwFrame - m.queued, se ? se->ID_Parent : u16(-1));
         return true;
     });
 
@@ -922,11 +955,12 @@ void xrr_item_facts_peer_tick()
             if (CInventoryItem* itm = smart_cast<CInventoryItem*>(go))
                 xrr_apply_mirror_item_attached(itm, true);
 
-        if (!done && ++it->online_frames <= CLIENT_FLAGS_WAIT_FRAMES) { ++it; continue; }
+        if (!done && (++it->online_frames <= CLIENT_FLAGS_WAIT_FRAMES || xrr_client_spawn_queued(it->id)))
+        { ++it; continue; }
         if (!done)
             Msg("![xrRazom] client flags 0x%02X for id=%u sec=%s: no client object or shell after %u "
                 "online frames — dropped", u32(it->flags), u32(it->id), it->section.c_str(),
-                CLIENT_FLAGS_WAIT_FRAMES);
+                it->online_frames);
         it = s_client_flags.erase(it);
     }
 }

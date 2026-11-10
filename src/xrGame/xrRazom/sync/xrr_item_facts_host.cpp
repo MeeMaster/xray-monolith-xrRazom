@@ -711,10 +711,16 @@ static bool apply_pending_creation(PendingCreation& c, bool last)
     // Player holders and the unregistered class's spawning holders are live by now.
     const XrrHolder h = xrr_classify_holder(c.parent_id);
     if (!h.live && !last) return false;
+    if (!h.live && xrr_client_spawn_queued(c.parent_id))
+    {
+        c.deadline = Device.dwFrame + XRR_CREATION_PARENT_WAIT_FRAMES;
+        return false;
+    }
     if (!h.live)
     {
         ++s_create_offline_parent;
-        log_creation_drop(c, se, "parent never came online");
+        log_creation_drop(c, se, h.se && h.se->m_bOnline ? "parent online, but no live client object"
+                                                         : "parent never came online");
         return true;
     }
     if (!holder_takes_item_facts(h))

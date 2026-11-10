@@ -115,6 +115,7 @@ struct spawn_and_prefetch_events
     models_set* prefetched_models = nullptr;
     bool* closeSignal = nullptr;
     xrSRWLock* prefetch_lock = nullptr;
+    xr_vector<u16>* prefetch_in_flight = nullptr;
 };
 
 u16	GetSpawnInfo(NET_Packet& P, u16& parent_id, shared_str& section)
@@ -279,7 +280,8 @@ CLevel::CLevel() :
     spawn_events_data = xr_new<spawn_events_data_map>();
     prefetch_events = xr_new<prefetch_event_queue>();
     prefetched_models = xr_new<models_set>();
-    auto events = new spawn_and_prefetch_events({ spawn_events, spawn_events_data, prefetch_events, prefetched_models, &closeSignal, &prefetch_lock });
+    prefetch_in_flight = xr_new<xr_vector<u16>>();
+    auto events = new spawn_and_prefetch_events({ spawn_events, spawn_events_data, prefetch_events, prefetched_models, &closeSignal, &prefetch_lock, prefetch_in_flight });
     createPrefetchThreadSignal();
     thread_spawn(ProcessPrefetchEvents, "Pre-Spawn Prefetcher Thread", 0, events);
     Msg("CLevel::CLevel() Spawn Antifreeze initialized");
@@ -341,6 +343,7 @@ CLevel::~CLevel()
     xr_delete(spawn_events_data);
     xr_delete(prefetch_events);
     xr_delete(prefetched_models);
+    xr_delete(prefetch_in_flight);
     closeSignal = true; // signal ProcessPrefetchEvents thread to exit
     unpausePrefetchThreadSignal();
 #endif
@@ -523,6 +526,17 @@ bool CLevel::PostponedSpawn(u16 id)
     return it != queue->end() || it2 != queue2.end();
 }
 
+// xrRazom: spawn_events is filled only together with spawn_events_data, so the map's keys
+// stand for the queue without decoding a packet.
+bool CLevel::SpawnQueued(u16 id)
+{
+    xrSRWLockGuard g(prefetch_lock, true);
+    for (const prefetch_event& E : *prefetch_events)
+        if (E.id == id) return true;
+    return std::find(prefetch_in_flight->begin(), prefetch_in_flight->end(), id) != prefetch_in_flight->end()
+        || spawn_events_data->count(id) != 0;
+}
+
 int CLevel::GetSpawnEventPriority(const NET_Event& e) const
 {
     if (e.ID == M_EVENT)
@@ -567,6 +581,7 @@ void CLevel::ProcessPrefetchEvents(void* args)
     auto prefetched_models = events->prefetched_models;
     auto closeSignal = events->closeSignal;
     auto prefetch_lock = events->prefetch_lock;
+    auto prefetch_in_flight = events->prefetch_in_flight;
 
     while (true)
     {
@@ -596,6 +611,8 @@ void CLevel::ProcessPrefetchEvents(void* args)
             xrSRWLockGuard g(prefetch_lock);
             if (spawn_antifreeze_debug) Msg("[ProcessPrefetchEvents] started, queue size %d", prefetch_events->size());
             saved_prefetch_events.swap(*prefetch_events); // move the events to temp queue, so we can continue processing prefetch_events in the main thread
+            for (const auto& E : saved_prefetch_events)
+                prefetch_in_flight->push_back(E.id);
             pausePrefetchThreadSignal();
         }
 
@@ -630,6 +647,7 @@ void CLevel::ProcessPrefetchEvents(void* args)
                 spawn_events->insert(E.p); // reinsert the event to spawn_events queue for further processing
                 spawn_events_data->emplace(E.id, E); // store the prefetch event data for later use in ProcessSpawnEvents
             }
+            prefetch_in_flight->clear();
 
             if (spawn_antifreeze_debug) Msg("[ProcessPrefetchEvents] finished, spawn_events queue size %d", spawn_events->queue.size());
         }

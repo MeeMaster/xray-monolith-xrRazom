@@ -299,11 +299,14 @@ namespace
         xr_vector<u16> ids;     // every row's, the root first
         xr_vector<u8>  bytes;   // u16 n_rows + rows + flags
         u32           since_ms;
+        u32           since_frame;
     };
     xr_vector<ParkedEntry> s_parked;
 
-    // An entry still waiting after this is lost for good: its id stays held here.
-    constexpr u32 PARK_MS = 10000;
+    // An entry still waiting after both is lost for good: its id stays held here.
+    // The frames keep one long frame from using up the wait.
+    constexpr u32 PARK_MS     = 10000;
+    constexpr u32 PARK_FRAMES = 120;
 
     u32 s_noop_lines = 0, s_drop_lines = 0;
     u32 s_lines_second = 0;
@@ -586,7 +589,8 @@ void xrr::creationrows::peer_handle(XrrReader& rd)
         for (const XrrHostRow& r : rows)
             pe.ids.push_back(r.id);
         pe.bytes.assign(start, rd.p);
-        pe.since_ms = 0;
+        pe.since_ms    = 0;
+        pe.since_frame = 0;
         s_parked.push_back(std::move(pe));
     }
     peer_tick();
@@ -625,10 +629,15 @@ void xrr::creationrows::peer_tick()
             continue;
         }
         if (r == Apply::Settle) { ++i; continue; }
-        if (!pe.since_ms) pe.since_ms = now;
-        if (now - pe.since_ms > PARK_MS)
+        if (!pe.since_ms)
         {
-            Msg("![xrRazom][creation] id=%u still waiting after %u ms — dropped", u32(pe.id), PARK_MS);
+            pe.since_ms    = now;
+            pe.since_frame = Device.dwFrame;
+        }
+        if (now - pe.since_ms > PARK_MS && Device.dwFrame - pe.since_frame > PARK_FRAMES)
+        {
+            Msg("![xrRazom][creation] id=%u still waiting after %u ms, %u frames — dropped",
+                u32(pe.id), now - pe.since_ms, Device.dwFrame - pe.since_frame);
             s_parked.erase(s_parked.begin() + i);
             continue;
         }

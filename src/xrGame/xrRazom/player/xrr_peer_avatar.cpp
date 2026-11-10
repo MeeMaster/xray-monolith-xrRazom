@@ -881,7 +881,6 @@ void CXrrPeerAvatar::apply_grenade_throw(pcstr section, u32 host_grenade_id,
     e.entity_id       = 0;
     e.initiator_id    = ID();
     e.host_grenade_id = host_grenade_id;
-    e.deadline_ms     = 0;
     mgr->mirrors().enqueue_grenade(std::move(e));
 
     drive_throw_pose(section);

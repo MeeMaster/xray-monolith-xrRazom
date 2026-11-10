@@ -308,7 +308,6 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteam
         e.entity_id       = 0;
         e.initiator_id    = st->ID();
         e.host_grenade_id = host_grenade_id;
-        e.deadline_ms     = 0;
         mgr->mirrors().enqueue_grenade(std::move(e));
         return true;
     }

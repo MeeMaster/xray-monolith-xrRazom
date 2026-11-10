@@ -266,8 +266,12 @@ public:
     spawn_events_data_map* spawn_events_data = nullptr;
 	prefetch_event_queue* prefetch_events = nullptr;
 	models_set* prefetched_models = nullptr;
+	// xrRazom: ids of the batch the prefetch thread holds outside both queues while it loads models.
+	xr_vector<u16>* prefetch_in_flight = nullptr;
 	xrSRWLock prefetch_lock;
     bool PostponedSpawn(u16 id);
+	// xrRazom: an M_SPAWN for id waits anywhere in the antifreeze pipeline, the thread's batch included.
+	bool SpawnQueued(u16 id);
 	void ProcessSpawnEvents();
 	static void ProcessPrefetchEvents(void* args);
 	void SortSpawnEventsQueue();

@@ -11,6 +11,7 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include <algorithm>
 #include <cstring>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,13 +32,16 @@ namespace
         "ui_pda2_companion_location",
     };
 
-    constexpr u32 PENDING_ROLE_TTL_MS    = 30000;
-    constexpr u32 RETRY_TICK_INTERVAL_MS = 1000;
+    // Both must pass: one long frame costs one frame. The wire names no section and
+    // the creature row's release is not seen here, so a TTL is the only bound.
+    constexpr u32 PENDING_ROLE_TTL_MS     = 30000;
+    constexpr u32 PENDING_ROLE_TTL_FRAMES = 600;
+    constexpr u32 RETRY_TICK_INTERVAL_MS  = 1000;
 
     std::unordered_map<u16, std::unordered_set<std::string>> s_host_known;
     std::unordered_map<u32, std::unordered_set<std::string>> s_tracked;
 
-    struct PendingRole { u32 srv_id; std::string spot; u32 deadline_ms; };
+    struct PendingRole { u32 srv_id; std::string spot; u32 since_ms; u32 since_frame; };
     xr_vector<PendingRole> s_pending;
     u32 s_last_retry_tick_ms = 0;
     bool s_host_scanned = false;
@@ -45,6 +49,19 @@ namespace
     bool mirror_here(u32 srv_id)
     {
         return srv_id <= 0xFFFFu && xrr_host_creature_at(static_cast<u16>(srv_id));
+    }
+
+    xr_vector<PendingRole>::iterator find_pending(u32 srv_id, pcstr spot)
+    {
+        return std::find_if(s_pending.begin(), s_pending.end(),
+            [srv_id, spot](const PendingRole& p) { return p.srv_id == srv_id && p.spot == spot; });
+    }
+
+    // A repeat keeps the first stamp: the join bulk re-sends every marker.
+    void park_role(u32 srv_id, pcstr spot)
+    {
+        if (find_pending(srv_id, spot) == s_pending.end())
+            s_pending.push_back({ srv_id, spot, Device.dwTimeGlobal, Device.dwFrame });
     }
 
     bool host_remember(u16 id, pcstr spot)
@@ -85,20 +102,13 @@ namespace
 
         // srv_id is also the local id, but only a mirror counts: a spot for an NPC
         // the host hasn't put online waits rather than anchor on the dormant copy.
-        if (!mirror_here(srv_id))
+        if (!mirror_here(srv_id) || !Level().Objects.net_Find(static_cast<u16>(srv_id)))
         {
             if (!from_drain)
-                s_pending.push_back({ srv_id, spot_type, Device.dwTimeGlobal + PENDING_ROLE_TTL_MS });
+                park_role(srv_id, spot_type);
             return;
         }
         const u16 loc_id = static_cast<u16>(srv_id);
-
-        if (!Level().Objects.net_Find(loc_id))
-        {
-            if (!from_drain)
-                s_pending.push_back({ srv_id, spot_type, Device.dwTimeGlobal + PENDING_ROLE_TTL_MS });
-            return;
-        }
 
         const shared_str spot_ss(spot_type);
         if (!Level().MapManager().HasMapLocation(spot_ss, loc_id))
@@ -115,6 +125,9 @@ namespace
     void apply_remove_local(u32 srv_id, pcstr spot_type)
     {
         if (!spot_type || !*spot_type) return;
+
+        const auto pending = find_pending(srv_id, spot_type);
+        if (pending != s_pending.end()) s_pending.erase(pending);
 
         auto tracked = s_tracked.find(srv_id);
         if (tracked == s_tracked.end() || !tracked->second.count(spot_type)) return;
@@ -141,16 +154,16 @@ namespace
         const u32 now = Device.dwTimeGlobal;
         for (auto it = s_pending.begin(); it != s_pending.end(); )
         {
-            if (now > it->deadline_ms)
-            {
-                Msg("[xrRazom][PDA] gave up on role srv=%u spot=%s", it->srv_id, it->spot.c_str());
-                it = s_pending.erase(it);
-                continue;
-            }
-
             if (!mirror_here(it->srv_id) ||
                 !Level().Objects.net_Find(static_cast<u16>(it->srv_id)))
             {
+                if (now - it->since_ms > PENDING_ROLE_TTL_MS
+                    && Device.dwFrame - it->since_frame > PENDING_ROLE_TTL_FRAMES)
+                {
+                    Msg("[xrRazom][PDA] gave up on role srv=%u spot=%s", it->srv_id, it->spot.c_str());
+                    it = s_pending.erase(it);
+                    continue;
+                }
                 ++it;
                 continue;
             }

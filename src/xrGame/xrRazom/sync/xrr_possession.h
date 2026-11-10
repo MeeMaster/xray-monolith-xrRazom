@@ -112,7 +112,8 @@ u32 xrr_gear_reserve_floor();
 
 void xrr_queue_avatar_materialize(u64 netid, u16 avatar_id);
 
-// Self-expiring; true while a materialized inventory's client objects are queued.
+// True while the avatar's materialize waits, then self-expiring while the
+// materialized inventory's client objects are queued.
 bool xrr_avatar_gear_pending(u16 avatar_id);
 
 // false when `avatar_id` no longer holds it, or holds another `section` there;
@@ -182,6 +183,6 @@ bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& 
 void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id);
 void xrr_tick_possession();
 
-// World teardown: a level change arms settles it never decides, and their ids
-// may name other objects in the next world.
-void xrr_possession_drop_settles();
+// World teardown: settles, materializes and gear marks hold avatar and item ids
+// that may name other objects in the next world.
+void xrr_possession_drop_level_pending();

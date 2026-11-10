@@ -243,16 +243,16 @@ bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn)
 // The peer-side move verb: the peer's in-process xrServer runs the same events
 // as the host's.
 
-// CActor::OnItemDrop runs from the client event queue, a step after the verb
-// returns, so the mark outlives the call.
-static xr_map<u16, u32> s_verb_moved_own;   // local id → mark tick
-static constexpr u32 VERB_MOVED_OWN_TTL_MS = 2000;
+// CActor::OnItemDrop runs from the client event queue, which CLevel::OnFrame
+// drains this frame or the next, so the mark outlives the call by frames, not ms.
+static xr_map<u16, u32> s_verb_moved_own;   // local id → mark frame
+static constexpr u32 VERB_MOVED_OWN_FRAMES = 3;
 
 bool xrr_verb_is_moving_own_item(u16 local_id)
 {
     auto it = s_verb_moved_own.find(local_id);
     if (it == s_verb_moved_own.end()) return false;
-    if (Device.dwTimeGlobal - it->second < VERB_MOVED_OWN_TTL_MS) return true;
+    if (Device.dwFrame - it->second <= VERB_MOVED_OWN_FRAMES) return true;
     s_verb_moved_own.erase(it);
     return false;
 }
@@ -531,7 +531,7 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
 
     // Unmarked, the drop bridge would ask the host to drop what it just gave away.
     const bool own_source = (cur_parent == my_id);
-    if (own_source) s_verb_moved_own[local_id] = Device.dwTimeGlobal;
+    if (own_source) s_verb_moved_own[local_id] = Device.dwFrame;
 
     // The ground→owner arm's SendPickUpEvent is itself a routed seam.
     s_verb_applying = true;
@@ -603,7 +603,7 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     // reflects every server-side refusal.
     if (se_abs->ID_Parent != want_parent)
     {
-        // Still ours: a genuine drop in the TTL must still reach the host.
+        // Still ours: a genuine drop in the window must still reach the host.
         if (own_source) s_verb_moved_own.erase(local_id);
         Msg("![xrRazom][possess] move %s(local %u): asked for parent %u, server left it at %u — "
             "the move did NOT land", se_abs->s_name.c_str(), local_id, want_parent,
@@ -753,6 +753,10 @@ namespace
     // missing weapon still reaches the fallback.
     constexpr u32 GEAR_INFLIGHT_MS = 3000;
     xr_map<u16, u32> s_gear_inflight;
+
+    // switch_online only queues the avatar's client object; its inventory waits.
+    struct PendingMaterialize { u64 netid; u16 avatar_id; };
+    xr_vector<PendingMaterialize> s_pending_materialize;
 
     XrrItemSnapshot snapshot_of(const PeerInventoryItem& it)
     {
@@ -1088,6 +1092,8 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
 
 bool xrr_avatar_gear_pending(u16 avatar_id)
 {
+    for (const auto& e : s_pending_materialize)
+        if (e.avatar_id == avatar_id) return true;
     auto it = s_gear_inflight.find(avatar_id);
     if (it == s_gear_inflight.end()) return false;
     if (Device.dwTimeGlobal >= it->second)
@@ -1749,22 +1755,13 @@ namespace
 {
     struct PendingSettle { u16 item_id; u64 netid; u32 frame; };
     xr_vector<PendingSettle> s_pending_settles;
-
-    // switch_online only queues the avatar's client object; its inventory waits.
-    struct PendingMaterialize { u64 netid; u16 avatar_id; u32 deadline; };
-    xr_vector<PendingMaterialize> s_pending_materialize;
-
-    // Generous: a busy join drain can hold back the avatar's spawn event.
-    constexpr u32 MATERIALIZE_TIMEOUT_MS = 15000;
 }
 
 void xrr_queue_avatar_materialize(u64 netid, u16 avatar_id)
 {
     for (auto& e : s_pending_materialize)
-        if (e.netid == netid) { e.avatar_id = avatar_id; e.deadline = Device.dwTimeGlobal + MATERIALIZE_TIMEOUT_MS; return; }
-    s_pending_materialize.push_back({ netid, avatar_id, Device.dwTimeGlobal + MATERIALIZE_TIMEOUT_MS });
-    // Armed now: the weapon-arm drain would fallback-spawn while we wait.
-    s_gear_inflight[avatar_id] = Device.dwTimeGlobal + MATERIALIZE_TIMEOUT_MS + GEAR_INFLIGHT_MS;
+        if (e.netid == netid) { e.avatar_id = avatar_id; return; }
+    s_pending_materialize.push_back({ netid, avatar_id });
 }
 
 void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id)
@@ -1795,14 +1792,17 @@ void xrr_tick_possession()
         auto done = std::remove_if(s_pending_materialize.begin(), s_pending_materialize.end(),
             [mgr](const PendingMaterialize& p)
             {
-                CObject* av = Level().Objects.net_Find(p.avatar_id);
-                if (!av || av->getDestroy())
+                // No deadline: a released avatar ends the wait here, and the next
+                // CLIENT_READY re-queues with the new one.
+                if (mgr->dummies().host_id(p.netid) != p.avatar_id)
                 {
-                    if (Device.dwTimeGlobal < p.deadline) return false;
-                    Msg("![xrRazom][possess] materialize: avatar %u never came online — "
-                        "peer keeps a cosmetic avatar this session", p.avatar_id);
+                    Msg("[xrRazom][possess] materialize: avatar %u of peer %llu released "
+                        "before it came online — gear waits for the next CLIENT_READY",
+                        p.avatar_id, p.netid);
                     return true;
                 }
+                CObject* av = Level().Objects.net_Find(p.avatar_id);
+                if (!av || av->getDestroy()) return false;
                 xr_string nick = mgr->get_player_manager()->peer_nickname(p.netid);
                 PeerPlayerData* pd = nick.empty() ? nullptr : mgr->peer_db().find(nick.c_str());
                 if (!pd)
@@ -1846,9 +1846,11 @@ void xrr_tick_possession()
     s_pending_settles.erase(dead, s_pending_settles.end());
 }
 
-void xrr_possession_drop_settles()
+void xrr_possession_drop_level_pending()
 {
     s_pending_settles.clear();
+    s_pending_materialize.clear();
+    s_gear_inflight.clear();
 }
 
 void xrr_possession_clear_pending()

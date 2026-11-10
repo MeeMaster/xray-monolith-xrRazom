@@ -78,8 +78,9 @@ void XrrWorldEntry::reset()
     m_held_actor_state.clear();
 }
 
-// Spans the host's whole save load, which on GAMMA routinely runs past 30 s.
-static constexpr u32 XRR_AWAIT_BUNDLE_MS = 120000;
+// Spans the host's whole save load, which on GAMMA routinely runs past 30 s;
+// the rest is headroom for slow PCs.
+static constexpr u32 XRR_AWAIT_BUNDLE_MS = 180000;
 
 void XrrWorldEntry::arm_await_bundle()
 {

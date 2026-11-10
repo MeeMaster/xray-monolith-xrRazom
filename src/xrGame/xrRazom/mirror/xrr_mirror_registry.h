@@ -109,6 +109,7 @@ struct PendingMirrorSpawn {
     // and when it first found an old client object still holding the slots.
     u32       claim_retry_since_ms{ 0 };
     u32       slots_wait_since_ms{ 0 };
+    u32       slots_wait_since_frame{ 0 };
 
     // write() derives npc_flags from host_id and ignores the member.
     void write(XrrWriter& w) const;
@@ -178,7 +179,9 @@ struct PendingPeerGrenade {
     u16       entity_id{ 0 };       // 0 = not spawned yet
     u16       initiator_id{ u16(-1) };  // gates explosion damage
     u32       host_grenade_id{ 0 };    // 0 = no mapping (own throw on host)
-    u32       deadline_ms{ 0 };
+    // When entity_id was set: the wait for its client object starts there.
+    u32       since_ms{ 0 };
+    u32       since_frame{ 0 };
 };
 
 // Peer-side per-id state for mirror NPCs (weapon/torch sub-state, edge-detection

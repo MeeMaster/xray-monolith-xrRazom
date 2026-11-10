@@ -523,7 +523,7 @@ Peer:
   squad;
 - `[xrRazom][Client] MirrorOnline`, one per online (`MirrorSpawn: host=…` is logged for avatars only);
 - `[xrRazom][Client] mirror online waiting: …`: the destroy window, caught. A later
-  `stopped waiting … onlining anyway` means the 5 s escape fired;
+  `stopped waiting … onlining anyway` means the escape fired: 5 s and 30 frames have both passed †;
 - `[xrRazom][rel] DROP queued mirror spawn …` and `… forced to corpse …`: a release or death beat the
   drain. Expected, rare;
 - `[xrRazom][SQD] task anchor host=… -> squad … anchor …`.

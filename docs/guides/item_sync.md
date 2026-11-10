@@ -183,8 +183,8 @@ from the creation fact.
 
 - **Materialise waits for the avatar.** `xrr_queue_avatar_materialize` (from `net/xrr_rpc_join.cpp`)
   queues it at `CLIENT_READY`, and `xrr_tick_possession` drains it once the avatar's client object
-  exists. After `MATERIALIZE_TIMEOUT_MS` (15 s) it gives up, and the avatar stays without gear that
-  session. While it waits, and for `GEAR_INFLIGHT_MS` (3 s) after, `xrr_avatar_gear_pending` keeps the
+  exists, with no deadline †. The entry drops when the avatar is no longer that player's
+  (`dummies().host_id`) and at world teardown; the next `CLIENT_READY` re-queues. While it waits, and for `GEAR_INFLIGHT_MS` (3 s) after, `xrr_avatar_gear_pending` keeps the
   weapon-arm drain from fallback-spawning into an empty hand.
 - **`ADD`** for an id the avatar does not hold promotes the peer's new item into the avatar at the
   peer's id, or not at all (`xrr_promote_peer_item_into_avatar`, from `xrr_handle_inv_item_op`,
@@ -211,7 +211,8 @@ body in between is settled out of PeerDb, so it does not also restore.
 `xrr_note_avatar_item_reject`, which queues the id for a dead avatar; `xrr_tick_possession` decides a
 frame later. If the server entity still exists, the item was looted and its PeerDb entry is erased. If
 it is gone, it was a destroy cascade (rejoin, teardown) and the entry is kept.
-`xrr_possession_drop_settles` drops undecided entries at world teardown. The loot window shows a dead
+`xrr_possession_drop_level_pending` drops undecided entries at world teardown, with the pending
+materializes and gear marks. The loot window shows a dead
 player's body as empty ([below](#a-dead-players-body)), so settlement is reached mainly by host
 scripts that move items off the avatar.
 
@@ -846,7 +847,7 @@ parentage from the server entity. It refuses a destination that would refuse the
 checked first, because a refused take on a peer is destructive), and moves offline holders through the
 a-life graph.
 
-- A host-stated move out of the local actor is marked (`xrr_verb_is_moving_own_item`, 2 s), so the drop
+- A host-stated move out of the local actor is marked (`xrr_verb_is_moving_own_item`, 3 frames †), so the drop
   seam reports `REMOVE TRANSFERRED` rather than a drop.
 - **An applied move leaves the item saved** (`flCanSave` on): it carries the host's id, so every
   re-sync links it instead of duplicating it.

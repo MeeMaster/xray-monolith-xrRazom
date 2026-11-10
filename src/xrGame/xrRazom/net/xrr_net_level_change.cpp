@@ -472,7 +472,7 @@ void XrrNetManager::on_level_objects_removed()
     sync_lua_session_flags(true);
     // Here, not in clear_level_sync_state, so quit-to-menu and save-load clear it too.
     XrrZoneStateSync::reset();
-    xrr_possession_drop_settles();
+    xrr_possession_drop_level_pending();
     // Raw particle pointers into the dead world; a transition keeps the session alive.
     xrr_cleanup_monster_ability_effects();
     if (dummies)

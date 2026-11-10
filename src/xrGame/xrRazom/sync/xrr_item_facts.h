@@ -60,6 +60,10 @@ XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data = tr
 // which is after the net_Spawn seam fires.
 CPhysicsShell* xrr_item_shell(CGameObject* go);
 
+// The id is online with no client object yet because its spawn still waits behind the
+// prefetch thread, which takes wall-clock time a frame-count wait does not see.
+bool xrr_client_spawn_queued(u16 id);
+
 // An entry waits at least one frame past the seam that queued it, is retried
 // each tick and dropped loudly at its deadline. apply(entry, last) returns true
 // once consumed; `last` is set on the deadline frame.

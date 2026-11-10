@@ -320,7 +320,6 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
         e.entity_id       = 0;
         e.initiator_id    = me->ID();
         e.host_grenade_id = grenade_id;
-        e.deadline_ms     = 0;
         mgr->mirrors().enqueue_grenade(std::move(e));
         return;
     }
@@ -382,7 +381,8 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     e.entity_id       = u16(host_grenade_id);
     e.initiator_id    = avatar->ID();
     e.host_grenade_id = 0;
-    e.deadline_ms     = Device.dwTimeGlobal + 500u;
+    e.since_ms        = Device.dwTimeGlobal;
+    e.since_frame     = Device.dwFrame;
     mgr->mirrors().enqueue_grenade(std::move(e));
 
     // raw layout: [type:u8][netid:u64][grenade_id:u32][...]

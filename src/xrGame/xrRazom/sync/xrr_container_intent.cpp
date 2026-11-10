@@ -130,7 +130,7 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
 // A create into a box or corpse inside the chain window is a lease mint no other
 // channel reports; PUT's no-entity arm promotes it on the host. Sent once the client
 // object exists, so the snapshot carries what the creating script set.
-struct WindowCreate { u16 id; u32 until_frame; };
+struct WindowCreate { u16 id; shared_str section; u32 until_frame; };
 static xr_vector<WindowCreate> s_window_creates;
 static constexpr u32 WINDOW_CREATE_WAIT_FRAMES = 120;
 
@@ -138,8 +138,16 @@ CSE_Abstract* xrr_note_client_alife_create(CSE_Abstract* se)
 {
     if (!se || se->ID_Parent == u16(-1) || !xrr_is_peer_session()) return se;
     if (!XrrNetManager::get()->peer_chain_window()) return se;
-    s_window_creates.push_back({ static_cast<u16>(se->ID), Device.dwFrame + WINDOW_CREATE_WAIT_FRAMES });
+    s_window_creates.push_back({ static_cast<u16>(se->ID), se->s_name,
+                                 Device.dwFrame + WINDOW_CREATE_WAIT_FRAMES });
     return se;
+}
+
+// Section-fingerprinted: the wait can outlast the id's tenant.
+static bool window_create_spawn_queued(const WindowCreate& wc)
+{
+    const CSE_Abstract* se = xrr_server_entity(wc.id);
+    return se && se->s_name == wc.section && xrr_client_spawn_queued(wc.id);
 }
 
 void xrr_tick_window_creates()
@@ -155,8 +163,15 @@ void xrr_tick_window_creates()
     {
         CObject* obj = Level().Objects.net_Find(it->id);
         if (!obj && Device.dwFrame < it->until_frame) { ++it; continue; }
+        if (!obj && window_create_spawn_queued(*it))
+        {
+            it->until_frame = Device.dwFrame + WINDOW_CREATE_WAIT_FRAMES;
+            ++it;
+            continue;
+        }
 
-        CInventoryItem* itm    = obj && !obj->getDestroy() ? smart_cast<CInventoryItem*>(obj) : nullptr;
+        CInventoryItem* itm    = obj && !obj->getDestroy() && obj->cNameSect() == it->section
+                                     ? smart_cast<CInventoryItem*>(obj) : nullptr;
         CObject*        parent = itm ? obj->H_Parent() : nullptr;
         const XrrIntentContKind kind = parent ? xrr_container_kind(parent) : XRR_CONT_NONE;
         if (kind != XRR_CONT_NONE)
@@ -165,6 +180,10 @@ void xrr_tick_window_creates()
             Msg("[xrRazom][route] PUT intent: chain-window create %s(%u) in cont=%u",
                 obj->cNameSect().c_str(), it->id, u32(parent->ID()));
         }
+        else if (!obj || obj->cNameSect() != it->section)
+            Msg("![xrRazom][route] chain-window create %s(%u) dropped: no client object of that "
+                "section, and no spawn queued for it — the host never learns of it",
+                it->section.c_str(), u32(it->id));
         it = s_window_creates.erase(it);
     }
 }

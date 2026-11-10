@@ -3,6 +3,7 @@
 #include "xrr_mirror_registry.h"
 #include "xrr_mirror_apply.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_item_facts_peer.h"
 #include "../sync/xrr_squad_rows.h"
 #include "character_community.h"
 #include "../ai/xrr_ai_flags.h"
@@ -63,6 +64,15 @@ namespace
     // add_online brings each NPC's whole inventory onto the client, and an
     // unthrottled dense join can exhaust the heap mid-spawn.
     constexpr u32 MIRROR_ONLINES_PER_DRAIN = 4;
+
+    // An old client object leaves the slots in a destroy pass, so the wait is counted
+    // in frames too: one long frame must not use it up.
+    constexpr u32 MIRROR_SLOTS_WAIT_FRAMES = 30;
+
+    // Covers the peer copy's a-life switch online (spawn_item only registers it); the
+    // spawn prefetch is waited on separately. Unmeasured.
+    constexpr u32 GRENADE_WAIT_MS     = 2000;
+    constexpr u32 GRENADE_WAIT_FRAMES = 60;
 }
 
 void MirrorRegistry::queued_spawn_died(u32 host_id)
@@ -266,16 +276,19 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
         }
         if (!entry.slots_wait_since_ms)
         {
-            entry.slots_wait_since_ms = now;
+            entry.slots_wait_since_ms    = now;
+            entry.slots_wait_since_frame = Device.dwFrame;
             Msg("[xrRazom][Client] mirror online waiting: host=%u sec=%s — an old client object "
                 "still holds the id or a child id", entry.host_id, entry.section.c_str());
             return false;
         }
-        if (now - entry.slots_wait_since_ms < MIRROR_CLAIM_RETRY_MS)
+        if (now - entry.slots_wait_since_ms < MIRROR_CLAIM_RETRY_MS
+            || Device.dwFrame - entry.slots_wait_since_frame < MIRROR_SLOTS_WAIT_FRAMES)
             return false;
         Msg("![xrRazom][Client] mirror online stopped waiting: host=%u sec=%s — an old client object "
-            "still holds the id or a child id after %u ms; onlining anyway",
-            entry.host_id, entry.section.c_str(), now - entry.slots_wait_since_ms);
+            "still holds the id or a child id after %u ms, %u frames; onlining anyway",
+            entry.host_id, entry.section.c_str(), now - entry.slots_wait_since_ms,
+            Device.dwFrame - entry.slots_wait_since_frame);
         return true;
     };
 
@@ -937,8 +950,9 @@ void MirrorRegistry::drain_pending_grenades()
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!a) return;
 
+    xr_vector<u16> expired;
     auto it = std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
-        [this, a](PendingPeerGrenade& e)
+        [this, a, &expired](PendingPeerGrenade& e)
         {
             // Peers only (the host pre-fills entity_id). The copy flies at the host's
             // id or not at all: its damage is the host's either way.
@@ -959,8 +973,9 @@ void MirrorRegistry::drain_pending_grenades()
                     Msg("![xrRazom] PeerGrenade spawn failed: sec=%s", e.section.c_str());
                     return true;
                 }
-                e.entity_id = se->ID;
-                e.deadline_ms = Device.dwTimeGlobal + 500u;
+                e.entity_id   = se->ID;
+                e.since_ms    = Device.dwTimeGlobal;
+                e.since_frame = Device.dwFrame;
                 if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
                     ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
                 return false;
@@ -969,9 +984,21 @@ void MirrorRegistry::drain_pending_grenades()
             CObject* obj = Level().Objects.net_Find(e.entity_id);
             if (!obj)
             {
-                if (Device.dwTimeGlobal > e.deadline_ms)
+                // The section guards against the id's release and re-mint.
+                const CSE_Abstract* se = xrr_server_entity(e.entity_id);
+                if (!se || 0 != xr_strcmp(se->s_name.c_str(), e.section.c_str()))
                 {
-                    Msg("![xrRazom] PeerGrenade timeout: entity=%u sec=%s", e.entity_id, e.section.c_str());
+                    Msg("![xrRazom] PeerGrenade entity=%u sec=%s released before its object came",
+                        e.entity_id, e.section.c_str());
+                    return true;
+                }
+                if (xrr_client_spawn_queued(e.entity_id)) return false;
+                if (Device.dwTimeGlobal - e.since_ms > GRENADE_WAIT_MS
+                    && Device.dwFrame - e.since_frame > GRENADE_WAIT_FRAMES)
+                {
+                    Msg("![xrRazom] PeerGrenade timeout: entity=%u sec=%s — released",
+                        e.entity_id, e.section.c_str());
+                    expired.push_back(e.entity_id);
                     return true;
                 }
                 return false;
@@ -1007,4 +1034,13 @@ void MirrorRegistry::drain_pending_grenades()
         });
 
     m_pending_grenades.erase(it, m_pending_grenades.end());
+
+    // After the erase: a peer's GE_DESTROY dispatches inline.
+    XrrNetManager* mgr = XrrNetManager::get();
+    const bool host = mgr && mgr->is_host();
+    for (const u16 id : expired)
+    {
+        if (host) xrr_release_entity(id);
+        else      xrr_release_ground_item_copy(id);
+    }
 }

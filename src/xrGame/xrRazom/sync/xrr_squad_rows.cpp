@@ -345,17 +345,19 @@ void xrr::squadrows::peer_tick()
     for (const auto& kv : parked)
     {
         const Parked& p = kv.second;
-        if (now - p.since_ms > PARK_ESCAPE_MS)
-        {
-            Msg("![xrRazom][rows] squad row id=%u: the id was still taken after %u ms — dropped",
-                u32(kv.first), now - p.since_ms);
-            continue;
-        }
         XrrReader rd(p.entry.data(), p.entry.size());
         XrrHostRow row;
         if (!xrr_host_row_read(rd, row)) continue;
         const bool online = rd.r_u8() != 0;
         apply(row, online, p.entry.data(), p.entry.size(), p.since_ms);
+
+        const auto again = s_parked.find(kv.first);
+        if (again != s_parked.end() && now - again->second.since_ms > PARK_ESCAPE_MS)
+        {
+            Msg("![xrRazom][rows] squad row id=%u: the id was still taken after %u ms — dropped",
+                u32(kv.first), now - again->second.since_ms);
+            s_parked.erase(again);
+        }
     }
 }
 

@@ -243,7 +243,11 @@ that brings something online and then needs its object has to defer to a per-tic
 waits in `game_events`; `CLevel::ProcessGameEvents` either spawns it at once (`cl_Process_Spawn`) or moves
 it to `prefetch_events`; the prefetch thread (`CLevel::ProcessPrefetchEvents`) swaps that batch into
 `saved_prefetch_events` while it loads the models, then moves it to `spawn_events`. A spawn in
-`game_events` or in the swapped-out batch is invisible to it. `CLevel::ProcessSpawnEvents` then skips a
+`game_events` or in the swapped-out batch is invisible to it. xrRazom's `CLevel::SpawnQueued` also sees
+the swapped-out batch: the thread lists its ids in `prefetch_in_flight` under `prefetch_lock`, and the
+keys of `spawn_events_data` stand for `spawn_events`. Only `game_events` stays unseen, for about a
+frame. `xrr_client_spawn_queued` (`sync/xrr_item_facts_peer.cpp`) wraps it for an online id with no
+client object †. `CLevel::ProcessSpawnEvents` then skips a
 queued packet only when its CSE is absent or offline, never when the section differs, so a stale
 `M_SPAWN` for a recycled id would spawn the old section over the new CSE. xrRazom skips such a packet in a
 peer world (`stale spawn of […] skipped`) †.
@@ -839,7 +843,12 @@ a short wall-clock deadline.** A peer's stall frame during a join
 ([frame time during a join](threads-timing.md#frame-time-during-a-join)) crosses a wall-clock deadline of
 a few seconds in one step. The host sends each such fact once, so an expired entry is lost for the
 session. `XrrDeferred` keeps `queued` / `deadline` in `Device.dwFrame` and `xrr_drain_deferred` drops
-loudly at the deadline, so a stall costs one frame, not the deadline. A parented item fact waiting for
+loudly at the deadline, so a stall costs one frame, not the deadline. A frame count scales with frame rate (120 frames is
+about 6 s at 20 fps and 0.4 s at 300 fps), so it fits a wait on per-frame work only: a client object
+appears after the spawn prefetch thread has loaded its model (`CLevel::ProcessPrefetchEvents`,
+`Level.cpp`), which takes wall-clock time. Such a wait is extended while `xrr_client_spawn_queued`
+holds. An engine event from the in-process server is per-frame work: `CLevel::ProcessGameEvents` drains
+the whole queue each frame, so its client handler runs within a frame or two. A parented item fact waiting for
 its holder is one: `PendingParentedSpawn` with `PARENTED_WAIT_FRAMES` 3600 (about 25 s at 144 fps; `xrr_park_parented_spawn`,
 `sync/xrr_item_facts_peer.cpp`), invalidated by `drop_parked_spawn`, `retarget_parked_spawn` and
 `xrr_release_bolts_of`, and dropped with `ItemSpawn(parent) ... never landed`.
@@ -885,5 +894,6 @@ a deadline safe against id reuse.
 the deadline stays: an entry that never resolves would otherwise persist, and the fingerprint drop
 fires only once the id resolves.
 
-The queues that still drop one-shot state at a short wall-clock deadline are listed in
+The queues that still drop one-shot state at a short wall-clock deadline, and the frame-count waits on
+a client object, are listed in
 [xrr_deferred_queue_deadlines.md](../designs/ids/xrr_deferred_queue_deadlines.md).

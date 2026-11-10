@@ -276,7 +276,7 @@ The boot pulls the cut itself before `net_start1` (`CLevel::xrr_net_start_await_
 - Every `LOAD_LEVEL` arms both waits (`arm_await_bundle`): `WORLD_CREATE` clears one, and
   `SNAPSHOT_END` clears the other where it is *held* (`dispatch_typed`, `net/xrr_net_rpc.cpp`), not
   where its handler runs. The handler runs at the replay, which needs the first update the hold blocks.
-- One real-time ceiling covers both: 120 s (`XRR_AWAIT_BUNDLE_MS`, `net/xrr_rpc_join.cpp`, on
+- One real-time ceiling covers both: 180 s (`XRR_AWAIT_BUNDLE_MS`, `net/xrr_rpc_join.cpp`, on
   `TimerAsync` because `dwTimeGlobal` is frozen in the pump). Expiry shows `ui_xrr_gear_bundle_timeout`
   and requests a session reset; a lost connection or a `SESSION_RESET` aborts the same way
   (`boot_abort_reason`).

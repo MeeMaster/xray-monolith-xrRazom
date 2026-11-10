@@ -573,7 +573,7 @@ and re-emits; under A2 a deferred decision carries the request's token.
 | `s_pending_creations` | `xrr_item_facts_host_tick`, `sync/xrr_item_facts_host.cpp` | the host's own entity | 120 frames → unchanged |
 | `s_pending_rejects` | `sync/xrr_item_facts_host.cpp` | one frame | 1 frame → unchanged |
 | `s_deferred_box_sends`, `s_deferred_trader_ready` | `sync/xrr_container_sync.cpp` | the host's restock | 1000 ms / 3000 ms → unchanged, carrying the token |
-| `s_pending_materialize` | `xrr_tick_possession`, `sync/xrr_possession.cpp` | the avatar's materialise | `MATERIALIZE_TIMEOUT_MS` 15 s → re-queue from PeerDb ([xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md)) |
+| `s_pending_materialize` | `xrr_tick_possession`, `sync/xrr_possession.cpp` | the avatar's materialise | no deadline; ends when the avatar is released or the level is torn down, and the next `CLIENT_READY` re-queues ([xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md)) |
 | `m_pending_grenades` phase 2 | `MirrorRegistry::drain_pending_grenades`; the host's pre-filled relay entry in `net/xrr_rpc_player_sync.cpp` | the thrower's activation | 500 ms → a few seconds or frames, per that doc |
 | `s_pending_settles`, `s_pending_avatar_drops` | `sync/xrr_possession.cpp` | the next frame's possession step | frame-stamped → unchanged |
 | `s_window_creates` | `sync/xrr_container_intent.cpp` | the chain-window create's client object | 120 frames → unchanged (the peer's own leased create) |

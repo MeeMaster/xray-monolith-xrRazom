@@ -303,6 +303,7 @@ every frame):
   `clear_se_object_for_id` drops the data keys but keeps the table and its `name`, because mod binders
   index the table unguarded; then the blob is read in.
 - An entry that keeps missing is dropped after `XRR_SEED_RETRY_FRAMES` (3000 frames, `mutation gave up`).
+  The count restarts while the fixture's creation row is parked †.
 - In one tick, creation rows apply first, then deferred blobs, then mutations: a fixture that lands this
   tick gets its queued mutation in the same tick. `STATIC_RELEASED` forgets the id's pending mutation, and
   `peer_drop_pending` (an abandoned world) drops all.
@@ -500,7 +501,8 @@ fact supersedes it: a ground `ITEM_SPAWN` or an `ITEM_REMOVE` drops it (`drop_pa
 `xrr_handle_item_remove` drops a parked spawn, a parked move, a parked creation row and a parked stash
 spot before it looks for the entity, so a spawn parked for a holder not yet up cannot land later as a
 ghost. An in-flight move parks in `s_pending_moves` for `MOVE_WAIT_FRAMES` (120; 3600 when the
-destination is the host actor), re-armed while the item's creation row is parked, then logs `fact
+destination is the host actor), re-armed while the item's creation row is parked or while the item's
+or the destination's spawn is still queued (`xrr_client_spawn_queued`) †, then logs `fact
 dropped, this is a divergence`. A newer move replaces a parked one.
 
 **The ground link** (`link_existing_copy`). A ground `ITEM_SPAWN` for an id that holds the same section
@@ -912,7 +914,7 @@ Peer:
 - `[zonestate] queued id=… (offline)`, `apply id=… (on spawn)`.
 - `[idspace] STATIC_RELEASED: n/m applied`.
 
-Warning signs: `rx FAILED`, `WORLD_CREATE without a complete cut`, `still waiting after 10000 ms —
+Warning signs: `rx FAILED`, `WORLD_CREATE without a complete cut`, `still waiting after … ms, … frames —
 dropped`, `not taken — …`, a non-zero `ids taken` or `story duplicates` in the build line,
 `ItemState … refused` outside the first seconds after a load, `mutation gave up`, `section crc mismatch`,
 `fact dropped, this is a divergence`.

@@ -206,7 +206,8 @@ namespace
                 continue;
             }
 
-            if (!m->first_frame) m->first_frame = now;
+            // The fixture's creation row is still waiting; that park has its own limit.
+            if (!m->first_frame || xrr::creationrows::peer_parked(m->id)) m->first_frame = now;
             if (now - m->first_frame > XRR_SEED_RETRY_FRAMES)
             {
                 Msg("![xrRazom][sestore] mutation gave up: id=%u sec=%s never arrived",
