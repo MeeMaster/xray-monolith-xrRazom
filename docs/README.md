@@ -29,9 +29,11 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/architecture/xrr_packed_reliable.md](designs/architecture/xrr_packed_reliable.md) | proposed | One `PACKED` wrapper LZO-compresses any reliable payload over 4 KB, unwrapped at enqueue; why encode/send stay on the caller's thread |
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
 | [designs/architecture/xrr_npc_stream_budget.md](designs/architecture/xrr_npc_stream_budget.md) | built, verified on base Anomaly † | Far mirrors step and snap: schedule NPC sends by lateness within a byte budget, crow to the 200 m send cone, and a lateness allowance on the mirror timeline (Option B decided; overturns a standing rule at Stage 3) |
+| [designs/architecture/xrr_equip_sampling.md](designs/architecture/xrr_equip_sampling.md) | proposed | `PLAYER_EQUIPPED` sampled every frame through one allocation-free struct instead of a 250 ms poll; how vanilla MP carries gear; why dirty-flag hooks were rejected |
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/features/xrr_map_navigation.md](designs/features/xrr_map_navigation.md) | partly implemented † | Fewer steps to a map arrow: follow existing map spots, debug teleport and Fair Fast Travel to a mark built; quick mark and mark list on hold |
+| [designs/ids/xrr_item_rows.md](designs/ids/xrr_item_rows.md) | proposed | Where each item field lives in the engine's serializers; why `ITEM_STATE`'s field mask stays and `net_Import` is not used; the two record fields step D3 needs; PeerDb as the last hand-rolled whole-item format |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 | [designs/world/xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; Noah oscillator first |
 | [designs/world/xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
@@ -53,6 +55,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_packed_reliable.md](designs/architecture/xrr_packed_reliable.md) | proposed | One `PACKED` wrapper LZO-compresses any reliable payload over 4 KB, unwrapped at enqueue; why encode/send stay on the caller's thread |
 | [xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
 | [xrr_npc_stream_budget.md](designs/architecture/xrr_npc_stream_budget.md) | built, verified on base Anomaly † | Far mirrors step and snap: lateness-ordered, byte-budgeted NPC sends; the crow wedge to 200 m; a lateness allowance on the mirror timeline (Option B decided) |
+| [xrr_equip_sampling.md](designs/architecture/xrr_equip_sampling.md) | proposed | `PLAYER_EQUIPPED` sampled every frame through one allocation-free struct instead of a 250 ms poll; why dirty-flag hooks were rejected |
 
 ## designs/features/
 
@@ -67,6 +70,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [xrr_deferred_queue_deadlines.md](designs/ids/xrr_deferred_queue_deadlines.md) | proposed | Wall-clock deadlines that still drop one-shot wire state in deferred queues; the rule and the fixed queues are in [engine/alife-objects-ids.md](engine/alife-objects-ids.md#deferred-and-id-keyed-queues) |
+| [xrr_item_rows.md](designs/ids/xrr_item_rows.md) | proposed | Engine item serializers field by field; why `ITEM_STATE`'s field mask stays; the two record fields step D3 needs; PeerDb as the last hand-rolled whole-item format |
 | [xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 
 ## designs/world/
