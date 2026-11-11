@@ -1065,11 +1065,11 @@ next frame's `SelectAnimation` overwrites the clip. Replay the com instead, as a
 **xrRazom: some monster branches also treat an avatar as a player target.** Beside the identity
 re-gates (`== Actor()` for the local effect, `xrr_is_player_dummy(id)` for the forward), the burer's
 shield tests `xrr_dummy_is_reloading_weapon` (`burer.cpp`, used in `burer_state_attack_shield_inline.h`),
-`anti_aim_ability::target` (burer, psy dog) aims with an avatar's eye camera, the dog's `can_use_agressive_jump` (`dog.cpp`) and the poltergeist's `Hit` and telekinesis
-(`poltergeist.cpp`, `poltergeist_telekinesis.cpp`) accept an avatar.
+`anti_aim_ability::target` (burer, psy dog) aims with an avatar's eye camera, the dog's `can_use_agressive_jump` (`dog.cpp`) and the poltergeist's `Hit` and telekinesis trace
+(`poltergeist.cpp`, `CPolterTele::trace_object`) accept an avatar.
 
 **Where an ability chooses or weighs a player itself.** Most abilities act on `EnemyMan.get_enemy()` and
-treat an avatar like the host. Vanilla wrote six sites against `Actor()` alone (audited `Actor()` /
+treat an avatar like the host. Vanilla wrote seven sites against `Actor()` alone (audited `Actor()` /
 `g_actor` / `CurrentEntity()` across `ai/monsters/`). xrRazom makes each ask about every player through
 two bridge helpers in `mirror/xrr_mirror_registry.cpp`:
 - `xrr_any_player_sees(obj)`: the local actor or, on the host, any avatar sees `obj`;
@@ -1084,12 +1084,13 @@ is the local actor only, so a mirror never picks the host's avatar.
 |---|---|
 | `CControllerPsyHit::check_start_conditions` (`controller/controller_psy_hit.cpp`) | the tube targets `xrr_pick_player_target` over vanilla's test (seen now, ≥ 3.5 m, no psy-hit effector already on the local actor); it used to take the host first |
 | `CPolterFlame::update_schedule` (`poltergeist/poltergeist_flame_thrower.cpp`) | one flame block with `xrr_pick_player_target` over vanilla's test (inside `flame_aura_radius`, accessible); the old avatar block shared the delay the host's flame had just reset |
+| `CPolterTele::update_schedule` (`poltergeist/poltergeist_telekinesis.cpp`) | one target from `xrr_pick_player_target` over vanilla's test (within `Tele_Distance`), passed to the find, raise and fire steps. Before, it threw at `EnemyMan.get_enemy()`: at an NPC it fought, and not at all with no enemy, in solo too |
 | `CMonsterEnemyMemory::update` (`monster_enemy_memory.cpp`) | an avatar joins memory under the actor's rule, when *it* sees the monster within `feel_enemy_max_distance` (50 m, `defines.ltx`); dangerous sounds count while `xrr_any_player_sees` the monster. Before, an avatar joined only when the monster saw it, and sounds only while the host did |
 | `CStateBloodsuckerVampireExecute::check_start_conditions` (`bloodsucker/bloodsucker_vampire_execute_inline.h`) | with a player as the current enemy, the grab takes `xrr_pick_player_target` over vanilla's per-target tests, and forces `EnemyMan` only once all have passed (`xrr_vampire_forced`, unforced in `cleanup`). Before, it forced a closer avatar ahead of the tests, so a failed test left the bloodsucker locked on that peer |
 | `CStateMonsterAttack::check_run_away_state` (`states/monster_state_attack_inline.h`) | a despondent monster flees from no player; vanilla's `!= Actor()` exempted the host only |
 | `CStateBloodsuckerPredator::check_start_conditions` (`bloodsucker/bloodsucker_predator_inline.h`) | predator stalking starts only while `xrr_any_player_sees` nothing; before, only the host's sight counted |
 
-All six are †. Not targeting: `CControlPathBuilder::can_use_distributed_computations` reads only the
+All seven are †. Not targeting: `CControlPathBuilder::can_use_distributed_computations` reads only the
 host's sight, for path-search scheduling. Per-machine effects, symmetric by construction:
 `monster_aura`, `CPsyDogAura`, the poltergeist's detection (host plus the nearest peer). Not audited: the
 bloodsucker's script-driven alien control, which installs `CControlledActor` on `Actor()` only.

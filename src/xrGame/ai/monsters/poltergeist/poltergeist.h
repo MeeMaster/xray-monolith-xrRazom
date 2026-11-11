@@ -374,9 +374,12 @@ public:
 	float collision_damage_fraction() const { return m_pmt_object_collision_damage; }
 
 private:
-	void tele_find_objects(xr_vector<CObject*>& objects, const Fvector& pos);
-	bool tele_raise_objects();
-	void tele_fire_objects();
+	void tele_find_objects(xr_vector<CObject*>& objects, const Fvector& pos, CEntityAlive* target);
+	bool tele_raise_objects(CEntityAlive* target);
+	void tele_fire_objects(CEntityAlive* target);
+
+	// xrRazom: the vanilla Tele_Distance condition for one player (xrr_pick_player_target).
+	static bool tele_can_target(const CEntityAlive* e, void* ctx);
 
 	bool trace_object(CObject* obj, const Fvector& target);
 };

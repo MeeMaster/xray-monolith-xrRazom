@@ -103,7 +103,6 @@ Correct with no co-op at all; each is portable to upstream as-is.
 | Id | Edit | Function (file), commit | Solo / host effect | Fix |
 | --- | --- | --- | --- | --- |
 | L2 | Disabled zone particles | `CCustomZone::net_Spawn` (`CustomZone.cpp`); `fdddf4c77` via merge `450270b66` | `\|\| !xrr_zone_state_is_remote()` is always true off-peer, so a zone loaded disabled plays idle particles in solo and on the host; on MT it undoes upstream's `034bcccb9` | Restore plain `if (IsEnabled())` |
-| L3 | Poltergeist telekinesis target | `CPolterTele::update_schedule`, `tele_raise_objects`, `tele_fire_objects` (`poltergeist_telekinesis.cpp`); `150863434` | Needs `EnemyMan.get_enemy()`: a polter with no registered enemy stops throwing, one with an NPC enemy throws at the NPC. `tele_find_objects` already falls back to `Actor()` | Fall back to `Actor()` at the other three |
 | L4 | Poltergeist detection, controller psy-hit | `CPoltergeist::update_detection`, `get_post_process_factor`, `apply_local_detection_effect` (`poltergeist.cpp`; `3029e05a5`); `CControllerPsyHit::check_start_conditions`, `tube_can_target` (`controller_psy_hit.cpp`; `e0d83b836`), `CController::net_Relcase` (`17f7d3036`); `CMonsterEnemyMemory::update` (`e0d83b836`) | `m_last_actor_pos` is not refreshed during an ignore window; the tint threshold moved from `level > 0.01` to `factor > 0.001` and a failed `check_work_condition` also sets `SetActorVisibility(0)`. Psy-hit targets `xrr_pick_player_target` (in solo, the actor if alive) and deactivates when its target is released. A dead actor no longer feeds monster sound memory | Review against upstream |
 | L5 | Money on spawn | `CActor::net_Spawn` (`Actor_Network.cpp`); `9e5571a32` | Money is set only when the balance is 0, so a balance Lua gave earlier beats the saved one | Gate on session |
 | L6 | Weapon schedule distance | `CWeapon::shedule_Scale` (`Weapon.cpp`); `e71553f5d` | Any held weapon schedules by its owner's distance, not its own; near-zero visible effect | Owner path only when `xrr_nearest_peer_dist_sq() >= 0` |
@@ -118,4 +117,4 @@ None: every row has a status. Work the decisions left behind:
 - S1: move the scope byte off the version number.
 - E4: the fallback to upstream's driver animation set.
 - R1–R4: one Optick capture of a solo session.
-- L2–L10.
+- L2, L4–L10.
