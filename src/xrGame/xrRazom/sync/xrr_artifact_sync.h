@@ -7,19 +7,19 @@ class  XrrNetManager;
 void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr);
 void xrr_handle_artifact_pos(XrrReader& rd);
 
-void xrr_artifact_register(u16 local_id);
-void xrr_artifact_unregister(u16 local_id);
+void xrr_artifact_register(u16 id);
+void xrr_artifact_unregister(u16 id);
 
-void xrr_on_artifact_revealed(u16 local_id);
+void xrr_on_artifact_revealed(u16 id);
 void xrr_handle_artifact_reveal(XrrReader& rd);
-void xrr_reveal_keepalive(u16 local_id);
+void xrr_reveal_keepalive(u16 id);
 
 void xrr_on_detector_beep();
 void xrr_handle_detector_beep(XrrReader& rd);
 
 void xrr_artifact_sync_clear();
 
-bool xrr_is_remote_reveal(u16 local_id);
+bool xrr_is_remote_reveal(u16 id);
 
 // JOIN_ARTIFACT_PATHS entry: one wild artifact's FollowByPath assignment.
 struct XrrArtifactPathWire

@@ -2,7 +2,7 @@
 
 #include <steam/steamnetworkingtypes.h>
 
-class XrrReader;
+struct XrrReader;
 class XrrNetManager;
 struct lua_State;
 class CSE_Abstract;

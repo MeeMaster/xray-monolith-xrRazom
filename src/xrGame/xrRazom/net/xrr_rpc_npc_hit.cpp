@@ -125,8 +125,8 @@ void xrr_handle_peer_npc_hit(XrrReader& rd, HSteamNetConnection sender)
     if (!mgr) return;
     if (!mgr->get_player_manager()->sent_by(sender, sender_netid, "PEER_NPC_HIT")) return;
 
-    const u32 attacker_host_id = mgr->dummies().host_id(sender_netid);
-    if (attacker_host_id == 0)
+    const u16 attacker_host_id = mgr->dummies().avatar_id(sender_netid);
+    if (attacker_host_id == u16(-1))
     {
         Msg("![xrRazom] PEER_NPC_HIT: no proxy for peer %llu (pre-CLIENT_READY?)", sender_netid);
         return;
@@ -151,7 +151,7 @@ void xrr_handle_peer_npc_hit(XrrReader& rd, HSteamNetConnection sender)
         return;
     }
 
-    CObject* attacker = Level().Objects.net_Find(static_cast<u16>(attacker_host_id));
+    CObject* attacker = Level().Objects.net_Find(attacker_host_id);
     if (!attacker) return;
 
     SHit hit = wire.to_shit(attacker);
@@ -205,7 +205,7 @@ void xrr_handle_peer_npc_hit(XrrReader& rd, HSteamNetConnection sender)
     }
 
     // Coalesced: this runs once per bullet under sustained fire.
-    xrr_request_relation_sync(static_cast<u16>(attacker_host_id));
+    xrr_request_relation_sync(attacker_host_id);
 }
 
 // PEER_ACTOR_HIT (PvP): arrives at the host first; the host forwards it to the
@@ -406,7 +406,7 @@ void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
 
-    const u16 target_client_id = victim->ID();
+    const u16 target_id = victim->ID();
 
     // Corpses too: the host shoves the authoritative ragdoll.
     if (!xrr_is_npc_mirror(victim)) return;
@@ -424,7 +424,7 @@ void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
-    w.w_u16(target_client_id);
+    w.w_u16(target_id);
     XrrHitWire::from(hit).write(w);
     scales.write(w);
 
@@ -432,21 +432,21 @@ void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
 }
 
 // Reported unconditionally: the friendly-fire rule is the host's to apply.
-void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit)
+void xrr_send_peer_actor_hit(u16 target_id, const SHit& hit)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
 
-    if (!mgr->dummies().is_dummy_local(target_client_id)) return;
+    if (!mgr->dummies().is_dummy(target_id)) return;
 
     if (!g_pGameLevel) return;
     CObject* local_actor = Level().CurrentEntity();
     if (!local_actor || hit.who != local_actor) return;
 
-    // netid_to_client is the only owner map a peer has.
+    // netid_to_id is the only owner map a peer has.
     u64 target_netid = 0;
-    for (const auto& kv : mgr->dummies().netid_to_client())
-        if (kv.second == target_client_id) { target_netid = kv.first; break; }
+    for (const auto& kv : mgr->dummies().netid_to_id())
+        if (kv.second == target_id) { target_netid = kv.first; break; }
     if (target_netid == 0) return;
 
     XrrWriter w;
@@ -458,12 +458,12 @@ void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit)
 }
 
 // NPC_HIT_PEER send: the player the proxy stands for takes the hit.
-void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit)
+void xrr_relay_npc_hit_to_peer(u16 proxy_id, const SHit& hit)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
 
-    if (!mgr->dummies().is_dummy_local(target_local_id)) return;
+    if (!mgr->dummies().is_dummy(proxy_id)) return;
 
     // The peer's actor already runs the synced zone itself; relaying would double
     // the damage.
@@ -473,17 +473,16 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit)
     CObject* local_actor = Level().CurrentEntity();
     if (hit.who == local_actor && !xrr_friendly_fire()) return;
 
-    const u32 proxy_host_id    = static_cast<u32>(target_local_id);
-    const u32 attacker_host_id = hit.who ? static_cast<u32>(hit.who->ID()) : 0u;
+    const u32 attacker_id = hit.who ? static_cast<u32>(hit.who->ID()) : 0u;
 
-    if (attacker_host_id != 0)
-        xrr_debug_log_npc_attitude(static_cast<u16>(attacker_host_id), target_local_id);
+    if (attacker_id != 0)
+        xrr_debug_log_npc_attitude(static_cast<u16>(attacker_id), proxy_id);
 
-    const u64 peer_netid = mgr->dummies().peer_netid(proxy_host_id);
+    const u64 peer_netid = mgr->dummies().peer_netid(proxy_id);
     if (peer_netid == 0) return;
 
     XrrWriter w;
-    w.w_u16(static_cast<u16>(attacker_host_id));   // 0 = no / non-NPC attacker
+    w.w_u16(static_cast<u16>(attacker_id));   // 0 = no / non-NPC attacker
     XrrHitWire::from(hit).write(w);
     mgr->send_rpc_to(peer_netid, XrrMsgType::NPC_HIT_PEER, w.buf);
 }

@@ -203,9 +203,9 @@ one for the host's own actor and one for each other peer, never one for itself
 **xrRazom: the avatar has a deliberate no-op binder and is never saved.** `[xrr_avatar] script_binding
 = xrr_core.bind_avatar` (`mod_system_xrr_proxy.ltx`) names an empty function: an empty
 `script_binding` makes `CScriptBinder` fail a functor lookup on every spawn, and `bind_stalker` would
-clobber `db.actor`. `CSE_ALifeCreatureActor::can_save()` (`xrServer_Objects_ALife_Monsters.h`) defers to
-`flCanSave` instead of vanilla's hard `true` (identical for the real actor, whose flag is never
-cleared), and the host clears `flCanSave` on the avatar's CSE after `switch_online` (`pin_proxy_online`,
+clobber `db.actor`. `CSE_ALifeCreatureActor::can_save()` (`xrServer_Objects_ALife_Monsters.cpp`) defers to
+`flCanSave` for `CLSID_XRR_PEER_AVATAR` only; the real actor keeps vanilla's hard `true`, so no flag
+in spawn or save data can stop it saving. The host clears `flCanSave` on the avatar's CSE after `switch_online` (`pin_proxy_online`,
 `player/xrr_peer_proxy.cpp`), as `sync/xrr_possession.cpp` does on its items.
 
 ### What the avatar carries
@@ -319,6 +319,10 @@ state enum, so `eThrowStart == eFire` and `eThrow == eReload` numerically.
 sentinel, a racing edge would read as a reload. The projectile itself spawns only from
 `PLAYER_GRENADE_THROW`.
 
+**Vanilla: `CWeapon::SwitchState` only queues the state.** It calls `SetNextState` and sends
+`GE_WPN_STATE_CHANGE` to the weapon's own id (`Weapon.cpp`); `OnStateSwitch` and `SetState` run when
+that event is dispatched, so a state sampled inside `SwitchState` can be stale by then.
+
 **xrRazom: relay a toggle at the point it flips, as an absolute state.** The grenade-launcher mode is
 sent from `CWeaponMagazinedWGrenade::OnStateSwitch(eSwitch)` after `SwitchMode()` succeeds, carrying
 the post-flip mode, not the intent sampled in `CWeapon::SwitchState`. The receiver converges on the
@@ -339,9 +343,8 @@ avatar's weapon is busy.
 with `cr_strict` returns no motion when an `xrr_cr_torso_*` clip is missing, rather than fall back to a
 `norm_torso` one. A standing pose on a crouched rig breaks the rig.
 
-**xrRazom: zoom reuses the NPC run bit.** On the player path, `FLAG_AIM` is the same bit as the NPC
-path's `FLAG_RUN`, and `FLAG_SAFE` the same as `FLAG_SPRINT` (`ai/xrr_ai_flags.h`, `static_assert`ed).
-The player and NPC encoders are mutually exclusive.
+**xrRazom: zoom and safe mode are player-only flag bits.** `FLAG_AIM` and `FLAG_SAFE`
+(`ai/xrr_ai_flags.h`) are set only by the player encoder; the NPC encoder leaves those two bits clear.
 
 **xrRazom: consumable use clips start in C++.** `CInventory::Eat` (`Inventory.cpp`) calls
 `xrr_on_actor_item_use` with the eaten section, which sends the use gesture to the other machines.
@@ -801,6 +804,14 @@ What still runs:
 - A corpse's binder ticks. `xrr_is_remote_authored` is false for a dead mirror, so its binder can
   install the loot callback.
 
+**Vanilla: two stalker animation reads assume the planner runs.**
+- `CObjectHandler::weapon_strapped(weapon)` (`object_handler.cpp`) calls `actualize_strap_mode`, which
+  rewrites the weapon's `strapped_mode` from the planner's `eWorldPropertyStrapped` on every query, so
+  a stalker whose planner never runs reads that property's default.
+- `CStalkerAnimationPair::play` (`stalker_animation_pair.cpp`) carries the clip phase across a legs
+  swap but forces it to 0.5 while `CStalkerAnimationManager::standing()`, so a walk → stand → walk
+  through the idle clip restarts the walk cycle.
+
 **xrRazom: on top of the C++ cut, the peer replaces vanilla AI Lua with no-ops.**
 `xrRazom/gamedata/scripts/xrr_patch_client.script` makes dozens of `xr_*` / `axr_*` / `state_mgr_*`
 evaluators return false, empties `state_manager:update` and `move_mgr:update`, and turns the strafe
@@ -965,6 +976,12 @@ yaw reaches the body in one of two ways:
 Neither runs while `animation_movement_controlled()`, that is while a script clip with
 `use_movement_controller` plays. Such a mirror (a sitting or guarding NPC) keeps its spawn heading.
 
+**Vanilla: `CCustomMonster::UpdateCL` applies `NET_Last` only partly.** The yaw and torso-pitch rotation
+needs `m_update_rotation_on_frame`, and both it and `translate_over(NET_Last.p_pos)` are skipped while
+`animation_movement_controlled()`, which a stalker's walk or run cycle also turns on. So a stalker mirror
+sets the flag before `inherited::UpdateCL` and moves its `XFORM` itself afterwards
+(`xrr_mirror_stalker_update_cl`, `mirror/xrr_mirror_stalker.cpp`).
+
 **Known defect: a monster's streamed heading comes from its `XFORM`.** The host's bulk encoder takes a
 monster's yaw from `XFORM().getHPB` (`ai/xrr_ai_broadcast.cpp`), not from `m_body.current.yaw`. So a
 host monster that is online but has not yet run `UpdateCL` after a save load streams a stale heading.
@@ -1010,6 +1027,17 @@ On the peer, `xrr_handle_monster_control_edge` (`mirror/xrr_mirror_apply.cpp`) s
 first checks that its com still owns `eControlAnimation`, so a late or duplicate edge cannot end a com
 that a newer begin edge started.
 
+**Vanilla: a com that no longer captures a control reads null data.** `CControl_Manager::data(who, type)`
+(`control_manager.cpp`) returns null unless `who` is that control's current capturer, and the
+`VERIFY(ctrl_data)` after it in `CControlJump::select_next_anim_state`, `CControllerPsyHit::play_anim`
+and `CControlRotationJump::on_release` is debug-only. A queued `eventAnimationEnd` that reaches a com
+after its capture was released writes through null in a shipping build.
+
+**Vanilla: a psy-dog phantom ignores hits until its parent id is set.**
+`CPsyDogPhantom::is_wait_to_destroy_object()` (`psy_dog.h`) is `m_parent_id == 0xffff`, and `Think` and
+`Hit` return at once while it holds. `m_parent_id` comes from the server entity's `m_spec_object_id`,
+which only `CPsyDog::spawn_phantom` (`psy_dog.cpp`) writes.
+
 **Vanilla: a jump can end without grounding.** `CControlJump` can terminate by a velocity bounce or at
 the path's end without ever calling `grounding()`. A mirror fed only the ground edge would park in the
 glide loop, so the host sends both `MCE_JUMP_GROUND` and `MCE_JUMP_END`.
@@ -1037,11 +1065,11 @@ next frame's `SelectAnimation` overwrites the clip. Replay the com instead, as a
 **xrRazom: some monster branches also treat an avatar as a player target.** Beside the identity
 re-gates (`== Actor()` for the local effect, `xrr_is_player_dummy(id)` for the forward), the burer's
 shield tests `xrr_dummy_is_reloading_weapon` (`burer.cpp`, used in `burer_state_attack_shield_inline.h`),
-`anti_aim_ability::target` (burer, psy dog) aims with an avatar's eye camera, the dog's `can_use_agressive_jump` (`dog.cpp`) and the poltergeist's `Hit` and telekinesis
-(`poltergeist.cpp`, `poltergeist_telekinesis.cpp`) accept an avatar.
+`anti_aim_ability::target` (burer, psy dog) aims with an avatar's eye camera, the dog's `can_use_agressive_jump` (`dog.cpp`) and the poltergeist's `Hit` and telekinesis trace
+(`poltergeist.cpp`, `CPolterTele::trace_object`) accept an avatar.
 
 **Where an ability chooses or weighs a player itself.** Most abilities act on `EnemyMan.get_enemy()` and
-treat an avatar like the host. Vanilla wrote six sites against `Actor()` alone (audited `Actor()` /
+treat an avatar like the host. Vanilla wrote seven sites against `Actor()` alone (audited `Actor()` /
 `g_actor` / `CurrentEntity()` across `ai/monsters/`). xrRazom makes each ask about every player through
 two bridge helpers in `mirror/xrr_mirror_registry.cpp`:
 - `xrr_any_player_sees(obj)`: the local actor or, on the host, any avatar sees `obj`;
@@ -1056,12 +1084,13 @@ is the local actor only, so a mirror never picks the host's avatar.
 |---|---|
 | `CControllerPsyHit::check_start_conditions` (`controller/controller_psy_hit.cpp`) | the tube targets `xrr_pick_player_target` over vanilla's test (seen now, ≥ 3.5 m, no psy-hit effector already on the local actor); it used to take the host first |
 | `CPolterFlame::update_schedule` (`poltergeist/poltergeist_flame_thrower.cpp`) | one flame block with `xrr_pick_player_target` over vanilla's test (inside `flame_aura_radius`, accessible); the old avatar block shared the delay the host's flame had just reset |
+| `CPolterTele::update_schedule` (`poltergeist/poltergeist_telekinesis.cpp`) | one target from `xrr_pick_player_target` over vanilla's test (within `Tele_Distance`), passed to the find, raise and fire steps. Before, it threw at `EnemyMan.get_enemy()`: at an NPC it fought, and not at all with no enemy, in solo too |
 | `CMonsterEnemyMemory::update` (`monster_enemy_memory.cpp`) | an avatar joins memory under the actor's rule, when *it* sees the monster within `feel_enemy_max_distance` (50 m, `defines.ltx`); dangerous sounds count while `xrr_any_player_sees` the monster. Before, an avatar joined only when the monster saw it, and sounds only while the host did |
 | `CStateBloodsuckerVampireExecute::check_start_conditions` (`bloodsucker/bloodsucker_vampire_execute_inline.h`) | with a player as the current enemy, the grab takes `xrr_pick_player_target` over vanilla's per-target tests, and forces `EnemyMan` only once all have passed (`xrr_vampire_forced`, unforced in `cleanup`). Before, it forced a closer avatar ahead of the tests, so a failed test left the bloodsucker locked on that peer |
 | `CStateMonsterAttack::check_run_away_state` (`states/monster_state_attack_inline.h`) | a despondent monster flees from no player; vanilla's `!= Actor()` exempted the host only |
 | `CStateBloodsuckerPredator::check_start_conditions` (`bloodsucker/bloodsucker_predator_inline.h`) | predator stalking starts only while `xrr_any_player_sees` nothing; before, only the host's sight counted |
 
-All six are †. Not targeting: `CControlPathBuilder::can_use_distributed_computations` reads only the
+All seven are †. Not targeting: `CControlPathBuilder::can_use_distributed_computations` reads only the
 host's sight, for path-search scheduling. Per-machine effects, symmetric by construction:
 `monster_aura`, `CPsyDogAura`, the poltergeist's detection (host plus the nearest peer). Not audited: the
 bloodsucker's script-driven alien control, which installs `CControlledActor` on `Actor()` only.

@@ -12,6 +12,7 @@
 #include "object_broker.h"
 #include "alife_human_brain.h"
 #include "xrRazom/core/xrr_engine_bridge.h"
+#include "clsid_game.h"
 
 
 #ifndef AI_COMPILER
@@ -1440,6 +1441,13 @@ CSE_ALifeCreatureActor::CSE_ALifeCreatureActor(LPCSTR caSection) : CSE_ALifeCrea
 
 CSE_ALifeCreatureActor::~CSE_ALifeCreatureActor()
 {
+}
+
+// xrRazom: the peer avatar shares this class and clears flCanSave after alife create(),
+// so no save keeps one; the actor always saves, as upstream.
+bool CSE_ALifeCreatureActor::can_save() const
+{
+	return m_tClassID == CLSID_XRR_PEER_AVATAR ? CSE_ALifeObject::can_save() : true;
 }
 
 #ifdef DEBUG

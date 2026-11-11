@@ -129,6 +129,7 @@ void CPolterFlame::select_state(SFlameElement* elem, EFlameState state)
 		break;
 	case eStop:
 		// stop fire particles
+
 		if (elem->particles_object) Particles::Details::Destroy(elem->particles_object);
 
 		// start finish particles

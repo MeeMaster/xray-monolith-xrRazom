@@ -337,7 +337,6 @@ void CObjectList::net_Unregister(CObject* O)
 	//R_ASSERT (O->ID() < 0xffff);
 	// xrRazom: an id re-issued while the old object's destroy is still queued
 	// registers first; clearing unconditionally would hide it from net_Find.
-	// In the baseline engine the slot holds O or NULL, so this is a no-op.
 	if (O->ID() < 0xffff && map_NETID[O->ID()] == O) //demo_spectator can have 0xffff
 		map_NETID[O->ID()] = NULL;
 	/*

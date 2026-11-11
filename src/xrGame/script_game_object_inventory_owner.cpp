@@ -138,8 +138,8 @@ void _give_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name, int delay, int
 	else
 		Actor()->AddGameNews_deffered(news_data, delay);
 
-	// xrRazom: queue a host→peers GAME_NEWS broadcast (self-gating; flushed
-	// once per tick so the Lua news sound attaches regardless of call order).
+	// xrRazom: flushed once per tick, so the Lua news sound attaches regardless of
+	// call order.
 	xrr_queue_game_news(caption, text, texture_name, delay, show_time, type);
 }
 
@@ -163,11 +163,9 @@ bool CScriptGameObject::IsTalking()
 {
 	CInventoryOwner* pInventoryOwner = smart_cast<CInventoryOwner*>(&object());
 	if (!pInventoryOwner) return false;
-	// xrRazom: while the host runs task generation / give on behalf of a peer's
-	// dialog, its own actor isn't talking — but the vanilla generators guard on
-	// this before calling mob_trade.GetTalkingNpc(), which is already shimmed to
-	// the peer's NPC. Report the actor as talking for that window so the guard
-	// agrees with the shim. Actor only, and only inside that window.
+	// xrRazom: while the host runs task generation for a peer's dialog, the vanilla
+	// generators guard on this before mob_trade.GetTalkingNpc(), which is shimmed
+	// to the peer's NPC; the guard must agree with the shim.
 	if (xrr_peer_dialog_active() && smart_cast<CActor*>(&object())) return true;
 	return pInventoryOwner->IsTalking();
 }
@@ -646,10 +644,9 @@ void CScriptGameObject::TransferItem(CScriptGameObject* pItem, CScriptGameObject
 	u16 to_id   = pForWho->object().ID();
 	u16 item_id = pIItem->object().ID();
 
-	// xrRazom: on a peer, taking a host-owned item (container /
-	// corpse / NPC stock → own actor) is an INTENT — no local events; the
-	// host's ITEM_MOVE dest-self echo performs the take. This one seam covers
-	// the Tronex On_Item_Exchange funnel and every base-script call site.
+	// xrRazom: on a peer, taking a host-owned item is an INTENT: the host's
+	// ITEM_MOVE dest-self echo performs the take. One seam for the Tronex
+	// On_Item_Exchange funnel and every base-script call site.
 	if (xrr_route_transfer_item(from_id, to_id, item_id))
 		return;
 
@@ -1120,8 +1117,7 @@ void CScriptGameObject::SetCharacterCommunity(LPCSTR comm, int squad, int group)
 	pInventoryOwner->SetCommunity(community.index());
 	entity->ChangeTeam(community.team(), squad, group);
 
-	// xrRazom: mirror a host-run stalker's mid-session faction swap on peers
-	// (no-op solo / on peers / for non-stalkers).
+	// xrRazom: mirror a host-run stalker's mid-session faction swap on peers.
 	xrr_on_npc_community_change(object().ID(), comm);
 }
 

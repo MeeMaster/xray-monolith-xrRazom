@@ -64,8 +64,7 @@ copies are at a save or a rejoin is in [session_lifecycle.md](session_lifecycle.
 ## The registry
 
 **`XrrPlayerDummyRegistry` maps each player's netid to its avatar's id.** Every machine holds the
-avatar at the host's id, so `host_id(netid)` and `client_id(netid)` read the same number (0 and
-`u16(-1)` are their "unknown" values). `XrrNetManager::register_player_dummy(peer_netid, id)` fills it;
+avatar at the host's id: `avatar_id(netid)` is the lookup, and `ids()` is the set of avatar ids. `XrrNetManager::register_player_dummy(peer_netid, id)` fills it;
 code reads it through `mgr->dummies()`.
 - On the host, the avatar is spawned at `CLIENT_READY` (Lua `OnClientReady` in `xrr_net_server.script`
   → `player/xrr_peer_proxy.cpp`) and registered at its spawn id.
@@ -73,7 +72,8 @@ code reads it through `mgr->dummies()`.
   registers them.
 - The host's own actor is id 0, and id 0 reads as each receiver's own actor. So its avatar goes out
   under a minted wire id (`host_actor_wire_id`, `player/xrr_peer_proxy.cpp`).
-- `dummies().host_id(netid)` returns 0 for "no avatar".
+- `dummies().avatar_id(netid)` returns `u16(-1)` for "no avatar". `xrr_proxy_host_avatar_host_id`
+  turns that into 0 and Lua's `XrrPlayers():PeerAvatarId` into `-1`.
 - The host dictates the class: the section travels in the spawn row, and every avatar uses
   `AVATAR_SECTION` (`[xrr_avatar]`, `player/xrr_peer_proxy.cpp`), whatever its faction.
 
@@ -117,8 +117,8 @@ coalesces the seed away.
 - `AI_POS`, `AI_YAW`, `AI_AIM` and `PLAYER_PHYS` go every tick. The receiver arms its interpolation off
   `PLAYER_PHYS`, and that slice is coherent only beside `AI_POS`. A seated player sends no
   `PLAYER_PHYS`.
-- `AI_FLAGS` also goes every tick (7 bytes), so a lost movement edge heals on the next packet. It holds
-  the flag byte, slot, visual tier, and a `u32` movement word whose high bits carry
+- `AI_FLAGS` also goes every tick (6 bytes), so a lost movement edge heals on the next packet. It holds
+  the flag byte, slot, and a `u32` movement word whose high bits carry
   `XRR_MSTATE_WOUNDED` and `XRR_MSTATE_SEATED`. Both writers build the word with `derive_player_mstate`.
 - `AI_HEALTH`, `PLAYER_RADIATION` and `PLAYER_LEAN` (torso roll) go when they pass a threshold.
 - `PLAYER_VEL` goes while the actor moves and on the stop sample. It is `NET_SavedAccel`, an
@@ -217,8 +217,7 @@ The avatar reads three bits of the `AI_FLAGS` byte; the others have no reader on
 - **`FLAG_SAFE`:** writes `m_bSafemode` directly. `set_safemode` would reach `g_player_hud` and Lua
   callbacks, which are the observer's own.
 - **`FLAG_AIM`:** `CWeapon::xrr_set_zoom_state`. `OnZoomIn` would touch screen DOF, night vision and
-  HUD globals. `FLAG_AIM` reuses the bit the NPC stream calls `FLAG_RUN`. It drives both the rifle
-  aim pose and the detector's `aim_0`.
+  HUD globals. It drives both the rifle aim pose and the detector's `aim_0`.
 
 **A slung weapon stays the active item.** The sender reports `NO_ACTIVE_SLOT`, and
 `apply_player_state` skips its slot activation while `FLAG_STRAPPED` is set. The flag
@@ -752,8 +751,9 @@ goodwill thresholds), so a peer starting from the ltx defaults would disagree.
 - An NPC that comes online gets its personal goodwill toward each avatar pushed
   (`xrr_send_npc_goodwill_on_online`).
 
-The `[rel-dbg]` tracers are kept on purpose: `xrr_debug_goodwill_write` (personal writes, host only,
-deduplicated) and `xrr_debug_log_npc_attitude` (once per NPC and avatar per 30 s).
+The `[rel-dbg]` tracers stay, behind the console variable `xrr_debug_relations` (default off):
+`xrr_debug_goodwill_write` (personal writes, host only, deduplicated) and `xrr_debug_log_npc_attitude`
+(once per NPC and avatar per 30 s).
 
 ### Ceasefire (bribe)
 
@@ -864,7 +864,10 @@ in `sync/xrr_wounded.cpp`'s constants block:
 **The lethal clamp is the engine's dormant last-chance mechanism.** `xrr_wounded_on_condition_update`
 (around `inherited::UpdateCondition()` in `CActorCondition::UpdateCondition`) re-asserts
 `CEntityCondition::xrr_set_last_chance(ENTER_T, FLOOR_HP, INVUL_S)` every tick while armed and not
-wounded, and zeros otherwise, so a wounded or unarmed player dies as in vanilla. A falling edge across
+wounded, and zeros while armed and wounded, so a wounded player can still die. On the first unarmed
+tick it reloads vanilla's `actor_thd_<difficulty>` values (`restore_two_hits_death`, as
+`CActor::OnDifficultyChanged` does) and writes nothing after, so solo keeps a mod's two-hits-death
+settings. A falling edge across
 `ENTER_T` also enters; the cause byte (`XRR_WCAUSE_LETHAL_CLAMP` or `XRR_WCAUSE_THRESHOLD`) only reaches
 the log. Script health writes go through the wounded seam
 ([scripted health writes](../engine/actor-avatar-npc.md#scripted-health-writes-and-death)).
@@ -1129,8 +1132,8 @@ Wounded and rescue:
   downed player; rescue on held F; a flat revive health, not scaled by medkit tier; fully disarmed
   while wounded; no special PvP or friendly-fire rules; the only failure clock is the bleed-out.
 - **The engine clamp, not a hand-rolled death veto.** Entry drives `killing_hit_treshold`,
-  `last_chance_health` and `invulnerable_time` (all 0 in Anomaly's `actor.ltx`); zeroing them restores
-  vanilla exactly. Damage is staged and applied on the condition tick, so that one seam sees the lethal
+  `last_chance_health` and `invulnerable_time` (vanilla's two-hits-death, all 0 in Anomaly's
+  `actor.ltx`); disarming reloads the difficulty's own values. Damage is staged and applied on the condition tick, so that one seam sees the lethal
   delta before it commits.
 - **Wounded is state, not an event.** It rides the movement word that picks the crawl, so state and
   pose arrive in one packet. Do not add a join seed or an edge-driven wounded set.

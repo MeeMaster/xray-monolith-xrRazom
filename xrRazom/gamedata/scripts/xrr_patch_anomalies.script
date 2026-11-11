@@ -219,7 +219,7 @@ local _orig_dyn_update = nil
 local DYN_SAFE_DIST_SQR = 15 * 15   -- dyn_ano_safe_dist (file-local in bind_anomaly_field)
 
 local function dyn_update_peer_aware()
-    if not (XrrNet() and XrrIsHosted()) then
+    if not XrrIsHosted() then
         if _orig_dyn_update then return _orig_dyn_update() end
         return true
     end
@@ -485,7 +485,7 @@ local function pulse_update_wrapper()
 
     -- Every machine rolls independently — divide per-roll chance by the
     -- participant count so the combined rate stays ≈ solo when co-located.
-    local participants = (XrrPlayers() and XrrPlayers():GetPeerCount() or 0) + 1
+    local participants = XrrPlayers():GetPeerCount() + 1
     if (math.random(100) > (weather_chance * lvl_factor / participants)) then return end
 
     local pos = db.actor:position()

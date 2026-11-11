@@ -28,11 +28,8 @@ IC void CStalkerAnimationManager::fill_object_info()
 IC bool CStalkerAnimationManager::strapped() const
 {
 	VERIFY(m_weapon);
-	// Peer mirrors: CObjectHandler::weapon_strapped() calls actualize_strap_mode(),
-	// which overwrites m_strapped_mode from planner().m_storage.property(...)
-	// every frame.  The planner never runs on mirrors, so the property is stuck
-	// at its default (false), and our RPC-set strapped_mode gets clobbered.
-	// Trust the last value written by the AI-state-stream handler instead.
+	// xrRazom: weapon_strapped() rewrites strapped_mode from the planner's property,
+	// which a mirror's idle planner leaves at its default; the stream sets it.
 	if (xrr_peer_world_live(&object()))
 		return (m_weapon->strapped_mode());
 	return (object().CObjectHandler::weapon_strapped(m_weapon));
@@ -40,12 +37,10 @@ IC bool CStalkerAnimationManager::strapped() const
 
 IC u32 CStalkerAnimationManager::mirror_planner_state() const
 {
-	// Non-mirrors: read the real planner (host-owned NPCs run their planner normally).
 	if (!xrr_peer_world_live(&object()))
 		return object().CObjectHandler::planner().current_action_state_id();
-	// Mirrors: planner never runs; return the network-synced override.
-	// u32(-1) = not yet received — falls through the assign_torso_animation switch
-	// (no case matches u32(-1)) to the Layer 1 mental-state-based base-pose path.
+	// xrRazom: a mirror's planner never runs. u32(-1) (nothing received yet) matches
+	// no assign_torso_animation case, so it takes the mental-state base pose.
 	return m_mirror_planner_state;
 }
 

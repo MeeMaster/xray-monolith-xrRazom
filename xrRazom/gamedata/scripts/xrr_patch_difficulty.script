@@ -13,19 +13,14 @@ local orig_set_eco  = game_difficulties.set_eco_factor
 
 -- One options Apply fires one setter per changed factor plus on_option_change —
 -- debounce to a single send.
-local _dirty_at = nil
-local FLUSH_DELAY_MS = 250
+local _resync = xrr_patch_common.debounce(250)
 
 local function is_session_peer()
-    return XrrIsConnected and XrrIsConnected()
+    return XrrIsConnected()
 end
 
 local function is_session_host()
-    return XrrIsHosted and XrrIsHosted()
-end
-
-local function mark_dirty()
-    _dirty_at = time_global()
+    return XrrIsHosted()
 end
 
 function set_game_factor_from_host(key, val)
@@ -39,25 +34,22 @@ end
 local function wrapped_set_game(key, val)
     if is_session_peer() then return end
     orig_set_game(key, val)
-    if is_session_host() then mark_dirty() end
+    if is_session_host() then _resync.mark() end
 end
 
 local function wrapped_set_eco(key, val)
     if is_session_peer() then return end
     orig_set_eco(key, val)
-    if is_session_host() then mark_dirty() end
+    if is_session_host() then _resync.mark() end
 end
 
 -- Catches the trader condition slider, which writes alife state with no setter.
 local function on_option_change()
-    if is_session_host() then mark_dirty() end
+    if is_session_host() then _resync.mark() end
 end
 
 local function actor_on_update()
-    if not _dirty_at then return end
-    if time_global() - _dirty_at < FLUSH_DELAY_MS then return end
-    _dirty_at = nil
-    if is_session_host() then
+    if _resync.due() and is_session_host() then
         XrrNet():ResyncDifficulty()
         log("[xrRazom] difficulty: host settings changed — re-pushed to peers")
     end

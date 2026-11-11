@@ -25,12 +25,9 @@
 #include "Pda.h"
 #include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: wounded crawl and local gesture overrides
 
-// xrRazom: relaxed/lowered stance motions — the _1 siblings of the ready _0
-// set (norm_idle_1, norm_torso_0_idle_1, ...). Adopted from the retired proxy
-// animation driver so peer avatars and the local third-person body stand with
-// lowered arms when unarmed instead of the weapon-ready pose.
-// Lookups are ID_Cycle_Safe: a visual whose OMF lacks a clip silently keeps the
-// vanilla _0 selection.
+// xrRazom: relaxed stance motions, the _1 siblings of the ready _0 set (norm_idle_1,
+// norm_torso_0_idle_1, ...). ID_Cycle_Safe: a visual whose OMF lacks a clip keeps
+// the vanilla _0 selection.
 static MotionID xrr_relaxed_torso_motion(IKinematicsAnimated* ka, u32 slot, STorsoWpn::eMovingState idx)
 {
 	pcstr act = (idx == STorsoWpn::eRun)  ? "run_1"
@@ -507,10 +504,7 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 		is_standing = false;
 	}
 
-	// xrRazom: relaxed gait — swap the ready _0 walk/run legs for their _1
-	// siblings when the OMF has them (flat-ground locomotion only; landing/
-	// turn/fall/jump selections above stay untouched). Skipped while a
-	// full-body gesture is overriding all three parts.
+	// xrRazom: relaxed gait, the _1 walk/run legs when the OMF has them.
 	if (!M_full.valid() && xrr_relaxed && (mstate_rl & mcAnyMove) &&
 		!(mstate_rl & (mcLanding | mcLanding2 | mcTurn | mcFall | mcJump | mcSprint)))
 	{
@@ -560,11 +554,8 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 
 	if (!M_torso)
 	{
-		// xrRazom: strapped (slung) weapon → pose as empty-handed. The weapon
-		// stays the real ActiveItem (it renders on the back), but the torso must
-		// take the unarmed relaxed path below (H == null branch), not the
-		// weapon-ready selection. Weapon rendering reads inventory().ActiveItem()
-		// directly and is unaffected by this local view.
+		// xrRazom: a slung weapon poses the torso empty-handed; it stays the ActiveItem,
+		// which weapon rendering reads directly.
 		CInventoryItem* _i = xrr_strapped ? nullptr : inventory().ActiveItem();
 		CHudItem* H = smart_cast<CHudItem*>(_i);
 
@@ -635,11 +626,8 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 							{
 							case CWeapon::eIdle:
 								M_torso = W->IsZoomed() ? TW->zoom : (m_bSafemode && moving_idx != STorsoWpn::eSprint) ? TW->safemode : TW->moving[moving_idx];
-								// xrRazom: relaxed safemode — lowered-arms _1 overlay for the
-								// weapon's anim slot (norm_torso_<N>_{idle,walk,run}_1) over the
-								// relaxed legs, matching the retired proxy driver. Falls back to
-								// the plain TW->safemode clip when the OMF lacks the overlay.
-								// Standing normal stance only (no crouch overlay set exists).
+								// xrRazom: relaxed safemode, the slot's lowered-arms _1 overlay
+								// (norm_torso_<N>_{idle,walk,run}_1); no crouch overlay set exists.
 								if (m_bSafemode && !W->IsZoomed() && moving_idx != STorsoWpn::eSprint &&
 									!(mstate_rl & mcCrouch))
 								{

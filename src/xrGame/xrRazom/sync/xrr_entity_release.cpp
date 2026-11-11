@@ -199,6 +199,16 @@ bool xrr_peer_release_blocked(u16 id, const char* what)
     return xrr_peer_release_blocked_se(xrr_server_entity(id), what);
 }
 
+static void send_destroy_event(u16 id)
+{
+    NET_Packet P;
+    P.w_begin(M_EVENT);
+    P.w_u32(Level().timeServer());
+    P.w_u16(GE_DESTROY);
+    P.w_u16(id);
+    Level().Send(P, net_flags(TRUE, TRUE));
+}
+
 void xrr_release_entity(u16 id)
 {
     // Recorded BEFORE anything is sent: on a peer, Level().Send dispatches
@@ -221,12 +231,7 @@ void xrr_release_entity(u16 id)
                 if (!xrr_is_host())
                     xrr_on_alife_actor_item_release(id, se->ID_Parent);
 
-                NET_Packet P;
-                P.w_begin(M_EVENT);
-                P.w_u32(Level().timeServer());
-                P.w_u16(GE_DESTROY);
-                P.w_u16(id);
-                Level().Send(P, net_flags(TRUE, TRUE));
+                send_destroy_event(id);
                 return;
             }
             const_cast<CALifeSimulator*>(ai().get_alife())->release(se, true);
@@ -237,12 +242,7 @@ void xrr_release_entity(u16 id)
     // server entity and id, where the orphan path would leak both.
     if (g_pGameLevel && Level().Server && Level().Server->ID_to_entity(id))
     {
-        NET_Packet P;
-        P.w_begin(M_EVENT);
-        P.w_u32(Level().timeServer());
-        P.w_u16(GE_DESTROY);
-        P.w_u16(id);
-        Level().Send(P, net_flags(TRUE, TRUE));
+        send_destroy_event(id);
         return;
     }
     xrr_destroy_client_object(id);
@@ -301,12 +301,7 @@ void xrr_destroy_client_object(u16 id)
             R.w_u16(id);
             Level().Send(R, net_flags(TRUE, TRUE));
         }
-        NET_Packet P;
-        P.w_begin(M_EVENT);
-        P.w_u32(Level().timeServer());
-        P.w_u16(GE_DESTROY);
-        P.w_u16(id);
-        Level().Send(P, net_flags(TRUE, TRUE));
+        send_destroy_event(id);
         return;
     }
 

@@ -24,7 +24,7 @@ void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 obje
     w.w_f32(x);
     w.w_f32(y);
     w.w_f32(z);
-    w.w_u32(object_id);
+    w.w_u16(object_id);
     w.w_u32(synchro_mask);
     w.w_str(bone_name ? bone_name : "");
     mgr->send_rpc_all(XrrMsgType::SOUND, w.buf);

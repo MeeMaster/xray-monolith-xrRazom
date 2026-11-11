@@ -16,8 +16,7 @@ local _collected = false
 local _installed = false
 
 -- Debounced: one settings change can fire several late declarations.
-local _dirty_at = nil
-local FLUSH_DELAY_MS = 250
+local _recollect = xrr_patch_common.debounce(250)
 
 -- MCM option types carrying a stored value (ui_mcm's allowed_type minus
 -- "preset"). key_bind is listed only so the walk can count it as skipped.
@@ -34,7 +33,7 @@ function declare(prefix, authority)
         return
     end
     AUTHORITY[prefix] = authority
-    if _collected then _dirty_at = time_global() end
+    if _collected then _recollect.mark() end
 end
 
 -- Prefixes match whole path components: "drx_da" covers "drx_da/anything" but
@@ -121,7 +120,7 @@ declare("auto_looter/delete_misc",   "host")
 -- A peer must never push: its map is whatever the host sent. Solo fills the map
 -- anyway — it has to be ready before a peer joins.
 local function may_push()
-    return not (XrrIsConnected and XrrIsConnected())
+    return not XrrIsConnected()
 end
 
 local function walk(gr, prefix, out)
@@ -217,10 +216,7 @@ local function on_mcm_option_change(changed)
 end
 
 local function actor_on_update()
-    if not _dirty_at then return end
-    if time_global() - _dirty_at < FLUSH_DELAY_MS then return end
-    _dirty_at = nil
-    if may_push() then collect() end
+    if _recollect.due() and may_push() then collect() end
 end
 
 -- Peer UI lock
@@ -228,7 +224,7 @@ end
 -- Panel granularity: a mixed panel over-locks its excluded keys' controls, but
 -- their values stay the peer's own — the store overlay is the correctness mechanism.
 local function should_lock(curr_tree, path)
-    if not (XrrIsConnected and XrrIsConnected()) then return false end
+    if not XrrIsConnected() then return false end
     if not (path and curr_tree and curr_tree.gr) then return false end
     local mcm = XrrMcm()
     for i = 1, #curr_tree.gr do

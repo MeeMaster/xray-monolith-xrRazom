@@ -185,7 +185,7 @@ No lane, no shaping; the budget is the whole answer.
 
 Host handler, per packet: verify `speaker_netid`; for every other peer in
 `XrrPlayerManager::peers()` that `is_live` (`xrr_player_manager.h:54`), resolve both avatars
-(`dummies().host_id(netid)` → `Level().Objects.net_Find`, `xrr_player_dummy_registry.h:26`;
+(`dummies().avatar_id(netid)` → `Level().Objects.net_Find`, `player/xrr_player_dummy_registry.h`;
 the host's own actor for the host) and forward when both objects exist, neither
 `getDestroy()`, and the distance is ≤ `xrr_voice_range`. Forward = `send_rpc_to_conn_unreliable`
 (`xrr_net_manager.h:246`) with the payload slice of `raw`. The host's own voice takes the same
@@ -299,7 +299,7 @@ on that avatar's nameplate; a "talking" marker on any avatar whose source is pla
 the voice module at render time (plain C++ state, no Lua, so the render-thread rule holds).
 
 Strings, all three locales (`configs/text/{eng,rus,ukr}/ui_xrrazom.xml`; rus/ukr are
-cp1251 and are spliced, not edited, per memory `feedback-all-three-locales-incl-ukr`), following
+cp1251 and are spliced, not edited, per `docs/engine/ui-dxml-fonts.md`, dxml and XML loading), following
 the caption convention at `ui_xrrazom.xml:134`:
 
 - `kb_xrr_voice_ptt`
@@ -442,7 +442,7 @@ activates in a session. No modal, no detection: the user is told and decides.
 Test gates: typing on a keyboard beside the mic does not open the gate; speech opens it within
 ~100 ms and closes ~400 ms after the last word; A/B of `xrr_voice_denoise` is audible on the
 listener; `xrr::update` cost with denoise on stays under 0.5 ms per frame on the host (Optick
-`ProfiledDX11`, memory `reference-optick-profiled-build`).
+`ProfiledDX11`, `docs/engine/build-configs.md`).
 
 ## 6. Follow-up: host NPCs hear players
 
@@ -501,9 +501,8 @@ jitter/loss/reorder policy in §3.4.
 Unreliable primitives used: `send_to_host_unreliable` (`xrr_net_manager.h:247`) and
 `send_rpc_to_conn_unreliable` (`:246`). `route_any_to_any` untouched.
 
-**D. Spatialisation.** Lookup: speaker netid → `XrrNetManager::dummies().host_id(netid)` on the
-host, `.client_id(netid)` on a peer (same number since wave 5,
-`xrr_player_dummy_registry.h:25-26,53-56`); netid 0 on a peer → the host avatar via
+**D. Spatialisation.** Lookup: speaker netid → `XrrNetManager::dummies().avatar_id(netid)` on
+either side (`u16(-1)` when unknown); netid 0 on a peer → the host avatar via
 `xrr_proxy_host_avatar_host_id` (`xrr_peer_proxy.cpp:711-715`); then `Level().Objects.net_Find`.
 Occlusion cost and cadence, falloff choice: §3.4.
 

@@ -96,10 +96,8 @@ local function mark_relayed(relayed, id, looped, length_s)
 end
 
 local function send_fx(kind, name, id, loop, param)
-    if XrrWorld() then
-        XrrWorld():SendWorldEffector(kind, name or "", id or 0,
-                                     loop and 1 or 0, param or 0)
-    end
+    XrrWorld():SendWorldEffector(kind, name or "", id or 0,
+                                 loop and 1 or 0, param or 0)
 end
 
 local function bcast(kind, name, id, loop, param)

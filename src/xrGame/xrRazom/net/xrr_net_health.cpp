@@ -2,6 +2,7 @@
 #include "xrr_net_health.h"
 #include "../core/xrr_engine_bridge.h"
 #include "ui_base.h"
+#include "string_table.h"
 
 #include <unordered_map>
 #include <algorithm>
@@ -255,6 +256,11 @@ void xrr_render_net_health()
     float       y      = float(Device.dwHeight) * 0.08f;
     const float line_h = font->GetHeight() * 1.1f;
 
+    // Re-read each draw: the language can change at runtime.
+    const STRING_VALUE host_link   = CStringTable().translate("st_xrr_net_health_connection");
+    const STRING_VALUE no_response = CStringTable().translate("st_xrr_net_health_no_response");
+    const STRING_VALUE ms_unit     = CStringTable().translate("st_xrr_unit_ms");
+
     for (u32 i = 0; i < s_entry_count; ++i)
     {
         const Entry& e = s_entries[i];
@@ -262,11 +268,11 @@ void xrr_render_net_health()
         if (e.tier >= 4 && blanked) { y += line_h; continue; }
 
         string128 buf;
-        pcstr who = e.label[0] ? e.label : "CONNECTION";
+        pcstr who = e.label[0] ? e.label : host_link.c_str();
         if (e.stalled)
-            xr_sprintf(buf, "%s: NO RESPONSE", who);
+            xr_sprintf(buf, "%s: %s", who, no_response.c_str());
         else
-            xr_sprintf(buf, "%s: %d ms", who, e.ping);
+            xr_sprintf(buf, "%s: %d %s", who, e.ping, ms_unit.c_str());
 
         font->SetAligment(CGameFont::alCenter);
         font->SetColor(tier_colors[e.tier]);

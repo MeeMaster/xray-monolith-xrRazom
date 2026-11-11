@@ -290,9 +290,8 @@ bool CWeaponMagazinedWGrenade::Action(u16 cmd, u32 flags)
 		if (IsPending())
 			return false;
 
-		// xrRazom: ParentIsLocalActor, not ParentIsActor — Actor() is the LOCAL
-		// player. A peer avatar's GL fire replay (fire_mirror_shells → Action)
-		// would clear the OBSERVER's safemode and drop the launch.
+		// xrRazom: ParentIsLocalActor — Actor() is the local player; a peer avatar's GL fire
+		// replay would clear the observer's safemode and drop the launch.
 		if (ParentIsLocalActor() && Actor()->is_safemode())
 		{
 			Actor()->set_safemode(false);
@@ -489,12 +488,7 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 		VERIFY(pGrenade);
 		pGrenade->SetInitiator(H_Parent()->ID());
 
-		// xrRazom: per-grenade fire replication. In GL mode the actor/NPC fires via
-		// Action(kWPN_FIRE) → LaunchGrenade, bypassing CWeaponMagazined::OnShot where
-		// the bullet shot-hook lives — so the underbarrel shot never reached the
-		// ACTOR_SHOTS / NPC_SHOTS channel. Feed it here: the local actor → ACTOR_SHOTS,
-		// a host NPC → NPC_SHOTS. Mirror/proxy replays are filtered out inside the hook
-		// (peer side bails, host-side player dummies are skipped), so no fire loop.
+		// xrRazom: GL fire bypasses CWeaponMagazined::OnShot, which holds the shot hook.
 		if (!firer_is_mirror)
 			xrr_on_weapon_shot(smart_cast<CGameObject*>(H_Parent()));
 
@@ -505,9 +499,8 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 			--iAmmoElapsed;
 			VERIFY((u32) iAmmoElapsed == m_magazine.size());
 
-			// xrRazom: GL round consumed — report the emptied launcher to the host
-			// so PeerDb doesn't restore a spent grenade on rejoin (the GL fire path
-			// bypasses ReloadMagazine where the reload seam lives).
+			// xrRazom: GL fire bypasses ReloadMagazine's hook too; unreported, PeerDb would
+			// restore the spent grenade on rejoin.
 			xrr_on_gl_grenade_change(ID());
 
 			NET_Packet P;
@@ -573,18 +566,9 @@ void CWeaponMagazinedWGrenade::OnStateSwitch(u32 S, u32 oldState)
 				SwitchState(eIdle);
 				return;
 			}
-			// xrRazom: relay the LOCAL player's GL toggle to remote avatars from
-			// HERE — the point where the flip actually happened — not from
-			// CWeapon::SwitchState's intent-time allowlist. That allowlist sampled
-			// cur==eIdle at SwitchState() call time, which races the deferred GE
-			// self-echo this handler runs in: a toggle pressed right after firing
-			// flipped locally (state idle again by dispatch time) but never sent an
-			// edge, leaving avatars on the wrong barrel with no reconcile (the
-			// per-equip gl_mode absolute retired in proto 37). The ammo_type byte
-			// carries the POST-flip m_bGrenadeMode as an ABSOLUTE so the receiver
-			// converges idempotently instead of tracking toggle parity. Gate
-			// mirrors the CWeapon::SwitchState relay (never fires for NPC / mirror
-			// / peer-avatar weapons); the bridge no-ops outside a session.
+			// xrRazom: the GL toggle relays here, where the flip happened; CWeapon::SwitchState runs
+			// before the deferred GE self-echo and can miss it. The post-flip mode goes as an absolute,
+			// so the receiver converges instead of tracking toggle parity.
 			if (ParentIsLocalActor() &&
 			    smart_cast<CActor*>(H_Parent())->inventory().ActiveItem() == this)
 				xrr_send_local_weapon_state_edge(u8(eSwitch), u8(m_sub_state),

@@ -115,7 +115,7 @@ void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
     // Ahead of the hits on the same reliable channel: a player in the air still hears it.
     xrr_broadcast_monster_ability_effect(gigant_id, ME_STOMP_FX, 0.f, 0.f, 0.f, 0.f);
 
-    for (const u32 proxy_id : mgr->dummies().host_ids())
+    for (const u32 proxy_id : mgr->dummies().ids())
     {
         CObject* avatar = Level().Objects.net_Find(static_cast<u16>(proxy_id));
         if (!avatar) continue;

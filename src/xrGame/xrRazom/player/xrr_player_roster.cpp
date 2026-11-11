@@ -129,7 +129,7 @@ void xrr_player_roster_tint_arrows(XrrNetManager* mgr)
 
     static const shared_str spot_type("xrr_player_location");
     CMapManager& mm = Level().MapManager();
-    for (const auto& kv : mgr->dummies().netid_to_client())
+    for (const auto& kv : mgr->dummies().netid_to_id())
         if (CMapLocation* ml = mm.GetMapLocation(spot_type, kv.second))
             ml->SetSpotColor(xrr_player_color(kv.first));
 }

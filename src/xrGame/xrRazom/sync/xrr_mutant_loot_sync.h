@@ -9,11 +9,11 @@ class  XrrNetManager;
 
 // peer → host: asks for the open-lock and the stored loot. Returns false for a
 // corpse that isn't mirrored; the caller keeps vanilla's local path.
-bool xrr_mutant_loot_send_request(XrrNetManager* mgr, u16 local_corpse_id);
+bool xrr_mutant_loot_send_request(XrrNetManager* mgr, u16 corpse_id);
 
 // peer → host on UI close: sends the remaining table and releases the lock. The
 // caller stages the table Lua-side first, for xrr_get_mutant_close_table to return.
-void xrr_mutant_loot_send_close(XrrNetManager* mgr, u16 local_corpse_id, bool more_loot);
+void xrr_mutant_loot_send_close(XrrNetManager* mgr, u16 corpse_id, bool more_loot);
 
 // host → peers: the looted flag changed outside a peer's own loot UI.
 void xrr_mutant_loot_send_looted_edge(XrrNetManager* mgr, u16 host_corpse_id, bool looted);

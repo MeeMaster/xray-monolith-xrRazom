@@ -81,7 +81,7 @@ void CUITalkWnd::InitTalkDialog()
 	UITalkDialogWnd->mechanic_mode = m_pOthersInvOwner->SpecificCharacter().upgrade_mechanic();
 	UITalkDialogWnd->SetOsoznanieMode(m_pOthersInvOwner->NeedOsoznanieMode());
 	UITalkDialogWnd->Show();
-	xrr_on_talk_dialog_opened();	// xrRazom: self-gating
+	xrr_on_talk_dialog_opened();	// xrRazom
 	UITalkDialogWnd->UpdateButtonsLayout(b_disable_break, m_pOthersInvOwner->IsTradeEnabled());
 }
 
@@ -254,7 +254,7 @@ void CUITalkWnd::Show(bool status)
 		StopSnd();
 		UITalkDialogWnd->Hide();
 
-		// xrRazom: release NPC lock when dialog closes (self-gating).
+		// xrRazom: release the NPC lock.
 		if (m_pOthersInvOwner)
 			if (CGameObject* GO = smart_cast<CGameObject*>(m_pOthersInvOwner))
 				xrr_on_talk_dialog_closed(GO->ID());

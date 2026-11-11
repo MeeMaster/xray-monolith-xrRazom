@@ -21,8 +21,8 @@ Engine files are edited directly too. Co-op hooks sit behind
 `xrr_engine_bridge.h` predicates, so solo play runs the upstream path; engine
 fixes and features that change solo play on purpose are listed in
 [docs/engine/upstream-divergence.md](docs/engine/upstream-divergence.md).
-See [CLAUDE.md](CLAUDE.md) for the full architecture, message protocol, and
-contribution rules.
+See [CLAUDE.md](CLAUDE.md) for the full architecture and message protocol, and
+[CONTRIBUTING.md](CONTRIBUTING.md) for the contribution rules.
 
 ## Getting the dependencies
 
@@ -176,8 +176,6 @@ terms. [NOTICE.txt](NOTICE.txt) lists the third-party components in a build,
 and their license texts are in [`3rd party/licenses/`](3rd%20party/licenses/);
 release zips carry all of them in `bin\licenses\`.
 
-## Commit discipline
+## Contributing
 
-Do not commit binaries or sync changes before the change has been verified
-in-game with a real peer session. "Implement this" ≠ "commit this" — wait for
-explicit instruction once both installs have confirmed the behaviour.
+See [CONTRIBUTING.md](CONTRIBUTING.md).

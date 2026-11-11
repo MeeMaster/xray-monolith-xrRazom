@@ -69,18 +69,14 @@ function OnClientReady(player_netid, nickname, first_ready)
     -- RF receiver: REPLACE bulk, overwriting whatever the peer's own item_radio rolled.
     local rf_key = "Sync_RF_" .. tostring(player_netid)
     CreateTimeEvent(0, rf_key, 2, function()
-        if xrr_patch_radio.broadcast_bulk then
-            xrr_patch_radio.broadcast_bulk()
-        end
+        xrr_patch_radio.broadcast_bulk()
         return true
     end)
 
     -- The live FM stream skipped this peer while it was loading.
     local fm_key = "Sync_RadioFM_" .. tostring(player_netid)
     CreateTimeEvent(0, fm_key, 3, function()
-        if xrr_patch_radio_fm.broadcast_all then
-            xrr_patch_radio_fm.broadcast_all()
-        end
+        xrr_patch_radio_fm.broadcast_all()
         return true
     end)
 end
@@ -90,13 +86,12 @@ function OnPlayerDisconnected(player_netid, nickname, was_ready)
     player_nicknames[player_netid] = nil
     xrr_release_mutant_loot_locks(player_netid)
     -- Now, not on the throttled poll: that races the next heli AI tick.
-    if xrr_callbacks.heli_purge_proxy_targets then
-        xrr_callbacks.heli_purge_proxy_targets()
-    end
+    xrr_callbacks.heli_purge_proxy_targets()
     -- The proxy is already released by the time this fires.
     xrr_peer_hud.refresh_party()
     if db.actor then
-        local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))
+        local name = (nickname and nickname ~= "") and nickname
+            or string.format(game.translate_string("ui_xrr_unnamed_peer"), tostring(player_netid))
         if was_ready then
             deferred_tip(tostring(player_netid) .. "_left",
                 string.format(game.translate_string("ui_xrr_join_left"), name), 10000)
@@ -231,9 +226,8 @@ function xrr_on_stash_cleaned(host_id, peer_netid)
     xrr_patch_radio.host_clear_stash(host_id)
     if section == "" and was_treasure then
         local s = game_statistics.actor_statistics["stashes_found"]
-        local pda = XrrPda()
-        if pda and peer_netid and peer_netid ~= "0" then
-            pda:SendStatIncrement(peer_netid, "stashes_found", 1, s and s.rank or 0, s and s.rept or 0)
+        if peer_netid and peer_netid ~= "0" then
+            XrrPda():SendStatIncrement(peer_netid, "stashes_found", 1, s and s.rank or 0, s and s.rept or 0)
         end
         xrr_with_news_broadcast(news_manager.send_treasure, 1)
     end
@@ -586,15 +580,11 @@ function xrr_host_on_peer_new_character(avatar_id)
 end
 
 function OnRankingRequest(conn, actor_rank)
-    if xrr_patch_pda.on_ranking_request then
-        xrr_patch_pda.on_ranking_request(conn, actor_rank)
-    end
+    xrr_patch_pda.on_ranking_request(conn, actor_rank)
 end
 
 function OnPdaStashReveal(box_id, spot_type, hint)
-    if xrr_patch_pda.on_pda_stash_reveal then
-        xrr_patch_pda.on_pda_stash_reveal(box_id, spot_type, hint)
-    end
+    xrr_patch_pda.on_pda_stash_reveal(box_id, spot_type, hint)
 end
 
 _G.OnPlayerConnected        = OnPlayerConnected

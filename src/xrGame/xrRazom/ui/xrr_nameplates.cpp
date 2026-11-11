@@ -9,6 +9,7 @@
 #include "InventoryOwner.h"
 #include "ui_base.h"
 #include "UIGameCustom.h"
+#include "string_table.h"
 
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrEngine/IGame_Persistent.h"
@@ -83,7 +84,7 @@ void xrr_render_nameplates()
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    const auto& dummies = mgr->dummies().netid_to_client();
+    const auto& dummies = mgr->dummies().netid_to_id();
     if (dummies.empty()) return;
 
     if (!s_show_names.load(std::memory_order_relaxed)) return;
@@ -93,12 +94,13 @@ void xrr_render_nameplates()
     if (!pFont) return;
 
     const float line_h = pFont->GetHeight();
+    const STRING_VALUE m_unit = CStringTable().translate("st_xrr_unit_m");
 
     for (const auto& kv : dummies)
     {
-        const u16 client_id = kv.second;
+        const u16 avatar_id = kv.second;
 
-        CObject* obj = Level().Objects.net_Find(client_id);
+        CObject* obj = Level().Objects.net_Find(avatar_id);
         if (!obj || obj->getDestroy()) continue;
 
         CEntityAlive* alive = smart_cast<CEntityAlive*>(obj);
@@ -127,7 +129,7 @@ void xrr_render_nameplates()
 
         string32 dist_buf;
         const int dist = int(Device.vCameraPosition.distance_to(obj->Position()));
-        xr_sprintf(dist_buf, "%dm", dist);
+        xr_sprintf(dist_buf, "%d%s", dist, m_unit.c_str());
 
         // CGameFont::Out is printf-style: a '%' in a nickname used as the format crashes.
         pFont->SetAligment(CGameFont::alCenter);

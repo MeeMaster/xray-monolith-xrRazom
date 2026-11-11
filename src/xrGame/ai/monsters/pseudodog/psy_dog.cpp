@@ -216,10 +216,8 @@ BOOL CPsyDogPhantom::net_Spawn(CSE_Abstract* dc)
 
 	if (xrr_peer_world())
 	{
-		// Mirror phantoms: m_spec_object_id is unset (0xffff) because
-		// only the host's CPsyDog::spawn_phantom writes it.  Keep
-		// m_parent_id != 0xffff so is_wait_to_destroy_object() returns
-		// false and Hit() processes bullet damage normally.
+		// xrRazom: only the host's spawn_phantom sets m_spec_object_id; 0xffff would make
+		// is_wait_to_destroy_object() swallow the mirror phantom's hits.
 		if (m_parent_id == 0xffff)
 			m_parent_id = 0;
 	}
@@ -323,10 +321,8 @@ void CPsyDogPhantom::Hit(SHit* pHDS)
 	{
 		// Relay to host for authoritative destruction
 		inherited::Hit(pHDS);
-		// Peer-local immediate destruction: phantoms are one-hit-kill
-		// visual fakes — waiting for the host round-trip leaves them
-		// standing after the peer shoots them. Clean up the mirror
-		// registry so late ENTITY_RELEASED is a harmless no-op.
+		// A phantom dies at one hit and the host's round-trip would leave it standing;
+		// forgotten, its late ENTITY_RELEASED does nothing.
 		xrr_mirror_forget(ID());
 		destroy_me();
 		return;

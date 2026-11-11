@@ -987,14 +987,9 @@ void CCharacterPhysicsSupport::RemoveActiveWeaponCollision()
 	bone_fix_clear();
 }
 
-// xrRazom: AddActiveWeaponCollision grafts the active weapon's geoms into this
-// corpse's ragdoll shell with ph_ref_object = the weapon. Vanilla removes them
-// via on_child_shell_activate when the dropped weapon's own shell activates —
-// but a co-op mirror weapon can be destroyed without ever activating a shell
-// (container reconcile release / orphan force-destroy), leaving the corpse
-// shell colliding through geoms that reference freed memory (physics-thread
-// UAF in play_object). Destroy-only strip: delete the geoms and clear state.
-// No velocity/transform hand-back — the dying weapon has no shell to receive it.
+// xrRazom: strips the weapon geoms AddActiveWeaponCollision grafted into the corpse
+// shell, for a weapon destroyed before its own shell ever activated (vanilla strips them
+// only in on_child_shell_activate). No hand-back: the dying weapon has no shell.
 void CCharacterPhysicsSupport::ForgetActiveWeaponCollision(const CObject* O)
 {
 	if (!m_active_item_obj || static_cast<const CObject*>(m_active_item_obj) != O)

@@ -296,7 +296,6 @@ void CActor::reinit()
 {
 	character_physics_support()->movement()->CreateCharacter();
 	character_physics_support()->movement()->SetPhysicsRefObject(this);
-
 	CEntityAlive::reinit();
 	CInventoryOwner::reinit();
 
@@ -684,11 +683,8 @@ void CActor::Hit(SHit* pHDS)
 			{
 				CScriptHit tLuaHit(&HDS);
 
-				// xrRazom: wounded co-op — a hit reached the local player. Must
-				// be ahead of the callback: a mod that applies the damage itself
-				// as an absolute set_health_ex leaves no staged delta to scale,
-				// and several of them veto the engine hit right below, so this
-				// is the last point every hit is still visible.
+				// xrRazom: ahead of the callback, the last point every hit is visible: mods
+				// that apply the damage themselves (set_health_ex) veto the engine hit below.
 				xrr_wounded_note_hit(this);
 
 				::luabind::functor<bool> funct;
@@ -1567,9 +1563,9 @@ void CActor::on_vehicle_attached(CHolderCustom *object, int seat)
 
 	CCar *car = smart_cast<CCar *>(object);
 #ifdef CAR_NEW
-	if (car && car->IsRemoteControl() == false)
+			if (car && car->IsRemoteControl() == false)
 #else
-	if (car)
+			if (car)
 #endif
 	{
 		play_seated_idle(seat > 0);
@@ -1577,11 +1573,11 @@ void CActor::on_vehicle_attached(CHolderCustom *object, int seat)
 	}
 
 #ifdef STATIONARYMGUN_NEW
-	CWeaponStatMgun *stm = smart_cast<CWeaponStatMgun *>(object);
-	if (stm)
-	{
-		stm->UpdateAnimation();
-	}
+			CWeaponStatMgun *stm = smart_cast<CWeaponStatMgun *>(object);
+			if (stm)
+			{
+				stm->UpdateAnimation();
+			}
 #endif
 
 	CGameObject *GO = smart_cast<CGameObject *>(object);
@@ -2120,8 +2116,7 @@ void CActor::shedule_Update(u32 DT)
 			else if (!xrr_busy)
 			{
 				if (m_pPersonWeLookingAt && pEntityAlive && pEntityAlive->g_Alive() && m_pPersonWeLookingAt->IsTalkEnabled()
-					// xrRazom: a peer avatar (player-dummy proxy) is not a talkable NPC —
-					// suppress the "speak" interaction hint. Vanilla-inert outside a session.
+					// xrRazom: a peer avatar is not a talkable NPC.
 					&& !xrr_is_player_dummy(game_object->ID())
 					// xrRazom: peer-side — mirrors never run xr_meet, so IsTalkEnabled stays
 					// at its default; gate on the host-synced talkable verdict instead.

@@ -26,11 +26,8 @@ void CBolt::OnH_A_Chield()
 
 void CBolt::Throw()
 {
-	// xrRazom: mirror/avatar puppets replay the throw POSE only — the flying
-	// bolt is spawned by the receiver (PLAYER_GRENADE_THROW). CMissile::Throw
-	// has this early-out, but CBolt's body would run first (fake-missile
-	// respawn, m_thrown → eThrowEnd's PutNextToSlot/DestroyObject) — skip it
-	// all for puppets.
+	// xrRazom: a remote-authored thrower replays only the pose; the receiver spawns the
+	// flying bolt. CMissile::Throw's own early-out comes after this body has run.
 	if (xrr_is_remote_authored(H_Parent()))
 		return;
 

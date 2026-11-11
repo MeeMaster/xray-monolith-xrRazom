@@ -16,18 +16,6 @@ local function live_state(mod, key)
     return t[key]
 end
 
--- The mod's spawn points and area centres are upvalues of the functions that
--- read them; extract by name rather than copying coordinates that rot.
-local function upvalue(fn, name)
-    local i = 1
-    while true do
-        local n, v = debug.getupvalue(fn, i)
-        if not n then return nil end
-        if n == name then return v, i end
-        i = i + 1
-    end
-end
-
 -- "No look direction"; must stay >= the engine's XRR_TP_NO_DIR.
 local TP_NO_DIR = 1.0e10
 
@@ -35,7 +23,7 @@ local TP_NO_DIR = 1.0e10
 -- origin_obj (0 = whole level), so a far-away teammate is not dragged along.
 local function party_teleport(dest, origin_obj)
     if not origin_obj then return end
-    if XrrIsHosted() and XrrPlayers() and get_console_cmd(1, "xrr_sync_teleport") then
+    if XrrIsHosted() and get_console_cmd(1, "xrr_sync_teleport") then
         local o = origin_obj:position()
         XrrPlayers():SendTeleportAll(dest.x, dest.y, dest.z, TP_NO_DIR,
                                      o.x, o.y, o.z, origin_obj:game_vertex_id())
@@ -144,10 +132,12 @@ local function install_defense(s)
         log("[xrRazom] NTA: " .. s.fname .. " missing — skipped")
         return
     end
-    local spawn_points = upvalue(orig, "spawn_points")
-    local middle       = upvalue(orig, "middle_of_battleground")
-    local zone_name    = s.zone_upv and upvalue(orig, s.zone_upv)
-    local smart_name   = s.smart_upv and upvalue(orig, s.smart_upv)
+    -- The mod's spawn points and area centres, read from its functor rather than
+    -- copied as coordinates that rot.
+    local spawn_points = xrr_patch_common.upvalue(orig, "spawn_points")
+    local middle       = xrr_patch_common.upvalue(orig, "middle_of_battleground")
+    local zone_name    = s.zone_upv and xrr_patch_common.upvalue(orig, s.zone_upv)
+    local smart_name   = s.smart_upv and xrr_patch_common.upvalue(orig, s.smart_upv)
     if not (spawn_points and middle and (zone_name or smart_name)) then
         log("[xrRazom] NTA: " .. s.fname .. " upvalues not found — skipped")
         return
@@ -230,7 +220,7 @@ local function install_big_game()
         log("[xrRazom] NTA: big_game functor missing — skipped")
         return
     end
-    local smart_name = upvalue(orig, "tunnel_smart_terrain")
+    local smart_name = xrr_patch_common.upvalue(orig, "tunnel_smart_terrain")
     if not smart_name then
         log("[xrRazom] NTA: big_game upvalues not found — skipped")
         return
@@ -337,7 +327,7 @@ local function install_mirage()
         log("[xrRazom] NTA: mirage functor missing — skipped")
         return
     end
-    local iron_forest = upvalue(mod.teleport, "iron_forest_smart")
+    local iron_forest = xrr_patch_common.upvalue(mod.teleport, "iron_forest_smart")
     if not iron_forest then
         log("[xrRazom] NTA: mirage upvalues not found — skipped")
         return
@@ -537,7 +527,7 @@ local function install_living_fire()
         log("[xrRazom] NTA: the_living_fire hooks missing — skipped")
         return
     end
-    local _, latch_i = upvalue(orig_hit, "hit_already")
+    local _, latch_i = xrr_patch_common.upvalue(orig_hit, "hit_already")
     if not latch_i then
         log("[xrRazom] NTA: the_living_fire hit_already not found — latch not cleared")
     end

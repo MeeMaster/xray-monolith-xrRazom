@@ -284,19 +284,12 @@ void CALifeSimulatorBase::release(CSE_Abstract* abstract, bool alife_query)
 	CSE_ALifeDynamicObject* object = objects().object(abstract->ID);
 	VERIFY(object);
 
-	// xrRazom: catch-all alife-release seam. Fires the bridge for engine-
-	// internal direct release() calls (e.g. xrServer_process_event_destroy
-	// after GE_DESTROY) and offline-item paths. The Lua binding wrapper
-	// CALifeSimulator__release fires a SECOND, earlier hook with the original
-	// parent intact — that's the one that catches scope-attach, ingredient
-	// consumption, depleted toolkits, etc. REMOVE is idempotent so dual-fire
-	// is harmless.
+	// xrRazom: catches the engine's own direct releases; the Lua release binding
+	// fires this earlier with the parent still set. REMOVE is idempotent.
 	xrr_on_alife_actor_item_release(abstract->ID, abstract->ID_Parent);
 
-	// xrRazom: release seam. Every machine forgets the id's task shadow and rows;
-	// a host in a session voices the release to peers (ENTITY_RELEASED for a
-	// creature, STATIC_RELEASED for a spawn-id object, a fixture, an offline
-	// parentless non-creature or a held squad).
+	// xrRazom: every machine forgets the id's task shadow and rows; a host voices
+	// the release to peers.
 	xrr_on_alife_entity_release(abstract);
 
 	if (!object->children.empty())

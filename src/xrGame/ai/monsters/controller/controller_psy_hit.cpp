@@ -94,11 +94,8 @@ void CControllerPsyHit::activate()
 	m_man->capture_pure(this);
 	m_man->subscribe(this, ControlCom::eventAnimationEnd);
 
-	// xrRazom mirror short-circuit: skip path_stop/move_stop, ctrl_dir
-	// target-angle (needs m_target — mirror has none), and set_sound_state
-	// (host-side sounds replicate via the standard NPC sound-sync channel).
-	// Just seed stage 0 and play_anim() — engine drives stages 1..3 via
-	// eventAnimationEnd, mirror branch in on_event skips death_glide_*.
+	// xrRazom: a mirror has no target and its sounds come from the host, so it only
+	// plays stage 0; eventAnimationEnd advances the rest.
 	if (m_xrr_mirror_entry != 0xFF)
 	{
 		m_xrr_mirror_entry = 0xFF;
@@ -132,10 +129,7 @@ void CControllerPsyHit::activate()
 
 void CControllerPsyHit::mirror_activate()
 {
-	// Peer-side activation: bypass check_start_conditions (no target on
-	// mirror), seed the sentinel so activate() short-circuits, then route
-	// through CControl_Manager so the on_start_control(eComCustom1)
-	// subscription chain fires for proper cleanup on deactivate.
+	// Through the manager, so on_start_control(eComCustom1) fires and deactivate() cleans up.
 	m_xrr_mirror_entry = 1;
 	m_man->capture(this, ControlCom::eComCustom1);
 	m_man->activate(ControlCom::eComCustom1);
@@ -143,12 +137,8 @@ void CControllerPsyHit::mirror_activate()
 
 void CControllerPsyHit::deactivate()
 {
-	// xrRazom: deactivate() is the single chokepoint for psy-hit termination —
-	// called for both natural 4-stage completion AND every early-exit path
-	// (on_event-overflow, on_death, on_target_relcase, check_conditions_final).
-	// Host broadcasts MONSTER_PSY_HIT_END so the mirror exits via the same
-	// chain.  Mirror-gated to avoid loopback when peer's END handler triggers
-	// this deactivate.
+	// xrRazom: every psy-hit end, natural or early, comes through here; only the host
+	// announces it.
 	CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
 	const bool mirror = bm && bm->xrr_mirror_anim;
 	if (!mirror)
@@ -157,9 +147,7 @@ void CControllerPsyHit::deactivate()
 	m_man->release_pure(this);
 	m_man->unsubscribe(this, ControlCom::eventAnimationEnd);
 
-	// Host-only: weapon-unblock / proxy psy-end effect.  Mirror has no
-	// Actor()/proxy interaction here — the actor-side damage + camera + weapon
-	// block on the *targeted* peer flows via MONSTER_ABILITY_EFFECT.
+	// Host-only: a targeted peer gets its side of the hit as MONSTER_ABILITY_EFFECT.
 	if (m_blocked && !mirror)
 	{
 		if (m_target_is_proxy)
@@ -190,10 +178,8 @@ void CControllerPsyHit::on_event(ControlCom::EEventType type, ControlCom::IEvent
 {
 	if (type == ControlCom::eventAnimationEnd)
 	{
-		// xrRazom mirror short-circuit: drive the 4-stage anim sequence locally
-		// but skip every side-effecting branch (death_glide_*, hit) — those
-		// touch Actor()/camera/weapon-block/damage and only make sense on host.
-		// Damage flows separately via MONSTER_ABILITY_EFFECT.
+		// xrRazom: a mirror plays the stages but not death_glide_* / hit(), which act on
+		// the target's camera, weapon and health from the host.
 		CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
 		const bool mirror = bm && bm->xrr_mirror_anim;
 
@@ -229,10 +215,8 @@ void CControllerPsyHit::play_anim()
 {
 	SControlAnimationData* ctrl_anim = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
 	VERIFY(ctrl_anim);
-	// xrRazom: psy-hit is host-driven (MONSTER_CONTROL_EDGE). A host PSY_HIT_END →
-	// deactivate() (releases the capture) can race a queued engine eventAnimationEnd
-	// that advances a stage and re-enters play_anim with no captured animation
-	// channel → m_man->data() null. Release strips the VERIFY above. Bail safely.
+	// xrRazom: the host's MCE_PSY_HIT_END can release a mirror's capture while an
+	// eventAnimationEnd is still queued, and data() is then null; the VERIFY is debug-only.
 	if (!ctrl_anim) return;
 	ctrl_anim->global.set_motion(m_stage[m_current_index]);
 	ctrl_anim->global.actual = false;
@@ -500,9 +484,9 @@ void CControllerPsyHit::stop()
 	{
 		HUD().SetRenderable(true);
 
-		if (CController* controller = smart_cast<CController*>(m_object))
-			if (controller->CControlledActor::is_controlling())
-				controller->CControlledActor::release();
+	if (CController* controller = smart_cast<CController*>(m_object))
+		if (controller->CControlledActor::is_controlling())
+			controller->CControlledActor::release();
 
 		CEffectorCam* ce = Actor()->Cameras().GetCamEffector(eCEControllerPsyHit);
 		if (ce)

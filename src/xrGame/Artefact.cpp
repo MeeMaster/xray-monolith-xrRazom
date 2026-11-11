@@ -641,8 +641,6 @@ void SArtefactDetectorsSupport::UpdateOnFrame()
 
             //power.y += 1.0f;
 			power.mul(m_path_moving_force);
-			if (m_parent->m_pPhysicsShell && !m_parent->m_pPhysicsShell->isActive())
-				m_parent->m_pPhysicsShell->Activate(false, true);
 			m_parent->m_pPhysicsShell->applyGravityAccel(power);
 		}
 	}

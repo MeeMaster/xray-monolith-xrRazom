@@ -89,9 +89,7 @@ void CWeaponRPG7::ReloadMagazine()
 		CRocketLauncher::SpawnRocket(m_sRocketSection.c_str(), this);
 }
 
-// xrRazom: mirrors don't run the reload state machine, so re-attach the
-// rocket here whenever the magazine is replenished. Mirrors ReloadMagazine's
-// tail rocket-respawn but called from the xrRazom refill path.
+// xrRazom: a mirror never runs the reload, so re-attach the rocket here as ReloadMagazine's tail does.
 void CWeaponRPG7::RefillMagazineForMirror()
 {
 	inherited::RefillMagazineForMirror();

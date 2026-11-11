@@ -317,12 +317,8 @@ void CControlManagerCustom::jump(CObject* obj, const SControlJumpData& ta)
 	m_man->activate(ControlCom::eControlJump);
 }
 
-// xrRazom mirror-side jump activation.  Vanilla `jump()` above gates on
-// check_start_conditions + GetScriptControl + needs a CObject target; on a
-// mirror the host has already chosen, target_object is irrelevant (mirror
-// never ticks update_frame nor fires physics Jump), and we want to seed the
-// anim state machine directly from the host's resolved entry state so the
-// engine's eventAnimationEnd plumbing drives the rest of the sequence.
+// xrRazom: a mirror's jump is the host's decision, so it skips the start conditions and
+// the target, and starts from the host's entry state.
 void CControlManagerCustom::mirror_jump(u8 entry_cur, u8 entry_prev)
 {
 	m_man->capture(this, ControlCom::eControlJump);
@@ -330,9 +326,7 @@ void CControlManagerCustom::mirror_jump(u8 entry_cur, u8 entry_prev)
 	SControlJumpData* ctrl_data = (SControlJumpData *)m_man->data(this, ControlCom::eControlJump);
 	VERIFY(ctrl_data);
 
-	// Motions + flags from m_jump's reinit-populated m_data — load_jump_data
-	// ran at monster reinit, before xrr_mirror_anim flipped (confirmed via
-	// [xrr][jump-data] probe).
+	// load_jump_data filled m_jump's data at reinit, before the monster became a mirror.
 	SControlJumpData& base = m_jump->setup_data();
 	ctrl_data->state_prepare         = base.state_prepare;
 	ctrl_data->state_prepare_in_move = base.state_prepare_in_move;
@@ -351,11 +345,8 @@ void CControlManagerCustom::mirror_jump(u8 entry_cur, u8 entry_prev)
 	m_man->activate(ControlCom::eControlJump);
 }
 
-// xrRazom mirror-side rotation-jump activation.  Mirror copies the first
-// SControlRotationJumpData entry from m_rot_jump_data — host's check_rotation_jump
-// picks randomly, mirror doesn't have the same RNG state, but motion IDs are
-// entity-local so vanilla's set_motion picks up the right blend either way.
-// The flags byte overrides eStopAtOnce/eRotateOnce from host's chosen config.
+// xrRazom: the host picks a rotation-jump config at random, so a mirror takes the first
+// one; the host's flags then set the side and the stop/rotate bits.
 void CControlManagerCustom::mirror_rotation_jump(u8 flags)
 {
 	if (m_rot_jump_data.empty()) return;
@@ -372,15 +363,12 @@ void CControlManagerCustom::mirror_rotation_jump(u8 flags)
 	m_man->activate(ControlCom::eControlRotationJump);
 }
 
-// xrRazom mirror-side threaten activation.  Copies the per-monster
-// m_threaten_anim/m_threaten_time (config-driven, set by each monster init
-// — snork: stand_threaten_0, pseudogigant: stand_kick_0, etc.) into the
-// data struct so the mirror's CControlThreaten plays the right animation
-// per entity.  mirror_entry_flags = 1 signals the activate() short-circuit.
+// xrRazom: a mirror's threaten plays the monster's own configured motion; it has no
+// enemy for the start conditions.
 void CControlManagerCustom::mirror_threaten()
 {
 	if (!m_threaten) return;
-	if (!m_threaten_anim) return;  // no threaten configured for this monster
+	if (!m_threaten_anim) return;
 
 	m_man->capture(this, ControlCom::eControlThreaten);
 
@@ -629,7 +617,7 @@ void CControlManagerCustom::check_attack_jump()
 	if (!m_object->EnemyMan.get_enemy()) return;
 	if (m_object->GetScriptControl()) return;
 	if (!m_object->check_start_conditions(ControlCom::eControlJump)) return;
-	if (!m_object->EnemyMan.see_enemy_now()) return;
+	if (!m_object->EnemyMan.see_enemy_now())return;
 
 	CEntityAlive* target = const_cast<CEntityAlive*>(m_object->EnemyMan.get_enemy());
 	if (!m_jump->can_jump(target)) return;

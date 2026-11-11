@@ -124,7 +124,7 @@ void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd)
 static bool rel_dbg_active(XrrNetManager*& mgr)
 {
     mgr = XrrNetManager::get();
-    return mgr && mgr->is_host() && mgr->is_session_active();
+    return xrr_setting(XRR_SET_DEBUG_RELATIONS) && mgr && mgr->is_host() && mgr->is_session_active();
 }
 
 void xrr_debug_log_npc_attitude(u16 npc_id, u16 proxy_id)
@@ -168,7 +168,7 @@ void xrr_debug_goodwill_write(u16 from, u16 to, int goodwill, const char* src)
     if (!rel_dbg_active(mgr)) return;
 
     // Negative writes toward the actor too: the proxy fallback inherits them.
-    const bool to_dummy = mgr->dummies().is_dummy_local(to);
+    const bool to_dummy = mgr->dummies().is_dummy(to);
     bool neg_to_actor = false;
     if (!to_dummy && goodwill < 0)
     {
@@ -232,8 +232,8 @@ static PeerApplied apply_to_peer(XrrNetManager* mgr, u64 netid, pcstr nickname,
                                  int community, s32 value, bool is_delta)
 {
     GoodwillApplyScope apply;
-    const u16 hid = static_cast<u16>(mgr->dummies().host_id(netid));
-    if (hid != 0 && Level().Objects.net_Find(hid))
+    const u16 hid = mgr->dummies().avatar_id(netid);
+    if (hid != u16(-1) && Level().Objects.net_Find(hid))
     {
         write_community_goodwill(community, hid, value, is_delta);
         xrr_request_relation_sync(hid);
@@ -307,7 +307,7 @@ void xrr_on_community_goodwill_written(int community, u16 to, int value, bool is
     const char* kind = is_delta ? "delta" : "set";
     const bool  own  = s_own_depth > 0;
 
-    if (mgr->dummies().is_dummy_local(to))
+    if (mgr->dummies().is_dummy(to))
     {
         if (s_apply_depth > 0) return;
         Msg("[xrRazom][goodwill] %s %d %s -> avatar %u (own-scope=%d)",
@@ -539,11 +539,11 @@ void xrr_send_npc_goodwill_on_online(u16 npc_id)
 
     for (const auto& peer : mgr->get_player_manager()->peers())
     {
-        const u32 proxy_id = mgr->dummies().host_id(peer.netid);
-        if (proxy_id == 0) continue;
+        const u16 proxy_id = mgr->dummies().avatar_id(peer.netid);
+        if (proxy_id == u16(-1)) continue;
 
         const CHARACTER_GOODWILL gw =
-            RELATION_REGISTRY().GetGoodwill(npc_id, static_cast<u16>(proxy_id));
+            RELATION_REGISTRY().GetGoodwill(npc_id, proxy_id);
 
         XrrWriter w;
         w.w_u8(0);      // no community entries
@@ -639,7 +639,7 @@ void xrr_on_npc_community_change(u16 npc_id, pcstr bare_community)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
     if (!bare_community || !bare_community[0]) return;
-    if (mgr->dummies().is_dummy_local(npc_id)) return;   // disguise channel owns proxies
+    if (mgr->dummies().is_dummy(npc_id)) return;   // disguise channel owns proxies
     if (!g_pGameLevel) return;
     if (!smart_cast<CAI_Stalker*>(Level().Objects.net_Find(npc_id))) return;  // excludes the actor too
 

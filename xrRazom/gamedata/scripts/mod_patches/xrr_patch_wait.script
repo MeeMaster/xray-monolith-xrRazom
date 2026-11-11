@@ -16,9 +16,7 @@ local K_PP         = 2        -- WORLD_EFFECTOR kind — must match xrr_patch_ef
 local FADE_WIRE_ID = 8551     -- u16 wire id; peers replay at RELAY_ID_OFFSET + this
 
 local function broadcast_party_fade()
-    if XrrWorld() then
-        XrrWorld():SendWorldEffector(K_PP, FADE_PPE, FADE_WIRE_ID, 0, 0)
-    end
+    XrrWorld():SendWorldEffector(K_PP, FADE_PPE, FADE_WIRE_ID, 0, 0)
 end
 
 -- Peer reader: Wait's own fade is filtered out; the host's broadcast brings it back,

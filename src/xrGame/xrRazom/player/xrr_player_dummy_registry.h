@@ -5,7 +5,7 @@
 
 struct ProxySpawnWeapon { u8 slot{ 0 }; xr_string section; };
 
-// Keyed by sender netid: the netid→client_id mapping may not exist yet. Carries
+// Keyed by sender netid: the netid→id mapping may not exist yet. Carries
 // the full snapshot, since after a level transition the spawn visual is naked.
 struct DeferredPlayerEquipped {
     xr_string visual;
@@ -34,17 +34,12 @@ class XrrPlayerDummyRegistry
 public:
     void    clear();
 
-    // One id per avatar: a peer's mirror adopts the host's id, so the host_* and
-    // client_* names below read the same number.
-    bool    is_dummy(u32 host_id)    const { return host_id < 0xFFFFu && m_ids.count(u16(host_id)) > 0; }
-    bool    is_dummy_local(u16 id)   const { return m_ids.count(id) > 0; }
-    u16     client_id(u64 netid)     const;   // u16(-1) when unknown
-    u32     host_id(u64 netid)       const;   // 0 when unknown
-    u64     peer_netid(u32 host_id)  const;
-    const std::unordered_set<u16>& host_ids()   const { return m_ids; }
-    const std::unordered_set<u16>& client_ids() const { return m_ids; }
+    bool    is_dummy(u16 id)         const { return m_ids.count(id) > 0; }
+    u16     avatar_id(u64 netid)     const;   // u16(-1) when unknown
+    u64     peer_netid(u32 id)       const;
+    const std::unordered_set<u16>& ids() const { return m_ids; }
     // Works on both sides, unlike the host-only XrrPlayerManager::peers().
-    const std::unordered_map<u64, u16>& netid_to_client() const { return m_netid_to_id; }
+    const std::unordered_map<u64, u16>& netid_to_id() const { return m_netid_to_id; }
 
     void    register_proxy_weapon(u16 proxy_id, u8 slot, pcstr section);
     bool    consume_proxy_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section);

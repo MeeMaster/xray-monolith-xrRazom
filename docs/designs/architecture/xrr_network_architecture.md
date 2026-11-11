@@ -259,7 +259,7 @@ run on the host only when the host is the target) means "this machine's player",
 Two halves, one per language, both set from the sender E2 resolved and neither asking the other
 (CLAUDE.md forbids the DLL → Lua → DLL round trip):
 
-- **C++.** The dispatch context (A6) holds the sender's avatar id (`dummies().host_id(netid)`)
+- **C++.** The dispatch context (A6) holds the sender's avatar id (`dummies().avatar_id(netid)`)
   for the message being handled. The bridge gains `CObject* xrr_acting_player()`: that avatar while
   a context is open on the host, the host's actor otherwise, so a solo call site is unchanged.
   Sites that mean "who did this" read it: the hit draftsman where it is not already the avatar,

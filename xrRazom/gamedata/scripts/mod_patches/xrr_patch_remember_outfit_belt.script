@@ -8,6 +8,6 @@
 ]]
 
 function on_game_start()
-	if not remember_outfit_belt then return end
-	xrr_peer_mdata.register("beltMemory")
+    if not remember_outfit_belt then return end
+    xrr_peer_mdata.register("beltMemory")
 end

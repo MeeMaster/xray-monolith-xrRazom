@@ -71,7 +71,7 @@ local function peer_refuel(dlg)
         local wrapper = obj and obj:binded_object() and obj:binded_object().wrapper
         if wrapper then wrapper.fuel = 1.0 end
     else
-        actor_menu.set_msg(1, "I don't have any fuel for this.", 3)
+        actor_menu.set_msg(1, game.translate_string("st_xrr_hf_no_fuel"), 3)
     end
     dlg:Close()
 end

@@ -73,6 +73,8 @@
 #include "map_location.h"
 #include "script_engine.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "string_table.h"
+#include "xrEngine/x_ray.h"
 #include "../core/xrr_buf.h"
 #include "../player/xrr_player_roster.h"
 #include <steam/isteamfriends.h>
@@ -168,7 +170,7 @@ void XrrNetManager::set_game_loaded(bool loaded)
             xrr::idspace::peer_apply_stashed_lease();
 
         // From here a LOAD_LEVEL is a new move, not this boot's request.
-        xrr_world_entry().clear_boot_latches();
+        xrr_world_entry().clear_boot_in_flight();
 
         // This call is the binder's first update, ahead of every actor_on_first_update
         // reader, and m_game_loaded is already true, so the held messages dispatch now.
@@ -236,16 +238,16 @@ static bool s_peer_dialog_active = false;
 void xrr_set_peer_dialog_active(bool on) { s_peer_dialog_active = on; }
 bool xrr_peer_dialog_active()            { return s_peer_dialog_active; }
 
-static pcstr xrr_lookup_dummy_name(u16 client_id)
+static pcstr xrr_lookup_dummy_name(u16 id)
 {
     if (const CALifeSimulator* ca = ai().get_alife())
-        if (CSE_Abstract* se = ca->objects().object(client_id, true))
+        if (CSE_Abstract* se = ca->objects().object(id, true))
             if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
                 return trader->m_character_name.c_str();
     return "";
 }
 
-void XrrNetManager::set_draw_player_marks(bool marks, bool /*names*/)
+void XrrNetManager::set_draw_player_marks(bool marks)
 {
     if (m_show_marks == marks) return;
     m_show_marks = marks;
@@ -253,21 +255,21 @@ void XrrNetManager::set_draw_player_marks(bool marks, bool /*names*/)
 
     if (!g_pGameLevel) return;
     auto& mm = Level().MapManager();
-    for (u16 client_id : m_dummies.client_ids())
+    for (u16 id : m_dummies.ids())
     {
-        const bool has = mm.HasMapLocation("xrr_player_location", client_id);
+        const bool has = mm.HasMapLocation("xrr_player_location", id);
         // CMapLocation caches its owner se_object at construction; a null one
         // crashes CMapLocation::UpdateSpot.
         const CALifeSimulator* ca = ai().get_alife();
-        const bool owner_live = ca && ca->objects().object(client_id, true);
+        const bool owner_live = ca && ca->objects().object(id, true);
         if (marks && !has && owner_live)
         {
-            if (CMapLocation* ml = mm.AddMapLocation("xrr_player_location", client_id))
-                ml->SetHint(xrr_lookup_dummy_name(client_id));
+            if (CMapLocation* ml = mm.AddMapLocation("xrr_player_location", id))
+                ml->SetHint(xrr_lookup_dummy_name(id));
         }
         else if (!marks && has)
         {
-            mm.RemoveMapLocation("xrr_player_location", client_id);
+            mm.RemoveMapLocation("xrr_player_location", id);
         }
     }
     xrr_player_roster_tint_arrows(this);
@@ -397,7 +399,7 @@ void XrrNetManager::pull_inbound_messages()
 void XrrNetManager::refresh_sched_peer_views()
 {
     m_sched_peer_views.clear();
-    for (u32 hid : m_dummies.host_ids())
+    for (u32 hid : m_dummies.ids())
     {
         CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
         if (!dummy) continue;
@@ -952,7 +954,7 @@ void XrrNetManager::sync_lua_session_flags(bool force)
 {
     const bool active  = is_session_active();
     const bool hosting = is_listening();
-    const u32  peers   = static_cast<u32>(m_dummies.host_ids().size());
+    const u32  peers   = static_cast<u32>(m_dummies.ids().size());
     if (!force && active == m_lua_flags.active && hosting == m_lua_flags.hosting
         && peers == m_lua_flags.peers)
         return;
@@ -1040,9 +1042,9 @@ bool XrrNetManager::any_peer_proxy_beyond(float radius) const
     if (!actor) return false;
 
     const float r_sq = radius * radius;
-    for (u16 cid : m_dummies.client_ids())
+    for (u16 id : m_dummies.ids())
     {
-        CObject* proxy = Level().Objects.net_Find(cid);
+        CObject* proxy = Level().Objects.net_Find(id);
         if (!proxy) continue;
         if (actor->Position().distance_to_sqr(proxy->Position()) > r_sq)
             return true;
@@ -1261,9 +1263,7 @@ void XrrNetManager::stamp_peer_save_load_cooldown()
 
 void XrrNetManager::send_peer_quicksave_request()
 {
-    XrrWriter w;
-    w.w_u64(get_my_snetid());            // unread: the host answers by connection
-    send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, w.buf);
+    send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, xr_vector<u8>{});
 }
 
 void XrrNetManager::send_peer_load_last_save_request()
@@ -1317,7 +1317,7 @@ static void xrr_restore_always_active()
     psDeviceFlags2.set(rsAlwaysActive, s_xrr_always_active_prev);
 }
 
-void XrrNetManager::enter_session(bool as_host, pcstr presence_status)
+void XrrNetManager::enter_session(bool as_host, pcstr presence_id)
 {
     m_is_host = as_host;
     if (as_host && xrr_setting(XRR_SET_SKIP_MOD_CHECK))
@@ -1327,8 +1327,10 @@ void XrrNetManager::enter_session(bool as_host, pcstr presence_status)
     xrr_force_always_active();
     sync_lua_session_flags(true);
 
+    // "status" is shown verbatim, so friends read it in this player's language.
     if (auto* f = SteamFriends())
-        f->SetRichPresence("status", presence_status);
+        f->SetRichPresence("status",
+            xr_ToUTF8(CStringTable().translate(presence_id).c_str(), k_cchMaxRichPresenceValueLength - 1));
 }
 
 void XrrNetManager::start_host(u16 virtual_port)
@@ -1339,8 +1341,9 @@ void XrrNetManager::start_host(u16 virtual_port)
             (int)xrr::transport::mode());
         return;
     }
-    m_link.open_listen_steam(virtual_port);
-    enter_session(/*as_host=*/true, "Hosting xrRazom co-op");
+    if (!m_link.open_listen_steam(virtual_port))
+        return;
+    enter_session(/*as_host=*/true, "ui_xrr_presence_hosting");
     xrr::idspace::log_high_water("host session start (steam)");
     xrr::idspace::host_reserve_wire_sentinels("session start");
 
@@ -1367,7 +1370,7 @@ void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
     if (!m_link.connect_steam(host_steam64, virtual_port))
         return;
 
-    enter_session(/*as_host=*/false, "In an xrRazom co-op session");
+    enter_session(/*as_host=*/false, "ui_xrr_presence_joined");
 }
 
 void XrrNetManager::start_host_lan(u16 port)
@@ -1377,8 +1380,9 @@ void XrrNetManager::start_host_lan(u16 port)
         Msg("![xrRazom] start_host_lan: no transport available — co-op disabled this run");
         return;
     }
-    m_link.open_listen_lan(port);
-    enter_session(/*as_host=*/true, "Hosting xrRazom (LAN)");
+    if (!m_link.open_listen_lan(port))
+        return;
+    enter_session(/*as_host=*/true, "ui_xrr_presence_hosting_lan");
     xrr::idspace::log_high_water("host session start (lan)");
     xrr::idspace::host_reserve_wire_sentinels("session start");
 }
@@ -1394,7 +1398,7 @@ void XrrNetManager::join_host_lan(pcstr addr_port)
     if (!m_link.connect_lan(addr_port))
         return;
 
-    enter_session(/*as_host=*/false, "In an xrRazom co-op session (LAN)");
+    enter_session(/*as_host=*/false, "ui_xrr_presence_joined_lan");
 }
 
 int XrrNetManager::start_host_auto(u16 port, bool want_steam)
@@ -1412,15 +1416,13 @@ int XrrNetManager::start_host_auto(u16 port, bool want_steam)
             Msg("![xrRazom] Steam host requested but Steam not available — launching LAN host on port %u", port);
         start_host_lan(port);
     }
+    if (!m_is_host) return 0;
 
-    lua_State* L = ai().script_engine().lua();
-    if (L)
+    if (lua_State* L = ai().script_engine().lua())
     {
         lua_pushboolean(L, true);
         xrr_lua_call_safe(L, "OnConnected", 1);
     }
-
-    if (!m_is_host) return 0;
     return steam_host ? 2 : 1;
 }
 

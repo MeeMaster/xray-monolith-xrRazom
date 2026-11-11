@@ -11,9 +11,7 @@ local _orig = nil
 
 -- Nearest player within max_dist (XZ): nil, "host" or the peer's netid.
 local function trigger_near(pos, max_dist)
-    local players = XrrPlayers()
-    if not players then return nil end
-    local who = players:NearestPlayerInRangeXZ(pos.x, pos.z, max_dist)
+    local who = XrrPlayers():NearestPlayerInRangeXZ(pos.x, pos.z, max_dist)
     if who == nil or who == "" then return nil end
     return who
 end
@@ -135,16 +133,6 @@ end
 _G.xrr_collect_warfare_squads   = xrr_collect_warfare_squads
 _G.xrr_get_warfare_display_opts = xrr_get_warfare_display_opts
 
-local function upvalue(fn, name)
-    local i = 1
-    while true do
-        local n, v = debug.getupvalue(fn, i)
-        if not n then return nil end
-        if n == name then return v end
-        i = i + 1
-    end
-end
-
 -- Warfare's PDA commander menus drive the host's warfare sim, which a peer does
 -- not run. Each module registers its handlers as locals from on_game_load, so
 -- they are found through on_game_start's upvalues once that has run.
@@ -155,7 +143,7 @@ local function mute_commander_menus()
         local start = _G[name] and _G[name].on_game_start
         if start then
             for _, cb in ipairs({ "map_spot_menu_add_property", "map_spot_menu_property_clicked" }) do
-                local fn = upvalue(start, cb)
+                local fn = xrr_patch_common.upvalue(start, cb)
                 if fn then UnregisterScriptCallback(cb, fn) end
             end
         end

@@ -89,12 +89,9 @@ void CControlJump::activate()
 		m_data.flags.set(SControlJumpData::eDontUseVelocityBounce, false);
 	}
 
-	// xrRazom mirror short-circuit: skip start_jump's path-builder / physics /
-	// target work; just seed the anim state machine with host's resolved entry
-	// state and let select_next_anim_state write the first phase motion.
-	// Engine's eventAnimationEnd advances prepare→glide on its own; host's
-	// MONSTER_JUMP_GROUND signal bridges glide→ground; MONSTER_JUMP_END (from
-	// stop()) releases the capture for the bypass-grounding termination paths.
+	// xrRazom: a mirror skips start_jump (path, physics, target) and starts from the
+	// host's entry state; eventAnimationEnd and the host's MCE_JUMP_GROUND /
+	// MCE_JUMP_END edges drive the rest.
 	if (m_data.mirror_entry_cur != 0xFF)
 	{
 		m_anim_state_current = (EStateAnimJump)m_data.mirror_entry_cur;
@@ -120,14 +117,8 @@ void CControlJump::on_release()
 	m_man->unlock(this, ControlCom::eControlPath);
 
 	SControlDirectionData* ctrl_data_dir = (SControlDirectionData*)m_man->data(this, ControlCom::eControlDir);
-	// xrRazom: on a mirror, a stale-active jump can reach on_release without
-	// owning eControlDir — another mirror control edge (rot-jump/psy-hit/threaten
-	// BEGIN) capture_pure'd the pure elems away while the jump was airborne, the
-	// capturer guard then dropped JUMP_END, and the next JUMP_BEGIN's capture()
-	// releases this parked com.  data() returns null for a non-capturer; vanilla
-	// can't get here non-captured (jump() gates on check_start_conditions), so
-	// skipping is behaviourally inert outside the mirror path.  Same guard as
-	// CControlRotationJump::on_release.
+	// xrRazom: on a mirror another control edge can take eControlDir from an airborne
+	// jump before it is released; data() is null for a non-capturer.
 	if (ctrl_data_dir)
 		ctrl_data_dir->linear_dependency = true;
 
@@ -255,10 +246,8 @@ void CControlJump::start_jump(const Fvector& point)
 		}
 	}
 
-	// xrRazom: cache the pre-call entry state so the broadcast tick can ship
-	// it on MONSTER_JUMP_BEGIN.  Sampled here rather than at activate() exit
-	// because select_next_anim_state below mutates m_anim_state_current/prev
-	// (advances them past the first phase write).
+	// xrRazom: the entry state MCE_JUMP_BEGIN carries, taken before
+	// select_next_anim_state advances it past the first phase.
 	m_xrr_entry_cur  = (u8)m_anim_state_current;
 	m_xrr_entry_prev = (u8)m_anim_state_prev;
 
@@ -283,11 +272,8 @@ void CControlJump::select_next_anim_state()
 	// start new animation
 	SControlAnimationData* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
 	VERIFY(ctrl_data);
-	// xrRazom: mirror jumps are host-driven (MONSTER_CONTROL_EDGE), so a host END →
-	// stop() (releases the pure capture) can race a queued engine eventAnimationEnd
-	// that re-enters here on a jump no longer owning the animation channel →
-	// m_man->data() returns null. Release strips the VERIFY above, so the next write
-	// faulted (AV near-null, control_jump.cpp:269). Nothing to advance → bail.
+	// xrRazom: the host's MCE_JUMP_END can release a mirror's capture while an
+	// eventAnimationEnd is still queued, and data() is then null; the VERIFY is debug-only.
 	if (!ctrl_data) return;
 	ctrl_data->global.actual = false;
 
@@ -352,9 +338,7 @@ bool CControlJump::in_auto_aim()
 //////////////////////////////////////////////////////////////////////////
 void CControlJump::update_frame()
 {
-	// xrRazom: defensive — mirror's CBaseMonster::UpdateCL already skips
-	// control().update_frame() entirely, but guard here too so this stays safe
-	// if any future caller routes through differently.
+	// xrRazom: a mirror is NET-driven; its UpdateCL already skips control().update_frame().
 	if (auto* bm = smart_cast<CBaseMonster*>(m_object); bm && bm->xrr_mirror_anim)
 		return;
 
@@ -435,9 +419,7 @@ void CControlJump::grounding()
 	CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
 	const bool is_mirror = bm && bm->xrr_mirror_anim;
 
-	// Host-only: broadcast the grounding event so peers transition out of
-	// glide in lockstep.  Reliable + sent at vanilla's exact decision moment,
-	// independent of broadcast skip throttling.
+	// xrRazom: sent reliably at vanilla's decision moment, so mirrors leave glide in step.
 	if (!is_mirror)
 		xrr_send_monster_jump_ground(u16(m_object->ID()));
 
@@ -449,9 +431,8 @@ void CControlJump::grounding()
 		return;
 	}
 
-	// Mirror short-circuit: skip path-builder / dir_stop / time bookkeeping.
-	// Mirror position is NET-interpolated so path-builder would conflict; we
-	// don't tick update_frame so m_time_started/m_jump_time are unread.
+	// A mirror's position is NET-interpolated and it never ticks update_frame, so the
+	// path and the jump timing are skipped.
 	if (is_mirror)
 	{
 		m_anim_state_current = eStateGround;
@@ -486,10 +467,8 @@ void CControlJump::grounding()
 
 void CControlJump::stop()
 {
-	// Host-only: broadcast termination so the mirror exits glide cleanly even
-	// for paths that bypass grounding() (velocity bounce while airborne,
-	// ePrepareSkip with no glide, ground motion invalid).  Guarded on mirror
-	// to avoid loopback when peer's handler calls jc->stop().
+	// xrRazom: only the host announces the end, which also covers the endings that
+	// bypass grounding().
 	CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
 	if (!bm || !bm->xrr_mirror_anim)
 		xrr_send_monster_jump_end(u16(m_object->ID()));
@@ -547,10 +526,7 @@ void CControlJump::on_event(ControlCom::EEventType type, ControlCom::IEventData*
 	}
 	else if (type == ControlCom::eventAnimationStart)
 	{
-		// xrRazom: skip physics Jump() impulse + heading-speed write on mirror.
-		// Position is NET-driven; firing a vanilla jump impulse would launch the
-		// mirror through geometry relative to its interpolated position.
-		// Animation playback (above) is untouched.
+		// xrRazom: a jump impulse would launch a NET-driven mirror through geometry.
 		if (auto* bm = smart_cast<CBaseMonster*>(m_object); bm && bm->xrr_mirror_anim)
 			return;
 

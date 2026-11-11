@@ -30,5 +30,5 @@ namespace XrrPdaSync { namespace detail
     void stash_tick  ();
 
     // Entity-death hooks.
-    void role_peer_entity_died      (u16 local_id);
+    void role_peer_entity_died      (u16 id);
 }}

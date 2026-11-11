@@ -35,13 +35,13 @@ enum class XrrMoveResult : u8
     Refused,   // logged its own reason
 };
 // `host_stated`: a host-authored fact, the only kind allowed out of our own actor.
-XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id,
+XrrMoveResult xrr_move_item(u32 item32, u32 dest32,
                             const Fvector* world_pos,
                             u32 world_lvid = u32(-1), u16 world_gvid = u16(-1),
                             bool host_stated = false);
 
 // Tells the drop bridge that a host-stated detach from our own actor is no drop.
-bool xrr_verb_is_moving_own_item(u16 local_id);
+bool xrr_verb_is_moving_own_item(u16 item_id);
 
 // True while xrr_move_item dispatches its engine events: routing seams must let
 // the fact reach the local engine. Client-side reactions run after it clears.

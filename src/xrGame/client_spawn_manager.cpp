@@ -79,7 +79,7 @@ void CClientSpawnManager::remove(REQUESTED_REGISTRY& registry, ALife::_OBJECT_ID
 	if (I == registry.end())
 	{
 		// xrRazom: clear() sweeps every pending key for one waiter, so a miss is the
-		// normal case there — it passes no_warning, which was ignored.
+		// normal case there; it passes no_warning.
 		if (!no_warning)
 			ai().script_engine().script_log(eLuaMessageTypeError,
 			                                "There is no spawn callback on object with id %d from object with id %d!",

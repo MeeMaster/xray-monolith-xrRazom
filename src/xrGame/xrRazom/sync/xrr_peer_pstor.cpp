@@ -26,15 +26,13 @@ constexpr u32 REPORT_PERIOD_MS = 5000;
 bool s_armed = false;
 u32  s_next_report_ms = 0;
 u32  s_restore_applied = 0;
-std::map<xr_string, xr_vector<u8>> s_baseline;
+XrrPstorByteMap s_baseline;
 std::set<xr_string> s_refused;      // keys already logged as refused at capture
 u32 s_count_refused = 0;            // new keys past the count cap at the last report
 
 // The host's last delivery per task-id key. Its fields are host-owned: capture
 // skips them, and merge-apply removes the ones the host dropped since.
-std::map<xr_string, xr_vector<u8>> s_host_baseline;
-
-using ByteMap = XrrPstorByteMap;
+XrrPstorByteMap s_host_baseline;
 
 // Top-level field set of a serialized table value
 
@@ -284,7 +282,7 @@ void report(XrrNetManager* mgr, lua_State* L, pcstr reason)
             xrr_pstor_send_delta_chunk(mgr, w, count, XRR_PSTOR_DELTA);
     };
 
-    ByteMap next = s_baseline;
+    XrrPstorByteMap next = s_baseline;
     u32 total = 0;
     for (const auto& kv : next) total += static_cast<u32>(kv.second.size());
 

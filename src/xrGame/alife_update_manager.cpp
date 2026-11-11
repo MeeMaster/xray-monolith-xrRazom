@@ -177,9 +177,8 @@ bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
 	}
 #endif
 
-	// xrRazom: intercept level transitions for connected co-op sessions.
-	// Peer forwards the request to the host (true return → abort local
-	// transition); host broadcasts LOAD_LEVEL and proceeds. No-op in solo.
+	// xrRazom: the host leads every transition. A peer forwards the request and
+	// aborts its own; the host broadcasts LOAD_LEVEL and proceeds.
 	{
 		u32 saved_r = net_packet.r_pos;
 		GameGraph::_GRAPH_ID target_gvid;
@@ -330,7 +329,7 @@ void CALifeUpdateManager::load(LPCSTR game_name, bool no_assert, bool new_only)
 		new_game(game_name);
 	}
 
-	// xrRazom: the world exists (save loads AND new games). No-op when inactive.
+	// xrRazom: the world exists (save loads AND new games).
 	xrr_on_alife_load(game_name, xrr_loaded_from_save);
 
 	if (g_pGameLevel)

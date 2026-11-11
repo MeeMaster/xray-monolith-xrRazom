@@ -477,10 +477,8 @@ bool CBaseMonster::bfAssignMonsterAction(CScriptEntityAction* tpEntityAction)
 void CBaseMonster::ProcessScripts()
 {
 	if (!g_Alive()) return;
-	// xrRazom: mirrors get m_bRunTurnLeft/Right synced from host. Scripted
-	// processing on a mirror would reset them between apply ticks (same
-	// reason post_fsm_update is guarded). Mirrors don't run scripted states
-	// authoritatively anyway — that's host territory.
+	// xrRazom: a mirror's m_bRunTurnLeft/Right come from the host; scripted processing
+	// would reset them between apply ticks.
 	if (xrr_mirror_anim) return;
 	if (m_script_processing_active) return;
 

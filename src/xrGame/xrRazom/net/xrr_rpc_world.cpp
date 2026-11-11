@@ -418,7 +418,7 @@ static void handle_sound(XrrReader& rd)
     float      x     = rd.r_f32();
     float      y     = rd.r_f32();
     float      z     = rd.r_f32();
-    u32        se_id = rd.r_u32();
+    u16        se_id = rd.r_u16();
     u32        synchro_mask = rd.r_u32();
     XrrStrView bone  = rd.r_str();
     if (!rd.good()) return;
@@ -426,7 +426,7 @@ static void handle_sound(XrrReader& rd)
     const xr_string file_name(name.ptr, name.len);
 
     // Through the mirror's own sound player, which is what picks the talking head animation.
-    CObject* source = g_pGameLevel ? Level().Objects.net_Find(static_cast<u16>(se_id)) : nullptr;
+    CObject* source = g_pGameLevel ? Level().Objects.net_Find(se_id) : nullptr;
     if (xrr_is_npc_mirror(source))
     {
         if (CCustomMonster* monster = smart_cast<CCustomMonster*>(source))
@@ -437,7 +437,7 @@ static void handle_sound(XrrReader& rd)
         }
     }
 
-    xrr_world_play_sound_at(file_name.c_str(), Fvector().set(x, y, z), static_cast<u16>(se_id));
+    xrr_world_play_sound_at(file_name.c_str(), Fvector().set(x, y, z), se_id);
 }
 
 // CScriptSound, not a bare ref_sound: PlayNoFeedback runs the COnBeforePlayScriptSound

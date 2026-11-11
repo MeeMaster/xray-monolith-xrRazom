@@ -17,18 +17,18 @@
 ]]
 
 local KEYS = {
-	-- Worn state + the worn item's id, per device. A dangling id after a failed
-	-- gear adoption resolves to no object, and the mod's drop poll takes the
-	-- device off. Charges are left out: they are the item's condition.
-	"wd_bracer_worn", "wd_bracer_worn_id",
-	"metro_watch_worn", "metro_watch_worn_id",
-	"vektor_worn", "vektor_worn_id",
-	"wd_promin_worn", "wd_promin_worn_id",
-	"wd_glowstick_section", "wd_glowstick_section_id",
-	"wd_slots_loadout", "wd_slots_loadout_ids",
-	-- Installing a module consumes its item, so this list is the only record.
-	"wd_promin_modules",
-	"wd_promin_page",
+    -- Worn state + the worn item's id, per device. A dangling id after a failed
+    -- gear adoption resolves to no object, and the mod's drop poll takes the
+    -- device off. Charges are left out: they are the item's condition.
+    "wd_bracer_worn", "wd_bracer_worn_id",
+    "metro_watch_worn", "metro_watch_worn_id",
+    "vektor_worn", "vektor_worn_id",
+    "wd_promin_worn", "wd_promin_worn_id",
+    "wd_glowstick_section", "wd_glowstick_section_id",
+    "wd_slots_loadout", "wd_slots_loadout_ids",
+    -- Installing a module consumes its item, so this list is the only record.
+    "wd_promin_modules",
+    "wd_promin_page",
 }
 
 -- The peer m_data sweep's period.
@@ -36,19 +36,19 @@ local REFRESH_MS = 5000
 local next_refresh = 0
 
 local function refresh_peer_mdata()
-	local now = time_global()
-	if now < next_refresh and next_refresh - now <= REFRESH_MS then return end
-	next_refresh = now + REFRESH_MS
-	if not XrrIsConnected() then return end
+    local now = time_global()
+    if now < next_refresh and next_refresh - now <= REFRESH_MS then return end
+    next_refresh = now + REFRESH_MS
+    if not XrrIsConnected() then return end
 
-	local m_data = alife_storage_manager.get_state()
-	for _, device in ipairs(wd_core.get_devices()) do
-		local handlers = device.callbacks and device.callbacks.save_state
-		for _, handler in ipairs(handlers or {}) do
-			local fn = type(handler) == "table" and handler[1] or handler
-			fn(m_data)
-		end
-	end
+    local m_data = alife_storage_manager.get_state()
+    for _, device in ipairs(wd_core.get_devices()) do
+        local handlers = device.callbacks and device.callbacks.save_state
+        for _, handler in ipairs(handlers or {}) do
+            local fn = type(handler) == "table" and handler[1] or handler
+            fn(m_data)
+        end
+    end
 end
 
 local WORN_LIGHT_MS = 500
@@ -56,19 +56,19 @@ local next_worn_light = 0
 
 -- d_glowstick's own is_lit rule; its charge floor defaults as WD's does.
 local function worn_light_id()
-	local item = wd_slots.get_mounted_object("side")
-	if not item or wd_exo.is_exo() then return 65535 end
-	if item:condition() < ini_sys:r_float_ex(item:section(), "power_critical", 0.03) then return 65535 end
-	return item:id()
+    local item = wd_slots.get_mounted_object("side")
+    if not item or wd_exo.is_exo() then return 65535 end
+    if item:condition() < ini_sys:r_float_ex(item:section(), "power_critical", 0.03) then return 65535 end
+    return item:id()
 end
 
 -- Stated every period, not on change: the engine's copy resets with the session.
 local function update_worn_light()
-	if not XrrSessionActive then return end
-	local now = time_global()
-	if now < next_worn_light and next_worn_light - now <= WORN_LIGHT_MS then return end
-	next_worn_light = now + WORN_LIGHT_MS
-	XrrPlayers():SetWornLight(worn_light_id())
+    if not XrrSessionActive then return end
+    local now = time_global()
+    if now < next_worn_light and next_worn_light - now <= WORN_LIGHT_MS then return end
+    next_worn_light = now + WORN_LIGHT_MS
+    XrrPlayers():SetWornLight(worn_light_id())
 end
 
 -- The selected mark stands in as a task target with no object: Promin's spot and
@@ -89,130 +89,130 @@ local tinted_icons = {}
 local orig_active_task_target, orig_target_pos_of, orig_get_registry, orig_get_entries, orig_get_icon
 
 local function active_task_target()
-	if map_marks.takes_arrow() then
-		return MARK_TARGET
-	end
-	return orig_active_task_target()
+    if map_marks.takes_arrow() then
+        return MARK_TARGET
+    end
+    return orig_active_task_target()
 end
 
 local function target_pos_of(target_id)
-	if target_id == MARK_TARGET_ID then
-		for _, p in ipairs(sticky_pointers.list()) do
-			if p.source == "mark" then
-				if not p.gvid then return nil end
-				return wd_compass.get_global_pos(p.pos, p.gvid), p.gvid
-			end
-		end
-		return nil
-	end
-	if target_id and target_id >= MARK_ID_BASE then
-		local pos = level_marks[target_id]
-		if not (pos and db.actor) then return nil end
-		local gvid = db.actor:game_vertex_id()
-		return wd_compass.get_global_pos(pos, gvid), gvid
-	end
-	return orig_target_pos_of(target_id)
+    if target_id == MARK_TARGET_ID then
+        for _, p in ipairs(sticky_pointers.list()) do
+            if p.source == "mark" then
+                if not p.gvid then return nil end
+                return wd_compass.get_global_pos(p.pos, p.gvid), p.gvid
+            end
+        end
+        return nil
+    end
+    if target_id and target_id >= MARK_ID_BASE then
+        local pos = level_marks[target_id]
+        if not (pos and db.actor) then return nil end
+        local gvid = db.actor:game_vertex_id()
+        return wd_compass.get_global_pos(pos, gvid), gvid
+    end
+    return orig_target_pos_of(target_id)
 end
 
 -- The followed mark is left out: Promin already draws it as the quest marker.
 local function build_mark_entries(base)
-	local entries = {}
-	for i = 1, #base do
-		entries[i] = base[i]
-	end
-	level_marks = {}
-	local level_name = level.name()
-	local followed = map_marks.takes_arrow() and map_marks.selected()
-	for _, mark in ipairs(map_marks.list()) do
-		local spot = mark_spots[mark.icon + 1]
-		if spot and mark.level == level_name and mark.id ~= followed then
-			local id = MARK_ID_BASE + mark.id
-			level_marks[id] = mark.pos
-			entries[#entries + 1] = { id = id, spot_type = spot .. "|" .. mark.argb }
-		end
-	end
-	return entries
+    local entries = {}
+    for i = 1, #base do
+        entries[i] = base[i]
+    end
+    level_marks = {}
+    local level_name = level.name()
+    local followed = map_marks.takes_arrow() and map_marks.selected()
+    for _, mark in ipairs(map_marks.list()) do
+        local spot = mark_spots[mark.icon + 1]
+        if spot and mark.level == level_name and mark.id ~= followed then
+            local id = MARK_ID_BASE + mark.id
+            level_marks[id] = mark.pos
+            entries[#entries + 1] = { id = id, spot_type = spot .. "|" .. mark.argb }
+        end
+    end
+    return entries
 end
 
 local function get_entries_with_marks()
-	local base = orig_get_entries()
-	local now = time_global()
-	if base ~= marks_base or not marks_built_at or now < marks_built_at
-		or now - marks_built_at >= MARKS_REFRESH_MS then
-		marks_base = base
-		marks_built_at = now
-		mark_entries = build_mark_entries(base)
-	end
-	return mark_entries
+    local base = orig_get_entries()
+    local now = time_global()
+    if base ~= marks_base or not marks_built_at or now < marks_built_at
+        or now - marks_built_at >= MARKS_REFRESH_MS then
+        marks_base = base
+        marks_built_at = now
+        mark_entries = build_mark_entries(base)
+    end
+    return mark_entries
 end
 
 -- Wrapped as WD first builds it: building it reads alife():max_id(), which faults
 -- natively until the ALife constructor is done.
 local function get_registry()
-	local registry = orig_get_registry()
-	if registry.get_entries ~= get_entries_with_marks then
-		orig_get_entries = registry.get_entries
-		registry.get_entries = get_entries_with_marks
-	end
-	return registry
+    local registry = orig_get_registry()
+    if registry.get_entries ~= get_entries_with_marks then
+        orig_get_entries = registry.get_entries
+        registry.get_entries = get_entries_with_marks
+    end
+    return registry
 end
 
 local function get_icon(spot_type)
-	local icon = tinted_icons[spot_type]
-	if icon ~= nil then
-		return icon or nil
-	end
-	if type(spot_type) ~= "string" then
-		return orig_get_icon(spot_type)
-	end
-	local spot, argb = spot_type:match("^(.-)|(%d+)$")
-	if not spot then
-		return orig_get_icon(spot_type)
-	end
-	local base = orig_get_icon(spot)
-	icon = false
-	if base then
-		icon = {}
-		for k, v in pairs(base) do
-			icon[k] = v
-		end
-		argb = tonumber(argb)
-		icon.r = bit.band(bit.rshift(argb, 16), 255)
-		icon.g = bit.band(bit.rshift(argb, 8), 255)
-		icon.b = bit.band(argb, 255)
-		icon.tint, icon.tint_alpha = nil, nil
-	end
-	tinted_icons[spot_type] = icon
-	return icon or nil
+    local icon = tinted_icons[spot_type]
+    if icon ~= nil then
+        return icon or nil
+    end
+    if type(spot_type) ~= "string" then
+        return orig_get_icon(spot_type)
+    end
+    local spot, argb = spot_type:match("^(.-)|(%d+)$")
+    if not spot then
+        return orig_get_icon(spot_type)
+    end
+    local base = orig_get_icon(spot)
+    icon = false
+    if base then
+        icon = {}
+        for k, v in pairs(base) do
+            icon[k] = v
+        end
+        argb = tonumber(argb)
+        icon.r = bit.band(bit.rshift(argb, 16), 255)
+        icon.g = bit.band(bit.rshift(argb, 8), 255)
+        icon.b = bit.band(argb, 255)
+        icon.tint, icon.tint_alpha = nil, nil
+    end
+    tinted_icons[spot_type] = icon
+    return icon or nil
 end
 
 local function install_marks()
-	if not (wd_compass and wd_map_spots) then return end
-	if wd_compass.get_target_pos_of == target_pos_of then return end
+    if not (wd_compass and wd_map_spots) then return end
+    if wd_compass.get_target_pos_of == target_pos_of then return end
 
-	for i, icon in ipairs(map_marks.icons()) do
-		mark_spots[i] = icon.spot
-	end
+    for i, icon in ipairs(map_marks.icons()) do
+        mark_spots[i] = icon.spot
+    end
 
-	orig_active_task_target = wd_compass.get_active_task_target
-	orig_target_pos_of = wd_compass.get_target_pos_of
-	wd_compass.get_active_task_target = active_task_target
-	wd_compass.get_target_pos_of = target_pos_of
+    orig_active_task_target = wd_compass.get_active_task_target
+    orig_target_pos_of = wd_compass.get_target_pos_of
+    wd_compass.get_active_task_target = active_task_target
+    wd_compass.get_target_pos_of = target_pos_of
 
-	orig_get_registry = wd_map_spots.get_registry
-	wd_map_spots.get_registry = get_registry
-	orig_get_icon = wd_map_spots.get_icon
-	wd_map_spots.get_icon = get_icon
+    orig_get_registry = wd_map_spots.get_registry
+    wd_map_spots.get_registry = get_registry
+    orig_get_icon = wd_map_spots.get_icon
+    wd_map_spots.get_icon = get_icon
 end
 
 function on_game_start()
-	if not wd_core then return end
-	for _, key in ipairs(KEYS) do
-		xrr_peer_mdata.register(key)
-	end
-	if XrrIsConnected() then
-		RegisterScriptCallback("actor_on_update", refresh_peer_mdata)
-	end
-	RegisterScriptCallback("actor_on_update", update_worn_light)
-	install_marks()
+    if not wd_core then return end
+    for _, key in ipairs(KEYS) do
+        xrr_peer_mdata.register(key)
+    end
+    if XrrIsConnected() then
+        RegisterScriptCallback("actor_on_update", refresh_peer_mdata)
+    end
+    RegisterScriptCallback("actor_on_update", update_worn_light)
+    install_marks()
 end

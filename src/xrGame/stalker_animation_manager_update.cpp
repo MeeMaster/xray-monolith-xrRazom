@@ -190,14 +190,9 @@ IC void CStalkerAnimationManager::play_torso()
 	torso().play(m_skeleton_animated, torso_play_callback, false, false);
 }
 
-// xrRazom: mirror gait continuity. Vanilla carries the walk-cycle phase across
-// move-anim swaps (CStalkerAnimationPair::play, continue_interrupted_animation),
-// but the carry is lost whenever a transition routes through the idle anim —
-// legs_no_move_animation zeroes m_target_speed and standing() hard-sets pos=0.5 —
-// so a brief walk→stand→walk flip (waypoint pause, wire vtier flap) restarts the
-// gait and the mirror replants the same foot. Record the move cycle's normalized
-// phase every moving frame; when a move anim (re)starts within the freshness
-// window, resume at the recorded phase. Mirror-only (host legs are untouched).
+// xrRazom: mirror gait continuity. A transition through the idle anim drops
+// vanilla's walk-cycle phase carry, so a brief walk→stand→walk flip would replant
+// the same foot; a move anim (re)started soon after resumes the recorded phase.
 void CStalkerAnimationManager::mirror_gait_continuity(bool anim_changed)
 {
 	static const u32 GAIT_PHASE_FRESH_MS = 1000;
@@ -206,8 +201,7 @@ void CStalkerAnimationManager::mirror_gait_continuity(bool anim_changed)
 	if (!b || fis_zero(b->timeTotal))
 		return;
 
-	// Airborne overrides play jump/fall/land from in_place — not a gait cycle.
-	const bool moving = !standing() && (m_mirror_airborne == 0);
+	const bool moving = !standing();
 	if (!moving)
 		return;   // phase stays frozen through the stop, ready for the resume
 

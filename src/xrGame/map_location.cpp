@@ -389,9 +389,8 @@ void CMapLocation::UpdateSpot(CUICustomMap* map, CMapSpot* sp, CMapSpotPointer* 
 	{
 		bool b_alife = !!ai().get_alife();
 
-		// xrRazom: guard m_owner_se_object (null for an ownerless peer spot whose
-		// backing se_object is gone) — vanilla owner is always live here, so
-		// adding the check is byte-for-byte identical for the baseline path.
+		// xrRazom: m_owner_se_object is null for an ownerless peer spot whose
+		// se_object is gone.
 		if (b_alife && m_owner_se_object && m_flags.test(eHideInOffline) && !m_owner_se_object->m_bOnline)
 		{
 			return;

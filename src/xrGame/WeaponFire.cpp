@@ -163,7 +163,7 @@ void CWeapon::FireEnd()
 	CShootingObject::FireEnd();
 	StopShotEffector();
 
-	xrr_on_weapon_fire_end(ID()); // xrRazom: a peer's own magazine count, a no-op elsewhere
+	xrr_on_weapon_fire_end(ID()); // xrRazom: reports a peer's own magazine count
 }
 
 //--DSR-- SilencerOverheat_start

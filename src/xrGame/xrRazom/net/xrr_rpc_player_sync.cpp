@@ -62,8 +62,8 @@ static u32 gns_lag_ms(HSteamNetConnection sender)
 static CObject* resolve_dummy_object(XrrNetManager* mgr, u64 sender_netid, const char* tag)
 {
     auto& logged = xrr_player_sync_state().no_avatar_logged;
-    const u16 client_id = mgr->dummies().client_id(sender_netid);
-    if (client_id == u16(-1))
+    const u16 avatar_id = mgr->dummies().avatar_id(sender_netid);
+    if (avatar_id == u16(-1))
     {
         if (logged.insert({ sender_netid, tag }).second)
             Msg("![xrRazom][player-sync] %s: no avatar for peer=%llu (logged once until it registers)",
@@ -73,7 +73,7 @@ static CObject* resolve_dummy_object(XrrNetManager* mgr, u64 sender_netid, const
 
     logged.erase(logged.lower_bound({ sender_netid, nullptr }),
                  logged.lower_bound({ sender_netid + 1, nullptr }));
-    return Level().Objects.net_Find(client_id);
+    return Level().Objects.net_Find(avatar_id);
 }
 
 // PLAYER_STATE
@@ -114,7 +114,7 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     Fvector vel{ 0, 0, 0 };
     float body_yaw = 0, torso_yaw = 0, torso_pitch = 0, torso_roll = 0;
     float health = 0, radiation = 0;
-    u8 flags = 0, slot = 0, vtier = 0;
+    u8 flags = 0, slot = 0;
     u32 mstate = 0;
     u8 weapon_state = 0, weapon_substate = 0;
     bool have_vel = false;
@@ -138,7 +138,6 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     {
         flags  = rd.r_u8();
         slot   = rd.r_u8();
-        vtier  = rd.r_u8();
         mstate = rd.r_u32();   // PLAYER_STATE-only extension of the AI_FLAGS slice
     }
     if (mask & AI_WEAPON_STATE)
@@ -161,8 +160,6 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         phys_quat    = rd.r_quat();
         have_phys = true;
     }
-    (void)vtier;
-    (void)radiation;
 
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
@@ -235,10 +232,10 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
 
     mgr->dummies().set_armor(sender_netid, armor.c_str());
 
-    u16 client_id = mgr->dummies().client_id(sender_netid);
-    if (client_id != u16(-1))
+    u16 avatar_id = mgr->dummies().avatar_id(sender_netid);
+    if (avatar_id != u16(-1))
     {
-        if (CObject* obj = Level().Objects.net_Find(client_id))
+        if (CObject* obj = Level().Objects.net_Find(avatar_id))
         {
             // The setup drain runs after RPC dispatch in the same tick and would
             // replay an older deferred snapshot on top of this one.
@@ -253,7 +250,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                                        torch_item_id, worn_light_id);
             else
                 Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-avatar '%s' — dropped",
-                    client_id, sender_netid, obj->cNameSect().c_str());
+                    avatar_id, sender_netid, obj->cNameSect().c_str());
         }
         else
         {
@@ -459,8 +456,7 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     const u16 item_id = (shared_id <= 0xFFFFu) ? static_cast<u16>(shared_id) : u16(-1);
 
     const u64 netid     = mgr->get_player_manager()->netid_by_conn(sender);
-    const u32 avatar_h  = netid ? mgr->dummies().host_id(netid) : 0;
-    const u16 avatar_id = avatar_h ? static_cast<u16>(avatar_h) : u16(-1);
+    const u16 avatar_id = netid ? mgr->dummies().avatar_id(netid) : u16(-1);
 
     if (item_id != u16(-1) && avatar_id != u16(-1)
         && xrr_avatar_holds_item(avatar_id, item_id, snap.section.c_str()))
@@ -539,7 +535,7 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
     xrr_copy_strview(sec_buf, section_sv);
 
     const u64 netid    = mgr->get_player_manager()->netid_by_conn(sender);
-    const u32 avatar_h = netid ? mgr->dummies().host_id(netid) : 0;
+    const u16 avatar_h = netid ? mgr->dummies().avatar_id(netid) : u16(-1);
 
     if (shared_id == 0 || shared_id > 0xFFFFu)
     {
@@ -597,15 +593,15 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
 
     // `live` beside m_bOnline: Process_event_ownership validates against live
     // client objects.
-    if (avatar_h != 0 && (best->m_bOnline || live))
+    if (avatar_h != u16(-1) && (best->m_bOnline || live))
     {
-        if (!peer_pickup_allowed(L, static_cast<u16>(avatar_h), static_cast<u16>(best->ID)))
+        if (!peer_pickup_allowed(L, avatar_h, static_cast<u16>(best->ID)))
         {
             Msg("[xrRazom][possess] pickup: %s(%u) vetoed by a host pickup hook — refused",
                 best->s_name.c_str(), best->ID);
             return;
         }
-        if (xrr_peer_take_item(static_cast<u16>(best->ID), static_cast<u16>(avatar_h)))
+        if (xrr_peer_take_item(static_cast<u16>(best->ID), avatar_h))
             return;
     }
 
@@ -644,10 +640,10 @@ static void handle_player_inventory(XrrReader& rd, HSteamNetConnection sender)
                 mgr->peer_db().capture_quickslots(nick.c_str(), qslots);
 
                 const u64 netid  = mgr->get_player_manager()->netid_by_conn(sender);
-                const u32 avatar = netid ? mgr->dummies().host_id(netid) : 0;
+                const u16 avatar = netid ? mgr->dummies().avatar_id(netid) : u16(-1);
                 const PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
-                if (avatar && pd)
-                    xrr_promote_reported_lease_bolts(netid, static_cast<u16>(avatar), *pd,
+                if (avatar != u16(-1) && pd)
+                    xrr_promote_reported_lease_bolts(netid, avatar, *pd,
                                                      static_cast<u32>(sender));
             }
         }
@@ -679,8 +675,7 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
 
     // avatar_id is u16(-1) before CLIENT_READY; the entity half is then skipped.
     const u64 sender_netid = mgr->get_player_manager()->netid_by_conn(sender);
-    const u32 avatar_host  = sender_netid ? mgr->dummies().host_id(sender_netid) : 0;
-    const u16 avatar_id    = avatar_host ? static_cast<u16>(avatar_host) : u16(-1);
+    const u16 avatar_id    = sender_netid ? mgr->dummies().avatar_id(sender_netid) : u16(-1);
     const u16 item_id      = (pid <= 0xFFFFu) ? static_cast<u16>(pid) : u16(-1);
 
     switch (op)

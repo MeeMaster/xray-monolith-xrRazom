@@ -268,13 +268,8 @@ void CTorch::net_Destroy()
 {
 	Switch(false);
 
-	// Defensive detach: if we're being destroyed while still attached to a
-	// parent (CAttachmentOwner), the parent's net_Destroy will hit the
-	// attached_objects().empty() assertion. Vanilla NPCs avoid this by
-	// alife-releasing torches before parent destruction (sr_light), but
-	// dynamically-spawned torches (xrRazom mirror flashlights) can hit the
-	// unsafe order during CLevel::net_Stop where remove_objects has no
-	// guaranteed order. Detaching here keeps the invariant either way.
+	// The parent's net_Destroy asserts attached_objects().empty(), and remove_objects destroys in no
+	// set order: sr_light releases an NPC's torch before its owner, a dynamically spawned torch is not.
 	if (H_Parent() && enabled())
 	{
 		if (CAttachmentOwner* owner = smart_cast<CAttachmentOwner*>(H_Parent()))

@@ -80,7 +80,7 @@ local function sharing()
 end
 
 local function announce(section)
-    if section and XrrPda() then
+    if section then
         XrrPda():SendEncyclopediaUnlocked(tostring(section))
     end
 end

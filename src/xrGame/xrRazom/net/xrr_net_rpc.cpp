@@ -507,9 +507,8 @@ static bool check_peer_save_load_allowed(XrrNetManager* mgr, const char* tag)
     return true;
 }
 
-static void handle_peer_quicksave_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+static void handle_peer_quicksave_request(lua_State* L, HSteamNetConnection sender)
 {
-    rd.r_u64();                                 // the peer's own netid; the connection is authoritative
     auto* mgr = XrrNetManager::get();
     if (!check_peer_save_load_allowed(mgr, "PEER_QUICKSAVE_REQUEST")) return;
     const u64 requester = mgr->get_player_manager()->netid_by_conn(sender);
@@ -639,7 +638,7 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
     {
         // The real entity moves so its id survives. A peer giver touches nothing
         // locally, so its avatar still holds the item here.
-        const u32 giver_avatar = sender_netid ? mgr->dummies().host_id(sender_netid) : 0;
+        const u16 giver_avatar = sender_netid ? mgr->dummies().avatar_id(sender_netid) : u16(-1);
         const bool host_is_recipient =
             (target_netid == 0 || target_netid == mgr->get_my_snetid());
 
@@ -652,13 +651,12 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
         }
         else
         {
-            const u32 rcv_avatar = mgr->dummies().host_id(target_netid);
-            if (rcv_avatar) dst = static_cast<u16>(rcv_avatar);
+            dst = mgr->dummies().avatar_id(target_netid);
         }
 
         bool moved = false;
-        if (giver_avatar != 0 && dst != u16(-1) && snap.item_id != u16(-1)
-            && xrr_avatar_holds_item(static_cast<u16>(giver_avatar), snap.item_id,
+        if (giver_avatar != u16(-1) && dst != u16(-1) && snap.item_id != u16(-1)
+            && xrr_avatar_holds_item(giver_avatar, snap.item_id,
                                      snap.section.c_str()))
         {
             // Refresh on every transfer OUT of an avatar.
@@ -690,8 +688,8 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
         w.w_str(sender_nick.c_str());
         snap.write(w);
         mgr->send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, w.buf);
-        Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s id=%u moved=%d",
-            sender_netid, target_netid, snap.section.c_str(), snap.item_id, moved ? 1 : 0);
+        Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s id=%u (transferred)",
+            sender_netid, target_netid, snap.section.c_str(), snap.item_id);
         return;
     }
 
@@ -926,7 +924,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_NPC_USE:           xrr_handle_peer_npc_use(rd, sender); break;
     case XrrMsgType::TELE_GRAB:              xrr_handle_tele_grab(rd); break;
     case XrrMsgType::TELE_RELEASE:           xrr_handle_tele_release(rd); break;
-    case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L, rd, sender); break;
+    case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L, sender); break;
     case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(); break;
     case XrrMsgType::HOST_GAME_SAVED:             handle_host_game_saved(rd); break;
     case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;

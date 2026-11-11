@@ -282,7 +282,7 @@ void xrr_peer_progress_delta_tick()
     if (tg < s_next_tg) return;
     s_next_tg = tg + 500;   // matches the peer's own PEER_PROGRESS report cadence
 
-    for (u32 hid : mgr->dummies().host_ids())
+    for (u32 hid : mgr->dummies().ids())
     {
         if (hid == 0 || hid == 0xFFFFFFFFu) continue;
         PeerPlayerData* pd = xrr_peer_data_for_proxy(hid);
@@ -354,10 +354,10 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
         }
         if (netid == 0) return;
 
-        const u32 proxy_id = mgr->dummies().host_id(netid);
-        if (proxy_id != 0)
+        const u16 proxy_id = mgr->dummies().avatar_id(netid);
+        if (proxy_id != u16(-1))
         {
-            CObject* obj = Level().Objects.net_Find(static_cast<u16>(proxy_id));
+            CObject* obj = Level().Objects.net_Find(proxy_id);
             if (CInventoryOwner* iown = smart_cast<CInventoryOwner*>(obj))
             {
                 // Cascade credit that landed since the last delta tick would be
@@ -377,7 +377,7 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
             // SetRank writes the CSE only for an online object; net_Spawn reads it back.
             else if (const CALifeSimulator* alife = ai().get_alife())
             {
-                CSE_Abstract* se = alife->objects().object(static_cast<u16>(proxy_id), true);
+                CSE_Abstract* se = alife->objects().object(proxy_id, true);
                 if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
                 {
                     trader->m_rank       = rank;

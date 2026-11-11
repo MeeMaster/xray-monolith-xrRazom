@@ -102,8 +102,7 @@ public:
 
 	// xrRazom: every file this ini pulled in (root, #include, DLTX mod_*), as
 	// opened, before parsing. Key = path relative to the root file's directory,
-	// lowercased (basename for reader-constructed instances). crc skips 0x0D so a
-	// line-ending-normalised install hashes like the original; size is raw.
+	// lowercased (basename for reader-constructed instances).
 	struct LoadedFile
 	{
 		u32 crc;
@@ -112,6 +111,9 @@ public:
 	};
 
 	const xr_map<xr_string, LoadedFile>& loaded_files() const { return m_loaded_files; }
+
+	// xrRazom: set only while pSettings is built, the one ini whose record is read.
+	static bool s_record_loaded_files;
 
 	Flags8 m_flags;
 	CInifile(IReader* F,

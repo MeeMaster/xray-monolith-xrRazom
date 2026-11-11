@@ -216,17 +216,14 @@ enum AiStateMask : u16
     AI_YAW          = 0x0002,  // body (model) yaw changed
     AI_AIM          = 0x0004,  // torso yaw or pitch changed
     AI_HEALTH       = 0x0008,  // health changed
-    AI_FLAGS        = 0x0010,  // body_state_flags / active_slot / velocity_tier changed.
-                               // PLAYER_STATE appends a u32 mstate (actor Moving() bitfield);
-                               // the NPC bulk slice stays 3 bytes.
+    AI_FLAGS        = 0x0010,  // NPC bulk: body_state_flags / active_slot / velocity_tier (3 bytes).
+                               // PLAYER_STATE: flags / slot / u32 mstate (actor Moving() bitfield).
     AI_TORCH         = 0x0020, // stalker-only: head-torch lit (u8 0/1), in every stalker entry.
                                // The peer lights the mirror's own torch, the host's item.
-    AI_PLANNER_STATE = 0x0080, // unused: never set
     AI_WEAPON_STATE  = 0x0100, // weapon state machine (eReload, eFire, etc.) + reload substate
     PLAYER_RADIATION = 0x0200, // player-specific: radiation level (f32)
     PLAYER_LEAN      = 0x0400, // player-specific: torso roll (Q/E peek lean) — f32 radians
     AI_INVULN        = 0x0800, // NPC invulnerability flag (u8 0/1) — mirrors engine invulnerable()
-    PLAYER_SHOTS     = 0x1000, // unused: never set
     PLAYER_VEL       = 0x2000, // player-specific: commanded acceleration despite the name
                                // (NET_SavedAccel, f32×3)
     PLAYER_PHYS      = 0x4000, // player-specific: SPHNetState linear_vel (f32×3) + quaternion

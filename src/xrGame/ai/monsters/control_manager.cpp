@@ -377,11 +377,8 @@ void CControl_Manager::activate(ControlCom::EControlType type)
 	check_active_com(m_control_elems[type], eAdd);
 	m_object->on_activate_control(type);
 
-	// xrRazom: cache the active 3rd-level com on the monster so the broadcast
-	// tick can detect rising edges (per-com BEGIN messages for jump,
-	// rotation-jump, run-attack, threaten, melee-jump).  eComCustom1 is also
-	// tracked because CControllerPsyHit lives there (controller.cpp:72) — its
-	// activation is the rising edge for MONSTER_PSY_HIT_BEGIN.
+	// xrRazom: the broadcast sends a BEGIN on this com's rising edge; eComCustom1 is the
+	// controller's psy-hit.
 	if ((type >= ControlCom::eControlJump && type <= ControlCom::eControlMeleeJump)
 		|| type == ControlCom::eComCustom1)
 	{

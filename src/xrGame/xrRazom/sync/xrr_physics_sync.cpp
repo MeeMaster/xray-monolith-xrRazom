@@ -141,7 +141,7 @@ static bool get_player_positions(XrrNetManager* mgr, xr_vector<Fvector>& out)
     out.clear();
     out.push_back(actor->Position());
 
-    for (u32 hid : mgr->dummies().host_ids())
+    for (u32 hid : mgr->dummies().ids())
     {
         if (CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid)))
             out.push_back(dummy->Position());
@@ -149,7 +149,7 @@ static bool get_player_positions(XrrNetManager* mgr, xr_vector<Fvector>& out)
     return true;
 }
 
-static CObject* resolve_object(u16 id) { return xrr_resolve_host_id(id); }
+static CObject* resolve_object(u16 id) { return xrr_net_find(id); }
 
 // Per-tick scratch at file scope so capacity survives across ticks.
 namespace
@@ -832,11 +832,8 @@ void xrr_handle_phys_state_bulk(XrrReader& rd)
 
         XrrNetManager* mgr = XrrNetManager::get();
         if (!mgr) continue;
-        // Peer-local id, not the wire id: apply_kinematic_interp net_Finds this
-        // key, so a host id that differs locally would freeze the prop.
-        const u16 local_id = static_cast<u16>(obj->ID());
         mgr->phys_broadcast().push_kinematic_snapshot(
-            local_id, server_ms, settled, host_st.position, host_st.quaternion, shell);
+            object_id, server_ms, settled, host_st.position, host_st.quaternion, shell);
     }
 }
 

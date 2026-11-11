@@ -64,7 +64,7 @@ public:
     // Gates only the relay of player→player hits; avatars stay locally
     // invulnerable either way, so a flip needs nothing re-applied.
     bool friendly_fire() const { return xrr_setting(XRR_SET_FRIENDLY_FIRE); }
-    void set_draw_player_marks(bool marks, bool names);
+    void set_draw_player_marks(bool marks);
 
     void start_host(u16 virtual_port = 0);
     void join_host(u64 host_steam64, u16 virtual_port = 0);
@@ -72,8 +72,8 @@ public:
     void join_host_lan(pcstr addr_port);
     void connect(pcstr input);
 
-    // Fires OnConnected(true). Falls back to LAN when Steam isn't up.
-    // Returns 0 = failed, 1 = LAN, 2 = Steam.
+    // Fires OnConnected(true) once hosting. Falls back to LAN when Steam isn't up.
+    // Returns 0 = failed (no session entered), 1 = LAN, 2 = Steam.
     int start_host_auto(u16 port, bool want_steam);
 
     // Idempotent. Keeps user-scoped state (LAN id, nickname).
@@ -335,7 +335,7 @@ private:
 
     // Only once the link is up: a failed connect must arm none of it, since no
     // end_session will come to undo it.
-    void enter_session(bool as_host, pcstr presence_status);
+    void enter_session(bool as_host, pcstr presence_id);
     // Lua globals XrrSessionActive / XrrHosting / XrrPeerCount, cheap enough for a
     // per-NPC-think script gate. Writes only on change; force after the VM is rebuilt.
     void sync_lua_session_flags(bool force = false);

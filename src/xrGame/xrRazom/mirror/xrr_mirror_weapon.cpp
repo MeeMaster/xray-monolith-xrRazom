@@ -81,13 +81,13 @@ static CInventoryItem* find_desired_item(const MirrorWeapon& w, CInventoryOwner*
     return by_section;
 }
 
-bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
+bool MirrorRegistry::reconcile_active_weapon(u16 id)
 {
-    auto wit = m_weapons.find(client_id);
+    auto wit = m_weapons.find(id);
     if (wit == m_weapons.end()) return true;
 
     if (!g_pGameLevel) return false;
-    CObject* obj = Level().Objects.net_Find(client_id);
+    CObject* obj = Level().Objects.net_Find(id);
     if (!obj) return false;
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
     if (!io) return false;
@@ -120,32 +120,32 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
     return false;
 }
 
-void MirrorRegistry::reconcile_drawn_weapon(u16 client_id, u8 slot)
+void MirrorRegistry::reconcile_drawn_weapon(u16 id, u8 slot)
 {
     // A timed-out arm keeps its entry for a late-landing item, but no longer owns
     // the slot: the stream's slot applies meanwhile.
-    if (m_weapons.count(client_id))
-        if (reconcile_active_weapon(client_id) || arm_queued(client_id))
+    if (m_weapons.count(id))
+        if (reconcile_active_weapon(id) || arm_queued(id))
             return;
     // Nothing pending: the host's slot is the whole truth.
-    CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(client_id));
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(id));
     if (io && (slot == NO_ACTIVE_SLOT || io->inventory().ItemFromSlot(slot)))
         io->inventory().Activate(slot);
 }
 
-static CXrrPeerAvatar* avatar_of(u16 client_id)
+static CXrrPeerAvatar* avatar_of(u16 id)
 {
-    return smart_cast<CXrrPeerAvatar*>(Level().Objects.net_Find(client_id));
+    return smart_cast<CXrrPeerAvatar*>(Level().Objects.net_Find(id));
 }
 
 // Only ever mints an avatar's machine-local bolt; refuses everything else.
-void MirrorRegistry::spawn_weapon_entity(u16 client_id)
+void MirrorRegistry::spawn_weapon_entity(u16 id)
 {
-    auto wit = m_weapons.find(client_id);
+    auto wit = m_weapons.find(id);
     if (wit == m_weapons.end() || wit->second.section.empty()) return;
     if (!g_pGameLevel) return;
 
-    CObject* owner = Level().Objects.net_Find(client_id);
+    CObject* owner = Level().Objects.net_Find(id);
     if (!owner) return;
 
     // By value: the mint can rehash m_weapons out from under `wit`.
@@ -160,70 +160,70 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     // An NPC's weapon is the host's item: it arrives at the host's id with the
     // creature's rows or as an item fact, never as a local mint.
     Msg("![xrRazom][Client] mirror weapon NOT minted for NPC %u (%s) — empty-handed until "
-        "the host's item lands", client_id, section.c_str());
+        "the host's item lands", id, section.c_str());
 }
 
-bool MirrorRegistry::owner_already_holds_desired(u16 client_id) const
+bool MirrorRegistry::owner_already_holds_desired(u16 id) const
 {
-    auto wit = m_weapons.find(client_id);
+    auto wit = m_weapons.find(id);
     if (wit == m_weapons.end() || wit->second.section.empty()) return false;
     if (!g_pGameLevel) return false;
-    CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(client_id));
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(id));
     if (!io) return false;
     return find_desired_item(wit->second, io) != nullptr;
 }
 
-void MirrorRegistry::queue_arm(u16 client_id)
+void MirrorRegistry::queue_arm(u16 id)
 {
     for (auto& e : m_pending_slot_activations)
-        if (e.client_id == client_id)
+        if (e.id == id)
         {
             e.spawned     = false;
             e.deadline_ms = Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS;
             return;
         }
-    m_pending_slot_activations.push_back({ client_id, false, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
+    m_pending_slot_activations.push_back({ id, false, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
 }
 
-void MirrorRegistry::rearm(u16 client_id)
+void MirrorRegistry::rearm(u16 id)
 {
-    if (m_weapons.find(client_id) == m_weapons.end()) return;
-    if (reconcile_active_weapon(client_id)) return;
+    if (m_weapons.find(id) == m_weapons.end()) return;
+    if (reconcile_active_weapon(id)) return;
     // Re-queueing mid-arm would clear `spawned` and re-mint.
-    if (arm_queued(client_id)) return;
-    queue_arm(client_id);
+    if (arm_queued(id)) return;
+    queue_arm(id);
 }
 
-bool MirrorRegistry::arm_queued(u16 client_id) const
+bool MirrorRegistry::arm_queued(u16 id) const
 {
     for (const auto& e : m_pending_slot_activations)
-        if (e.client_id == client_id) return true;
+        if (e.id == id) return true;
     return false;
 }
 
-void MirrorRegistry::cancel_pending_arm(u16 client_id)
+void MirrorRegistry::cancel_pending_arm(u16 id)
 {
     m_pending_slot_activations.erase(
         std::remove_if(m_pending_slot_activations.begin(), m_pending_slot_activations.end(),
-            [client_id](const PendingSlotActivate& e) { return e.client_id == client_id; }),
+            [id](const PendingSlotActivate& e) { return e.id == id; }),
         m_pending_slot_activations.end());
     m_pending_weapon_changes.erase(
         std::remove_if(m_pending_weapon_changes.begin(), m_pending_weapon_changes.end(),
-            [client_id](const PendingWeaponChange& e) { return e.id == client_id; }),
+            [id](const PendingWeaponChange& e) { return e.id == id; }),
         m_pending_weapon_changes.end());
 }
 
-void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state,
+void MirrorRegistry::ensure_weapon(u16 id, u8 slot, pcstr section, u8 addon_state,
                                    u16 item_id)
 {
     if (!g_pGameLevel) return;
 
-    CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(client_id));
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(id));
     if (!io) return;
 
     if (slot == 0)
     {
-        m_weapons.erase(client_id);
+        m_weapons.erase(id);
         io->inventory().Activate(0);
         return;
     }
@@ -240,19 +240,19 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
         if (0 == xr_strcmp(held->object().cNameSect().c_str(), section)
             && (!id_known || held->object().ID() == item_id))
         {
-            m_weapons.erase(client_id);
+            m_weapons.erase(id);
             apply_addons(held, addon_state);
             return;
         }
 
-    MirrorWeapon& w = m_weapons[client_id];
+    MirrorWeapon& w = m_weapons[id];
     w.section     = section;
     w.slot        = slot;
     w.addon_state = addon_state;
     w.item_id     = id_known ? item_id : u16(-1);
 
-    if (!reconcile_active_weapon(client_id))
-        queue_arm(client_id);
+    if (!reconcile_active_weapon(id))
+        queue_arm(id);
 }
 
 void MirrorRegistry::drain_pending_slot_activations()
@@ -262,26 +262,26 @@ void MirrorRegistry::drain_pending_slot_activations()
     auto it = std::remove_if(m_pending_slot_activations.begin(), m_pending_slot_activations.end(),
         [this](PendingSlotActivate& e)
         {
-            if (!Level().Objects.net_Find(e.client_id))
+            if (!Level().Objects.net_Find(e.id))
                 return true;
 
-            if (reconcile_active_weapon(e.client_id))
+            if (reconcile_active_weapon(e.id))
                 return true;
 
             // Activate() doesn't update GetActiveSlot() within the calling frame, so
             // a held weapon is only waiting on activation.
-            const bool held = owner_already_holds_desired(e.client_id);
+            const bool held = owner_already_holds_desired(e.id);
 
-            const bool held_or_coming = held || xrr_avatar_gear_pending(e.client_id);
+            const bool held_or_coming = held || xrr_avatar_gear_pending(e.id);
 
             // Only a bolt is minted; any other weapon is the host's item, re-armed when it lands.
-            const auto wit = m_weapons.find(e.client_id);
-            const bool is_avatar = avatar_of(e.client_id) != nullptr;
+            const auto wit = m_weapons.find(e.id);
+            const bool is_avatar = avatar_of(e.id) != nullptr;
             const bool mintable  = wit != m_weapons.end() && xrr_section_is_bolt(wit->second.section.c_str());
 
             if (!e.spawned && mintable && is_avatar && !held_or_coming)
             {
-                spawn_weapon_entity(e.client_id);
+                spawn_weapon_entity(e.id);
                 e.spawned     = true;
                 e.deadline_ms = Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS;
             }
@@ -289,19 +289,19 @@ void MirrorRegistry::drain_pending_slot_activations()
             {
                 if (!e.spawned && !held && (mintable || !is_avatar))
                 {
-                    spawn_weapon_entity(e.client_id);
+                    spawn_weapon_entity(e.id);
                     e.spawned     = true;
                     e.deadline_ms = Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS;
                 }
                 else
                 {
                     pcstr want = "?";
-                    if (auto wit = m_weapons.find(e.client_id); wit != m_weapons.end())
+                    if (auto wit = m_weapons.find(e.id); wit != m_weapons.end())
                         want = wit->second.section.c_str();
                     int   in_inv   = -1;    // -1 = owner unresolved
                     u32   act_slot = 0;
                     pcstr act_sec  = "";
-                    if (CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(e.client_id)))
+                    if (CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(e.id)))
                     {
                         in_inv = 0;
                         for (CInventoryItem* item : io->inventory().m_all)
@@ -315,7 +315,7 @@ void MirrorRegistry::drain_pending_slot_activations()
                             act_sec = act->object().cNameSect().c_str();
                     }
                     Msg("![xrRazom][Client] mirror weapon arm timeout: client=%u want=%s in_inv=%d act_slot=%u act=%s",
-                        e.client_id, want, in_inv, act_slot, act_sec);
+                        e.id, want, in_inv, act_slot, act_sec);
                     return true;
                 }
             }

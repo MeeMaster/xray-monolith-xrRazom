@@ -180,9 +180,8 @@ protected:
 	void SelectVelocities();
 
 public:
-	// xrRazom: needs to sample the resolved action (same logic vanilla
-	// SelectAnimation applies) for the AI broadcast — host's m_tAction alone
-	// is just a baseline and stays at ACT_STAND_IDLE for path-driven chase.
+	// xrRazom: public for the AI broadcast; m_tAction stays ACT_STAND_IDLE through a
+	// path-driven chase, so the action SelectAnimation resolves is sampled here.
 	EAction GetActionFromPath();
 protected:
 	EAction VelocityIndex2Action(u32 velocity_index);

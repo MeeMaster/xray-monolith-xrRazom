@@ -10,13 +10,14 @@
 #include "../sync/xrr_pstor_essentials.h"
 #include "../sync/xrr_rename_sync.h"
 #include "xrr_transport.h"
+#include "string_table.h"
 #include <cstring>
 #include <algorithm>
 
 // Bump on any change to an existing message's payload, to which objects a message
 // carries, or to HELLO's own shape. The message set needs no bump: HELLO's
 // message-table fingerprint covers it.
-static constexpr u8 XRR_PROTOCOL_VERSION = 152;
+static constexpr u8 XRR_PROTOCOL_VERSION = 153;
 
 // Display version only; nothing rejects on it.
 static constexpr pcstr XRR_MOD_VERSION = "1.4";
@@ -447,13 +448,15 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
                             const xr_vector<u8>& raw,
                             XrrNetManager& mgr)
 {
+    // An unreadable HELLO comes from a skewed build, so the player gets the version wording.
     if (raw.size() <= 1)
     {
         Msg("[xrRazom] Empty HELLO from peer — closing");
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "bad hello", false);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_version_mismatch", false);
         return;
     }
     XrrReader rd(raw.data() + 1, raw.size() - 1);
+    const STRING_VALUE unknown_nick = CStringTable().translate("ui_xrr_join_unknown_player");
 
     // Gated on the leading byte alone: the rest is the other build's wire format.
     u8 proto_ver = rd.r_u8();
@@ -461,7 +464,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     {
         Msg("[xrRazom] HELLO rejected: protocol version mismatch (got %u, want %u)",
             proto_ver, XRR_PROTOCOL_VERSION);
-        mgr.queue_join_notice("player", "reject", "ui_xrr_version_mismatch");
+        mgr.queue_join_notice(unknown_nick.c_str(), "reject", "ui_xrr_version_mismatch");
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_version_mismatch", false);
         return;
     }
@@ -481,12 +484,12 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     if (!rd.good() || !manifest_ok)
     {
         Msg("[xrRazom] Malformed HELLO from peer");
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "bad hello", false);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_version_mismatch", false);
         return;
     }
 
     xr_string nick_str(nickname.ptr, nickname.len);
-    pcstr notice_nick = nick_str.empty() ? "player" : nick_str.c_str();
+    pcstr notice_nick = nick_str.empty() ? unknown_nick.c_str() : nick_str.c_str();
 
     // To the player a slot-table skew is a version skew, so it gets that wording.
     if (tbl_hash != xrr_msg_table_fingerprint())

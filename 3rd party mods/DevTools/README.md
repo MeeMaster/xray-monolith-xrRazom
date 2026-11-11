@@ -7,7 +7,9 @@ Test environment only — `Bundle = 'None'` in `lib\xrr-common.ps1`, so no relea
 zip carries it.
 
 - **Author:** CDEV
-- **Source:** https://www.moddb.com/mods/anomaly-devtools
+- **Source:** https://www.moddb.com/mods/anomaly-devtools — the link the package's
+  own README gives; it returned 404 on 2026-11-10, and ModDB's mod and addon
+  searches found nothing for "devtools".
 - **Original package:** `Anomaly_DevTools_v1.3.5.zip` (its `meta.ini` and docs
   still say 1.3.0). Its `README.md` / `documentation.md` are not staged.
 
@@ -15,7 +17,8 @@ zip carries it.
 
 The mod's files are **gitignored**: another author's redistributable content.
 To rebuild the working tree, extract the zip's `gamedata\` into
-`3rd party mods/DevTools/gamedata/`.
+`3rd party mods/DevTools/gamedata/`, or run `tools\fetch_mods.ps1 -From <folder>`
+on the folder holding the zip.
 
 ## Deployment
 

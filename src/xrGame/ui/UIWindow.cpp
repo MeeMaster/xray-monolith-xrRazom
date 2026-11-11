@@ -330,11 +330,9 @@ void CUIWindow::DetachChild(CUIWindow* pChild)
 
 	erase_capture_subtree(pChild);
 
-	// Keyboard capture propagates up the whole ancestor chain, so a captured
-	// child leaving the tree leaves every ancestor pointing at it. Nothing else
-	// drops it: a click a button consumes as a mouse action never reaches
-	// CUICustomEdit::OnKeyboardAction, where a click outside the box would have
-	// committed and released.
+	// Keyboard capture propagates up the whole ancestor chain, so a captured child
+	// leaving the tree leaves every ancestor pointing at it; a click consumed as a
+	// mouse action never reaches CUICustomEdit::OnKeyboardAction to release it.
 	if (m_pKeyboardCapturer == pChild)
 		SetKeyboardCapture(pChild, false);
 

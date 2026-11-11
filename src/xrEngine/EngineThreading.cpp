@@ -125,10 +125,9 @@ void XRay::Engine::CalculateBonesThread()
 		}
 	}
 
-	// xrRazom: the query above centres on the host camera, so an NPC near a peer
-	// would get no bones at all. Host bones feed AI (eye, aim, IK root motion) in
-	// every direction, so each peer gets an any-angle sphere, plus a sightline
-	// while it is scoped. The peer's own screen never reads host bones.
+	// xrRazom: the query above centres on the host camera, but host bones feed AI
+	// (eye, aim, IK root motion) in every direction, so each peer gets an any-angle
+	// sphere, plus a sightline while scoped. A peer's screen never reads host bones.
 	static XrrPeerAnchor s_xrr_peers[8];
 	const u32 xrr_peer_count = xrr_peer_anchors(s_xrr_peers, 8);
 	if (xrr_peer_count)
@@ -207,9 +206,7 @@ void XRay::Engine::CalculateBonesThread()
 
 				s_xrr_seen.insert(spatial.get());
 
-				// Sort key = distance to the viewer that admitted it (the peer,
-				// not the host camera) — keeps the nearest-first order meaningful
-				// for these entries if a per-frame budget cap is ever added.
+				// Keyed by distance to the admitting peer, not to the host camera.
 				spatialsSnapshot.emplace_back(spatial, pKin, d_sq);
 			}
 		}

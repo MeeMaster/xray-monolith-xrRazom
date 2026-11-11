@@ -27,15 +27,15 @@ static constexpr u32   ART_KEEPALIVE_MS  = 2000;           // refresh vs lost un
 struct ArtSentState { Fvector pos; u16 vertex; u32 last_ms; };
 static std::unordered_map<u16, ArtSentState> s_art_sent;
 
-void xrr_artifact_register(u16 local_id)
+void xrr_artifact_register(u16 id)
 {
-    s_known_artifacts.insert(local_id);
+    s_known_artifacts.insert(id);
 }
 
-void xrr_artifact_unregister(u16 local_id)
+void xrr_artifact_unregister(u16 id)
 {
-    s_known_artifacts.erase(local_id);
-    s_art_sent.erase(local_id);
+    s_known_artifacts.erase(id);
+    s_art_sent.erase(id);
 }
 
 // Reveal echo suppression
@@ -43,25 +43,25 @@ void xrr_artifact_unregister(u16 local_id)
 struct RevealEntry { u16 id; u32 expire; };
 static xr_vector<RevealEntry> s_remote_reveals;
 
-bool xrr_is_remote_reveal(u16 local_id)
+bool xrr_is_remote_reveal(u16 id)
 {
     const u32 now = Device.dwTimeGlobal;
     for (auto it = s_remote_reveals.begin(); it != s_remote_reveals.end(); )
     {
         if (now > it->expire) { it = s_remote_reveals.erase(it); continue; }
-        if (it->id == local_id) return true;
+        if (it->id == id) return true;
         ++it;
     }
     return false;
 }
 
-static void mark_remote_reveal(u16 local_id)
+static void mark_remote_reveal(u16 id)
 {
     for (auto& e : s_remote_reveals)
     {
-        if (e.id == local_id) { e.expire = Device.dwTimeGlobal + 6000; return; }
+        if (e.id == id) { e.expire = Device.dwTimeGlobal + 6000; return; }
     }
-    s_remote_reveals.push_back({ local_id, Device.dwTimeGlobal + 6000 });
+    s_remote_reveals.push_back({ id, Device.dwTimeGlobal + 6000 });
 }
 
 static u32 s_last_beep_send = 0;
@@ -147,13 +147,11 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
     mgr->send_rpc_all_unreliable(XrrMsgType::ARTIFACT_POS, w.buf);
 }
 
-static u16 resolve_artifact_id(u32 host_id)
+static bool is_artifact_id(u32 id)
 {
-    if (host_id > 0xFFFF) return u16(-1);
-    CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
-    if (obj && smart_cast<CArtefact*>(obj))
-        return static_cast<u16>(host_id);
-    return u16(-1);
+    if (id > 0xFFFF) return false;
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(id));
+    return obj && smart_cast<CArtefact*>(obj);
 }
 
 void xrr_handle_artifact_pos(XrrReader& rd)
@@ -164,16 +162,13 @@ void xrr_handle_artifact_pos(XrrReader& rd)
 
     for (u8 i = 0; i < count; ++i)
     {
-        const u16 host_id       = rd.r_u16();
+        const u16 id            = rd.r_u16();
         const float tx          = rd.r_f32();
         const float ty          = rd.r_f32();
         const float tz          = rd.r_f32();
         const u16 host_vertex   = rd.r_u16();
 
-        const u16 local_id = resolve_artifact_id(static_cast<u32>(host_id));
-        if (local_id == u16(-1)) continue;
-
-        CObject* obj = Level().Objects.net_Find(local_id);
+        CObject* obj = Level().Objects.net_Find(id);
         if (!obj) continue;
 
         CArtefact* af = smart_cast<CArtefact*>(obj);
@@ -219,15 +214,15 @@ void xrr_handle_artifact_pos(XrrReader& rd)
 
 // Artifact reveal sync
 
-void xrr_on_artifact_revealed(u16 local_id)
+void xrr_on_artifact_revealed(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
 
-    if (xrr_is_remote_reveal(local_id)) return;
+    if (xrr_is_remote_reveal(id)) return;
 
     XrrWriter w;
-    w.w_u32(local_id);
+    w.w_u32(id);
 
     mgr->send_up_or_fanout(XrrMsgType::ARTIFACT_REVEAL, w.buf);
 }
@@ -236,23 +231,17 @@ void xrr_handle_artifact_reveal(XrrReader& rd)
 {
     if (!g_pGameLevel) return;
 
-    const u32 host_id = rd.r_u32();
+    const u32 id32 = rd.r_u32();
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    u16 local_id;
-    if (mgr->is_host())
-        local_id = static_cast<u16>(host_id);
-    else
-    {
-        local_id = resolve_artifact_id(host_id);
-        if (local_id == u16(-1)) return;
-    }
+    if (!mgr->is_host() && !is_artifact_id(id32)) return;
+    const u16 id = static_cast<u16>(id32);
 
-    mark_remote_reveal(local_id);
+    mark_remote_reveal(id);
 
-    CObject* obj = Level().Objects.net_Find(local_id);
+    CObject* obj = Level().Objects.net_Find(id);
     if (!obj) return;
 
     CArtefact* af = smart_cast<CArtefact*>(obj);
@@ -264,7 +253,7 @@ void xrr_handle_artifact_reveal(XrrReader& rd)
 static u32 s_last_reveal_ping = 0;
 static constexpr u32 REVEAL_PING_MS = 500;
 
-void xrr_reveal_keepalive(u16 local_id)
+void xrr_reveal_keepalive(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
@@ -274,7 +263,7 @@ void xrr_reveal_keepalive(u16 local_id)
     s_last_reveal_ping = now;
 
     XrrWriter w;
-    w.w_u32(local_id);
+    w.w_u32(id);
 
     if (mgr->is_host())
         mgr->send_rpc_all_unreliable(XrrMsgType::ARTIFACT_REVEAL, w.buf);
@@ -324,16 +313,16 @@ void xrr_handle_detector_beep(XrrReader& rd)
         }
     }
 
-    const u16 cid = mgr->dummies().client_id(sender_netid);
-    if (cid == u16(-1))
+    const u16 avatar_id = mgr->dummies().avatar_id(sender_netid);
+    if (avatar_id == u16(-1))
     {
         Msg("![xrRazom] DETECTOR_BEEP: no dummy mapping for netid=%llu", sender_netid);
         return;
     }
-    CObject* dummy = Level().Objects.net_Find(cid);
+    CObject* dummy = Level().Objects.net_Find(avatar_id);
     if (!dummy)
     {
-        Msg("![xrRazom] DETECTOR_BEEP: dummy %u offline (netid=%llu)", cid, sender_netid);
+        Msg("![xrRazom] DETECTOR_BEEP: dummy %u offline (netid=%llu)", avatar_id, sender_netid);
         return;
     }
     const Fvector proxy_pos = dummy->Position();

@@ -31,7 +31,7 @@ Bullet list of hard rules for this codebase:
 - XrrMsgType messages require symmetry across 4 locations: enum entry, writer (xrr_net_manager_send.cpp), reader+dispatch (xrr_net_rpc.cpp), Lua handler
 - Writer field order must exactly match reader field order
 - No new string-eval RPC calls (no loadstring / dofile in net handlers)
-- Never edit D:/Games/.../gamedata — edits go in repo at xrRazom/gamedata/scripts/
+- Never edit an install's `gamedata` — edits go in repo at xrRazom/gamedata/scripts/
 - Add only the task-required constraints; omit any that don't apply
 
 ### Acceptance criteria

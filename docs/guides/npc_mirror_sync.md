@@ -314,7 +314,7 @@ hitting peer, and the hit-then-death order. This section is what xrRazom adds ar
   reliably to the host.
 
 **Host, apply** (`xrr_handle_peer_npc_hit`).
-- The attacker is the sender's avatar (`dummies().host_id(netid)`). With no avatar yet the hit is
+- The attacker is the sender's avatar (`dummies().avatar_id(netid)`). With no avatar yet the hit is
   logged and dropped.
 - A dead target whose physics shell is active gets a zero-damage `applyHit` impulse, the ragdoll shove,
   and nothing else: no damage, no echo.
@@ -989,8 +989,6 @@ The stream is quiet by design. What there is:
   …` (the PBA peer half stayed off); `momopate_pba_tweaks missing …`.
 - `[xrRazom][companion] npcx snapshot: N infos (M chunks) -> peer …` at a join with companions;
   `[xrRazom][companion] trade-buy: … is not assigned … — refused`.
-- `XRR_TRACE_MONSTER_LOCO` (`ai/xrr_ai_broadcast.cpp`) turns on `[xrRazom][monster-bcast]` per-monster
-  traces; it is a compile-time switch.
 
 To see what an install was running with, read the `xrr_` console-variable block near the top of its
 log: a reset `user.ltx` (for example `xrr_host_session off`) shows there before it shows as a join

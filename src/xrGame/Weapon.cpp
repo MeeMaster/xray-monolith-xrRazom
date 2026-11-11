@@ -1049,8 +1049,8 @@ BOOL CWeapon::net_Spawn(CSE_Abstract* DC)
 	
 	if (m_modular_attachments && m_cur_scope == 0 && (m_flagsAddOnState & CSE_ALifeItemWeapon::eWeaponAddonScope) != 0 && m_scopes.size() > 1)
 	{
-		// The server entity remembers the optic (a pre-129 save or an all.spawn
-		// weapon has 0 there); the roll is only for a weapon that never had one.
+		// The server entity remembers the optic (0 from a save without the field or an all.spawn weapon);
+		// the roll is only for a weapon that never had one.
 		m_cur_scope = (E->m_cur_scope > 0 && E->m_cur_scope < m_scopes.size())
 			? E->m_cur_scope
 			: u8(::Random.randI(1, m_scopes.size()));
@@ -1271,19 +1271,9 @@ void CWeapon::shedule_Update(u32 dT)
 
 BOOL CWeapon::AlwaysTheCrow()
 {
-	// xrRazom: an NPC's active weapon is a separate CObject still on the vanilla
-	// host-camera crow throttle. CWeaponMagazined::state_Fire emits at most one shot
-	// per UpdateCL, so when the owner is near a remote peer but far from the host (and
-	// off the host's frustum) the weapon decays to schedule-rate UpdateCL (~1 Hz at
-	// >=200 m) and the NPC's effective fire rate collapses to ~1 shot/s — the peer then
-	// receives ~1 NPC_SHOTS/s and the host barely deals damage. make-me-crow only force-
-	// crows the stalker body (CAI_Stalker::AlwaysTheCrow), not the gun it holds. Close
-	// the gap: keep the weapon full-rate while its owner sits inside any peer's bubble.
-	// Test the OWNER's membership (already force-crowed → fresh every frame), not the
-	// weapon's own XFORM, which only refreshes when the host actually renders the NPC.
-	// Host-only; xrr_peer_wants_crow_id is false on peer / single-player / peerless
-	// host (empty crow set), so the vanilla path is byte-for-byte unchanged when no
-	// session is active.
+	// xrRazom: state_Fire shoots at most once per UpdateCL and the body's force-crow does not reach
+	// the gun, so near a peer but far from the host the NPC would fire at schedule rate. Tests the
+	// owner, crowed every frame, not this XFORM, which refreshes only when the host renders the NPC.
 	if (CObject* owner = H_Parent())
 		if (xrr_peer_wants_crow_id(static_cast<u16>(owner->ID())))
 			return TRUE;
@@ -1292,16 +1282,14 @@ BOOL CWeapon::AlwaysTheCrow()
 
 float CWeapon::shedule_Scale()
 {
-	// xrRazom companion to AlwaysTheCrow: scale by the nearest of {camera, peer avatar}
-	// so a held weapon's first tick bootstraps the crow promptly. Measured from the owner
-	// on every machine (vanilla uses the weapon's own position); only the peer term is gated.
+	// xrRazom companion to AlwaysTheCrow: on a host with peers, scale by the nearest of
+	// {camera, peer avatar} so a held weapon's first tick bootstraps the crow promptly.
+	// Measured from the owner, since this XFORM is stale while the host does not render it.
 	if (CObject* owner = H_Parent())
 	{
-		float nearest_sq = Device.vCameraPosition.distance_to_sqr(owner->Position());
 		const float peer_sq = xrr_nearest_peer_dist_sq(owner->Position());
-		if (peer_sq >= 0.f && peer_sq < nearest_sq)
-			nearest_sq = peer_sq;
-		return _sqrt(nearest_sq) / 200.f;
+		if (peer_sq >= 0.f)
+			return _sqrt(_min(peer_sq, Device.vCameraPosition.distance_to_sqr(owner->Position()))) / 200.f;
 	}
 	return inherited::shedule_Scale();
 }
@@ -1885,10 +1873,8 @@ BOOL CWeapon::CheckForMisfire()
 {
 	if (OnClient()) return FALSE;
 
-	// xrRazom: peer avatars and mirror NPCs replay their owner's shots verbatim;
-	// misfire is decided on the owning machine.
-	// Rolling it here (or running the rank-keyed jam script for a profile-less
-	// clone) both desyncs and crashes. Never misfire for a replayed weapon.
+	// xrRazom: a replayed weapon's misfire is decided on the owning machine; a local roll
+	// desyncs, and the rank-keyed jam script crashes on a profile-less clone.
 	if (xrr_is_remote_authored(H_Parent()))
 		return FALSE;
 
@@ -2284,28 +2270,9 @@ void CWeapon::SwitchState(u32 S)
 
 	SetNextState(S);
 
-	// xrRazom: additionally fan the LOCAL player's own weapon-state edge out to
-	// remote machines' avatars (reliable, ordered WPN_STATE_EDGE). The vanilla
-	// same-process GE_WPN_STATE_CHANGE self-echo below still drives our own
-	// OnStateSwitch (HUD reload etc.); this is the extra remote fan-out that the
-	// avatar receives via CXrrPeerAvatar::apply_weapon_edge → OnStateSwitch.
-	// Read GetState()/IsPending() BEFORE the transition is applied on the receive
-	// side (SetNextState only set m_nextState; SetState runs later in OnStateSwitch).
-	// Allowlist: eReload / eBore, plus the leave-reload eIdle release.
-	// eSwitch (GL toggle) does NOT relay from here: sampling cur==eIdle at
-	// SwitchState time raced the deferred GE self-echo — a toggle pressed right
-	// after firing flipped locally (state idle again by dispatch time) but never
-	// sent an edge. The toggle relays from CWeaponMagazinedWGrenade::
-	// OnStateSwitch's SwitchMode() SUCCESS branch instead, the point where the
-	// flip actually happens, carrying the post-flip mode as an absolute.
-	// eFire/eFire2 stay on ACTOR_SHOTS — EXCEPT the knife: its melee swings
-	// never reach CShootingObject::FireStart (no OnShot, nothing feeds
-	// ACTOR_SHOTS), and light-vs-heavy picks different third-person clips
-	// (all_attack_0/1), so knife eFire/eFire2 relay from here. eAim* stay
-	// flag-only (xrr_set_zoom_state); draw/holster ride PLAYER_EQUIPPED's slot.
-	// Gated ParentIsLocalActor + active-item so it never fires for NPC / mirror /
-	// peer-avatar weapons (those are receivers); the bridge no-ops outside a
-	// session (solo = byte-for-byte vanilla).
+	// xrRazom: relays the local player's reload / bore edges to remote avatars. The GL toggle relays
+	// from CWeaponMagazinedWGrenade::OnStateSwitch, where the flip happens. Knife swings never reach
+	// FireStart (so no ACTOR_SHOTS), and light vs heavy pick different clips, so they relay here.
 	{
 		const u32 cur = GetState();   // state being left
 		bool relay_edge;
@@ -3370,9 +3337,8 @@ void CWeapon::OnStateSwitch(u32 S, u32 oldState)
 		}
 	}
 
-	// xrRazom: ParentIsLocalActor, not ParentIsActor — Actor() is the LOCAL player.
-	// A peer avatar's weapon entering a non-idle state (reload replay now routes
-	// through OnStateSwitch) must not clear the OBSERVER's own safemode.
+	// xrRazom: ParentIsLocalActor — Actor() is the local player, so a peer avatar's weapon
+	// replaying a reload must not clear the observer's safemode.
 	if (ParentIsLocalActor() && smart_cast<CActor*>(H_Parent())->inventory().ActiveItem() == this && GetState() != eIdle)
 		Actor()->set_safemode(false);
 }

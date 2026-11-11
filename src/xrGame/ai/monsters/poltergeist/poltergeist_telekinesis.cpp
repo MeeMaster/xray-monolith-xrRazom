@@ -55,14 +55,10 @@ void CPolterTele::update_schedule()
 	if (!m_object->g_Alive() || m_object->get_actor_ignore())
 		return;
 
-	const CEntityAlive* enemy = m_object->EnemyMan.get_enemy();
-	if (!enemy)
-		return;
-
-	Fvector const enemy_pos = enemy->Position();
-	float const dist2enemy = enemy_pos.distance_to(m_object->Position());
-
-	if (dist2enemy > m_pmt_distance)
+	// xrRazom: in solo the only candidate is the actor, as vanilla.
+	CEntityAlive* target = const_cast<CEntityAlive*>(xrr_pick_player_target(
+		m_object->EnemyMan.get_enemy(), m_object->Position(), &tele_can_target, this));
+	if (!target)
 		return;
 
 	if (m_object->get_current_detection_level() < m_object->get_detection_success_level())
@@ -73,7 +69,7 @@ void CPolterTele::update_schedule()
 	case eStartRaiseObjects:
 		if (m_time + m_time_next < time())
 		{
-			if (!tele_raise_objects())
+			if (!tele_raise_objects(target))
 				m_state = eRaisingObjects;
 
 			m_time = time();
@@ -101,7 +97,7 @@ void CPolterTele::update_schedule()
 	case eFireObjects:
 		if (m_time + m_time_next < time())
 		{
-			tele_fire_objects();
+			tele_fire_objects(target);
 
 			m_time = time();
 			m_time_next = m_pmt_time_to_wait_in_objects / 2 + Random.randI(m_pmt_time_to_wait_in_objects / 2);
@@ -121,6 +117,12 @@ void CPolterTele::update_schedule()
 		}
 		break;
 	}
+}
+
+bool CPolterTele::tele_can_target(const CEntityAlive* e, void* ctx)
+{
+	const CPolterTele* self = static_cast<const CPolterTele*>(ctx);
+	return e->Position().distance_to(self->m_object->Position()) <= self->m_pmt_distance;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -197,7 +199,7 @@ bool CPolterTele::trace_object(CObject* obj, const Fvector& target)
 }
 
 extern BOOL g_telekinetic_objects_include_corpses;
-void CPolterTele::tele_find_objects(xr_vector<CObject*>& objects, const Fvector& pos)
+void CPolterTele::tele_find_objects(xr_vector<CObject*>& objects, const Fvector& pos, CEntityAlive* target)
 {
 	m_nearest.clear_not_free();
 	Level().ObjectSpace.GetNearest(m_nearest, pos, m_pmt_radius, NULL);
@@ -217,51 +219,46 @@ void CPolterTele::tele_find_objects(xr_vector<CObject*>& objects, const Fvector&
 			(obj == m_object) ||
 			m_object->CTelekinesis::is_active_object(obj) ||
 			!obj->m_pPhysicsShell->get_ApplyByGravity() ||
-			// xrRazom: vanilla predicate is (itm && itm->IsQuestItem()); in an
-			// active co-op session artefacts are additionally excluded — they ride
-			// their own sync channel and is_physics_prop keeps them off
-			// PHYS_STATE_BULK, so a grabbed artefact's flight would never
-			// replicate to peers.
+			// xrRazom: artefacts are kept off PHYS_STATE_BULK (is_physics_prop), so a
+			// grabbed one's flight would never reach peers.
 			(itm && (itm->IsQuestItem()
 			         || (xrr_session_active() && smart_cast<CArtefact*>(obj)))))
 			continue;
 
 
-		const CEntityAlive* enemy = m_object->EnemyMan.get_enemy();
-		if (!enemy) enemy = Actor();
-		if (!enemy) continue;
-
 		Fvector center;
-		const_cast<CEntityAlive*>(enemy)->Center(center);
+		target->Center(center);
 
-		if (trace_object(obj, center) || trace_object(obj, get_head_position(const_cast<CEntityAlive*>(enemy))))
+		if (trace_object(obj, center) || trace_object(obj, get_head_position(target)))
 			objects.push_back(obj);
 	}
 }
 
-bool CPolterTele::tele_raise_objects()
+bool CPolterTele::tele_raise_objects(CEntityAlive* target)
 {
-	const CEntityAlive* enemy = m_object->EnemyMan.get_enemy();
-	if (!enemy) return true;
-	Fvector const enemy_pos = enemy->Position();
-
+	// find objects near actor
 	xr_vector<CObject*> tele_objects;
 	tele_objects.reserve(20);
 
-	tele_find_objects(tele_objects, enemy_pos);
-	tele_find_objects(tele_objects, m_object->Position());
+	// получить список объектов вокруг врага
+	tele_find_objects(tele_objects, target->Position(), target);
 
-	float dist = enemy_pos.distance_to(m_object->Position());
+	// получить список объектов вокруг монстра
+	tele_find_objects(tele_objects, m_object->Position(), target);
+
+	// получить список объектов между монстром и врагом
+	float dist = target->Position().distance_to(m_object->Position());
 	Fvector dir;
-	dir.sub(enemy_pos, m_object->Position());
+	dir.sub(target->Position(), m_object->Position());
 	dir.normalize();
 
 	Fvector pos;
 	pos.mad(m_object->Position(), dir, dist / 2.f);
-	tele_find_objects(tele_objects, pos);
+	tele_find_objects(tele_objects, pos, target);
 
+	// сортировать и оставить только необходимое количество объектов
 	std::sort(tele_objects.begin(), tele_objects.end(),
-	          best_object_predicate2(m_object->Position(), enemy_pos));
+	          best_object_predicate2(m_object->Position(), target->Position()));
 
 	// оставить уникальные объекты
 	tele_objects.erase(
@@ -335,7 +332,7 @@ struct SCollisionHitCallback :
 	}
 };
 
-void CPolterTele::tele_fire_objects()
+void CPolterTele::tele_fire_objects(CEntityAlive* target)
 {
 	for (u32 i = 0; i < m_object->CTelekinesis::get_objects_total_count(); i++)
 	{
@@ -343,14 +340,11 @@ void CPolterTele::tele_fire_objects()
 		//if (tele_object.get_state() != TS_Fire) {
 		if ((tele_object.get_state() == TS_Raise) || (tele_object.get_state() == TS_Keep))
 		{
-			// xrRazom: target the current enemy (may be a peer proxy), not Actor() unconditionally
-			const CEntityAlive* enemy = m_object->EnemyMan.get_enemy();
-			if (!enemy) return;
 			CPhysicsShellHolder* hobj = tele_object.get_object();
 			VERIFY(hobj);
 
-			const Fvector enemy_pos = get_head_position(const_cast<CEntityAlive*>(enemy));
-			const float fire_time = hobj->Position().distance_to(enemy_pos) / m_pmt_fly_velocity;
+            const Fvector enemy_pos = get_head_position(target);
+            const float fire_time = hobj->Position().distance_to(enemy_pos) / m_pmt_fly_velocity;
 			hobj->set_collision_hit_callback(xr_new<SCollisionHitCallback>(m_object, m_pmt_object_collision_damage));
 			m_object->CTelekinesis::fire_t(hobj, enemy_pos, fire_time);
 			xrr_tele_on_fire_t(m_object->ID(), hobj->ID(),

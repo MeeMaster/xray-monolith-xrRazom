@@ -98,8 +98,7 @@ _G.xrr_remote_info       = _G.xrr_remote_info       or {}
 local function on_actor_info(obj, info_id)
     if not info_id then return end
     local key = tostring(info_id)
-    local pda = XrrPda()
-    if pda and pda:IsApplyingRemoteInfo() then
+    if XrrPda():IsApplyingRemoteInfo() then
         _G.xrr_remote_info[key] = true              -- applied from the wire
         return
     end

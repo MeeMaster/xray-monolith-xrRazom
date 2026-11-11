@@ -180,9 +180,8 @@ CWeapon* wpn_tune_target()
 }
 
 // xrRazom: mode and axis are sticky, set by single presses on keys a modded
-// install leaves free. Vanilla's held chords (LShift/LAlt + Z/X/C + arrows) all
-// collide with GAMMA's own bindings: drop-item, Autolooter, the action wheel,
-// sprint toggle, movement.
+// install leaves free; vanilla's held chords (LShift/LAlt + Z/X/C + arrows) all
+// collide with GAMMA's own bindings.
 static int	g_att_tune_axis		= 0;		// 0/1/2 = x/y/z
 static bool	g_att_tune_rotate	= false;
 

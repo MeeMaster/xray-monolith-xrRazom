@@ -48,10 +48,7 @@ struct SControlJumpData : public ControlCom::IComData
 		u32 velocity_mask;
 	} state_ground;
 
-	// xrRazom mirror entry-state override.  When non-0xFF (set by
-	// CControlManagerCustom::mirror_jump), CControlJump::activate skips
-	// start_jump entirely and seeds the anim state machine from these,
-	// letting eventAnimationEnd drive phase advance from there.
+	// xrRazom: the host's entry state for a mirror's jump; 0xFF runs start_jump.
 	u8 mirror_entry_cur  { 0xFF };
 	u8 mirror_entry_prev { 0xFF };
 };
@@ -104,12 +101,8 @@ class CControlJump : public CControl_ComCustom<SControlJumpData>
 	EStateAnimJump m_anim_state_prev;
 	EStateAnimJump m_anim_state_current;
 
-	// xrRazom: snapshot of (cur, prev) at start_jump time, BEFORE the first
-	// select_next_anim_state() call advances the state machine.  Broadcast tick
-	// reads these via the get_anim_state_*_u8 getters so the wire payload
-	// carries the pre-call entry state — replaying that on the mirror with
-	// activate() preserves the windup (snork) / run-prep (dog/cat/pseudodog)
-	// motion that vanilla writes from the prepare slot.
+	// xrRazom: the state start_jump begins from; replaying it on a mirror keeps the
+	// windup / run-prep motion the prepare slot plays.
 	u8 m_xrr_entry_cur  { 0xFF };
 	u8 m_xrr_entry_prev { 0xFF };
 
@@ -128,17 +121,11 @@ public:
 	bool in_auto_aim();
 	float get_auto_aim_factor() const { return m_auto_aim_factor; }
 	Fvector get_jump_start_pos() const { return m_jump_start_pos; }
-	bool is_in_ground_state() const { return m_anim_state_prev == eStateGround; }
-	// xrRazom: pre-call entry state captured at start_jump() time, used by
-	// broadcast tick on FLAG_MONSTER_JUMP rising edge.  See m_xrr_entry_* in
-	// the private block above for why we need the cached value rather than the
-	// live m_anim_state_*.
+	// xrRazom: sent as MCE_JUMP_BEGIN.
 	u8 get_anim_state_current_u8() const { return m_xrr_entry_cur;  }
 	u8 get_anim_state_prev_u8()    const { return m_xrr_entry_prev; }
-	// xrRazom: peer mirror calls grounding() from FLAG_MONSTER_JUMP_GROUND
-	// rising edge to bridge host's update_frame-driven glide→ground transition
-	// (mirror doesn't tick update_frame so vanilla's is_on_the_ground() never fires).
-	// Moved from private below for that use; vanilla still calls it internally.
+	// xrRazom: public so a peer mirror can call it on MCE_JUMP_GROUND; the mirror
+	// doesn't tick update_frame, so vanilla's is_on_the_ground() never fires there.
 	void grounding();
 	// process jump
 	virtual void update_frame();

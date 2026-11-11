@@ -110,8 +110,7 @@ void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 	xr_free(dest_data);
 	FS.w_close(writer);
 
-	// xrRazom: persist PeerDb sidecar next to the save (refreshes live proxy
-	// relations first). No-op when not hosting / no peers connected.
+	// xrRazom: the PeerDb sidecar beside the save.
 	xrr_on_alife_save(save_name);
 
 #ifdef DEBUG

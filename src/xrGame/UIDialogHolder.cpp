@@ -316,10 +316,8 @@ bool CDialogHolder::IR_UIOnKeyboardPress(int dik)
 	//mouse click
 	if (dik == MOUSE_1 || dik == MOUSE_2 || dik == MOUSE_3)
 	{
-		// A widget under the cursor consumes the click and returns before the
-		// keyboard dispatch below, so the focused control never sees the click
-		// that told it focus had moved on — CUICustomEdit commits there. Hand it
-		// the same notice a rival control taking the capture would have.
+		// A widget under the cursor consumes the click before the keyboard dispatch below, so the
+		// focused control never sees it; send it the notice a rival capture would (CUICustomEdit commits on it).
 		CUIWindow* focus = TIR->GetKeyboardFocus();
 		if (focus && !focus->CursorOverWindow())
 			focus->SendMessage(focus->GetParent(), WINDOW_KEYBOARD_CAPTURE_LOST);

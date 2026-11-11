@@ -314,7 +314,7 @@ static XrrBootHold boot_abort_superseded(XrrNetManager* mgr, pcstr reason)
     }
     mgr->requeue_superseded_boot(front);
 
-    xrr_world_entry().clear_boot_latches();
+    xrr_world_entry().clear_boot_in_flight();
     xrr_world_entry().drop_held_actor_state("boot superseded");
     xrr::worldrows::peer_reset("boot superseded");
     xrr::worldseed::peer_drop_pending();
@@ -463,7 +463,7 @@ void XrrNetManager::reset_level_state()
 // QuickLoad (which never reaches net_Stop); idempotent across both.
 void XrrNetManager::on_level_objects_removed()
 {
-    const size_t dummies = m_dummies.client_ids().size();
+    const size_t dummies = m_dummies.ids().size();
     m_mirrors.clear();
     m_dummies.clear();
     xrr_peer_world_end();

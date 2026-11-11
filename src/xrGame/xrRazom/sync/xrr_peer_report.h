@@ -1,7 +1,7 @@
 #pragma once
 #include <steam/steamnetworkingtypes.h>
 
-class XrrReader;
+struct XrrReader;
 class XrrNetManager;
 struct lua_State;
 struct PeerPlayerData;

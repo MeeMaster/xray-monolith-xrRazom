@@ -20,13 +20,24 @@ Ukrainian voice-overs.
     one lacks these, no path conflict): `sounds/mlr/` (Freedom-base loudspeaker)
     and `sounds/characters_voice/scenario/agroprom/` (Agroprom commander
     megaphone). The Monolith wish-granter calls are already in v1.2.2.
-- **Activation:** `gamedata/configs/localization.ltx` sets `language = ukr`.
+- **Activation:** in-game, Options → Language → `ukr`. The Ukrainizator's own
+  `configs/localization.ltx` (`language = ukr`) is not staged, so the pack does
+  not force the language.
+- **Source:** https://www.moddb.com/mods/stalker-anomaly/addons/na245822
+  (`Ukrainizator_Anomaly_v16-02-25.zip`) and
+  https://www.moddb.com/mods/stalker-anomaly/addons/anomaly-ukrainian-voices
+  (`anomaly_ukrainian-voices_1.2.2.7z`)
 
 ## ⚠️ Payload is not tracked in git
 
 The Ukrainizator translations/textures and the voice-over packs (~210 MB) are
 **gitignored** — they're other authors' redistributable content. Re-fetch them
-from their ModDB pages and extract into `gamedata/` to build with `-UA`.
+from their ModDB pages and extract into `gamedata/` to build with `-UA`: from the
+Ukrainizator zip only `Ukrainizator Anomaly v16-02-25\gamedata` (not the
+`UAH STALKER ANOMALY`, posters or `patch exp framework` folders), and the voice
+pack without its `character_desc_*.xml` copies (above). `tools\fetch_mods.ps1
+-From <folder>` does both from the two downloaded packages; the sounds carried
+over from "Additional Ukrainian Voices" are not in either.
 
 **Tracked here:** this README, our patched `gamedata/scripts/ui_options.script`
 and our `gamedata/scripts/xrr_ua_voices.script` (everything else under
@@ -60,5 +71,4 @@ The mod is **packed** into `db/mods/11_ua_localization_gamedata.db0` (via
 xrCompress + `compressor/build_mod.ltx`) rather than copied loose — one file
 instead of ~6000. The `11_` prefix sorts after `00_modded_exes`, and `db/mods`
 archives override base game data (LocatorAPI: last-registered wins), so the
-packed `localization.ltx` sets the language to `ukr` and the packed
-`ui_options.script` makes it selectable. Skipped under `-SkipGamedata`.
+packed `ui_options.script` makes `ukr` selectable. Skipped under `-SkipGamedata`.

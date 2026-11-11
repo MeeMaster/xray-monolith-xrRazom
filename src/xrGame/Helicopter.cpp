@@ -250,9 +250,7 @@ BOOL CHelicopter::net_Spawn(CSE_Abstract* DC)
 
     renderable.visual->MarkIgnoreOptimization(TRUE);
 
-	// xrRazom: register for host-authoritative sync.  On a peer session this heli
-	// becomes a mirror — turn the engine sound on now since the suppressed ph_heli
-	// scheme never will, so a flying mirror would otherwise be silent.
+	// xrRazom: a mirror's suppressed ph_heli scheme never turns the engine sound on.
 	xrr_on_heli_spawn(this);
 	if (xrr_is_mirror_heli(ID()))
 		TurnEngineSound(true);
@@ -404,9 +402,7 @@ void CHelicopter::UpdateCL()
 	inherited::UpdateCL();
 	CExplosive::UpdateCL();
 
-	// xrRazom: peer-side mirror — host is authoritative.  Render the streamed
-	// transform (snapshot-interpolated), apply host-authoritative lifecycle edges,
-	// and skip all local simulation (movement integrator, weapons, physics death).
+	// xrRazom: a mirror shows the host's heli and runs no simulation of its own.
 	if (xrr_is_mirror_heli(ID()))
 	{
 		const u8 evt = xrr_heli_consume_lifecycle(ID());
@@ -512,10 +508,8 @@ void CHelicopter::shedule_Update(u32 time_delta)
 	if (CPHDestroyable::Destroyed())CPHDestroyable::SheduleUpdate(time_delta);
 	else CPHSkeleton::Update(time_delta);
 
-	// NB: rocket respawn runs on the mirror too — it fires rockets locally via
-	// UpdateWeapons (see UpdateCL), so it needs ammo kept topped up.  The
-	// m_ready_explode self-trigger stays harmless on the mirror (its physics shell
-	// is never enabled, and ExplodeHelicopter is mirror-guarded anyway).
+	// xrRazom: a mirror keeps rocket respawn, as its UpdateWeapons fires rockets locally;
+	// m_ready_explode is harmless there, ExplodeHelicopter being mirror-guarded.
 	if (state() != CHelicopter::eDead)
 	{
 		for (u32 i = getRocketCount(); i < 4; ++i)
@@ -525,10 +519,8 @@ void CHelicopter::shedule_Update(u32 time_delta)
 }
 
 
-// xrRazom: scripts can still issue movement/combat commands to a peer's heli.
-// They're inert on a mirror (UpdateCL skips the integrator), but goByRoundPath
-// allocates a CPatrolPath on each re-issue — so gate the script-callable command
-// setters to no-op on a mirror.
+// xrRazom: the script-callable command setters no-op on a mirror, which runs no
+// integrator; goByRoundPath would still allocate a CPatrolPath per re-issue.
 void CHelicopter::goPatrolByPatrolPath(LPCSTR path_name, int start_idx)
 {
 	if (xrr_is_mirror_heli(ID())) return;

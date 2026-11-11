@@ -213,7 +213,9 @@ PROTECT_API void InitSettings()
 #ifdef DEBUG
     Msg("Updated path to system.ltx is %s", fname);
 #endif // #ifdef DEBUG
+	CInifile::s_record_loaded_files = true;  // xrRazom
 	pSettings = xr_new<CInifile>(fname, TRUE);
+	CInifile::s_record_loaded_files = false;  // xrRazom
 	CHECK_OR_EXIT(0 != pSettings->section_count(),
 	              make_string("Cannot find file %s.\nReinstalling application may fix this problem.", fname));
 
@@ -314,9 +316,7 @@ void destroyConsole()
 
 void destroyEngine()
 {
-	// Idempotent safety net — the main shutdown path calls this earlier (before
-	// SteamAPI_Shutdown), but if some abnormal exit reaches here without that,
-	// destroy() is safe to call again (delete on nullptr is a no-op).
+	// xrRazom: a safety net for an exit that skipped the main shutdown path; repeat calls are safe.
 	xrr_net_global_shutdown();
 	Device.Destroy();
 
@@ -418,7 +418,7 @@ void updateDiscordPresence()
 
 	static char details_buffer[128];
 	static char state_buffer[128];
-
+			
 	// Main Menu
 	if (discord_gameinfo.mainmenu)
 	{
@@ -433,7 +433,7 @@ void updateDiscordPresence()
 			snprintf(state_buffer, 128, discord_strings.paused);
 		else
 			discordPresence.SetDetails("");
-	}
+	}	
 
 	// Loading
 	else if (discord_gameinfo.loadscreen)
@@ -562,7 +562,7 @@ void updateDiscordPresence()
 			discordPresence.GetAssets().SetLargeImage(icon_buffer);
 		}
 	}
-
+	
 	discordPresence.SetState(state_buffer);
 	discord_core->ActivityManager().UpdateActivity(discordPresence, [](discord::Result result) {});
 }
@@ -685,10 +685,8 @@ void Startup()
 
 	// Discord
 	clearDiscordPresence();
-	// Stop the GNS poll thread BEFORE SteamAPI_Shutdown — Steam SDK's
-	// ISteamNetworkingSockets interface lives in steam_api64.dll and disappears
-	// after SteamAPI_Shutdown. Letting the poll thread call RunCallbacks() past
-	// that point crashes in xrr_net_manager.cpp poll_loop.
+	// xrRazom: the GNS poll thread must stop first: ISteamNetworkingSockets lives in
+	// steam_api64.dll and is gone after SteamAPI_Shutdown.
 	xrr_net_global_shutdown();
 	xrr_steam_shutdown();
 
@@ -1043,7 +1041,7 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 	// Create hash
 	u32 pathHash = path_crc32(exePath, xr_strlen(exePath));
 
-	// Create unique mutex name
+	// Create unique mutex name  
 	string256 mutexName = {};
 	xr_sprintf(mutexName, sizeof(mutexName), STALKER_PRESENCE_MUTEX"_%08x", pathHash);
 
@@ -1275,7 +1273,7 @@ int stack_overflow_exception_filter(int exception_code)
 //extern BOOL DllMainOpenAL32(HANDLE module, DWORD reason, LPVOID reserved);
 extern BOOL DllMainXrCore(HANDLE hinstDLL, DWORD ul_reason_for_call, LPVOID lpvReserved);
 extern BOOL DllMainXrPhysics(HANDLE hModule, DWORD ul_reason_for_call, LPVOID lpReserved);
-
+  
 //extern BOOL DllMainXrGame(HANDLE hModule, u32 ul_reason_for_call, LPVOID lpReserved);
 //
 //extern BOOL DllMainXrRenderR1(HANDLE hModule, DWORD  ul_reason_for_call, LPVOID lpReserved);
@@ -1291,7 +1289,7 @@ int APIENTRY WinMain(HINSTANCE hInstance,
   // Initialize LuaJIT low-memory pool FIRST, before any DLLs load and fragment
 	// the lower 2GB address space.
 	XR_EARLY_INIT();
-
+  
 	// Enable per-monitor DPI awareness so GetMonitorInfo returns real pixel sizes.
 	// Without this, monitors with different DPI scaling report wrong resolutions
 	// (e.g. a 1920x1080 secondary monitor reports 2400x1290 when primary is at 125%).

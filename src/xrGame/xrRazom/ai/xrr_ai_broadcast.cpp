@@ -41,12 +41,6 @@
 #include "../../xrEngine/xr_object_list.h"
 #include "object_handler_space.h"
 #include "object_handler_planner.h"
-#include <cstring>
-
-// Substring of CInventoryOwner::Name() to trace; empty = off.
-static const char* XRR_TRACE_NPC_NAME = "";
-
-static const bool XRR_TRACE_MONSTER_LOCO = false;
 
 // File-scope so their capacity, writer buffers included, survives across ticks.
 namespace
@@ -66,24 +60,11 @@ static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 0.01f;  // GetfHealth() is normalized 0..1
 
-// m/s
-static const float VEL_WALK  = 0.5f;
-static const float VEL_RUN   = 2.5f;
-static const float VEL_SPRINT = 4.5f;
-
 namespace {
-
-static u8 derive_velocity_tier(float v)
-{
-    if (v < VEL_WALK)   return 0; // idle / stand
-    if (v < VEL_RUN)    return 1; // walk
-    if (v < VEL_SPRINT) return 2; // run
-    return 3;                      // sprint
-}
 
 static_assert(eAnimCount < 255, "EMotionAnim must fit in u8");
 
-static u8 derive_flags_stalker(CAI_Stalker* s, CWeapon* w, float vel)
+static u8 derive_flags_stalker(CAI_Stalker* s, CWeapon* w)
 {
     u8 flags = 0;
 
@@ -112,38 +93,12 @@ static u8 derive_flags_stalker(CAI_Stalker* s, CWeapon* w, float vel)
         case MonsterSpace::eMentalStatePanic:  flags |= FLAG_MENTAL_HI; break;
         default: break; // eMentalStateFree → 00
     }
-    u8 tier = derive_velocity_tier(vel);
-    if (tier == 2) flags |= FLAG_RUN;
-    if (tier == 3) flags |= FLAG_SPRINT;
     return flags;
 }
 
 static u8 derive_flags_monster(CBaseMonster* m)
 {
     u8 flags = 0;
-
-    const u8 act = m->xrr_action;
-    if (act == ControlCom::eControlJump)
-    {
-        flags |= FLAG_MONSTER_JUMP;
-        auto* jc = m->com_man().get_jump_control();
-        if (jc && jc->is_in_ground_state())
-            flags |= FLAG_MONSTER_JUMP_GROUND;
-    }
-    else if (act == ControlCom::eControlMeleeJump)
-        flags |= FLAG_MONSTER_MELEE;
-
-    if (!(flags & (FLAG_MONSTER_JUMP | FLAG_MONSTER_MELEE)))
-    {
-        EMotionAnim cur = m->anim().GetCurAnim();
-        if (m->anim().is_attacking()
-            || cur == eAnimAttack
-            || cur == eAnimAttackRun
-            || cur == eAnimAttackFromBack
-            || cur == eAnimAttackOnRunLeft
-            || cur == eAnimAttackOnRunRight)
-            flags |= FLAG_MONSTER_MELEE;
-    }
 
     if (auto* bs = smart_cast<CAI_Bloodsucker*>(m))
     {
@@ -200,53 +155,6 @@ static u8 derive_slot_stalker(CAI_Stalker* s)
     return static_cast<u8>(s->inventory().GetActiveSlot() & 0xFF);
 }
 
-static void trace_npc_state(CAI_Stalker* s, u32 host_id, u32 tick, u8 flags,
-                             u8 slot, float velocity, u32 planner_state)
-{
-    if (!XRR_TRACE_NPC_NAME || !XRR_TRACE_NPC_NAME[0]) return;
-
-    const char* cname = static_cast<CInventoryOwner*>(s)->Name();
-    if (!cname || !std::strstr(cname, XRR_TRACE_NPC_NAME)) return;
-
-    CWeapon* w = smart_cast<CWeapon*>(s->inventory().ActiveItem());
-    const bool strapped_host = w ? w->strapped_mode() : false;
-    const bool can_strap     = w ? w->can_be_strapped() : false;
-    const u32  planner_st    = s->CObjectHandler::planner().current_action_state_id();
-
-    static u32 s_last_trace_tick  = 0;
-    static u8  s_last_flags       = 0xFF;
-    static int s_last_mental      = -1;
-    static u32 s_last_planner     = u32(-1);
-
-    const int  cur_mental = (int)s->movement().mental_state();
-    const bool changed = (flags != s_last_flags)
-                      || (cur_mental != s_last_mental)
-                      || (planner_st != s_last_planner);
-
-    if (changed || (tick - s_last_trace_tick >= HEARTBEAT_TICKS))
-    {
-        s_last_trace_tick  = tick;
-        s_last_flags       = flags;
-        s_last_mental      = cur_mental;
-        s_last_planner     = planner_st;
-        Msg("[xrRazom][AI-trace][HOST %s id=%u t=%u] scripted=%d anim_ctrl=%d "
-            "body=%d mental=%d move=%d slot=%u vel=%.2f vtier=%u strap=%d "
-            "can_strap=%d planner=%u -> flags=0x%02x%s",
-            cname, host_id, tick,
-            (int)s->bfScriptAnimation(),
-            (int)s->animation_movement_controlled(),
-            (int)s->movement().body_state(),
-            cur_mental,
-            (int)s->movement().movement_type(),
-            (unsigned)slot, velocity,
-            (unsigned)derive_velocity_tier(velocity),
-            (int)strapped_host, (int)can_strap,
-            (unsigned)planner_st,
-            (unsigned)flags,
-            changed ? " CHG" : "");
-    }
-}
-
 } // namespace
 
 struct AiEntityState
@@ -256,7 +164,6 @@ struct AiEntityState
     float   torso_yaw    { 0.f };
     float   torso_pitch  { 0.f };
     float   health       { 0.f };
-    float   velocity     { 0.f };
     u8      flags        { 0 };
     u8      slot         { 0xFF };
     u8      vtier        { 0 };
@@ -270,7 +177,7 @@ struct AiEntityState
     bool    torch_on     { false };  // stalker head-torch deployed + lit (AI_TORCH)
 };
 
-static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_id, u32 tick,
+static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 tick,
                                   AiSentState& sent)
 {
     out.scripted = s->bfScriptAnimation() || s->animation_movement_controlled();
@@ -278,14 +185,7 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
     PIItem   aw = s->inventory().ActiveItem();
     CWeapon* w  = smart_cast<CWeapon*>(aw);
 
-    // Not gated on out.scripted: the flags need it for animation-movement-controlled NPCs.
-    float vel = 0.f;
-    if (!s->bfScriptAnimation())
-        if (auto* phys = s->character_physics_support())
-            if (auto* mc = phys->movement())
-                vel = mc->GetVelocityActual();
-
-    out.flags = derive_flags_stalker(s, w, vel);
+    out.flags = derive_flags_stalker(s, w);
     out.slot  = derive_slot_stalker(s);
 
     out.weapon_section = aw ? aw->object().cNameSect().c_str() : "";
@@ -300,7 +200,6 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
     {
         out.planner_state = static_cast<u8>(
             s->CObjectHandler::planner().current_action_state_id() & 0xFF);
-        out.velocity = vel;
     }
 
     // Found by section, as sr_light picks it: NVG shares TORCH_SLOT, and stock or
@@ -357,7 +256,7 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
     }
 
     // From movement_type(), not velocity: walking NPCs are
-    // animation_movement_controlled, which suppresses velocity above.
+    // animation_movement_controlled, which suppresses their physics velocity.
     if (!s->bfScriptAnimation())
     {
         switch (s->movement().movement_type())
@@ -367,18 +266,12 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
         default:                              out.vtier = 0; break;
         }
     }
-
-    trace_npc_state(s, host_id, tick, out.flags, out.slot, out.velocity,
-                    s->CObjectHandler::planner().current_action_state_id());
 }
 
 static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
 {
     out.flags = derive_flags_monster(m);
     out.slot  = derive_monster_ability(m);
-    if (auto* phys = m->character_physics_support())
-        if (auto* mc = phys->movement())
-            out.velocity = mc->GetXZVelocityActual();
 
     // vtier: bits 0-3 resolved EAction (ACT_NONE → 0x0F), bits 4-5 turn state
     // (0 none, 1 run-turn-L, 2 run-turn-R, 3 stand-turn), bit 6 stand-turn right.
@@ -438,7 +331,7 @@ void XrrAiBroadcast::backfill_alive_npcs(XrrNetManager* mgr)
     {
         CObject* obj = list.o_get_by_iterator(i);
         if (!obj || !obj->Local()) continue;
-        if (mgr->dummies().is_dummy_local(static_cast<u16>(obj->ID()))) continue;
+        if (mgr->dummies().is_dummy(static_cast<u16>(obj->ID()))) continue;
         if (!smart_cast<CAI_Stalker*>(obj) && !smart_cast<CBaseMonster*>(obj))
             continue;
         NpcClass& nc = m_alive_npcs[static_cast<u32>(obj->ID())];
@@ -497,7 +390,7 @@ void XrrAiBroadcast::queue_edge(XrrMsgType inner, const xr_vector<u8>& payload)
 
     // Pre-flush, so an entry is never split across two sends.
     if (m_edge_count == 0xFFFF || m_edge_buf.buf.size() + 3 + payload.size() > 32 * 1024)
-        flush_edges(XrrNetManager::get());
+        flush_edges(mgr);
 
     if (m_edge_buf.buf.empty())
         m_edge_buf.w_u16(0);   // entry-count placeholder, patched in flush_edges
@@ -547,7 +440,7 @@ void xrr_on_weapon_shot(CGameObject* parent)
 
     if (!mgr->is_host() || !mgr->has_active_peers()) return;
     if (!smart_cast<CAI_Stalker*>(parent)) return;          // monsters don't fire guns
-    if (mgr->dummies().is_dummy_local(static_cast<u16>(parent->ID()))) return;  // proxy replay
+    if (mgr->dummies().is_dummy(static_cast<u16>(parent->ID()))) return;  // proxy replay
 
     mgr->ai_broadcast().note_npc_shot(parent->ID());
 }
@@ -714,7 +607,7 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     if (is_stalker)
     {
         CAI_Stalker* s = static_cast<CAI_Stalker*>(mon);
-        extract_stalker_state(s, cur, host_id, m_tick, prev);
+        extract_stalker_state(s, cur, m_tick, prev);
     }
     else
     {
@@ -729,37 +622,6 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
             cur.torso_yaw   = cur.body_yaw;
             cur.torso_pitch = 0.f;
         }
-
-        if (XRR_TRACE_MONSTER_LOCO && bm)
-        {
-            const bool has_atk  = (cur.flags & FLAG_MONSTER_MELEE) != 0;
-            const bool has_jump = (cur.flags & FLAG_MONSTER_JUMP)  != 0;
-            const u8   act3     = bm->xrr_action;
-            const u8   trn      = bm->xrr_turn;
-            const u8   act_bits = cur.vtier & 0x0F;
-            const u8   ts       = (cur.vtier >> 4) & 0x03;
-            const u8   sr       = (cur.vtier >> 6) & 0x01;
-            static u32 s_mon_trace_tick = 0;
-            static u32 s_mon_trace_id   = 0;
-            // Turn-state changes bypass the 30-tick throttle, which would skip most of them.
-            static std::unordered_map<u32, u8> s_mon_trace_last_ts;
-            const u8 prev_ts = s_mon_trace_last_ts.count(host_id)
-                             ? s_mon_trace_last_ts[host_id] : 0;
-            const bool ts_changed = (ts != prev_ts);
-            if (ts_changed) s_mon_trace_last_ts[host_id] = ts;
-
-            if (has_atk || has_jump || act3 != 0 || ts != 0 || ts_changed
-                || m_tick - s_mon_trace_tick >= 30 || host_id != s_mon_trace_id)
-            {
-                s_mon_trace_tick = m_tick;
-                s_mon_trace_id   = host_id;
-                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f vtier=0x%02x "
-                    "(act=%u ts=%u sr=%u) flags=0x%02x ctl_act=%u trn=%u",
-                    host_id, cur.velocity, (unsigned)cur.vtier,
-                    (unsigned)act_bits, (unsigned)ts, (unsigned)sr,
-                    (unsigned)cur.flags, (unsigned)act3, (unsigned)trn);
-            }
-        }
     }
 
     // Reliable edges to all peers, not view-gated.
@@ -768,7 +630,7 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
         const u8 act_now  = bm ? bm->xrr_action : u8(0);
         const u8 act_prev = prev.last_xrr_action;
 
-        if (bm && XrrNetManager::get() && act_now != act_prev)
+        if (bm && act_now != act_prev)
         {
             // The mirror runs vanilla CControlJump itself from the resolved entry state.
             if (act_now == ControlCom::eControlJump)
@@ -814,13 +676,10 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
         && cur.planner_state != prev.planner_state
         && cur.planner_state != u8(-1))
     {
-        if (XrrNetManager::get())
-        {
-            XrrWriter pw;
-            pw.w_u16(static_cast<u16>(host_id));
-            pw.w_u8(cur.planner_state);
-            queue_edge(XrrMsgType::STALKER_PLANNER_EDGE, pw.buf);
-        }
+        XrrWriter pw;
+        pw.w_u16(static_cast<u16>(host_id));
+        pw.w_u8(cur.planner_state);
+        queue_edge(XrrMsgType::STALKER_PLANNER_EDGE, pw.buf);
         prev.planner_state = cur.planner_state;
     }
 
@@ -873,9 +732,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     for (const auto& p : pm->peers())
     {
         if (!pm->is_ready(p.netid)) continue;
-        const u32 hid = mgr->dummies().host_id(p.netid);
-        if (hid == 0) continue;                                // proxy not registered yet
-        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
+        const u16 hid = mgr->dummies().avatar_id(p.netid);
+        if (hid == u16(-1)) continue;                          // proxy not registered yet
+        CObject* dummy = Level().Objects.net_Find(hid);
         if (!dummy) continue;
 
         if (ntx == tx.size()) tx.emplace_back();
@@ -921,7 +780,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
         if (!obj) { to_prune.push_back(host_id); continue; }
         if (!obj->Local()) continue;
-        if (mgr->dummies().is_dummy_local(static_cast<u16>(host_id))) continue;
+        if (mgr->dummies().is_dummy(static_cast<u16>(host_id))) continue;
 
         if (!nc.classified || nc.obj != obj)
             classify_npc(obj, nc);

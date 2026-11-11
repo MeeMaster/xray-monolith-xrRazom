@@ -100,22 +100,22 @@ namespace
         if (tracked != s_tracked.end() && tracked->second.count(spot_type))
             return;
 
-        // srv_id is also the local id, but only a mirror counts: a spot for an NPC
-        // the host hasn't put online waits rather than anchor on the dormant copy.
+        // Only a mirror counts: a spot for an NPC the host hasn't put online waits
+        // rather than anchor on the dormant copy.
         if (!mirror_here(srv_id) || !Level().Objects.net_Find(static_cast<u16>(srv_id)))
         {
             if (!from_drain)
                 park_role(srv_id, spot_type);
             return;
         }
-        const u16 loc_id = static_cast<u16>(srv_id);
+        const u16 id = static_cast<u16>(srv_id);
 
         const shared_str spot_ss(spot_type);
-        if (!Level().MapManager().HasMapLocation(spot_ss, loc_id))
+        if (!Level().MapManager().HasMapLocation(spot_ss, id))
         {
             pcstr hint = role_spot_hint(spot_type);
             RemoteApplyScope scope;
-            CMapLocation* ml = Level().MapManager().AddMapLocation(spot_ss, loc_id);
+            CMapLocation* ml = Level().MapManager().AddMapLocation(spot_ss, id);
             if (ml && hint && *hint) ml->SetHint(hint);
         }
 
@@ -296,18 +296,17 @@ namespace detail
         drain_pending();
     }
 
-    void role_peer_entity_died(u16 local_id)
+    void role_peer_entity_died(u16 id)
     {
-        // s_tracked's host server ids are local ids too.
-        auto rt = s_tracked.find(local_id);
+        auto rt = s_tracked.find(id);
         if (rt == s_tracked.end()) return;
 
         RemoteApplyScope scope;
         for (const auto& spot : rt->second)
         {
             const shared_str spot_ss(spot.c_str());
-            if (Level().MapManager().HasMapLocation(spot_ss, local_id))
-                Level().MapManager().RemoveMapLocation(spot_ss, local_id);
+            if (Level().MapManager().HasMapLocation(spot_ss, id))
+                Level().MapManager().RemoveMapLocation(spot_ss, id);
         }
         s_tracked.erase(rt);
     }

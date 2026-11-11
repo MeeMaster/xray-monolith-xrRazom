@@ -91,7 +91,7 @@ public:
         | StackWalker::StackWalkOptions::RetrieveLine
         | StackWalker::StackWalkOptions::SymBuildPath
     ) {}
-protected:
+protected:    
     virtual void OnOutput(LPCSTR szText) {
         std::string s = szText;
         std::string sLowered = s;
@@ -239,7 +239,7 @@ void xrDebug::gather_info(const char* expression, const char* description, const
 namespace
 {
 	const int fatal_copy_button_id = 1001;
-
+    
 	LRESULT CALLBACK fatal_window_proc(HWND wnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	{
 		switch (msg)
@@ -832,8 +832,7 @@ void save_mini_dump (_EXCEPTION_POINTERS* pExceptionInfo)
 
                 // write the dump
                 // xrRazom diagnostics: -full_dumps writes a full-memory dump (multi-GB, heap
-                // inspectable). Default stays the small filtered dump - cdb still walks every
-                // thread's stack from it (doc 102 par.9.2).
+                // inspectable). The default filtered dump still lets cdb walk every thread's stack.
                 MINIDUMP_TYPE dump_flags = strstr(Core.Params, "-full_dumps")
                     ? MINIDUMP_TYPE(MiniDumpNormal | MiniDumpScanMemory | MiniDumpWithFullMemory | MiniDumpWithThreadInfo)
                     : MINIDUMP_TYPE(MiniDumpNormal | MiniDumpFilterMemory | MiniDumpScanMemory);

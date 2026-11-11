@@ -26,16 +26,6 @@ local _orig_spawn_display, _orig_remove_display, _orig_respawn
 -- case_id directly, without the box mapping a peer must not hold.
 local _mod_before_move, _mod_after_move
 
-local function upvalue(fn, name)
-    local i = 1
-    while fn do
-        local n, v = debug.getupvalue(fn, i)
-        if not n then return nil end
-        if n == name then return v end
-        i = i + 1
-    end
-end
-
 -- Peer
 
 -- No mirror_fn: a peer that knew the box link would have
@@ -336,9 +326,9 @@ function on_game_start()
             RegisterScriptCallback("xrr_on_peer_item_before_pickup", host_harvester_veto)
         end
 
-        local ensure = upvalue(bind_artifact_harvester.on_game_start, "ensure_callbacks_registered")
-        _mod_before_move = upvalue(ensure, "on_item_before_move")
-        _mod_after_move  = upvalue(ensure, "on_item_after_move")
+        local ensure = xrr_patch_common.upvalue(bind_artifact_harvester.on_game_start, "ensure_callbacks_registered")
+        _mod_before_move = xrr_patch_common.upvalue(ensure, "on_item_before_move")
+        _mod_after_move  = xrr_patch_common.upvalue(ensure, "on_item_after_move")
         if _mod_before_move and _mod_after_move then
             xrr_use_intent.register("hf:harvester_insert", host_harvester_insert)
             RegisterScriptCallback("xrr_on_peer_item_take", host_harvester_take)

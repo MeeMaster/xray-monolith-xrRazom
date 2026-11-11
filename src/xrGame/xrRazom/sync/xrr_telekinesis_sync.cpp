@@ -24,7 +24,7 @@ static xr_hash_map<u16, TelePeerEntry>  s_peer_grabs;
 
 static CPhysicsShellHolder* resolve_psh(u16 id)
 {
-    CObject* obj = xrr_resolve_host_id(id);
+    CObject* obj = xrr_net_find(id);
     if (!obj) return nullptr;
     CGameObject* go = smart_cast<CGameObject*>(obj);
     if (!go) return nullptr;
@@ -251,11 +251,11 @@ struct PeerBurerCollisionCallback : public ICollisionHitCallback
     }
 };
 
-static void peer_stop_effects(u16 local_id, const TelePeerEntry& entry)
+static void peer_stop_effects(u16 id, const TelePeerEntry& entry)
 {
     if (!entry.effects_active) return;
 
-    CPhysicsShellHolder* psh = resolve_psh(local_id);
+    CPhysicsShellHolder* psh = resolve_psh(id);
     if (!psh) return;
 
     if (entry.monster_type == 0)

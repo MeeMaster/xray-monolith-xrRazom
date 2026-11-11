@@ -21,6 +21,7 @@
 #include "inventory_item.h"
 #include "ai_space.h"
 #include "script_engine.h"
+#include "game_cl_single.h"
 
 #include <steam/isteamnetworkingsockets.h>
 #include <unordered_set>
@@ -60,6 +61,7 @@ const RescueMedkit XRR_RESCUE_MEDKITS[] = {
 bool s_wounded = false;   // the LOCAL player
 bool s_debug   = false;   // console-armed solo gate (xrr_wounded_debug)
 bool s_weapons_blocked = false;   // whether enter_wounded issued the block
+bool s_thd_overridden = false;    // the actor's two-hits-death values hold ours, not vanilla's
 
 // Health the condition pipeline last left; anything lower next tick came from
 // outside it. Negative = no baseline to defend.
@@ -75,9 +77,7 @@ std::unordered_set<u64> s_wounded_netids;
 
 // Rescuer-side hold state.
 bool  s_key_held            = false;
-// volatile against a suspected LTCG fold of every read to false (never isolated; a
-// stale obj is as likely). Drop it only after a clean build passes a rescue hold.
-volatile bool s_hold_was_valid = false;
+bool  s_hold_was_valid      = false;
 u32   s_hold_start_ms       = 0;
 u64   s_hold_target         = 0;
 pcstr s_hold_medkit         = "";  // latched at begin_hold: the skin shown is the medkit spent
@@ -102,6 +102,14 @@ bool session_rule(pcstr overlay_key, u32 mask)
         && XrrMcmSync::overlay_tag(overlay_key) >= 0)
         return XrrMcmSync::overlay_bool(overlay_key);
     return xrr_setting(mask);
+}
+
+// As CActor::OnDifficultyChanged loads them.
+void restore_two_hits_death(CActor* actor)
+{
+    string128 sect;
+    strconcat(sizeof(sect), sect, "actor_thd_", get_token_name(difficulty_type_token, g_SingleGameDifficulty));
+    actor->conditions().LoadTwoHitsDeathParams(sect);
 }
 
 bool armed()
@@ -134,9 +142,9 @@ xr_string nick_of(XrrNetManager* mgr, u64 netid)
         pcstr n = mgr->get_nickname();
         return n ? n : "";
     }
-    const u16 cid = mgr->dummies().client_id(netid);
-    if (cid != u16(-1) && g_pGameLevel)
-        if (CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(cid)))
+    const u16 avatar_id = mgr->dummies().avatar_id(netid);
+    if (avatar_id != u16(-1) && g_pGameLevel)
+        if (CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(avatar_id)))
             if (LPCSTR n = io->Name())
                 return n;
     return "?";
@@ -220,7 +228,6 @@ void exit_wounded(CActor* actor, u8 reason, u64 rescuer, pcstr medkit_sect = "")
     if (actor)
     {
         actor->m_xrr_wounded = false;
-        actor->conditions().xrr_set_last_chance(0.f, 0.f, 0.f);
         // The death flow owns camera and weapon state.
         if (reason != XRR_WREASON_DIED)
         {
@@ -336,7 +343,7 @@ u64 pick_rescue_target()
     const collide::rq_result& RQ = pick.result;
     if (!RQ.O || RQ.range > XRR_RESCUE_DIST) return 0;
     CGameObject* go = static_cast<CGameObject*>(RQ.O);
-    if (!mgr->dummies().is_dummy_local(go->ID())) return 0;
+    if (!mgr->dummies().is_dummy(go->ID())) return 0;
     const u64 netid = mgr->dummies().peer_netid(go->ID());
     if (!netid || !s_wounded_netids.count(netid)) return 0;
     CEntityAlive* ea = smart_cast<CEntityAlive*>(go);
@@ -353,9 +360,9 @@ bool hold_target_in_reach(XrrNetManager* mgr)
 {
     if (!g_pGameLevel || !g_actor || !g_actor->g_Alive()) return false;
     if (!s_wounded_netids.count(s_hold_target)) return false;
-    const u16 cid = mgr->dummies().client_id(s_hold_target);
-    if (cid == u16(-1)) return false;
-    CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(cid));
+    const u16 avatar_id = mgr->dummies().avatar_id(s_hold_target);
+    if (avatar_id == u16(-1)) return false;
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(avatar_id));
     if (!ea || !ea->g_Alive()) return false;
     return ea->Position().distance_to(g_actor->Position())
         <= XRR_RESCUE_DIST + XRR_RESCUE_HOLD_SLACK;
@@ -412,7 +419,7 @@ void begin_hold(XrrNetManager* mgr, u64 target, pcstr medkit, bool first_person)
         xrr_attach_prop(g_actor, XRR_RESCUE_PROP);
     if (first_person)
         xrr_wounded_view_start(rescue_hud_section(medkit),
-                               mgr->dummies().client_id(target), s_pick_anchor);
+                               mgr->dummies().avatar_id(target), s_pick_anchor);
 }
 
 void end_hold()
@@ -741,11 +748,20 @@ void xrr_wounded_on_condition_update(CActor* actor, float prev_health, float new
 
     const bool arm        = armed();
     const bool clamp_live = arm && !s_wounded;
-    // Re-asserted every tick: armed exactly while a lethal hit must wound, vanilla
-    // zero otherwise, so a wounded player can still die.
-    actor->conditions().xrr_set_last_chance(clamp_live ? XRR_WND_ENTER_T  : 0.f,
-                                            clamp_live ? XRR_WND_FLOOR_HP : 0.f,
-                                            clamp_live ? XRR_WND_INVUL_S  : 0.f);
+    // Armed: the clamp while a lethal hit must wound, zero while down so a wounded player
+    // can still die, re-asserted every tick over a difficulty reload. Unarmed: vanilla's.
+    if (arm)
+    {
+        actor->conditions().xrr_set_last_chance(clamp_live ? XRR_WND_ENTER_T  : 0.f,
+                                                clamp_live ? XRR_WND_FLOOR_HP : 0.f,
+                                                clamp_live ? XRR_WND_INVUL_S  : 0.f);
+        s_thd_overridden = true;
+    }
+    else if (s_thd_overridden)
+    {
+        restore_two_hits_death(actor);
+        s_thd_overridden = false;
+    }
 
     if (s_wounded)
     {

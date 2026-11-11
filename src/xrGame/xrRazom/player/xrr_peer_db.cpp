@@ -4,6 +4,7 @@
 #include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_peer_mdata.h"
 #include "../sync/xrr_possession.h"
+#include "inventory_space.h"
 #include <cctype>
 
 // The only case fold for m_db keys: a key built any other way misses silently.
@@ -115,10 +116,10 @@ static void patch_worn_slot(std::unordered_map<u32, PeerInventoryItem>& inv,
     for (auto& kv : inv)
     {
         auto& it = kv.second;
-        if (it.place == 1 && it.slot == target_slot && kv.first != item_id)
-        { it.place = 3; it.slot = 0xFF; }
+        if (it.place == eItemPlaceSlot && it.slot == target_slot && kv.first != item_id)
+        { it.place = eItemPlaceRuck; it.slot = 0xFF; }
     }
-    found->second.place = 1;
+    found->second.place = eItemPlaceSlot;
     found->second.slot  = target_slot;
 }
 
@@ -137,8 +138,8 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
 
     if (armor && armor[0])   pd->armor_section  = armor;
     if (helmet && helmet[0]) pd->helmet_section = helmet;
-    patch_worn_slot(pd->inventory, outfit_item_id, 7  /*OUTFIT_SLOT*/);
-    patch_worn_slot(pd->inventory, helmet_item_id, 12 /*HELMET_SLOT*/);
+    patch_worn_slot(pd->inventory, outfit_item_id, OUTFIT_SLOT);
+    patch_worn_slot(pd->inventory, helmet_item_id, HELMET_SLOT);
     // The detector is pose state (whatever is in hand), not placement: never
     // patch the inventory from it.
     if (detector && detector[0]) pd->detector_section = detector;

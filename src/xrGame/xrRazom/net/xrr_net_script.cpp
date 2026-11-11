@@ -229,9 +229,8 @@ static void lua_pda_register_map_spot(XrrPdaFacade*, pcstr spot_type, pcstr fami
 }
 
 // XrrPlayers
-// Lua passes obj:id() — a LOCAL id, equal to host_id only on the host.
-static bool lua_players_is_dummy(XrrPlayersFacade*, u32 local_id)
-{ return M()->dummies().is_dummy_local(static_cast<u16>(local_id)); }
+static bool lua_players_is_dummy(XrrPlayersFacade*, u32 id)
+{ return M()->dummies().is_dummy(static_cast<u16>(id)); }
 
 static const char* lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
 {
@@ -242,17 +241,17 @@ static const char* lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
 }
 
 // The player's own mstate_real as it last arrived: IsMoveState's word for an avatar. 0 if not one.
-static u32 lua_players_avatar_move_state(XrrPlayersFacade*, u32 local_id)
+static u32 lua_players_avatar_move_state(XrrPlayersFacade*, u32 id)
 {
     if (!g_pGameLevel) return 0;
-    const CXrrPeerAvatar* a = smart_cast<CXrrPeerAvatar*>(Level().Objects.net_Find(static_cast<u16>(local_id)));
+    const CXrrPeerAvatar* a = smart_cast<CXrrPeerAvatar*>(Level().Objects.net_Find(static_cast<u16>(id)));
     return a ? a->xrr_wire_mstate() : 0;
 }
 
 static int lua_players_peer_avatar_id(XrrPlayersFacade*, pcstr netid_str)
 {
-    const u32 id = M()->dummies().host_id(xrr_str_to_u64(netid_str));
-    return id ? static_cast<int>(id) : -1;
+    const u16 id = M()->dummies().avatar_id(xrr_str_to_u64(netid_str));
+    return id != u16(-1) ? static_cast<int>(id) : -1;
 }
 
 // Host: the connected player's nick (the PeerDb key, any case); "" when unknown.
@@ -260,16 +259,14 @@ static int lua_players_peer_avatar_id(XrrPlayersFacade*, pcstr netid_str)
 static const char* lua_players_peer_nick_by_netid(XrrPlayersFacade*, pcstr netid_str)
 {
     static xr_string nick;
-    const XrrPlayerManager* pm = M()->get_player_manager();
-    nick = pm ? pm->peer_nickname(xrr_str_to_u64(netid_str)) : xr_string();
+    nick = M()->get_player_manager()->peer_nickname(xrr_str_to_u64(netid_str));
     return nick.c_str();
 }
 
 static const char* lua_players_peer_nick_by_conn(XrrPlayersFacade*, u32 conn)
 {
     static xr_string nick;
-    const XrrPlayerManager* pm = M()->get_player_manager();
-    nick = pm ? pm->peer_nickname_by_conn(static_cast<HSteamNetConnection>(conn)) : xr_string();
+    nick = M()->get_player_manager()->peer_nickname_by_conn(static_cast<HSteamNetConnection>(conn));
     return nick.c_str();
 }
 
@@ -277,8 +274,7 @@ static const char* lua_players_peer_nick_by_conn(XrrPlayersFacade*, u32 conn)
 static const char* lua_players_peer_netid_by_conn(XrrPlayersFacade*, u32 conn)
 {
     static char buf[32];
-    const XrrPlayerManager* pm = M()->get_player_manager();
-    const u64 netid = pm ? pm->netid_by_conn(static_cast<HSteamNetConnection>(conn)) : 0;
+    const u64 netid = M()->get_player_manager()->netid_by_conn(static_cast<HSteamNetConnection>(conn));
     snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(netid));
     return buf;
 }
@@ -300,10 +296,10 @@ static bool lua_players_has_peer_data(XrrPlayersFacade*, pcstr nickname)
 static bool lua_players_any_peer_beyond(XrrPlayersFacade*, float radius)
 { return M()->any_peer_proxy_beyond(radius); }
 
-// host_ids() is an unordered_set: an index names a peer only within one pass.
+// ids() is an unordered_set: an index names a peer only within one pass.
 static u32 lua_players_peer_count(XrrPlayersFacade*)
 {
-    return static_cast<u32>(M()->dummies().host_ids().size());
+    return static_cast<u32>(M()->dummies().ids().size());
 }
 
 // Out-of-range sentinel: host_id is a u16 widened to u32, never 0xFFFFFFFF.
@@ -311,7 +307,7 @@ static constexpr u32 INVALID_HOST_ID = 0xFFFFFFFFu;
 
 static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
 {
-    const auto& s = M()->dummies().host_ids();
+    const auto& s = M()->dummies().ids();
     if (idx_1based == 0 || idx_1based > s.size()) return INVALID_HOST_ID;
     auto it = s.begin();
     std::advance(it, idx_1based - 1);
@@ -350,17 +346,16 @@ static u32 lua_players_peer_local_id_at(XrrPlayersFacade* f, u32 idx_1based)
     if (host_id == INVALID_HOST_ID) return 0;
     const u64 netid = M()->dummies().peer_netid(host_id);
     if (netid == 0) return 0;
-    const u16 cid = M()->dummies().client_id(netid);
-    return (cid == u16(-1)) ? 0 : static_cast<u32>(cid);
+    const u16 id = M()->dummies().avatar_id(netid);
+    return (id == u16(-1)) ? 0 : static_cast<u32>(id);
 }
 
 static u32 lua_players_peer_local_id_by_conn(XrrPlayersFacade*, u32 conn)
 {
-    const XrrPlayerManager* pm = M()->get_player_manager();
-    const u64 netid = pm ? pm->netid_by_conn(static_cast<HSteamNetConnection>(conn)) : 0;
+    const u64 netid = M()->get_player_manager()->netid_by_conn(static_cast<HSteamNetConnection>(conn));
     if (netid == 0) return 0;
-    const u16 cid = M()->dummies().client_id(netid);
-    return (cid == u16(-1)) ? 0 : static_cast<u32>(cid);
+    const u16 id = M()->dummies().avatar_id(netid);
+    return (id == u16(-1)) ? 0 : static_cast<u32>(id);
 }
 
 // A peer's set persists in the host's PeerDb; a host-side set is session-local
@@ -443,20 +438,20 @@ static bool lua_players_set_peer_var_of(XrrPlayersFacade*, pcstr nickname, pcstr
     return true;
 }
 
-static bool lua_players_proxy_safemode(XrrPlayersFacade*, u32 local_id)
+static bool lua_players_proxy_safemode(XrrPlayersFacade*, u32 id)
 {
     if (!g_pGameLevel) return false;
-    CObject* obj = Level().Objects.net_Find(static_cast<u16>(local_id));
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(id));
     auto* actor = smart_cast<CActor*>(obj);
     return actor && actor->is_safemode();
 }
 
 // A strapped avatar keeps the slung weapon as its active item, so active_item()
 // alone misreports a weapon in hand.
-static bool lua_players_proxy_strapped(XrrPlayersFacade*, u32 local_id)
+static bool lua_players_proxy_strapped(XrrPlayersFacade*, u32 id)
 {
     if (!g_pGameLevel) return false;
-    CObject* obj = Level().Objects.net_Find(static_cast<u16>(local_id));
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(id));
     auto* avatar = smart_cast<CXrrPeerAvatar*>(obj);
     return avatar && avatar->xrr_weapon_strapped();
 }
@@ -505,7 +500,7 @@ static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, f
     if (a && a->g_Alive())
         consider(a->Position(), true, 0);
 
-    for (u32 hid : mgr->dummies().host_ids())
+    for (u32 hid : mgr->dummies().ids())
     {
         CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(hid)));
         if (!ea || !ea->g_Alive()) continue;
@@ -620,8 +615,7 @@ static const char* lua_players_get_peer_faction_at(XrrPlayersFacade* f, u32 idx_
 
     if (M()->is_host())
     {
-        const XrrPlayerManager* pm = M()->get_player_manager();
-        const xr_string nick = pm ? pm->peer_nickname(netid) : xr_string();
+        const xr_string nick = M()->get_player_manager()->peer_nickname(netid);
         const PeerPlayerData* pd = nick.empty() ? nullptr : M()->peer_db().find(nick.c_str());
         if (pd && !pd->faction.empty())
             strncpy_s(buf, sizeof(buf), pd->faction.c_str(), _TRUNCATE);
@@ -813,8 +807,8 @@ static u16 lua_alife_local_item_by_host(XrrAlifeFacade*, u32 host_id)
 }
 
 // 0 = not a stash anchor.
-static u32 lua_alife_stash_host_id(XrrAlifeFacade*, u32 local_id)
-{ return XrrPdaSync::is_stash_anchor(static_cast<u16>(local_id)) ? local_id : 0; }
+static u32 lua_alife_stash_host_id(XrrAlifeFacade*, u32 id)
+{ return XrrPdaSync::is_stash_anchor(static_cast<u16>(id)) ? id : 0; }
 
 // 0xFFFF when not a registry squad. Stamps a task-ref time that keeps the beacon alive.
 static u16 lua_alife_squad_anchor(XrrAlifeFacade*, u32 host_id)
@@ -1017,8 +1011,8 @@ static void lua_world_send_artifact_paths(XrrWorldFacade*)
 static void lua_world_send_pulse_anomaly(XrrWorldFacade*, pcstr level, float x, float y, float z)
 { xrr_world_send_pulse_anomaly(M(), level ? level : "", x, y, z); }
 
-static bool lua_world_item_intent_pending(XrrWorldFacade*, u32 local_id)
-{ return xrr_intent_inflight(static_cast<u16>(local_id)); }
+static bool lua_world_item_intent_pending(XrrWorldFacade*, u32 id)
+{ return xrr_intent_inflight(static_cast<u16>(id)); }
 
 static void lua_world_send_weather_changed(XrrWorldFacade*, bool changed)
 { xrr_world_send_weather_changed(M(), changed); }
@@ -1072,11 +1066,11 @@ static void lua_world_arm_time_forward(XrrWorldFacade*, u8 reason)
 static void lua_world_disarm_time_forward(XrrWorldFacade*)
 { xrr_time_advance_disarm(); }
 
-static bool lua_world_send_mutant_loot_request(XrrWorldFacade*, u32 local_corpse_id)
-{ return xrr_mutant_loot_send_request(M(), static_cast<u16>(local_corpse_id)); }
+static bool lua_world_send_mutant_loot_request(XrrWorldFacade*, u32 corpse_id)
+{ return xrr_mutant_loot_send_request(M(), static_cast<u16>(corpse_id)); }
 
-static void lua_world_send_mutant_loot_close(XrrWorldFacade*, u32 local_corpse_id, bool more_loot)
-{ xrr_mutant_loot_send_close(M(), static_cast<u16>(local_corpse_id), more_loot); }
+static void lua_world_send_mutant_loot_close(XrrWorldFacade*, u32 corpse_id, bool more_loot)
+{ xrr_mutant_loot_send_close(M(), static_cast<u16>(corpse_id), more_loot); }
 
 static void lua_world_send_mutant_looted_edge(XrrWorldFacade*, u32 host_corpse_id, bool looted)
 { xrr_mutant_loot_send_looted_edge(M(), static_cast<u16>(host_corpse_id), looted); }

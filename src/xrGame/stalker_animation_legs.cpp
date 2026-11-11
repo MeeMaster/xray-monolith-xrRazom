@@ -289,24 +289,6 @@ MotionID CStalkerAnimationManager::legs_no_move_animation()
 
 MotionID CStalkerAnimationManager::assign_legs_animation()
 {
-	// Mirror airborne override: play jump/fall/landing from in_place[6..9].
-	// in_place indices: 6=jump_begin, 7=jump_idle(fall), 8=jump_end, 9=jump_end_1
-	if (m_mirror_airborne != 0)
-	{
-		EBodyState bs = body_state();
-		const xr_vector<MotionID>& anim = m_data_storage->m_part_animations.A[bs].m_in_place->A;
-		MotionID result;
-		switch (m_mirror_airborne)
-		{
-		case 1: if (anim.size() > 6) result = anim[6]; break;  // jump_begin
-		case 2: if (anim.size() > 7) result = anim[7]; break;  // jump_idle (falling)
-		case 3: if (anim.size() > 8) result = anim[8]; break;  // jump_end (landing)
-		}
-		if (result.valid())
-			return result;
-		// fall through to normal selection if animation is missing on this mesh
-	}
-
 	MotionID result;
 	if (standing())
 	{

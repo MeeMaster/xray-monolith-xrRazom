@@ -117,9 +117,8 @@ local function on_end(args)
     if faction then xr_bribe.announce_break(faction, expired == "1") end
 end
 
--- Vanilla's own untranslated warning text.
 local function on_warn(faction)
-    news_manager.send_tip(db.actor, strformat("You are getting too close to a %s!",
+    news_manager.send_tip(db.actor, strformat(game.translate_string("st_xrr_bribe_too_close"),
         game.translate_string(faction)))
 end
 

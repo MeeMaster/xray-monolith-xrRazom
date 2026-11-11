@@ -123,8 +123,6 @@ bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element);
 // Call on any release/use-press; true = a relayed drag was released.
 bool xrr_corpse_drag_release();
 
-class CGameObject;
-
 bool xrr_relay_mirror_npc_use(CGameObject* target);
 
 bool xrr_arena_walkin_active();
@@ -136,7 +134,6 @@ bool xrr_friendly_fire();
 void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section);
 
 struct SHit;
-class CGameObject;
 // For a mirror NPC or mirror corpse; the caller then returns without its own hit body.
 void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit);
 
@@ -145,17 +142,22 @@ void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit);
 class CCustomMonster;
 void xrr_mirror_follow_capsule(CCustomMonster* mon);
 
-// Call before the invulnerability gate: the proxy stays immune, the peer takes the hit.
-void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
+// Live stalker mirror, from CAI_Stalker::UpdateCL: once before inherited::UpdateCL (gait
+// stop, rotation flag) and once after it (wire angles, aim target, XFORM onto NET_Last).
+class CAI_Stalker;
+void xrr_mirror_stalker_update_cl(CAI_Stalker* stalker, bool after_inherited);
 
-void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit);
+// Call before the invulnerability gate: the proxy stays immune, the peer takes the hit.
+void xrr_relay_npc_hit_to_peer(u16 proxy_id, const SHit& hit);
+
+void xrr_send_peer_actor_hit(u16 target_id, const SHit& hit);
 
 // grenade_id is the local m_fake_missile id.
 void xrr_send_player_grenade_throw(pcstr section, u32 grenade_id,
                                    float ox, float oy, float oz,
                                    float vx, float vy, float vz);
 
-void xrr_on_missile_destroy(u16 local_id);
+void xrr_on_missile_destroy(u16 id);
 
 void xrr_on_vampire_start(u16 target_id, u16 source_id);
 void xrr_on_vampire_end(u16 target_id, u16 source_id);
@@ -171,7 +173,6 @@ CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist);
 u32 xrr_player_dummy_ids(u16* out, u32 cap);
 
 // The local actor or, on the host, any avatar sees obj now. In solo: the actor's own sight.
-class CGameObject;
 bool xrr_any_player_sees(const CGameObject* obj);
 
 // For an ability that targets "the player": current_enemy if it is a standing player that
@@ -181,7 +182,7 @@ const CEntityAlive* xrr_pick_player_target(const CEntityAlive* current_enemy, co
                                            bool (*qualifies)(const CEntityAlive*, void*), void* ctx);
 
 // Peer: for a mirror destroyed locally without a host round-trip (psy-dog phantoms).
-void xrr_mirror_forget(u16 local_id);
+void xrr_mirror_forget(u16 id);
 
 // Host: for a GE_DESTROY outside the alife-release seam (objects with no CSE).
 void xrr_send_entity_released(u16 host_id);
@@ -254,15 +255,15 @@ bool xrr_is_peer_explosion();
 
 // Artifact / detector sync
 
-void xrr_artifact_register(u16 local_id);
-void xrr_artifact_unregister(u16 local_id);
+void xrr_artifact_register(u16 id);
+void xrr_artifact_unregister(u16 id);
 
 // Call keepalive every tick the local detector keeps the artifact in range.
-void xrr_on_artifact_revealed(u16 local_id);
-void xrr_reveal_keepalive(u16 local_id);
+void xrr_on_artifact_revealed(u16 id);
+void xrr_reveal_keepalive(u16 id);
 
 // A remote player's detector pins it revealed: suppress the local auto-hide.
-bool xrr_is_remote_reveal(u16 local_id);
+bool xrr_is_remote_reveal(u16 id);
 
 void xrr_on_detector_beep();
 
@@ -330,8 +331,6 @@ void xrr_on_weapon_fire_end(u16 weapon_id);
 
 // Call after m_ItemCurrPlace is updated.
 void xrr_on_actor_item_place_changed(CInventoryItem* item);
-
-class CGameObject;
 
 // Call once per shell emitted: the only source of mirror fire.
 void xrr_on_weapon_shot(CGameObject* parent);
@@ -602,21 +601,21 @@ void xrr_mark_phys_explosion(const Fvector& center, float radius);
 bool xrr_is_peer_kinematic_prop(u16 id);
 
 // Another player is talking/trading with this NPC.
-bool xrr_npc_is_busy(u16 local_id);
+bool xrr_npc_is_busy(u16 npc_id);
 
 // For the interaction HINT only, never the F-press: the host's NPC_LOCK decides that.
-bool xrr_npc_talk_allowed(u16 local_id);
+bool xrr_npc_talk_allowed(u16 npc_id);
 
 // True = a stock request just went out; the caller must defer the trade UI
 // (the response reopens it).
-bool xrr_trade_request_stock_if_needed(u16 npc_local_id);
+bool xrr_trade_request_stock_if_needed(u16 npc_id);
 
 // Call FIRST, before xrr_trade_request_stock_if_needed. True = do not open the
 // trade window (a lock request is in flight, or another player holds the NPC).
-bool xrr_trade_acquire_lock(u16 npc_local_id);
+bool xrr_trade_acquire_lock(u16 npc_id);
 
 // Call before the loot UI opens.
-void xrr_request_container_open(u16 container_local_id, bool is_corpse);
+void xrr_request_container_open(u16 container_id, bool is_corpse);
 
 // CUsableScriptObject::use, before the use callback: the F-press and Lua obj:use(actor)
 // both pass there, and ui_inventory opens a box or corpse from that callback.
@@ -625,7 +624,7 @@ void xrr_on_object_use(CGameObject* target, CGameObject* who_use);
 // After the talk window's "Dialog" GUI registers. A peer holding an NPC lock asks
 // the host for that NPC's quest list.
 void xrr_on_talk_dialog_opened();
-void xrr_on_talk_dialog_closed(u16 npc_local_id);
+void xrr_on_talk_dialog_closed(u16 npc_id);
 
 // Call BEFORE the engine trade events are sent.
 void xrr_suppress_if_container(u16 from_id, u16 to_id, u16 item_id);
@@ -672,12 +671,12 @@ void xrr_note_name_translation(const char* raw_key, const char* translated);
 enum XrrTalkResult { XRR_TALK_PROCEED, XRR_TALK_BLOCKED, XRR_TALK_REQUEST_SENT };
 
 // REQUEST_SENT = defer the dialog; BLOCKED = a request is already pending.
-XrrTalkResult xrr_talk_peer_request(u16 npc_local_id);
+XrrTalkResult xrr_talk_peer_request(u16 npc_id);
 
 // True = block the dialog.
-bool xrr_talk_host_is_locked(u16 npc_local_id);
+bool xrr_talk_host_is_locked(u16 npc_id);
 
-void xrr_talk_host_lock(u16 npc_local_id);
+void xrr_talk_host_lock(u16 npc_id);
 
 void xrr_talk_release_pending();
 

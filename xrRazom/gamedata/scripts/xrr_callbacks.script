@@ -12,7 +12,7 @@ local function on_game_load()
 
     -- axr_main.config writes don't survive new_game()'s VM restart, so the faction
     -- comes from C++. Connected-only: a solo new game must never inherit it.
-    if comm == "actor" and XrrIsConnected and XrrIsConnected() then
+    if comm == "actor" and XrrIsConnected() then
         local pf = XrrNet():PendingJoinFaction()
         if pf and pf ~= "" then
             local bare = pf:match("^actor_(.+)") or pf
@@ -154,8 +154,7 @@ local function fu_wrapper(fn)
     local w = _fu_wrap[fn]
     if not w then
         w = function(...)
-            local in_session = XrrIsHosted and (XrrIsHosted() or XrrIsConnected())
-            if not in_session then return fn(...) end
+            if not (XrrIsHosted() or XrrIsConnected()) then return fn(...) end
             local ok, err = pcall(fn, ...)
             if not ok then
                 printe("![xrRazom] actor_on_first_update callback isolated: %s", tostring(err))
@@ -344,7 +343,7 @@ function on_game_start()
         if flags.ret then return end
         if XrrIsClient() then
             flags.ret = true
-            if db.actor and XrrNet() then
+            if db.actor then
                 XrrPlayers():SendPeerLoadLastSaveRequest()
             end
         end

@@ -160,8 +160,7 @@ void CScriptGameObject::play_cycle(LPCSTR anim, bool mix_in)
 		if (m)
 		{
 			sa->PlayCycle(m, (BOOL)mix_in);
-			// xrRazom: Layer 3 — replicate to peer mirrors for host-owned stalkers
-			// (self-gating: host + active session, mirrors filtered inside).
+			// xrRazom: replicate to the peer mirrors of host-owned stalkers.
 			if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(&object()))
 				xrr_send_npc_script_anim(st->ID(), anim, mix_in ? 0x02u : 0x00u);
 		}
@@ -751,7 +750,7 @@ void CScriptGameObject::reload_weapon()
 		}
 	}
 }
-
+	
 // demonized: get talking npc
 CScriptGameObject* CScriptGameObject::get_talking_npc() {
 	CInventoryOwner* pInvOwner = smart_cast<CInventoryOwner*>(&object());
@@ -770,7 +769,7 @@ CScriptGameObject* CScriptGameObject::get_talking_npc() {
 
 	return g_obj->lua_game_object();
 }
-
+	
 // demonized: get scope UI
 ::luabind::object CScriptGameObject::get_scope_ui() {
 	CWeapon* weapon = smart_cast<CWeapon*>(&object());
@@ -790,7 +789,7 @@ CScriptGameObject* CScriptGameObject::get_talking_npc() {
 	}
 
 	::luabind::object staticChildren = ::luabind::newtable(ai().script_engine().lua());
-
+	
 	for (int i = 0; i < zoomTextureWndList.size(); i++) {
 		CUIStatic* staticWnd = smart_cast<CUIStatic*>(zoomTextureWndList[i]);
 		if (!staticWnd) {

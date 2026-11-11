@@ -100,7 +100,7 @@ The tables above describe the code before these changes.
 |---|---|
 | `PendingRole` | resolution is tested first; `apply_remove_local` cancels a pending entry; one entry per id and spot. The TTL stays, and expires only after 30 s **and** 600 frames: the wire names no section and the creature row's release does not reach this file |
 | grenade phase 2 | waits while the server entity keeps the entry's section and while `xrr_client_spawn_queued` holds; otherwise expires after 2 s **and** 60 frames (unmeasured) and releases the entity. An entity gone or re-minted to another section drops the entry |
-| `s_pending_materialize` | no deadline. The drain drops an entry whose avatar is no longer that player's (`dummies().host_id`); `xrr_possession_drop_level_pending` clears it at world teardown; `xrr_avatar_gear_pending` reads the queue. An avatar that stays registered and never spawns waits with no log |
+| `s_pending_materialize` | no deadline. The drain drops an entry whose avatar is no longer that player's (`dummies().avatar_id`); `xrr_possession_drop_level_pending` clears it at world teardown; `xrr_avatar_gear_pending` reads the queue. An avatar that stays registered and never spawns waits with no log |
 | squad-row park | retries first, then drops an entry that parked again past 5 s |
 | creation-row park | expires after 10 s **and** 120 frames |
 | mirror slot wait | expires after 5 s **and** 30 frames; the claim half is unchanged |

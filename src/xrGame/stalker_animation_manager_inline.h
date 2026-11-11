@@ -51,9 +51,6 @@ IC void CStalkerAnimationManager::pop_script_animation()
 	script().reset();
 }
 
-// xrRazom: clear_script_animations moved out-of-line to stalker_animation_script.cpp —
-// it broadcasts the clear to peer mirrors (needs xrr_engine_bridge.h, kept out of this header).
-
 IC bool CStalkerAnimationManager::non_script_need_update() const
 {
 	return (

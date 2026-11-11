@@ -35,7 +35,8 @@ Where files live:
 - [The inventory and trade windows](#the-inventory-and-trade-windows) — Lua replaces `CUIActorMenu`,
   the Lua mode hook always vetoes, adding a context-menu entry.
 - [dxml and XML loading](#dxml-and-xml-loading) — which scripts dxml calls, the name a callback sees,
-  aspect-ratio files, the locale filter, string-table merging, the cache, the message-box file.
+  aspect-ratio files, the locale filter, string-table merging, editing a cp1251 string table, the
+  cache, the message-box file.
 - [ltx and DLTX loading](#ltx-and-dltx-loading) — the DLTX directives, the fatal duplicate, `mod_*`
   files beside a root file, wildcard includes.
 - [The main menu](#the-main-menu) — the fixed button lists, `main_menu_on_init`, the patch seams,
@@ -225,6 +226,28 @@ duplicate id is caught only by a debug-only `VERIFY`, so in a shipping build the
 silently wins. With `use_english_text_for_missing_translations` set, `eng` loads first, so the
 language's own files override it and an id they lack keeps its English text.
 
+**xrRazom: our string tables are windows-1251, and a new string goes into all three locales.** Every
+file under `xrRazom/gamedata/configs/text/{eng,rus,ukr}/` declares `encoding="windows-1251"`, has no
+BOM and uses CRLF. An editor that saves UTF-8 corrupts every non-ASCII byte already in the file: all the
+Cyrillic in rus and ukr, and the `•` bullets in `eng/st_items_money.xml`. Such a file is never edited in
+place. Add a string this way:
+1. Write the new `<string>` block to a UTF-8 scratch file `$scratch`.
+2. Splice it into the table `$p` from PowerShell, at an exact line index `$i` (for example
+   `$lines.IndexOf('</string_table>')`), reading the table and writing it back in cp1251:
+   ```powershell
+   $enc   = [Text.Encoding]::GetEncoding(1251)
+   $lines = [Collections.Generic.List[string]][IO.File]::ReadAllLines($p, $enc)
+   $lines.InsertRange($i, [IO.File]::ReadAllLines($scratch, [Text.Encoding]::UTF8))
+   [IO.File]::WriteAllLines($p, $lines, $enc)
+   ```
+3. Re-parse all three locales and check that their `<string>` counts are equal:
+   `$d = New-Object Xml.XmlDocument; $d.Load($p); $d.SelectNodes('//string').Count`. The new text must
+   contain no `?` where a letter was.
+
+cp1251 covers Ukrainian і, ї, є and ґ and the em-dash, so nothing needs transliterating. Ukrainian is a
+live locale for the tables we ship: the eng/rus-only filter above applies to dxml edits, not to these
+files.
+
 **Vanilla: one callback's `flags.cache = true` caches the result for all.** `COnXmlRead` stores the
 post-callback string per file name, and later loads of that file return it without running any
 callback. This is harmless when every edit is unconditional, because the cached string already holds
@@ -292,6 +315,11 @@ running behind the ESC menu. A host with no peers yet still pauses at the second
 (`xrr_menu_tick()` from `CMainMenu::OnFrame`, [networking.md](networking.md#the-inbound-queue-and-the-dispatch-pumps))
 keys on `IsActive()`, which stays true behind Options, MCM and the faction screen, so a sub-dialog
 does not stall it.
+
+**Vanilla: a save from the menu re-registers the level for one frame.** `CMainMenu::Screenshot`
+(`SM_FOR_GAMESAVE`) adds `g_pGameLevel` back to `seqFrame` / `seqRender`, which `Activate` removed, so the
+thumbnail renders; `CMainMenu::OnFrame` removes it again after `Render->Screenshot`. `CRegistrator::Add`
+does not dedupe, so the add must be skipped while `Activate` left the level registered.
 
 ## The options store
 

@@ -120,17 +120,9 @@ bool CLevel::xrr_net_start_await_cut()
 	return true;
 }
 
-// xrRazom: a peer waits here for the host's world-create data, after the
-// connect and before the step that consumes it. It cannot move ahead of the
-// connect: the pump below needs the game VM the connect brings up. So on this
-// branch the connect runs first even though it is itself a consumer — it seeds
-// the actor's start level (xrr_relocate_join_actor) off LOAD_LEVEL, which has
-// landed long before the boot; only WORLD_CREATE's data waits here.
-// A wait that ends without it fails the load like
-// a refused connection — net_start6 returns to the menu. The connected server
-// (and the alife it loaded) is freed here, since nothing on that path does;
-// only the server half exists yet, and net_Stop's client half would read a
-// game that is not there.
+// xrRazom: a peer waits here for WORLD_CREATE; not before the connect, whose game VM the pump needs.
+// An abort fails the load like a refused connection and frees the server here: nothing on that
+// path does, and net_Stop's client half would read a game that is not there.
 bool CLevel::xrr_net_start_hold()
 {
 	if (!net_start_result_total) return true;
@@ -154,9 +146,8 @@ bool CLevel::xrr_net_start_world()
 {
 	if (net_start_result_total && m_caServerOptions.size())
 	{
-		// The join target itself was seeded earlier, inside net_start2's connect
-		// (CALifeGraphRegistry::update → xrr_relocate_join_actor), because the
-		// level-geometry load reads it there. Only the health waits for the hold.
+		// The join target is seeded inside net_start2's connect (xrr_relocate_join_actor),
+		// where the level-geometry load reads it; only the health waits for the hold.
 		xrr_seed_join_health();      // host-authoritative join health onto the actor's CSE
 		xrr_apply_world_create();    // the host's WORLD_CREATE data (must precede SLS_Default)
 		Server->SLS_Default();

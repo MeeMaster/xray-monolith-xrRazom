@@ -144,9 +144,9 @@ static Fvector find_free_spawn_pos(const Fvector& wanted, u32& lvid)
 // Join-time bulk
 
 static bool bulk_add_peer_avatar(XrrNetManager* mgr, CObject* o, u16 host_id, pcstr section,
-                                 u64 peer_netid, u32 joining_proxy_id)
+                                 u64 peer_netid, u16 joining_proxy_id)
 {
-    if (static_cast<u32>(host_id) == joining_proxy_id) return false;
+    if (host_id == joining_proxy_id) return false;
 
     const u64 owner_netid = mgr->dummies().peer_netid(host_id);
     if (owner_netid == 0) return false;
@@ -278,7 +278,7 @@ static void bulk_add_creature_rows(XrrNetManager* mgr, u32& entities, u32& creat
     for (const auto& kv : alife->objects().objects())
     {
         CSE_ALifeDynamicObject* se = kv.second;
-        if (!se->m_bOnline || !xrr_creature_rides_rows(se) || mgr->dummies().is_dummy_local(static_cast<u16>(se->ID)))
+        if (!se->m_bOnline || !xrr_creature_rides_rows(se) || mgr->dummies().is_dummy(static_cast<u16>(se->ID)))
             continue;
         CCustomMonster* live = smart_cast<CCustomMonster*>(Level().Objects.net_Find(static_cast<u16>(se->ID)));
         bytes += mgr->online_bulk().add_creature_rows(se, live && !live->getDestroy() ? live : nullptr);
@@ -295,7 +295,7 @@ void xrr_proxy_emit_join_sync_to(XrrNetManager* mgr, u64 peer_netid)
     CObjectList& list = Level().Objects;
     const u32    n    = list.o_count();
 
-    const u32 joining_proxy_id = mgr->dummies().host_id(peer_netid);
+    const u16 joining_proxy_id = mgr->dummies().avatar_id(peer_netid);
 
     mgr->online_bulk().begin(peer_netid);
     u32 bulk_count = 0;
@@ -527,8 +527,8 @@ void xrr_proxy_release(XrrNetManager* mgr, u64 peer_netid)
 {
     if (!mgr->is_host()) return;
 
-    const u32 host_id = mgr->dummies().host_id(peer_netid);
-    if (host_id == 0)
+    const u16 host_id = mgr->dummies().avatar_id(peer_netid);
+    if (host_id == u16(-1))
     {
         mgr->release_player_dummy(peer_netid);  // clears any partial state
         return;
@@ -538,8 +538,8 @@ void xrr_proxy_release(XrrNetManager* mgr, u64 peer_netid)
     PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
     if (pd && g_pGameLevel)
     {
-        xrr_snapshot_proxy_relations(static_cast<u16>(host_id), *pd);
-        xrr_absorb_proxy_progress_drift(static_cast<u16>(host_id), *pd);
+        xrr_snapshot_proxy_relations(host_id, *pd);
+        xrr_absorb_proxy_progress_drift(host_id, *pd);
     }
     else
         Msg("![xrRazom] xrr_proxy_release: cannot snapshot relations — nick='%s' pd=%p level=%p",
@@ -549,15 +549,15 @@ void xrr_proxy_release(XrrNetManager* mgr, u64 peer_netid)
     // while its id gets recycled.
     if (const CALifeSimulator* ca = ai().get_alife())
     {
-        if (ca->objects().object(static_cast<u16>(host_id), true))
-            xrr_release_entity(static_cast<u16>(host_id));
+        if (ca->objects().object(host_id, true))
+            xrr_release_entity(host_id);
     }
 
     xrr_alife_send_entity_released(mgr, host_id);
 
     mgr->release_player_dummy(peer_netid);
     u8 dummy_slot; xr_string dummy_sec;
-    mgr->dummies().consume_proxy_weapon(static_cast<u16>(host_id), dummy_slot, dummy_sec);
+    mgr->dummies().consume_proxy_weapon(host_id, dummy_slot, dummy_sec);
 
     Msg("[xrRazom][Server] Released peer proxy id=%u for peer %llu", host_id, peer_netid);
 }
@@ -568,16 +568,17 @@ void xrr_proxy_snapshot_all_relations(XrrNetManager* mgr)
 
     for (const auto& peer : mgr->get_player_manager()->peers())
     {
-        const u32 host_id = mgr->dummies().host_id(peer.netid);
-        if (host_id == 0) continue;
+        const u16 host_id = mgr->dummies().avatar_id(peer.netid);
+        if (host_id == u16(-1)) continue;
         PeerPlayerData* pd = mgr->peer_db().find(peer.nickname.c_str());
         if (pd)
-            xrr_snapshot_proxy_relations(static_cast<u16>(host_id), *pd);
+            xrr_snapshot_proxy_relations(host_id, *pd);
     }
 }
 
 u32 xrr_proxy_host_avatar_host_id(const XrrNetManager* mgr)
 {
     const u64 h = mgr->online_bulk().inbound_source_netid();
-    return h ? mgr->dummies().host_id(h) : 0;
+    const u16 id = h ? mgr->dummies().avatar_id(h) : u16(-1);
+    return id != u16(-1) ? id : 0;
 }

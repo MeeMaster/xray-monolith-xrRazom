@@ -1,7 +1,7 @@
 #pragma once
 
 // Peer-side host-ID adoption: an object the host originated exists here at the
-// host's id or not at all, so a wire ID and a local ID are the same number.
+// host's id or not at all.
 
 // On a peer, host_id when it is free locally (pass it as spawn_item's
 // xrr_requested_id); else 0xffff. Probes first: that path asserts on a taken ID.
@@ -20,6 +20,6 @@ enum class XrrIdClaim : u8
 // spawns_online: also wait for the old client object to leave.
 XrrIdClaim xrr_claim_host_id(u16 id, pcstr section, pcstr site, bool spawns_online);
 
-// A direct net_Find: adoption means the wire id IS the local id.
+// net_Find, nullptr without a level.
 class CObject;
-CObject* xrr_resolve_host_id(u16 host_id);
+CObject* xrr_net_find(u16 id);

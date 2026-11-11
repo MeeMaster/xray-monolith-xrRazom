@@ -27,11 +27,10 @@ local DECLARED = {
 }
 
 local _installed = false
-local _dirty_at  = nil
-local FLUSH_DELAY_MS = 250
+local _recollect = xrr_patch_common.debounce(250)
 
 local function may_push()
-    return not (XrrIsConnected and XrrIsConnected())
+    return not XrrIsConnected()
 end
 
 local function push(path)
@@ -65,7 +64,7 @@ function session_rule(id)
     if XrrIsConnected and XrrIsConnected() then
         local mcm = XrrMcm()
         local key = SESSION_PREFIX .. id
-        if mcm and mcm:OverlayTag(key) >= 0 then
+        if mcm:OverlayTag(key) >= 0 then
             if kind == "bool" then return mcm:OverlayBool(key) end
             return mcm:OverlayNumber(key)
         end
@@ -96,18 +95,15 @@ end
 
 -- Carries no argument, so every unrelated Apply fires it too: defer the sweep.
 local function on_option_change()
-    _dirty_at = time_global()
+    _recollect.mark()
 end
 
 local function actor_on_update()
-    if not _dirty_at then return end
-    if time_global() - _dirty_at < FLUSH_DELAY_MS then return end
-    _dirty_at = nil
-    if may_push() then collect() end
+    if _recollect.due() and may_push() then collect() end
 end
 
 local function should_lock(curr_tree)
-    if not (XrrIsConnected and XrrIsConnected()) then return false end
+    if not XrrIsConnected() then return false end
     return curr_tree.id == "fast_travel" or curr_tree.id == "backpack_travel"
 end
 

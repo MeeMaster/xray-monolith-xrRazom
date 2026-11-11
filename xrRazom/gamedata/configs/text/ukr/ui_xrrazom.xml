@@ -391,4 +391,64 @@
 	<string id="st_xrr_hf_stove_syncing">
 		<text>Сховище печі ще синхронізується - спробуйте ще раз.</text>
 	</string>
+
+	<!-- Session notices -->
+	<string id="st_xrr_connected_as_host">
+		<text>Підключено до сервера як хост</text>
+	</string>
+	<string id="st_xrr_connected_as_client">
+		<text>Підключено до сервера як клієнт</text>
+	</string>
+	<string id="st_xrr_host_steam_active">
+		<text>xrRazom: кооперативний хостинг через Steam активний\nДрузі можуть приєднатися через оверлей Steam</text>
+	</string>
+	<string id="st_xrr_host_lan_started">
+		<text>xrRazom: LAN-сервер запущено на порту %s</text>
+	</string>
+	<string id="st_xrr_host_start_failed">
+		<text>xrRazom: не вдалося запустити сервер</text>
+	</string>
+	<string id="ui_xrr_unnamed_peer">
+		<text>гравець %s</text>
+	</string>
+	<string id="st_xrr_npc_busy_talking">
+		<text>NPC зайнятий розмовою з іншим гравцем</text>
+	</string>
+
+	<!-- Texts base Anomaly and mods hardcode in English -->
+	<string id="st_xrr_bribe_too_close">
+		<text>Ви підходите надто близько до угруповання %s!</text>
+	</string>
+	<string id="st_xrr_hf_no_fuel">
+		<text>У мене немає палива для цього.</text>
+	</string>
+
+	<!-- Text the engine-side code draws or sends: connection warning, distances, Steam status, join notices -->
+	<string id="st_xrr_net_health_connection">
+		<text>З'ЄДНАННЯ</text>
+	</string>
+	<string id="st_xrr_net_health_no_response">
+		<text>НЕМАЄ ВІДПОВІДІ</text>
+	</string>
+	<string id="st_xrr_unit_ms">
+		<text>мс</text>
+	</string>
+	<string id="st_xrr_unit_m">
+		<text>м</text>
+	</string>
+	<string id="ui_xrr_presence_hosting">
+		<text>Хост кооперативної сесії xrRazom</text>
+	</string>
+	<string id="ui_xrr_presence_hosting_lan">
+		<text>Хост кооперативної сесії xrRazom (LAN)</text>
+	</string>
+	<string id="ui_xrr_presence_joined">
+		<text>У кооперативній сесії xrRazom</text>
+	</string>
+	<string id="ui_xrr_presence_joined_lan">
+		<text>У кооперативній сесії xrRazom (LAN)</text>
+	</string>
+	<string id="ui_xrr_join_unknown_player">
+		<text>Гравець</text>
+	</string>
 </string_table>

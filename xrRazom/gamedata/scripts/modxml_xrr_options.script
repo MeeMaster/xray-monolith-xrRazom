@@ -93,8 +93,7 @@ local SESSION_PATH = "xrrazom/xrr_session"
 -- Session rules are the host's: visible on a peer, not editable.
 local function lock_session_panel(_, path)
     if path ~= SESSION_PATH then return false end
-    local gm = XrrNet()
-    return (gm and gm:IsConnected()) and true or false
+    return XrrNet():IsConnected()
 end
 
 -- The medkit rule means nothing while rescue is off. Reads the checkbox, not the

@@ -5,7 +5,7 @@ struct lua_State;
 struct PeerPlayerData;
 struct XrrWriter;
 class  XrrNetManager;
-class  XrrReader;
+struct XrrReader;
 
 // The peer m_data channel: a peer never saves, so vanilla never fires
 // save_state / load_state for it and every m_data-backed mod starts empty.

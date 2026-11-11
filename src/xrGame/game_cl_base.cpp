@@ -438,12 +438,9 @@ void game_cl_GameState::SendPickUpEvent(u16 ID_who, u16 ID_what)
 	CObject* O = Level().Objects.net_Find(ID_what);
 	Level().m_feel_deny.feel_touch_deny(O, 1000);
 
-	// xrRazom: on a peer, picking up a host-owned ground item is
-	// an INTENT — the host performs the take and the answer arrives as
-	// ITEM_MOVE(dest-self). The feel-deny above is the RTT cover, exactly the
-	// vanilla-MP model this seam always carried. Verb-applied echoes,
-	// non-actor takers and peer-local item classes fall through to the local
-	// event.
+	// xrRazom: on a peer, picking up a host-owned ground item is an INTENT: the
+	// host performs the take and answers with ITEM_MOVE(dest-self). The feel-deny
+	// above covers the round trip.
 	if (xrr_route_ground_pickup(ID_who, ID_what))
 		return;
 

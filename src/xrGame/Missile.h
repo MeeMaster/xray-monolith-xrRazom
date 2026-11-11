@@ -104,7 +104,7 @@ protected:
 public:
 	Fvector const& throw_point_offset() const { return m_vThrowPoint; }
 	virtual void activate_physic_shell();
-	// xrRazom: peer-side grenade activation (called from drain_pending_grenades)
+	// xrRazom: launches a relayed grenade on a peer
 	void peer_activate_throw(const Fvector& pos, const Fvector& vel, u16 initiator_id);
 	virtual void setup_physic_shell();
 	virtual void create_physic_shell();

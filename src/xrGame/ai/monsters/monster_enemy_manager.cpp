@@ -292,10 +292,7 @@ bool CMonsterEnemyManager::is_faced(const CEntityAlive* object0, const CEntityAl
 	return (false);
 }
 
-// xrRazom: see xrr_engine_bridge.h. True on the host while a Bar-arena monster
-// fight is in its walk-in phase. Implemented here because Actor()/HasInfo are
-// readily available in this TU; declared in the bridge so enemy_manager.cpp can
-// share it. Read-only query (no side effects).
+// xrRazom: declared in xrr_engine_bridge.h; a Bar-arena monster fight's walk-in phase.
 bool xrr_arena_walkin_active()
 {
 	const CActor* a = Actor();
@@ -308,14 +305,8 @@ bool xrr_arena_walkin_active()
 
 bool CMonsterEnemyManager::is_enemy(const CEntityAlive* obj)
 {
-	// xrRazom: during a Bar-arena monster-fight walk-in, the arena monster must not
-	// acquire the peer proxy as an enemy. It is community-hostile to all players
-	// (relActor=1), and the mobile proxy — unlike the player held behind the closed
-	// arena door — gets perceived and chased out of the pit, so the monster never
-	// reaches its waypoint and bar_arena_monstr_ready never fires. Suppress proxy
-	// targeting for that window only; after the fight begins the proxy is a normal
-	// enemy again (both players engaged). No-op off-host / solo (xrr_is_player_dummy
-	// false), and only for the brief walk-in window otherwise.
+	// xrRazom: during the walk-in an avatar, unlike the player behind the arena door, can
+	// lure the monster out of the pit, and bar_arena_monstr_ready then never fires.
 	if (obj && xrr_is_player_dummy(obj->ID()) && xrr_arena_walkin_active())
 		return false;
 	return ((monster->g_Team() != obj->g_Team()) && monster->is_relation_enemy(obj) && obj->g_Alive());

@@ -110,10 +110,8 @@ void CLevel::remove_objects()
 
 	g_pGamePersistent->destroy_particles(false);
 
-	// xrRazom: all live CObjects (incl. mirror NPCs / player proxies) are gone —
-	// safe to drop the id registrations that gated their UpdateCL until now.
-	// Here, not in net_Stop: a same-level save load (Game:QuickLoad) calls
-	// remove_objects without ever reaching net_Stop.
+	// xrRazom: no CObject is left, so the id registrations gating UpdateCL can drop.
+	// Here, not in net_Stop: a same-level load (Game:QuickLoad) never reaches net_Stop.
 	xrr_on_level_objects_removed();
 
 	//.	xr_delete									(m_seniority_hierarchy_holder);

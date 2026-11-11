@@ -61,9 +61,9 @@ static u16 s_pending_trade_npc = u16(-1);
 
 u16 xrr_trade_deferred_open_npc() { return s_pending_trade_npc; }
 
-void xrr_schedule_trade_open(u16 local_npc_id)
+void xrr_schedule_trade_open(u16 npc_id)
 {
-    s_pending_trade_npc = local_npc_id;
+    s_pending_trade_npc = npc_id;
 }
 
 void xrr_tick_trade_open()
@@ -99,13 +99,13 @@ void xrr_tick_trade_open()
 // Peer: the trader's ready reply
 
 // Empty cfg = the host trader has no profile; the mirror keeps its local fallback.
-static void apply_trader_profile(u16 local_id, const char* cfg, size_t len)
+static void apply_trader_profile(u16 npc_id, const char* cfg, size_t len)
 {
     if (!cfg || len == 0) return;
     XrrNetManager* mgr = XrrNetManager::get();
     lua_State* L = mgr ? mgr->lua_state() : nullptr;
     if (!L) return;
-    lua_pushnumber(L, local_id);
+    lua_pushnumber(L, npc_id);
     lua_pushlstring(L, cfg, len);
     xrr_lua_call_safe(L, "xrr_apply_trader_profile", 2);
 }
@@ -346,51 +346,48 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
 
 // True when a request is in flight; the caller defers the trade UI, and the stock
 // response reopens it.
-bool xrr_trade_request_stock_if_needed(u16 npc_local_id)
+bool xrr_trade_request_stock_if_needed(u16 npc_id)
 {
     if (xrr_trade_is_open_pending()) return false;   // response-driven reopen in flight
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return false;
 
-    xrr_note_open_partner(npc_local_id);
+    xrr_note_open_partner(npc_id);
 
-    const u32 host_id = npc_local_id;
-    if (xrr_trade_is_synced(host_id)) return false;
+    if (xrr_trade_is_synced(npc_id)) return false;
 
     // Trade-button spam must not send duplicate requests.
-    if (s_stock_pending_npc == npc_local_id &&
+    if (s_stock_pending_npc == npc_id &&
         Device.dwTimeGlobal - s_stock_request_sent_ms < STOCK_REQUEST_RETRY_MS)
         return true;
 
-    s_stock_pending_npc     = npc_local_id;
+    s_stock_pending_npc     = npc_id;
     s_stock_request_sent_ms = Device.dwTimeGlobal;
-    xrr_request_trader_stock(npc_local_id);
+    xrr_request_trader_stock(npc_id);
     return true;
 }
 
-void xrr_trade_open_after_lock(u16 npc_local_id)
+void xrr_trade_open_after_lock(u16 npc_id)
 {
-    if (xrr_trade_request_stock_if_needed(npc_local_id))
+    if (xrr_trade_request_stock_if_needed(npc_id))
         return;                              // the stock response opens the window
-    xrr_schedule_trade_open(npc_local_id);
+    xrr_schedule_trade_open(npc_id);
 }
 
 // Outbound sends (peer → host)
 
-void xrr_request_trader_stock(u16 local_npc_id)
+void xrr_request_trader_stock(u16 npc_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
 
-    // Not the pending lock id: a lock can be re-pointed mid-request.
-    const u32 host_id = static_cast<u32>(local_npc_id);
-
-    Msg("[xrRazom] request_trader_stock: id=%u", host_id);
+    Msg("[xrRazom] request_trader_stock: id=%u", u32(npc_id));
 
     XrrWriter w;
     w.w_u8(static_cast<u8>(XrrSnapKind::Npc));
-    w.w_u32(host_id);
+    // The caller's id, not the pending lock's: a lock can be re-pointed mid-request.
+    w.w_u32(npc_id);
     mgr->send_to_host_reliable(XrrMsgType::CONTAINER_OPEN, w.buf);
 }
 

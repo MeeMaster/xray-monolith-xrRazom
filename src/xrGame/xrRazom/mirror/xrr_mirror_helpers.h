@@ -20,11 +20,11 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
 void apply_strapped_mode(CAI_Stalker* st, u8 flags);
 
 // Knife stabs and reload edges only; bullets arrive through the NPC_SHOTS replay.
-void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id);
+void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 id);
 
 // Adds `shells` to any in-flight burst. Visual only: the bullets deal no damage.
 void fire_mirror_shells(XrrNetManager* mgr, CInventoryOwner* st, u8 shells);
 
 bool xrr_dummy_is_scoped(CObject* dummy);
 
-void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id);
+void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 id);

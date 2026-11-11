@@ -159,8 +159,9 @@ value.**
 - **A netid (u64) of 0** is "the host" as a player identity
   (`w_u64(mgr->is_host() ? 0 : mgr->get_my_snetid())`, `sync/xrr_chat.cpp`).
 
-Separately, lookups such as `mgr->dummies().host_id(netid)` and `XrrAlife():StashHostId` return 0 for
-"not found", so `if (host_id == 0)` after one is a lookup guard.
+Separately, lookups such as `xrr_proxy_host_avatar_host_id(mgr)` and `XrrAlife():StashHostId` return 0 for
+"not found", so `if (host_id == 0)` after one is a lookup guard. `mgr->dummies().avatar_id(netid)`
+returns `u16(-1)` instead.
 
 The Lua `XrrPlayers():IsPlayerDummy(id)` takes a local id (`obj:id()`).
 
@@ -347,6 +348,12 @@ followed by `obj:is_enabled_anomaly()` reads the old value. The same holds for e
 zone's own state machine also emits this event continuously, so a scripted write competes with it.
 Confirm a write on a later pass, and find out who else writes the field. (xrRazom: the host owns zone
 state, so on a peer `SwitchZoneState` returns at once, via `xrr_zone_state_is_remote`.)
+
+**Vanilla: a zone's state timers reset before its state does, and on/off zones skip `SwitchZoneState`.**
+`CCustomZone::SwitchZoneState` zeroes `m_iStateTime` at the call, not at the drain, so a call that lands
+while the zone is still in blowout re-arms `UpdateBlowout`'s one-shot thresholds.
+`CCustomZone::UpdateOnOffState` sends `GE_ZONE_STATE_CHANGE` straight from `GoEnabledState` /
+`GoDisabledState`, phased on the machine's own `m_StartTime` + `m_TimeShift` (`CustomZone.cpp`).
 
 **Vanilla: `CInventory::Activate()` completes over several ticks.** For a few frames a slot switch reads
 as "not done". A single `false` from a state check therefore does not mean the item is absent; probe the
@@ -756,14 +763,15 @@ crashed in `play_object`. Pattern: `XrrItemSnapshot::apply_to` (`sync/xrr_item_s
 `m_cur_scope`). For a modular weapon whose scope bit is set, with index 0 and more than one scope,
 `CWeapon::net_Spawn` rolled `::Random.randI(1, m_scopes.size())`, so any re-spawn from the CSE (offline
 and back, a transfer between machines) re-rolled the optic. xrRazom:
-- `CSE_ALifeItemWeapon::m_cur_scope` is the last byte of `STATE_Write` (`xrServer_Objects_ALife_Items.cpp`)
-  and `SPAWN_VERSION` is 129. `STATE_Read` reads it only when `m_wVersion > 128` and the packet has bytes
-  left, because `utils_stpk.set_weapon_data` builds script packets that end at the grenade byte. It is not
-  in `UPDATE_*`.
+- `CSE_ALifeItemWeapon::m_cur_scope` is the last byte of `STATE_Write` (`xrServer_Objects_ALife_Items.cpp`),
+  a trailing field with no version step (`SPAWN_VERSION` stays 128). `STATE_Read` reads it whenever the
+  packet has bytes left: older saves and `utils_stpk.set_weapon_data`'s script packets end at the grenade
+  byte. A saved object's spawn packet is its own length-prefixed record, so an upstream reader stops before
+  the byte. It is not in `UPDATE_*`.
 - `CWeapon::sync_cur_scope_to_server` copies the client value onto the weapon's own CSE, from
   `CWeaponMagazined::Attach`, `DetachScope`, `CWeapon::set_cur_scope` (the item-snapshot apply) and the end
   of `net_Spawn` for every modular weapon.
-- `net_Spawn` takes the CSE index when it is in `(0, size)` and rolls only otherwise (a pre-129 save or an
+- `net_Spawn` takes the CSE index when it is in `(0, size)` and rolls only otherwise (a save from before the byte, or an
   all.spawn weapon). Solo play keeps the optic across offline too.
 
 **Vanilla: set the ammo type before the count.** `SetAmmoElapsed` fills the magazine from
@@ -855,8 +863,8 @@ its holder is one: `PendingParentedSpawn` with `PARENTED_WAIT_FRAMES` 3600 (abou
 
 **Mirror setup waits with no deadline.** `PendingMirrorSetup` (`mirror/xrr_mirror_registry.h`) has no
 deadline field; `MirrorRegistry::drain_pending_mirror_setups` (`mirror/xrr_mirror_spawn.cpp`) keeps an
-entry until `net_Find(client_id)` resolves. Its bounds:
-- `MirrorRegistry::push_mirror_setup` keeps one entry per `client_id`, newest wins.
+entry until `net_Find(id)` resolves. Its bounds:
+- `MirrorRegistry::push_mirror_setup` keeps one entry per `id`, newest wins.
 - `MirrorRegistry::drop_pending_setup` runs on the despawn edges: `xrr_offline_mirror`
   (`net/xrr_rpc_alife.cpp`) and `MirrorRegistry::teardown_registered` (`mirror/xrr_mirror_registry.cpp`,
   reached from `xrr_teardown_mirror`). It also clears a stranded avatar's deferred equipped state
@@ -872,7 +880,7 @@ wire), and holding beats handing over a half-spawned world.
 is applied by `MirrorRegistry::drain_pending_weapon_changes` (`mirror/xrr_mirror_weapon.cpp`) once
 `resolve_obj(id)` succeeds. `MirrorRegistry::cancel_pending_arm` bounds it: it runs unconditionally in
 `MirrorRegistry::teardown_registered` (before the registered/avatar check, since a change can target an id
-whose mirror is still only queued), in `MirrorRegistry::remove_client` and in `xrr_offline_mirror`;
+whose mirror is still only queued), in `MirrorRegistry::remove` and in `xrr_offline_mirror`;
 `begin_level_teardown` clears `m_pending_weapon_changes`. The release edge rides the reliable stream ahead
 of any re-mint of the id (see the comment on `xrr_teardown_mirror`), which is what makes waiting without
 a deadline safe against id reuse.

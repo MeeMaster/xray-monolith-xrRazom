@@ -368,7 +368,7 @@ only for the duration of one UI build, and key persistent state on netid.
 | `PlayerDummyPeerNetid(host_id)` | `number` | `string` | Avatar entity id → owning peer's netid. `"0"` when the id is not an avatar. |
 | `PeerAvatarId(netid)` | `string` | `number` | The reverse: a peer's avatar entity id, `-1` when that peer has no avatar. |
 | `AvatarMoveState(id)` | `number` | `number` | That player's movement word (`mstate_real`) as it last arrived, for `IsMoveState(state, word)`; `0` for a non-avatar. Under `XrrPlayerIdentityCall`, `IsMoveState(state)` reads it on its own. |
-| `IsPlayerDummy(local_id)` | `number` | `bool` | Is this object a peer avatar? **Pass `obj:id()`** — this is a local id, not a host id. |
+| `IsPlayerDummy(id)` | `number` | `bool` | Is this object a peer avatar? Pass `obj:id()`. |
 | `MyColor()` | — | `number` | This player's colour as ARGB, from [`map_marks.palette()`](#map_marks--map-marks). Solo and the host get the first entry; a peer gets `0` until the host's roster arrives. Every player keeps its colour across rejoins. |
 
 ### Where the players are
@@ -477,8 +477,8 @@ avatar need the *peer's* synced posture, not the host actor's.
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `IsProxySafemode(local_id)` | `number` | `bool` | Weapon lowered (the B key). |
-| `IsProxyWeaponStrapped(local_id)` | `number` | `bool` | Weapon slung on the back. Needed because the avatar keeps the strapped weapon as its active item, so `active_item()` alone reports "weapon in hand". |
+| `IsProxySafemode(id)` | `number` | `bool` | Weapon lowered (the B key). |
+| `IsProxyWeaponStrapped(id)` | `number` | `bool` | Weapon slung on the back. Needed because the avatar keeps the strapped weapon as its active item, so `active_item()` alone reports "weapon in hand". |
 
 ### Hits a peer deals
 
@@ -578,7 +578,7 @@ The accessor itself carries the co-op companion roster (the mechanism is in
 | --- | --- | --- | --- |
 | `RequestEntityDespawn(se_id)` | `number` (u16) | — | Ask the host to release a server entity. Peers must never call `alife():release()` on an online object directly. |
 | `GetLocalItemIDByHostID(host_id)` | `number` | `number` (u16) | Ids are shared now, so this is really a **presence** test: returns `host_id` when this machine has the object (online or in alife), and `65535` when it does not. Callers branch on that. |
-| `StashHostId(local_id)` | `number` | `number` | Peer-side membership test for a deployed stash anchor (sleeping bag / tent bed): returns `local_id` unchanged when it is a tracked anchor, `0` otherwise. Anchors wear the host's id like everything else; gate a pack-up despawn request on this. |
+| `StashHostId(id)` | `number` | `number` | Peer-side membership test for a deployed stash anchor (sleeping bag / tent bed): returns `id` unchanged when it is a tracked anchor, `0` otherwise. Anchors wear the host's id like everything else; gate a pack-up despawn request on this. |
 | `SquadAnchor(host_id)` | `number` | `number` (u16) | Peer-side: squad srv id (or its commander's srv id) → a local anchor to hang a task marker on — the commander's mirror, or an on-demand invisible beacon. `65535` when not a registry squad. Also stamps a task-reference time so the beacon stays alive while a task rides it. |
 | `HostIdIsSquad(host_id)` | `number` | `bool` | Host-side: is this srv id a tracked squad (or its commander)? Gates the task-drift re-broadcast. |
 | `IsTrackedSquad(squad_id)` | `number(u16)` | `bool` | Peer-side: true while the squad registry holds this squad srv id. |
@@ -739,7 +739,7 @@ host's authoritative result states the outcome as fact.
 | `SendContainerDetach(cont_id, wpn_id, typ)` | `number, number, number(u8)` | Peer → host: detach an addon from a weapon inside a container. `typ`: `0` scope, `1` silencer, `2` grenade launcher. |
 | `SendContainerUnload(cont_id, wpn_id)` | `number, number` | Peer → host: unload a weapon inside a container. |
 | `SendContainerDisassemble(cont_id, item_id, tool_section)` | `number, number, string` | Peer → host: disassemble inside a container. The peer's local half is tool wear + statistic + animation only; the parts arrive via the host's facts. |
-| `IsItemIntentPending(local_id)` | `number` | Returns `bool`: `true` while an item action routed to the host has no answer yet. Veto the click on `true`; there is no container analogue of the ground-item feel-deny, so this is it. |
+| `IsItemIntentPending(id)` | `number` | Returns `bool`: `true` while an item action routed to the host has no answer yet. Veto the click on `true`; there is no container analogue of the ground-item feel-deny, so this is it. |
 
 ### Per-object script store
 
@@ -796,8 +796,8 @@ Host-authoritative virtual loot — a mutant corpse has no real inventory.
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `SendMutantLootRequest(local_corpse_id)` | `number` | `bool` | Peer: ask to loot. `false` = refused / not applicable. |
-| `SendMutantLootClose(local_corpse_id, more_loot)` | `number, bool` | — | Peer: finished; report whether anything is left. |
+| `SendMutantLootRequest(corpse_id)` | `number` | `bool` | Peer: ask to loot. `false` = refused / not applicable. |
+| `SendMutantLootClose(corpse_id, more_loot)` | `number, bool` | — | Peer: finished; report whether anything is left. |
 | `SendMutantLootedEdge(host_corpse_id, looted)` | `number, bool` | — | Host → party: the corpse's looted flag flipped. |
 
 ---

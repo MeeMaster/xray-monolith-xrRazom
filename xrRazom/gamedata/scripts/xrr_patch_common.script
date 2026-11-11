@@ -481,9 +481,8 @@ end
 -- Rank/rept 0: OnStatIncrement then takes the peer's own game_statistics values.
 local function credit_avatar_stat(avatar_id, key)
     local netid = XrrPlayers():PlayerDummyPeerNetid(avatar_id)
-    local pda = XrrPda()
-    if not (pda and netid and netid ~= "0") then return end
-    pda:SendStatIncrement(netid, key, 1, 0, 0)
+    if not (netid and netid ~= "0") then return end
+    XrrPda():SendStatIncrement(netid, key, 1, 0, 0)
 end
 
 -- "Infantile Pleasure": vanilla counts a smashed box only for AC_ID or an IsStalker NPC.
@@ -608,6 +607,32 @@ local function patch_arena_reward_all()
     wrap_reward("new_arena_give_reward")
 end
 
+-- A mod's file-local, reached through a function that closes over it. The index
+-- is for debug.setupvalue.
+function upvalue(fn, name)
+    local i = 1
+    while fn do
+        local n, v = debug.getupvalue(fn, i)
+        if not n then return nil end
+        if n == name then return v, i end
+        i = i + 1
+    end
+end
+
+-- A burst of mark() calls yields one due() == true, delay_ms after the last mark.
+-- Poll due() from actor_on_update.
+function debounce(delay_ms)
+    local marked_at = nil
+    return {
+        mark = function() marked_at = time_global() end,
+        due  = function()
+            if not marked_at or time_global() - marked_at < delay_ms then return false end
+            marked_at = nil
+            return true
+        end,
+    }
+end
+
 -- Keyed on the frame counter, not time_global(): that freezes across the level-change
 -- pause and would hand the new level's first frame a table of freed objects.
 local DEVICE = device()
@@ -666,10 +691,8 @@ function player_holder_id(id)
     if not p or p == 65535 then return nil end
     if db.actor and p == db.actor:id() then return p end
     local players = XrrPlayers()
-    if players then
-        for i = 1, players:GetPeerCount() do
-            if players:GetPeerLocalIdAt(i) == p then return p end
-        end
+    for i = 1, players:GetPeerCount() do
+        if players:GetPeerLocalIdAt(i) == p then return p end
     end
     return nil
 end

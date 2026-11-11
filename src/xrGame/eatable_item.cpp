@@ -172,9 +172,8 @@ bool CEatableItem::UseBy(CEntityAlive* entity_alive)
 			SetCondition(0);
 	}
 
-	// xrRazom: notify host of remaining_uses decrement so PeerDb tracks
-	// consumption immediately. Snapshot heartbeat would catch it within
-	// 30 s but workshop / rapid-use scenarios drop quickly through that gap.
+	// xrRazom: voiced at once; rapid use runs out well inside the 30 s snapshot
+	// heartbeat that would otherwise carry it to PeerDb.
 	xrr_on_remaining_uses_changed(object_id(), m_iRemainingUses);
 
 	return true;

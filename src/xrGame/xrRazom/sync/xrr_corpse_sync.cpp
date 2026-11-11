@@ -50,7 +50,7 @@ static bool gather_players(XrrNetManager* mgr, xr_vector<Fvector>& out)
     if (!actor) return false;
     out.clear();
     out.push_back(actor->Position());
-    for (u32 hid : mgr->dummies().host_ids())
+    for (u32 hid : mgr->dummies().ids())
         if (CObject* d = Level().Objects.net_Find(static_cast<u16>(hid)))
             out.push_back(d->Position());
     return true;
@@ -78,7 +78,7 @@ static float nearest_player_sq(const Fvector& p, const xr_vector<Fvector>& playe
 static CEntityAlive* corpse_at(XrrNetManager* mgr, u16 host_id, CPhysicsShell** out_shell,
                                CPhysicsShellHolder** out_psh)
 {
-    if (mgr->dummies().is_dummy_local(host_id)) return nullptr;
+    if (mgr->dummies().is_dummy(host_id)) return nullptr;
     CObject* obj = Level().Objects.net_Find(host_id);
     CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
     if (!ea || ea->g_Alive()) return nullptr;
@@ -522,13 +522,13 @@ bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element)
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
     if (!obj) return false;
 
-    const u16 cid = static_cast<u16>(obj->ID());
+    const u16 corpse_id = static_cast<u16>(obj->ID());
     // Not a mirror corpse: native capture.
     if (!xrr_is_npc_mirror(obj) || xrr_peer_world_live(obj->cast_entity())) return false;
 
-    mgr->corpse_broadcast().set_peer_drag(cid);
+    mgr->corpse_broadcast().set_peer_drag(corpse_id);
 
-    send_corpse_drag(mgr, cid, 1, element);
+    send_corpse_drag(mgr, corpse_id, 1, element);
     return true;                                        // caller skips the local capture
 }
 
@@ -554,9 +554,9 @@ void xrr_handle_corpse_drag(XrrReader& rd)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
 
-    const u32 proxy_hid = mgr->dummies().host_id(d.sender);
-    if (proxy_hid == 0) return;
-    CEntityAlive* proxy = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(proxy_hid)));
+    const u16 proxy_hid = mgr->dummies().avatar_id(d.sender);
+    if (proxy_hid == u16(-1)) return;
+    CEntityAlive* proxy = smart_cast<CEntityAlive*>(Level().Objects.net_Find(proxy_hid));
     if (!proxy) return;
     CCharacterPhysicsSupport* cps = proxy->character_physics_support();
     CPHMovementControl* mc = cps ? cps->movement() : nullptr;

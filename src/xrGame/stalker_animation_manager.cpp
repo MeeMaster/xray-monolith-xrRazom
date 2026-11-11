@@ -70,7 +70,6 @@ void CStalkerAnimationManager::reinit()
 
 	m_special_danger_move = false;
 	m_mirror_planner_state  = u32(-1);
-	m_mirror_airborne       = 0;
 	m_mirror_gait_phase      = -1.f;
 	m_mirror_gait_phase_time = 0;
 }

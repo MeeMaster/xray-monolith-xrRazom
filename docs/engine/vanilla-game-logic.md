@@ -16,8 +16,8 @@ or base-script behaviour; **xrRazom** marks what this repo adds.
 - `xrRazom/gamedata/scripts/` is xrRazom's Lua. Repo-root `gamedata/scripts/` is the engine's companion
   Lua (`_g_patches.script`). Any other bare `*.script` is vanilla (base archive).
 - A bare `*.ltx` is a base config: `game_relations.ltx` is `configs/creatures/game_relations.ltx`,
-  `game_maps_single.ltx` is `configs/game_maps_single.ltx`. The `unpacked-anomaly-configs` memory
-  names a local unpacked copy.
+  `game_maps_single.ltx` is `configs/game_maps_single.ltx`. To read them, unpack the base
+  `db\configs\*.db0` archives with the install's `tools\converter.exe` (CLAUDE.md, Configs & assets).
 
 ## Contents
 

@@ -9,6 +9,8 @@ Extension) animation set. Pure visual content — OMF motion banks + a few tunin
 LTX files. No scripts, no engine code.
 
 - **Author:** xrMPE Team / Chemzs
+- **Source:** https://www.moddb.com/mods/stalker-anomaly/addons/xrmpe-npc-animations-anomaly-gamma
+  — returned 404 on 2026-11-10; the author's current page is xAGNA's.
 - **Package:** `xrMPE_Animations_ANOMALY-GAMMA_VOL1.2.rar` (FOMOD installer)
 - **Version:** VOL1.2 (`fomod/info.xml` → `v1`)
 

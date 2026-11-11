@@ -460,18 +460,14 @@ public:
 	{
 	}
 
-	// xrRazom: authoritative action state for multiplayer sync.
-	// Written by CControl_Manager activate/deactivate + SetTurnAnimation.
-	// Read by xrr_ai_broadcast to derive the flags byte.
+	// xrRazom: action state, sampled by the host's AI broadcast.
 	u8  xrr_action;   // active 3rd-level ControlCom::EControlType, or 0
 	u8  xrr_turn;     // 0 = none, 1 = left, 2 = right
 	u8  xrr_ability;  // current MonsterAbility enum, set by ability state machines
 	u8  xrr_rotation_right; // rotation jump side: 0=left, 1=right
 	bool xrr_mirror_anim;  // mirror-side: animation controller skips local AI guards
-	// Mirror-side stand-turn intent synced from host (0 = none, 1 = left, 2 = right).
-	// Read by CControlAnimationBase::SetTurnAnimation() when xrr_mirror_anim is true —
-	// mirror has no synced direction().yaw_target so vanilla delta_yaw would be wrong.
-	// Written by xrRazom apply_monster_locomotion each AI_FLAGS apply tick.
+	// Mirror-side: the host's stand-turn intent (0 = none, 1 = left, 2 = right); a mirror
+	// has no synced yaw_target to derive its own turn from.
 	u8   xrr_turn_sync;
 	// Mirror-side: the host's current enemy as an AI_AIM_TARGET id; GetCurrentEnemy resolves it.
 	u16  xrr_enemy_host_id;

@@ -33,7 +33,8 @@ bool xrr_creature_rides_rows(const CSE_Abstract* se);
 void xrr_write_creature_online_entry(XrrWriter& w, CSE_ALifeDynamicObject* root,
                                      class CCustomMonster* live);
 
-// Under GNS's 512 KB message cap, with room for the bulk head.
+// The largest entry a row message carries: under GNS's 512 KB reliable cap, with
+// room for the bulk head. A send over the cap closes the peer's connection.
 constexpr u32 XRR_ONLINE_ENTRY_MAX_BYTES = 480 * 1024;
 
 class OnlineBulkAccumulator

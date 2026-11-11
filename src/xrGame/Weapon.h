@@ -122,9 +122,8 @@ public:
 	virtual void UpdateCL();
 	virtual void shedule_Update(u32 dt);
 
-	// xrRazom: keep an NPC's active weapon at full UpdateCL / schedule rate when its
-	// owner is inside a peer's sim bubble (see Weapon.cpp). Host-only; vanilla path
-	// otherwise. Mirrors CAI_Stalker::AlwaysTheCrow / CCustomMonster::shedule_Scale.
+	// xrRazom: full UpdateCL / schedule rate for an NPC's weapon while its owner is in a peer's
+	// bubble, as CAI_Stalker::AlwaysTheCrow / CCustomMonster::shedule_Scale do for the body.
 	virtual BOOL  AlwaysTheCrow() override;
 	virtual float shedule_Scale() override;
 
@@ -352,7 +351,7 @@ public:
 	{
 		m_BriefInfo_CalcFrame = 0;
 	}
-
+	
 	u8 GetAddonsState() const
 	{
 		return m_flagsAddOnState;
@@ -433,10 +432,8 @@ public:
 	{
 		return m_zoom_params.m_bIsZoomModeNow;
 	};
-	// xrRazom: peer-avatar zoom pose — writes the zoom flag only, skipping
-	// OnZoomIn/OnZoomOut's local-player side effects (screen DOF, pickable
-	// DOF, NV/binocular effectors, g_player_hud). g_SetAnimation reads
-	// IsZoomed() to select the aim torso pose on the remote body.
+	// xrRazom: peer-avatar zoom pose — the flag g_SetAnimation reads, without OnZoomIn/OnZoomOut's
+	// local-player effects (DOF, NV/binocular effectors, g_player_hud).
 	IC void xrr_set_zoom_state(bool z)
 	{
 		m_zoom_params.m_bIsZoomModeNow = z;
@@ -937,92 +934,92 @@ public:
 	};
 
 	// Setters
-	virtual void Set_PDM_Base(float val)
+	virtual void Set_PDM_Base(float val) 
 	{
 		m_pdm.m_fPDM_disp_base = val;
 	};
 
-	virtual void Set_Silencer_PDM_Base(float val)
+	virtual void Set_Silencer_PDM_Base(float val) 
 	{
 		cur_silencer_koef.pdm_base = val;
 	};
 
-	virtual void Set_Scope_PDM_Base(float val)
+	virtual void Set_Scope_PDM_Base(float val) 
 	{
 		cur_scope_koef.pdm_base = val;
 	};
 
-	virtual void Set_Launcher_PDM_Base(float val)
+	virtual void Set_Launcher_PDM_Base(float val) 
 	{
 		cur_launcher_koef.pdm_base = val;
 	};
 
-	virtual void Set_PDM_BuckShot(float val)
+	virtual void Set_PDM_BuckShot(float val) 
 	{
 		m_pdm.m_fPDM_disp_buckShot = val;
 	};
 
-	virtual void Set_PDM_Vel_F(float val)
+	virtual void Set_PDM_Vel_F(float val) 
 	{
 		m_pdm.m_fPDM_disp_vel_factor = val;
 	};
 
-	virtual void Set_Silencer_PDM_Vel(float val)
+	virtual void Set_Silencer_PDM_Vel(float val) 
 	{
 		cur_silencer_koef.pdm_vel = val;
 	};
 
-	virtual void Set_Scope_PDM_Vel(float val)
+	virtual void Set_Scope_PDM_Vel(float val) 
 	{
 		cur_scope_koef.pdm_vel = val;
 	};
 
-	virtual void Set_Launcher_PDM_Vel(float val)
+	virtual void Set_Launcher_PDM_Vel(float val) 
 	{
 		cur_launcher_koef.pdm_vel = val;
 	};
 
-	virtual void Set_PDM_Accel_F(float val)
+	virtual void Set_PDM_Accel_F(float val) 
 	{
 		m_pdm.m_fPDM_disp_accel_factor = val;
 	};
 
-	virtual void Set_Silencer_PDM_Accel(float val)
+	virtual void Set_Silencer_PDM_Accel(float val) 
 	{
 		cur_silencer_koef.pdm_accel = val;
 	};
 
-	virtual void Set_Scope_PDM_Accel(float val)
+	virtual void Set_Scope_PDM_Accel(float val) 
 	{
 		cur_scope_koef.pdm_accel = val;
 	};
 
-	virtual void Set_Launcher_PDM_Accel(float val)
+	virtual void Set_Launcher_PDM_Accel(float val) 
 	{
 		cur_launcher_koef.pdm_accel = val;
 	};
 
-	virtual void Set_PDM_Crouch(float val)
+	virtual void Set_PDM_Crouch(float val) 
 	{
 		m_pdm.m_fPDM_disp_crouch = val;
 	};
 
-	virtual void Set_PDM_Crouch_NA(float val)
+	virtual void Set_PDM_Crouch_NA(float val) 
 	{
 		m_pdm.m_fPDM_disp_crouch_no_acc = val;
 	};
 
-	virtual void SetCrosshairInertion(float val)
+	virtual void SetCrosshairInertion(float val) 
 	{
 		m_crosshair_inertion = val;
 	};
 
-	virtual void Set_Silencer_CrosshairInertion(float val)
+	virtual void Set_Silencer_CrosshairInertion(float val) 
 	{
 		cur_silencer_koef.crosshair_inertion = val;
 	};
 
-	virtual void Set_Scope_CrosshairInertion(float val)
+	virtual void Set_Scope_CrosshairInertion(float val) 
 	{
 		cur_scope_koef.crosshair_inertion = val;
 	};
@@ -1085,13 +1082,13 @@ public:
 	float m_fCurrentCartirdgeDisp;
 
 	virtual bool GetSilencedTracers() { return m_bSilencedTracers; }
-
+	
 	bool unlimited_ammo();
 	IC bool can_be_strapped() const
 	{
 		return m_can_be_strapped;
 	};
-
+	
 	const decltype(m_magazine)& GetMagazine() { return m_magazine; };
 	float GetMagazineWeight(const decltype(m_magazine)& mag) const;
 
@@ -1172,7 +1169,7 @@ private:
 	Fvector m_overriden_activation_speed;
 	bool m_activation_speed_is_overriden;
 	virtual bool ActivationSpeedOverriden(Fvector& dest, bool clear_override);
-
+    
 	bool m_bRememberActorNVisnStatus;
 public:
 	float m_fLR_ShootingFactor; // Фактор горизонтального сдвига худа при стрельбе [-1; +1]

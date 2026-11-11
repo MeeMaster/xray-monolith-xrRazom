@@ -16,14 +16,8 @@ void CControlThreaten::activate()
 	m_man->capture_pure(this);
 	m_man->subscribe(this, ControlCom::eventAnimationEnd);
 
-	// xrRazom mirror short-circuit: skip path_stop / move_stop, ctrl_dir
-	// EnemyMan deref (mirror has no enemy), and add_anim_event (which would
-	// re-fire on_threaten_execute on the mirror — host-only damage/sound
-	// side effects).  Also skip eventAnimationSignal subscription.  Just
-	// write the per-monster threaten motion through captured eControlAnimation
-	// — m_data.animation was populated by mirror_threaten() with the entity's
-	// own m_threaten_anim (snork: stand_threaten_0, pseudogigant: stand_kick_0,
-	// etc.).  Engine drives termination via eventAnimationEnd → notify_end.
+	// xrRazom: a mirror only plays the motion: it has no enemy to face, and the anim
+	// event would rerun on_threaten_execute, whose damage and sound are the host's.
 	if (m_data.mirror_entry_flags != 0xFF)
 	{
 		m_data.mirror_entry_flags = 0xFF;
@@ -61,9 +55,7 @@ void CControlThreaten::activate()
 
 void CControlThreaten::notify_end()
 {
-	// Host-only broadcast so the mirror exits its threaten cycle via the same
-	// eventThreatenEnd → release → on_release chain.  Mirror-gated to avoid
-	// loopback when peer's END handler calls notify_end().
+	// xrRazom: only the host announces the end.
 	CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
 	if (!bm || !bm->xrr_mirror_anim)
 		xrr_send_monster_threaten_end(u16(m_object->ID()));
@@ -74,10 +66,7 @@ void CControlThreaten::notify_end()
 
 void CControlThreaten::update_schedule()
 {
-	// xrRazom: mirror's shedule_Update is gated by CBaseMonster::shedule_Update
-	// upstream, so this normally won't reach update_schedule on a mirror.
-	// Defensive belt-and-suspenders for any future code path that might
-	// call here on a mirror — EnemyMan deref would null-crash.
+	// xrRazom: a mirror has no enemy; CBaseMonster::shedule_Update already gates it.
 	if (m_object->xrr_mirror_anim) return;
 
 	// update direction (face to enemy here)
@@ -118,11 +107,7 @@ void CControlThreaten::on_event(ControlCom::EEventType type, ControlCom::IEventD
 		break;
 	case ControlCom::eventAnimationSignal:
 		{
-			// Mirror never subscribes to eventAnimationSignal (short-circuit in
-			// activate skips that subscribe), so this branch is host-only —
-			// on_threaten_execute fires damage/sound side effects (pseudogigant
-			// ground stomp area-hit), which propagate to peers via the normal
-			// sound/damage channels.
+			// Host-only: a mirror never subscribes to eventAnimationSignal.
 			SAnimationSignalEventData* event_data = (SAnimationSignalEventData *)dat;
 			if (event_data->event_id == CControlAnimation::eAnimationCustom)
 				m_object->on_threaten_execute();

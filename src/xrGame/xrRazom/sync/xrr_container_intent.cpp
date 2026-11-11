@@ -103,28 +103,20 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     const XrrIntentContKind from_kind = xrr_container_kind(from_obj);
     const XrrIntentContKind to_kind   = xrr_container_kind(to_obj);
 
-    XrrIntentContKind kind = XRR_CONT_NONE;
-    u32 container_id  = 0;
-    u8  action        = 0;   // 0 = TAKE, 1 = PUT
-
-    if      (from_kind == XRR_CONT_BOX)    { kind = XRR_CONT_BOX;    container_id = from_id; action = 0; }
-    else if (to_kind   == XRR_CONT_BOX)    { kind = XRR_CONT_BOX;    container_id = to_id;   action = 1; }
-    else if (from_kind == XRR_CONT_CORPSE) { kind = XRR_CONT_CORPSE; container_id = from_id; action = 0; }
-    else if (to_kind   == XRR_CONT_CORPSE) { kind = XRR_CONT_CORPSE; container_id = to_id;   action = 1; }
-
-    if (kind == XRR_CONT_NONE)
-        return;
+    // Only PUTs are sent: a TAKE was already consumed by xrr_route_transfer_item.
+    XrrIntentContKind kind;
+    if      (from_kind == XRR_CONT_BOX)    return;
+    else if (to_kind   == XRR_CONT_BOX)    kind = XRR_CONT_BOX;
+    else if (from_kind == XRR_CONT_CORPSE) return;
+    else if (to_kind   == XRR_CONT_CORPSE) kind = XRR_CONT_CORPSE;
+    else                                   return;
 
     CObject* item_obj = Level().Objects.net_Find(item_id);
     if (!item_obj) return;
     CInventoryItem* itm = smart_cast<CInventoryItem*>(item_obj);
     if (!itm) return;
 
-    // A TAKE was already consumed by xrr_route_transfer_item.
-    if (action == 0)
-        return;
-
-    send_container_put(mgr, kind, container_id, itm);
+    send_container_put(mgr, kind, to_id, itm);
 }
 
 // A create into a box or corpse inside the chain window is a lease mint no other
@@ -367,7 +359,7 @@ u16 xrr_held_item_by_id(u16 cont_id, u16 item_id, const char* section,
     return item_id;
 }
 
-void xrr_apply_container_take(XrrIntentContKind kind, u16 local_cont_id,
+void xrr_apply_container_take(u16 cont_id,
                               const xr_vector<std::pair<u16, xr_string>>& items,
                               u16 taker_avatar_id, u32 sender_conn)
 {
@@ -375,10 +367,10 @@ void xrr_apply_container_take(XrrIntentContKind kind, u16 local_cont_id,
     if (!net || !net->is_host())
         return;
 
-    CObject* cont_obj = Level().Objects.net_Find(local_cont_id);
+    CObject* cont_obj = Level().Objects.net_Find(cont_id);
     if (!cont_obj)
     {
-        Msg("[xrRazom] container_take: container not found id=%u", local_cont_id);
+        Msg("[xrRazom] container_take: container not found id=%u", cont_id);
         return;
     }
 
@@ -388,7 +380,7 @@ void xrr_apply_container_take(XrrIntentContKind kind, u16 local_cont_id,
     for (const auto& entry : items)
     {
         XrrItemResolve cause = XrrItemResolve::Resolved;
-        const u16 id = xrr_held_item_by_id(local_cont_id, entry.first,
+        const u16 id = xrr_held_item_by_id(cont_id, entry.first,
                                            entry.second.c_str(), "container-take",
                                            /*report_contention=*/true, &cause);
         if (id != u16(-1))
@@ -418,12 +410,12 @@ void xrr_apply_container_take(XrrIntentContKind kind, u16 local_cont_id,
 
     if (items.size() > 1 || contended || refused || divergent)
         Msg("[xrRazom][possess] container-take batch: cont=%u moved=%u contended=%u "
-            "refused=%u divergent=%u", local_cont_id, moved, contended, refused,
+            "refused=%u divergent=%u", cont_id, moved, contended, refused,
             divergent);
-    xrr_schedule_container_refresh(local_cont_id);
+    xrr_schedule_container_refresh(cont_id);
 }
 
-void xrr_apply_container_put(XrrIntentContKind kind, u16 local_cont_id,
+void xrr_apply_container_put(u16 cont_id,
                              const XrrItemSnapshot& snap,
                              u16 taker_avatar_id, u32 sender_conn)
 {
@@ -431,10 +423,10 @@ void xrr_apply_container_put(XrrIntentContKind kind, u16 local_cont_id,
     if (!net || !net->is_host())
         return;
 
-    CObject* cont_obj = Level().Objects.net_Find(local_cont_id);
+    CObject* cont_obj = Level().Objects.net_Find(cont_id);
     if (!cont_obj)
     {
-        Msg("[xrRazom] apply_container_put: container not found id=%u", local_cont_id);
+        Msg("[xrRazom] apply_container_put: container not found id=%u", cont_id);
         return;
     }
 
@@ -446,79 +438,75 @@ void xrr_apply_container_put(XrrIntentContKind kind, u16 local_cont_id,
     u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
     u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
-    {
-        // A duplicate PUT finds the item already in the container: refresh its props, nothing else.
-        if (snap.item_id != u16(-1))
-            if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
-                if (held->ID_Parent == local_cont_id
-                    && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
-                {
-                    xrr_defer_item_props(snap.item_id, snap, local_cont_id);
-                    return;
-                }
+    // A duplicate PUT finds the item already in the container: refresh its props, nothing else.
+    if (snap.item_id != u16(-1))
+        if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
+            if (held->ID_Parent == cont_id
+                && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
+            {
+                xrr_defer_item_props(snap.item_id, snap, cont_id);
+                return;
+            }
 
-        if (snap.item_id == u16(-1))
+    if (snap.item_id == u16(-1))
+    {
+        Msg("![xrRazom][possess] container-put: %s named no id — refused, nothing spawned",
+            snap.section.c_str());
+        return;
+    }
+
+    // Arm 1: the avatar holds the entity. Marked before the move, or
+    // xrr_on_box_item_added double-claims the ITEM_MOVE.
+    if (can_move && xrr_avatar_holds_item(taker_avatar_id, snap.item_id, snap.section.c_str()))
+    {
+        s_suppressed_items[snap.item_id] = Device.dwTimeGlobal;
+        if (xrr_transfer_item(snap.item_id, cont_id, nullptr, &snap,
+                              u32(-1), u16(-1), sender_conn))
+            return;
+        Msg("![xrRazom][possess] container-put: %s(%u) avatar %u -> container %u FAILED "
+            "— nothing moved anywhere", snap.section.c_str(), snap.item_id,
+            taker_avatar_id, cont_id);
+        s_suppressed_items.erase(snap.item_id);
+    }
+    else
+    {
+        if (xrr_server_entity(snap.item_id))
         {
-            Msg("![xrRazom][possess] container-put: %s named no id — refused, nothing spawned",
-                snap.section.c_str());
+            xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(), sender_conn,
+                                       "container-put");
             return;
         }
-
+        // Arm 2: no entity behind the id — the peer minted the item from
+        // its lease pool (bolt, craft, unload spill).
+        CSE_Abstract* se = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid,
+                                                 cont_id);
+        if (se)
         {
-            // Arm 1: the avatar holds the entity. Marked before the move, or
-            // xrr_on_box_item_added double-claims the ITEM_MOVE.
-            if (can_move && xrr_avatar_holds_item(taker_avatar_id, snap.item_id, snap.section.c_str()))
-            {
-                s_suppressed_items[snap.item_id] = Device.dwTimeGlobal;
-                if (xrr_transfer_item(snap.item_id, local_cont_id, nullptr, &snap,
-                                      u32(-1), u16(-1), sender_conn))
-                    return;
-                Msg("![xrRazom][possess] container-put: %s(%u) avatar %u -> container %u FAILED "
-                    "— nothing moved anywhere", snap.section.c_str(), snap.item_id,
-                    taker_avatar_id, local_cont_id);
-                s_suppressed_items.erase(snap.item_id);
-            }
-            else
-            {
-                if (xrr_server_entity(snap.item_id))
-                {
-                    xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(), sender_conn,
-                                               "container-put");
-                    return;
-                }
-                // Arm 2: no entity behind the id — the peer minted the item from
-                // its lease pool (bolt, craft, unload spill).
-                CSE_Abstract* se = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid,
-                                                         local_cont_id);
-                if (se)
-                {
-                    xrr_defer_item_props(se->ID, snap, local_cont_id);
-                    s_suppressed_items[se->ID] = Device.dwTimeGlobal;
-                    return;
-                }
-                // Refused: never a fresh spawn under a number the peer can't reach.
-            }
+            xrr_defer_item_props(se->ID, snap, cont_id);
+            s_suppressed_items[se->ID] = Device.dwTimeGlobal;
+            return;
         }
+        // Refused: never a fresh spawn under a number the peer can't reach.
     }
 }
 
 // Container addon detach (ITEM_INTENT DETACH_ADDON)
 
-void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ)
+void xrr_send_container_detach_addon(u16 cont_id, u16 wpn_id, u8 typ)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host())
         return;
 
-    CObject* cont_obj = Level().Objects.net_Find(cont_local_id);
+    CObject* cont_obj = Level().Objects.net_Find(cont_id);
     const XrrIntentContKind kind = cont_obj ? xrr_container_kind(cont_obj) : XRR_CONT_NONE;
     if (kind == XRR_CONT_NONE)
     {
-        Msg("[xrRazom] container_detach: id=%u is not a container", cont_local_id);
+        Msg("[xrRazom] container_detach: id=%u is not a container", cont_id);
         return;
     }
 
-    CObject* wpn_obj = Level().Objects.net_Find(wpn_local_id);
+    CObject* wpn_obj = Level().Objects.net_Find(wpn_id);
     CInventoryItem* itm = wpn_obj ? smart_cast<CInventoryItem*>(wpn_obj) : nullptr;
     if (!itm)
         return;
@@ -529,14 +517,14 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
     XrrWriter w;
     w.w_u8(XRR_INTENT_DETACH_ADDON);
     w.w_u8(kind);
-    w.w_u32(cont_local_id);
+    w.w_u32(cont_id);
     w.w_u8(typ);
     XrrItemSnapshot::matcher_of(itm).write(w);
     mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 
     // No optimistic local removal: the answer (ITEM_STATE, or REMOVE + SPAWN for
     // a section swap) is about this very entity.
-    xrr_schedule_container_refresh(cont_local_id);
+    xrr_schedule_container_refresh(cont_id);
 }
 
 // Container-held field report (ITEM_INTENT CONTAINER_MUTATE)
@@ -613,21 +601,21 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
 
 // Container weapon unload (ITEM_INTENT UNLOAD)
 
-void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
+void xrr_send_container_unload(u16 cont_id, u16 wpn_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host())
         return;
 
-    CObject* cont_obj = Level().Objects.net_Find(cont_local_id);
+    CObject* cont_obj = Level().Objects.net_Find(cont_id);
     const XrrIntentContKind kind = cont_obj ? xrr_container_kind(cont_obj) : XRR_CONT_NONE;
     if (kind == XRR_CONT_NONE)
     {
-        Msg("[xrRazom] container_unload: id=%u is not a container", cont_local_id);
+        Msg("[xrRazom] container_unload: id=%u is not a container", cont_id);
         return;
     }
 
-    CObject* wpn_obj = Level().Objects.net_Find(wpn_local_id);
+    CObject* wpn_obj = Level().Objects.net_Find(wpn_id);
     CInventoryItem*   itm = wpn_obj ? smart_cast<CInventoryItem*>(wpn_obj) : nullptr;
     CWeaponMagazined* wm  = wpn_obj ? smart_cast<CWeaponMagazined*>(wpn_obj) : nullptr;
     if (!itm || !wm)
@@ -640,7 +628,7 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
     XrrWriter w;
     w.w_u8(XRR_INTENT_UNLOAD);
     w.w_u8(kind);
-    w.w_u32(cont_local_id);
+    w.w_u32(cont_id);
     XrrItemSnapshot::matcher_of(itm).write(w);
     mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 
@@ -793,40 +781,40 @@ void xrr_host_container_unload(HSteamNetConnection sender, XrrIntentContKind kin
 
 // Container-item disassembly (ITEM_INTENT DISASSEMBLE)
 
-void xrr_send_container_disassemble(u16 cont_local_id, u16 item_local_id,
+void xrr_send_container_disassemble(u16 cont_id, u16 item_id,
                                     pcstr tool_section)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host())
         return;
 
-    CObject* cont_obj = Level().Objects.net_Find(cont_local_id);
+    CObject* cont_obj = Level().Objects.net_Find(cont_id);
     const XrrIntentContKind kind = cont_obj ? xrr_container_kind(cont_obj) : XRR_CONT_NONE;
     if (kind == XRR_CONT_NONE)
     {
-        Msg("[xrRazom] container_disassemble: id=%u is not a container", cont_local_id);
+        Msg("[xrRazom] container_disassemble: id=%u is not a container", cont_id);
         return;
     }
 
-    CObject* item_obj = Level().Objects.net_Find(item_local_id);
+    CObject* item_obj = Level().Objects.net_Find(item_id);
     CInventoryItem* itm = item_obj ? smart_cast<CInventoryItem*>(item_obj) : nullptr;
     if (!itm || item_obj->getDestroy())
         return;
-    if (xrr_intent_inflight(item_local_id))
+    if (xrr_intent_inflight(item_id))
         return;   // answer pending (a take, or a previous disassemble) — swallow
 
     XrrWriter w;
     w.w_u8(XRR_INTENT_DISASSEMBLE);
     w.w_u8(kind);
-    w.w_u32(cont_local_id);
-    w.w_u16(item_local_id);
+    w.w_u32(cont_id);
+    w.w_u16(item_id);
     w.w_str(itm->object().cNameSect().c_str());
     w.w_str(tool_section ? tool_section : "");
     mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 
-    xrr_intent_mark_inflight(item_local_id);
+    xrr_intent_mark_inflight(item_id);
     Msg("[xrRazom][route] DISASSEMBLE intent: %s(%u) in cont=%u tool=%s",
-        itm->object().cNameSect().c_str(), item_local_id, cont_local_id,
+        itm->object().cNameSect().c_str(), item_id, cont_id,
         tool_section ? tool_section : "<none>");
 }
 
