@@ -43,7 +43,7 @@ Check each item that applies to the diff (skip inapplicable ones silently):
 - No `Local()` / `Remote()` used to detect mirrors/dummies.
 - New/changed net message: 4-point symmetry (enum in `xrr_net_rpc.h`, writer, reader in `dispatch_one`, Lua handler), writer/reader field order identical, enum entry appended at the end of its section, `XRR_PROTOCOL_VERSION` bumped in `xrr_net_handshake.cpp` on any wire change. For this, spawn the `netproto-reviewer` agent (with explicit `model: sonnet`) and fold its findings in.
 - No u64 through luabind as `lua_Number`/`double` — decimal-string helpers from `xrr_lua_call.h` only.
-- Script edits in repo `xrRazom/gamedata/scripts/`, never `D:/Games/...`; `deps/` untouched.
+- Script edits in repo `xrRazom/gamedata/scripts/`, never an install's `gamedata`; `deps/` untouched.
 - Host/peer asymmetry: does each new branch run on the right side? (`XrrIsConnected` is peer-only; host-with-peers is `XrrIsHosted()`.)
 - Save/load and join-replay: does new state survive save-load and reach a late-joining peer, or is that gap acknowledged?
 - Lifecycle/teardown: new per-peer or per-mirror state cleaned up on disconnect, level transition, and session end?

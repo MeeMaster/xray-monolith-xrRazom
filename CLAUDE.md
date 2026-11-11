@@ -56,14 +56,14 @@ checkout — a fresh clone compiles and packs with no local config, and simply
 never deploys.
 
 **`-To <names>`** picks targets by name, Default or not; omit it and every
-`Default` row is deployed to. This checkout declares `host` + `peer` as Default,
-`peer2` and `remote` (an SMB share on the second machine) as opt-in — so an extra
-install is a row rather than something hand-managed. A missing target root is a
-hard error, so a deploy never silently writes nowhere; but **peer2/remote only
-receive what a run names them in**, so before trusting a multi-peer log compare
+`Default` row is deployed to. A typical setup has `host` + `peer` as Default and
+extra installs (a second peer, an SMB share on another machine) as opt-in rows — so
+an extra install is a row rather than something hand-managed. A missing target root
+is a hard error, so a deploy never silently writes nowhere; but **an opt-in target
+only receives what a run names it in**, so before trusting a multi-peer log compare
 `bin\AnomalyDX11AVX.exe` timestamps across the installs involved.
 
-**GAMMA test environment:** `.\build_gamma.ps1` — same philosophy (`-SkipBuild` for script-only; `-SkipFlatten` for fast iteration; `-Mod ua,xrmpe` optional MO2 add-ons; `-Zip` release artifact) and the same `-To <names>`, over `$XrrGammaEnvs` (here `host` Default, `remote` opt-in — close Mod Organizer **on that machine too**, it can't be detected from here). Host = the real GAMMA install (MO2 at the row's `Mo2`, gamePath `Game`): exes + loose companion gamedata go into `Game`, xrRazom's gamedata becomes the single top-priority MO2 mod "xrRazom Co-op". Peer = `$XrrGammaPeerRoot`, a hardlink-flattened materialization of the MO2 VFS merge, launched directly without MO2 and always driven from the first `-To` environment. Full model in the script header. The manual-build rule applies to this script too.
+**GAMMA test environment:** `.\build_gamma.ps1` — same philosophy (`-SkipBuild` for script-only; `-SkipFlatten` for fast iteration; `-Mod ua,xrmpe` optional MO2 add-ons; `-Zip` release artifact) and the same `-To <names>`, over `$XrrGammaEnvs` (typically `host` Default and an opt-in row for another machine — close Mod Organizer **on that machine too**, it can't be detected from here). Host = the real GAMMA install (MO2 at the row's `Mo2`, gamePath `Game`): exes + loose companion gamedata go into `Game`, xrRazom's gamedata becomes the single top-priority MO2 mod "xrRazom Co-op". Peer = `$XrrGammaPeerRoot`, a hardlink-flattened materialization of the MO2 VFS merge, launched directly without MO2 and always driven from the first `-To` environment. Full model in the script header. The manual-build rule applies to this script too.
 
 **Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch an install's `gamedata` directly — deploy overlays the staged tree and **prunes** every `*.script` the stage doesn't carry (configs/textures are overlaid, not pruned); any scratch file in the source dir WILL deploy. Script subfolders (`scripts/mod_patches/`) are source organisation only: `Get-XrrFlatGamedata` (`lib/xrr-common.ps1`) hoists them into a flat `scripts\` for every deploy, zip and MO2 mod, and a name clash across folders is a build error.
 
@@ -78,8 +78,8 @@ environment's `Game` in `$XrrGammaEnvs`; GAMMA peer = `$XrrGammaPeerRoot`. A log
 directory may also hold stale files from an old username — trust the freshest
 mtime, not the first name match.
 
-The remote installs carry the **same filename** as the local ones and arrive over
-SMB, so the `cwd="…\bin"` attribution rule below is not optional there — a remote
+An install on another machine carries the **same filename** as the local ones and
+its log arrives over SMB, so the `cwd="…\bin"` attribution rule below is not optional there — a remote
 log is trivially mistaken for a local one once it has been copied anywhere.
 
 ⚠ **The engine TRUNCATES the log on every launch** — one `Detected CPU` header
@@ -285,7 +285,7 @@ There is no `_G.GameManager` global — scripts call `XrrNet()` (and the other a
 
 xrRazom's own configs, UI strings and the peer-proxy OMF animations live under `xrRazom/gamedata/` (`ls` it). The peer avatar profile is `configs/mod_system_xrr_proxy.ltx`.
 
-An unpacked copy of the vanilla configs + scripts exists locally for reference — the path is in the `unpacked-anomaly-configs` memory (**base game only**, none of the overlays below).
+The vanilla configs + scripts are not in the repo; unpack them once into a reference folder outside it, with any install's converter: `<install root>\tools\converter.exe -unpack -xdb -dir <out> <install root>\db\configs\configs.db0`, and the same for `scripts.db0`. Each archive makes its own top folder under `<out>`; the same converter opens any other `.db0` (meshes, levels, `db\mods\`), and its `-flt <mask>` filter is a substring match, not a glob (`-flt ".omf"`, never `"*.omf"`). That tree is the **base game only**, none of the overlays below.
 
 **Repo-root `gamedata/`** is the engine's own companion gamedata — upstream "modded exes" script/config side (`axr_main` override, `callbacks_gameobject` engine→Lua callbacks, dxml, options UI). It ships **loose** everywhere, never packed: `build.ps1` deploys it into the install's `gamedata\`, and every zip (`build.ps1 -Zip`, `release.ps1`, `build_gamma.ps1 -Zip`) carries it as `Anomaly\gamedata\` beside `Anomaly\bin\`. Don't forget it exists: it overrides base scripts at runtime.
 
@@ -294,9 +294,9 @@ Runtime script override chain (highest wins):
 2. `db/mods/*.db0` — `10_fdda` / `11_ua` = `3rd party mods\*\gamedata`
 3. loose install `gamedata\` = **repo-root `gamedata/`**, then xrMPE (never packed — an archive loses to every loose file, so under MO2 any mod would override it), then deployed `xrRazom/gamedata/` + MCM over it (no file paths overlap today)
 
-**String tables are not all UTF-8.** `configs/text/{rus,ukr}/*.xml` are windows-1251 without a BOM; the Edit tool writes UTF-8 and corrupts every existing Cyrillic string. This is the one exception to the global "edit only with the file tools" rule: use the method in the `feedback-all-three-locales-incl-ukr` memory, then check the three locales' `<string>` counts match.
+**String tables are not UTF-8.** `configs/text/{eng,rus,ukr}/*.xml` are windows-1251 without a BOM; the Edit tool writes UTF-8 and corrupts every non-ASCII byte already there (all Cyrillic, and eng's `•` bullets), so a table with non-ASCII content is spliced from PowerShell in cp1251, never edited in place — the method is in [`docs/engine/ui-dxml-fonts.md`](docs/engine/ui-dxml-fonts.md#dxml-and-xml-loading). Every new string goes into eng, rus **and** ukr, and the three locales' `<string>` counts must match afterwards.
 
-When hunting live script behaviour, search all three layers — the repo already contains layers 2–3 as plain files (repo-root `gamedata/`, `3rd party mods/`, `xrRazom/gamedata/`), so grep those before unpacking anything. To unpack a `.db0`: `<install root>\tools\converter.exe -unpack -xdb -dir <out> <file.db0>` (any deploy target's root).
+When hunting live script behaviour, search all three layers — the repo already contains layers 2–3 as plain files (repo-root `gamedata/`, `3rd party mods/`, `xrRazom/gamedata/`), so grep those before unpacking anything.
 
 ---
 

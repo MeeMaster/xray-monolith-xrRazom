@@ -27,7 +27,7 @@ This is the core check. For the problem the doc says it's solving:
 
 ## Step 2 — Mod / GAMMA fit (only if the doc is mod- or GAMMA-related)
 
-Detect applicability from the doc's path (`docs/gamma/`, a plan naming a specific mod) or content (references a third-party mod, GAMMA compat, `D:\GAMMA\mods\...`). If it doesn't apply, skip this step entirely and say so in the report.
+Detect applicability from the doc's path (`docs/gamma/`, a plan naming a specific mod) or content (references a third-party mod, GAMMA compat, a path under the MO2 root's `mods\`). If it doesn't apply, skip this step entirely and say so in the report.
 
 Check the doc against the project's GAMMA mod-issue triage rules:
 

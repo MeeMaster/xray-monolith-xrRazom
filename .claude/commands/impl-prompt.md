@@ -43,7 +43,7 @@ Bullet list. Include only constraints that actually apply to this task:
 - `XrrMsgType` messages require symmetry: enum entry in `xrr_net_rpc.h`, writer in `xrr_net_manager_send.cpp`, reader+dispatch in `xrr_net_rpc.cpp`. Lua handler only when Lua needs to act on it.
 - Writer field order must exactly match reader field order
 - No new string-eval RPC calls
-- Never edit `D:/Games/.../gamedata` — edits go in repo at `xrRazom/gamedata/scripts/`
+- Never edit an install's `gamedata` — edits go in repo at `xrRazom/gamedata/scripts/`
 
 ### Acceptance / verification
 - Log line to watch for: exact `[xrRazom]` trace string(s) that confirm the path was hit

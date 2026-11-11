@@ -299,7 +299,7 @@ on that avatar's nameplate; a "talking" marker on any avatar whose source is pla
 the voice module at render time (plain C++ state, no Lua, so the render-thread rule holds).
 
 Strings, all three locales (`configs/text/{eng,rus,ukr}/ui_xrrazom.xml`; rus/ukr are
-cp1251 and are spliced, not edited, per memory `feedback-all-three-locales-incl-ukr`), following
+cp1251 and are spliced, not edited, per `docs/engine/ui-dxml-fonts.md`, dxml and XML loading), following
 the caption convention at `ui_xrrazom.xml:134`:
 
 - `kb_xrr_voice_ptt`
@@ -442,7 +442,7 @@ activates in a session. No modal, no detection: the user is told and decides.
 Test gates: typing on a keyboard beside the mic does not open the gate; speech opens it within
 ~100 ms and closes ~400 ms after the last word; A/B of `xrr_voice_denoise` is audible on the
 listener; `xrr::update` cost with denoise on stays under 0.5 ms per frame on the host (Optick
-`ProfiledDX11`, memory `reference-optick-profiled-build`).
+`ProfiledDX11`, `docs/engine/build-configs.md`).
 
 ## 6. Follow-up: host NPCs hear players
 
