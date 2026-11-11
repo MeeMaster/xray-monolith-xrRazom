@@ -763,14 +763,15 @@ crashed in `play_object`. Pattern: `XrrItemSnapshot::apply_to` (`sync/xrr_item_s
 `m_cur_scope`). For a modular weapon whose scope bit is set, with index 0 and more than one scope,
 `CWeapon::net_Spawn` rolled `::Random.randI(1, m_scopes.size())`, so any re-spawn from the CSE (offline
 and back, a transfer between machines) re-rolled the optic. xrRazom:
-- `CSE_ALifeItemWeapon::m_cur_scope` is the last byte of `STATE_Write` (`xrServer_Objects_ALife_Items.cpp`)
-  and `SPAWN_VERSION` is 129. `STATE_Read` reads it only when `m_wVersion > 128` and the packet has bytes
-  left, because `utils_stpk.set_weapon_data` builds script packets that end at the grenade byte. It is not
-  in `UPDATE_*`.
+- `CSE_ALifeItemWeapon::m_cur_scope` is the last byte of `STATE_Write` (`xrServer_Objects_ALife_Items.cpp`),
+  a trailing field with no version step (`SPAWN_VERSION` stays 128). `STATE_Read` reads it whenever the
+  packet has bytes left: older saves and `utils_stpk.set_weapon_data`'s script packets end at the grenade
+  byte. A saved object's spawn packet is its own length-prefixed record, so an upstream reader stops before
+  the byte. It is not in `UPDATE_*`.
 - `CWeapon::sync_cur_scope_to_server` copies the client value onto the weapon's own CSE, from
   `CWeaponMagazined::Attach`, `DetachScope`, `CWeapon::set_cur_scope` (the item-snapshot apply) and the end
   of `net_Spawn` for every modular weapon.
-- `net_Spawn` takes the CSE index when it is in `(0, size)` and rolls only otherwise (a pre-129 save or an
+- `net_Spawn` takes the CSE index when it is in `(0, size)` and rolls only otherwise (a save from before the byte, or an
   all.spawn weapon). Solo play keeps the optic across offline too.
 
 **Vanilla: set the ammo type before the count.** `SetAmmoElapsed` fills the magazine from

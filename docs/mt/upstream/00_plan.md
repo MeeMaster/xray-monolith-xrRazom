@@ -69,13 +69,12 @@ then carries upstream's changelog for the release doc.
   `if (pA != Actor()) return;`, and the jump / fall test lives in `CPseudoGigant::actor_dodges_stomp`,
   shared with the peer's no-mirror fallback in `xrr_apply_monster_ability_effect`
   (`net/xrr_rpc_monster_ability.cpp`) ([`02_2026.7.13.md`](02_2026.7.13.md)).
-- `SPAWN_VERSION` (`xrServerEntities/xrServer_Objects.h`): ours is 129 (the modular-scope STATE
-  byte, row S1 of [upstream-divergence.md](../../engine/upstream-divergence.md#formats), owed: the
-  format rule forbids spending an upstream version number), upstream's is 128. Until S1 is fixed, on
-  any upstream change to `SPAWN_VERSION` or to a `STATE_Read` / `STATE_Write` version branch,
-  renumber ours above upstream's. The `static_assert` in `spawn_packs.cpp` catches only a bump to a
-  value other than 129; an upstream bump to 129 merges silently, so read this file every merge
-  ([`08_2026.10.11.md`](08_2026.10.11.md)).
+- `SPAWN_VERSION` (`xrServerEntities/xrServer_Objects.h`): upstream's value, unchanged. The
+  modular-scope byte is a trailing field of `CSE_ALifeItemWeapon::STATE_Write`, read whenever bytes
+  remain (row S1 of [upstream-divergence.md](../../engine/upstream-divergence.md#formats)); keep it
+  the last write and the last read of that class when upstream adds a weapon-STATE field. An upstream
+  bump to 129 that adds a weapon-STATE field read at `> 128` misreads the saves xrRazom stamped 129
+  (2026-09-26…11-11): decide that merge on its own.
 
 ## 5. Checks every merge runs
 

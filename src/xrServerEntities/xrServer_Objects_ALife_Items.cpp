@@ -585,9 +585,10 @@ void CSE_ALifeItemWeapon::STATE_Read(NET_Packet& tNetPacket, u16 size)
 	if (m_wVersion > 122)
 		a_elapsed_grenades.unpack_from_byte(tNetPacket.r_u8());
 
-	// Also entered by utils_stpk.set_weapon_data with a script-built packet that
-	// ends at the grenade byte, so the tail is read only when it is there.
-	if (m_wVersion > 128 && tNetPacket.r_elapsed() > 0)
+	// xrRazom: a trailing field past upstream's reads, not a version step. Absent from
+	// older saves and from utils_stpk's script-built packets; STATE_Write, the only
+	// writer of a packet that continues past STATE (M_SPAWN_UPDATE), always writes it.
+	if (tNetPacket.r_elapsed() > 0)
 		tNetPacket.r_u8(m_cur_scope);
 }
 
