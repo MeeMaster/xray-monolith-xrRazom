@@ -21,7 +21,7 @@ not high.
 - [Co-op runtime that also runs in solo](#co-op-runtime-that-also-runs-in-solo) — infrastructure cost
   with no visible effect.
 - [Fixes](#fixes) — defects corrected for everyone.
-- [Owed](#owed) — ungated edits that must be gated or restored.
+- [Owed](#owed) — ungated edits that must be gated or restored (none open).
 - [Open decisions](#open-decisions)
 
 ## Formats
@@ -103,13 +103,11 @@ Correct with no co-op at all; each is portable to upstream as-is.
 
 ## Owed
 
-| Id | Edit | Function (file), commit | Solo / host effect | Fix |
-| --- | --- | --- | --- | --- |
-| L9 | Artefact shell activation | `CArtefact` `UpdateOnFrame` (`Artefact.cpp`); `f32d720af` | `Activate(false, true)` on an inactive shell before the path-follow acceleration; probably unreachable in solo (low confidence) | Gate on peer world, or confirm unreachable |
+None open. An ungated edit found later goes here as an `L` row (edit, function and commit, solo or
+host effect, fix) until it is gated, recorded in a section above, or restored.
 
 ## Open decisions
 
 None: every row has a status. Work the decisions left behind:
 - E4: the fallback to upstream's driver animation set.
 - R1–R4: one Optick capture of a solo session.
-- L9.
