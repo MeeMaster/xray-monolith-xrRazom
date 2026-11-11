@@ -916,20 +916,16 @@ public:
 	bool use_HolderEx(CHolderCustom *object);
 #endif
 
-	// xrRazom: mirror-only — host id of CSightAction target object on the
-	// authoritative host.  0xFFFF = sight is non-object-typed / cleared; mirror
-	// falls back to NET_Last.o_torso wire angles.  Otherwise UpdateCL resolves
-	// the host id to a live local CObject and overrides head yaw/pitch per
-	// frame via sight().SetPointLookAngles.  Body yaw stays under wire-angle
-	// control.  Field is harmless on host (host code never reads it).
+	// xrRazom: mirror-only. The host's sight target, tracked locally per frame;
+	// 0xFFFF = no object target, the wire's head angles stand.
 public:
 	u16 m_xrr_aim_target_host_id { 0xFFFF };
 
-	// xrRazom: mirror-only — wall time (Device.dwTimeGlobal) the two-sample wire
-	// speed first read "stopped"; 0 = moving. UpdateCL's fast-stop downgrade fires
-	// only after the reading persists, so one noisy sample can't flip the gait to
-	// Stand (the same-leg stumble trigger). Harmless on host (never read there).
+	// xrRazom: mirror-only. When the wire speed first read "stopped"; 0 = moving.
 	u32 m_xrr_stop_since { 0 };
+
+	// xrRazom: sets the protected CCustomMonster::m_update_rotation_on_frame.
+	friend void xrr_mirror_stalker_update_cl(CAI_Stalker* stalker, bool after_inherited);
 
 public:
 DECLARE_SCRIPT_REGISTER_FUNCTION

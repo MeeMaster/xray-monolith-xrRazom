@@ -84,7 +84,7 @@ void xrr_erase_monster_ability_state(u16 id)
 
 using namespace MonsterSpace;
 
-// CAI_Stalker::UpdateCL derives speed from up to 5 samples; the rest is headroom
+// The stalker mirror derives speed from the last two samples; the rest is headroom
 // for bursts between shedule_Update prune ticks.
 static const u32 NET_DEQUE_MAX = 12;
 

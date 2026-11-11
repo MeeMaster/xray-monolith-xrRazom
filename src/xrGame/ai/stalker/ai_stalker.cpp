@@ -791,7 +791,7 @@ BOOL CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 
 #ifdef _DEBUG
 	if (ai().get_alife() && !Level().MapManager().HasMapLocation("debug_stalker",ID())) {
-		CMapLocation				*map_location =
+		CMapLocation				*map_location = 
 			Level().MapManager().AddMapLocation(
 				"debug_stalker",
 				ID()
@@ -1051,57 +1051,8 @@ void CAI_Stalker::UpdateCL()
 				}
 			}
 
-			// ── Mirror pre-inherited: XFORM rotation + fast stop detection ────
-			// m_update_rotation_on_frame must be set before inherited::UpdateCL()
-			// so CCustomMonster::UpdateCL (line ~555) applies yaw from NET_Last.
-			//
-			// Walk/Run classification comes from vtier via apply_stalker_flags()
-			// (accurate, no turn-arc noise). But vtier=0 packets can lag by an
-			// amort-cap tick or physics-decel frame after the NPC actually stops.
-			// The consecutive-sample check below provides a fast downgrade-only
-			// path: Stand is set immediately when the NPC's position is static.
-			// It never upgrades to Walk/Run (that's apply_stalker_flags's job),
-			// so it cannot introduce the turn-stumble the old 5-sample window had.
 			if (xrr_peer_world() && g_Alive())
-			{
-				m_update_rotation_on_frame = true;
-
-				if (NET.size() >= 2
-					&& movement().target_movement_type() != MonsterSpace::eMovementTypeStand)
-				{
-					const net_update& cur  = NET.back();
-					const net_update& prev = NET[NET.size() - 2];
-					const u32 dt_ms = (cur.dwTimeStamp > prev.dwTimeStamp)
-					                  ? cur.dwTimeStamp - prev.dwTimeStamp : 0u;
-					const bool stale = Level().timeServer() > cur.dwTimeStamp + 350u;
-					const float speed = (dt_ms > 0)
-					                    ? cur.p_pos.distance_to(prev.p_pos) * 1000.f / float(dt_ms)
-					                    : 0.f;
-					const bool speed_stopped = speed < 0.2f;
-
-					// Debounce the speed-based downgrade: a single stopped reading
-					// (noisy sample pair, waypoint turn arc, first pair after an
-					// idle heartbeat) must persist before flipping the gait to
-					// Stand — the flip restarts the walk cycle (same-leg stumble).
-					// `stale` stays immediate: the stream died, hold means slide.
-					static const u32 STOP_DEBOUNCE_MS = 150;
-					if (speed_stopped)
-					{
-						if (m_xrr_stop_since == 0)
-							m_xrr_stop_since = Device.dwTimeGlobal;
-					}
-					else
-						m_xrr_stop_since = 0;
-					const bool stop_held = m_xrr_stop_since != 0
-						&& Device.dwTimeGlobal - m_xrr_stop_since >= STOP_DEBOUNCE_MS;
-
-					if (stale || stop_held)
-					{
-						movement().set_movement_type(MonsterSpace::eMovementTypeStand);
-						m_xrr_stop_since = 0;   // consumed — the next walk starts clean
-					}
-				}
-			}
+				xrr_mirror_stalker_update_cl(this, false);
 
 			START_PROFILE("stalker/client_update/inherited")
 				inherited::UpdateCL();
@@ -1111,74 +1062,8 @@ void CAI_Stalker::UpdateCL()
 				m_pPhysics_support->in_UpdateCL();
 			STOP_PROFILE
 
-			// ── Mirror post-inherited: animation from interpolated NET_Last ─────
-			// inherited::UpdateCL() computed NET_Last via bracket interpolation.
-			// We seed yaw/pitch from NET_Last so the animation selector sees the
-			// smoothed orientation, then snap XFORM unconditionally to NET_Last.p_pos.
-			//
-			// The unconditional translate_over is intentional: walk/run animation
-			// cycles activate the animation movement controller, which causes
-			// CCustomMonster::UpdateCL to skip its own translate_over guard
-			// (line ~558: "if (!animation_movement_controlled())"). Without the
-			// snap here, mirror XFORM drifts on root-bone motion and the danger-walk
-			// animation loops endlessly while the NPC visually walks off-position.
 			if (xrr_peer_world() && g_Alive())
-			{
-				movement().m_body.current.yaw   = NET_Last.o_model;
-				movement().m_body.target.yaw    = NET_Last.o_model;
-				movement().m_head.current.yaw   = NET_Last.o_torso.yaw;
-				movement().m_head.target.yaw    = NET_Last.o_torso.yaw;
-				movement().m_head.current.pitch = NET_Last.o_torso.pitch;
-				movement().m_head.target.pitch  = NET_Last.o_torso.pitch;
-
-				// xrRazom: when host's sight is locked to an entity, override the
-				// wire-angle head yaw/pitch with per-frame target-tracking angles.
-				// Target position is real-time on peer (actor / proxy / mirror NPC
-				// NET update), so the mirror gun tracks the actual on-screen target
-				// smoothly between host-side sample windows.  Body yaw stays under
-				// wire-angle control (untouched above).
-				if (m_xrr_aim_target_host_id != 0xFFFF)
-				{
-					if (CObject* target_obj = xrr_resolve_aim_target(m_xrr_aim_target_host_id))
-					{
-						Fvector look_pos;
-						target_obj->Center(look_pos);
-						float yaw = 0.f, pitch = 0.f;
-						sight().SetPointLookAngles(look_pos, yaw, pitch,
-						                            eye_matrix.c,
-						                            smart_cast<CGameObject*>(target_obj));
-						movement().m_head.current.yaw   = yaw;
-						movement().m_head.target.yaw    = yaw;
-						movement().m_head.current.pitch = pitch;
-						movement().m_head.target.pitch  = pitch;
-					}
-					// If resolve fails (target offline or not yet mirrored), the
-					// wire-angle writes above stand — no flicker, one extra cycle
-					// of stale aim.  Resolver itself does not log (called per
-					// frame; spam-prone).
-				}
-
-				movement().force_sync_anim_state();
-
-				if (!Device.Paused())
-					animation().update();
-
-				// XFORM follow: CCustomMonster::UpdateCL line 558 does its own
-				// translate_over(NET_Last.p_pos) but skips when
-				// animation_movement_controlled() is true (walk/run cycles
-				// activate the animation movement controller).  NPC mirrors
-				// need the snap unconditionally otherwise XFORM stalls while
-				// body advances under ODE, and the rendered mesh +
-				// spatial::sphere lag behind the body's actual collision
-				// position.
-				XFORM().translate_over(NET_Last.p_pos);
-
-				// The only eye_matrix writer, UpdatePositionAnimation, is skipped for
-				// mirrors; g_fireParams fires from eye_matrix.
-				eye_pp_s0();
-
-				xrr_mirror_follow_capsule(this);
-			}
+				xrr_mirror_stalker_update_cl(this, true);
 
 			if (g_Alive())
 			{
@@ -1201,9 +1086,8 @@ void CAI_Stalker::UpdateCL()
 				}
 				else
 				{
-					// Mirror NPC: skip sight().update() (AI logic), but still run Exec_Look
-					// to apply torso pitch to head bone instead of rotating entire model.
-					// The NET deque already has m_head.current set from apply_net_update().
+					// xrRazom: a mirror's sight is the host's, but Exec_Look still bends the
+					// head bone to the m_head angles xrr_mirror_stalker_update_cl wrote.
 					START_PROFILE("stalker/client_update/sight_manager")
 						Exec_Look(client_update_fdelta());
 					STOP_PROFILE
@@ -1324,8 +1208,7 @@ void CAI_Stalker::shedule_Update(u32 DT)
 			}
 
 			{
-				// AI call (was else-branch of vanilla if (Remote()))
-				// Remote() is always false in SP; early return above handles mirror case.
+				// here is monster AI call
 				VERIFY(_valid(Position()));
 				m_fTimeUpdateDelta = dt;
 				Device.Statistic->AI_Think.Begin();
@@ -1671,8 +1554,7 @@ BOOL CAI_Stalker::AlwaysTheCrow()
 	VERIFY(character_physics_support ());
 	if (character_physics_support()->interactive_motion())
 		return TRUE;
-	// xrRazom: full-framerate UpdateCL for stalkers near a peer (see
-	// CCustomMonster::AlwaysTheCrow). Host-only; no-op on peer / single-player.
+	// xrRazom: full-rate UpdateCL near a peer, as CCustomMonster::AlwaysTheCrow.
 	return xrr_peer_wants_crow_id(static_cast<u16>(ID())) ? TRUE : FALSE;
 }
 

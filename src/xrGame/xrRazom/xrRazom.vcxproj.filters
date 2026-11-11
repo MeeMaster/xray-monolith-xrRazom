@@ -260,6 +260,9 @@
     <ClCompile Include="player\xrr_avatar_prop.cpp">
       <Filter>player</Filter>
     </ClCompile>
+    <ClCompile Include="mirror\xrr_mirror_stalker.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
     <ClCompile Include="mirror\xrr_mirror_torch.cpp">
       <Filter>mirror</Filter>
     </ClCompile>

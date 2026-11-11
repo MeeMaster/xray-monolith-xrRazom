@@ -142,6 +142,11 @@ void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit);
 class CCustomMonster;
 void xrr_mirror_follow_capsule(CCustomMonster* mon);
 
+// Live stalker mirror, from CAI_Stalker::UpdateCL: once before inherited::UpdateCL (gait
+// stop, rotation flag) and once after it (wire angles, aim target, XFORM onto NET_Last).
+class CAI_Stalker;
+void xrr_mirror_stalker_update_cl(CAI_Stalker* stalker, bool after_inherited);
+
 // Call before the invulnerability gate: the proxy stays immune, the peer takes the hit.
 void xrr_relay_npc_hit_to_peer(u16 proxy_id, const SHit& hit);
 
