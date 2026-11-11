@@ -423,4 +423,33 @@
 	<string id="st_xrr_hf_no_fuel">
 		<text>I don't have any fuel for this.</text>
 	</string>
+
+	<!-- Text the engine-side code draws or sends: connection warning, distances, Steam status, join notices -->
+	<string id="st_xrr_net_health_connection">
+		<text>CONNECTION</text>
+	</string>
+	<string id="st_xrr_net_health_no_response">
+		<text>NO RESPONSE</text>
+	</string>
+	<string id="st_xrr_unit_ms">
+		<text>ms</text>
+	</string>
+	<string id="st_xrr_unit_m">
+		<text>m</text>
+	</string>
+	<string id="ui_xrr_presence_hosting">
+		<text>Hosting xrRazom co-op</text>
+	</string>
+	<string id="ui_xrr_presence_hosting_lan">
+		<text>Hosting xrRazom (LAN)</text>
+	</string>
+	<string id="ui_xrr_presence_joined">
+		<text>In an xrRazom co-op session</text>
+	</string>
+	<string id="ui_xrr_presence_joined_lan">
+		<text>In an xrRazom co-op session (LAN)</text>
+	</string>
+	<string id="ui_xrr_join_unknown_player">
+		<text>A player</text>
+	</string>
 </string_table>

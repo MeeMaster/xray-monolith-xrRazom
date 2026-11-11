@@ -401,8 +401,9 @@ applies decides:
 text from `CLevel::OnRender`. Vanilla's `max_ping_warn_*` was not used: Anomaly ships no
 `ui\ui_cm_connection_error` texture, so it draws a bare dark quad.
 - **Four tiers,** the worse of the ping tier and the connection-quality tier.
-- **A stall forces the top tier and "NO RESPONSE".** Outbound, a reliable backlog over 2 KB that does
-  not shrink (a shrinking backlog is a bulk being acked). Inbound, under 0.5 packets/s for 5 s, which
+- **A stall forces the top tier and "NO RESPONSE"** (`st_xrr_net_health_no_response`; the line's
+  label and ping unit come from the string table too, re-read each draw †). Outbound, a reliable
+  backlog over 2 KB that does not shrink (a shrinking backlog is a bulk being acked). Inbound, under 0.5 packets/s for 5 s, which
   rides out a host's level-transition lull. The inbound trigger matters because a stalled peer's own
   send metrics look healthy.
 - **A peer shows tier 3 and up only,** to hide ping wobble the player cannot act on.

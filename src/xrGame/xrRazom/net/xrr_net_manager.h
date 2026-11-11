@@ -335,7 +335,7 @@ private:
 
     // Only once the link is up: a failed connect must arm none of it, since no
     // end_session will come to undo it.
-    void enter_session(bool as_host, pcstr presence_status);
+    void enter_session(bool as_host, pcstr presence_id);
     // Lua globals XrrSessionActive / XrrHosting / XrrPeerCount, cheap enough for a
     // per-NPC-think script gate. Writes only on change; force after the VM is rebuilt.
     void sync_lua_session_flags(bool force = false);

@@ -73,6 +73,8 @@
 #include "map_location.h"
 #include "script_engine.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "string_table.h"
+#include "xrEngine/x_ray.h"
 #include "../core/xrr_buf.h"
 #include "../player/xrr_player_roster.h"
 #include <steam/isteamfriends.h>
@@ -1315,7 +1317,7 @@ static void xrr_restore_always_active()
     psDeviceFlags2.set(rsAlwaysActive, s_xrr_always_active_prev);
 }
 
-void XrrNetManager::enter_session(bool as_host, pcstr presence_status)
+void XrrNetManager::enter_session(bool as_host, pcstr presence_id)
 {
     m_is_host = as_host;
     if (as_host && xrr_setting(XRR_SET_SKIP_MOD_CHECK))
@@ -1325,8 +1327,10 @@ void XrrNetManager::enter_session(bool as_host, pcstr presence_status)
     xrr_force_always_active();
     sync_lua_session_flags(true);
 
+    // "status" is shown verbatim, so friends read it in this player's language.
     if (auto* f = SteamFriends())
-        f->SetRichPresence("status", presence_status);
+        f->SetRichPresence("status",
+            xr_ToUTF8(CStringTable().translate(presence_id).c_str(), k_cchMaxRichPresenceValueLength - 1));
 }
 
 void XrrNetManager::start_host(u16 virtual_port)
@@ -1339,7 +1343,7 @@ void XrrNetManager::start_host(u16 virtual_port)
     }
     if (!m_link.open_listen_steam(virtual_port))
         return;
-    enter_session(/*as_host=*/true, "Hosting xrRazom co-op");
+    enter_session(/*as_host=*/true, "ui_xrr_presence_hosting");
     xrr::idspace::log_high_water("host session start (steam)");
     xrr::idspace::host_reserve_wire_sentinels("session start");
 
@@ -1366,7 +1370,7 @@ void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
     if (!m_link.connect_steam(host_steam64, virtual_port))
         return;
 
-    enter_session(/*as_host=*/false, "In an xrRazom co-op session");
+    enter_session(/*as_host=*/false, "ui_xrr_presence_joined");
 }
 
 void XrrNetManager::start_host_lan(u16 port)
@@ -1378,7 +1382,7 @@ void XrrNetManager::start_host_lan(u16 port)
     }
     if (!m_link.open_listen_lan(port))
         return;
-    enter_session(/*as_host=*/true, "Hosting xrRazom (LAN)");
+    enter_session(/*as_host=*/true, "ui_xrr_presence_hosting_lan");
     xrr::idspace::log_high_water("host session start (lan)");
     xrr::idspace::host_reserve_wire_sentinels("session start");
 }
@@ -1394,7 +1398,7 @@ void XrrNetManager::join_host_lan(pcstr addr_port)
     if (!m_link.connect_lan(addr_port))
         return;
 
-    enter_session(/*as_host=*/false, "In an xrRazom co-op session (LAN)");
+    enter_session(/*as_host=*/false, "ui_xrr_presence_joined_lan");
 }
 
 int XrrNetManager::start_host_auto(u16 port, bool want_steam)

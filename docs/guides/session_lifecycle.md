@@ -121,12 +121,14 @@ return; "Last save" sends `SendPeerLoadLastSaveRequest()` (see [Saves](#saves)).
 3. **Host:** on success it adds the peer, creates or reuses its PeerDb record
    (`peer_db().ensure(nick, …)`, see [the nickname is the identity](#the-nickname-is-the-identity)),
    sends the MCM snapshot (`XrrMcmSync::send_snapshot`, see [the MCM overlay](#the-mcm-overlay)), then
-   calls Lua `OnPlayerConnected`. Every reject but the repeated-`HELLO` case also queues a host
+   calls Lua `OnPlayerConnected`. Every reject but the unreadable and repeated-`HELLO` cases also queues a host
    [join notice](#join-notices).
 
 | Check | Reason string | Why |
 |---|---|---|
+| Payload past the type byte † | `ui_xrr_version_mismatch` | Only a broken or skewed build sends an empty `HELLO`. No join notice |
 | First byte = `XRR_PROTOCOL_VERSION` | `ui_xrr_version_mismatch` | The rest of `HELLO` is the other build's wire format, so nothing else is read first |
+| Readable to the end of the manifest † | `ui_xrr_version_mismatch` | Past a matching protocol byte, only a skewed build sends a `HELLO` that does not parse. No join notice |
 | Message-table fingerprint (`xrr_msg_table_fingerprint`) | `ui_xrr_version_mismatch` | The slots are numbered by row order in `net/xrr_msg_table.h`; a different table numbers them differently |
 | Config fingerprint (`xrr_local_config_fingerprint`) | `ui_xrr_mods_mismatch` | A different mod set behaves differently. Waived by the host's `xrr_skip_mod_check`, which logs the session as unsupported |
 | Task-ltx crc (`XrrPstorEssentials::sections_crc`) | `ui_xrr_mods_mismatch` | The task ltx is read outside `pSettings`, and it decides which pstor keys are the host's |
@@ -364,7 +366,7 @@ inside `MapManager::Update`'s iteration and crash.
 | Connecting (host in a level) | `OnPlayerConnected` | `ui_xrr_join_loading` (known nickname) / `ui_xrr_join_creating` |
 | Character picked | `handle_peer_character_select` → `OnJoinNotice(nick, "char", faction)` | `ui_xrr_join_char_picked` |
 | Joined (the connection's first ready, `PeerInfo::ever_ready`) | `OnClientReady(netid, nick, first_ready)` | `ui_xrr_join_joined` |
-| Rejected | each `HELLO` reject but a repeated `HELLO` → `queue_join_notice(nick, "reject", <reason token>)` | `ui_xrr_join_rejected` |
+| Rejected | each `HELLO` reject but an unreadable or repeated `HELLO` → `queue_join_notice(nick, "reject", <reason token>)`; no nickname → `ui_xrr_join_unknown_player`, translated on the host † | `ui_xrr_join_rejected` |
 | Left | `OnPlayerDisconnected(netid, nick, was_ready)` | `ui_xrr_join_left` (was ready) / `ui_xrr_join_left_early` |
 | Waiting | a refused host transition or save load ([the barrier](#who-starts-a-transition)) | `ui_xrr_waiting_for_player` |
 

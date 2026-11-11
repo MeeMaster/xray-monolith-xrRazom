@@ -13,6 +13,7 @@
 #include "ui_base.h"
 #include "UIGameCustom.h"
 #include "UIStaticItem.h"
+#include "string_table.h"
 
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrEngine/vis_common.h"
@@ -152,6 +153,7 @@ void xrr_render_tags()
     CGameFont* pFont = UI().Font().pFontLetterica16Russian;
     if (!pFont) return;
     const float line_h = pFont->GetHeight();
+    const STRING_VALUE m_unit = CStringTable().translate("st_xrr_unit_m");
 
     const float aim_fade = update_aim_fade();
 
@@ -194,7 +196,7 @@ void xrr_render_tags()
 
             string32 dist_buf;
             const int dist = int(Device.vCameraPosition.distance_to(anchor));
-            xr_sprintf(dist_buf, "%dm", dist);
+            xr_sprintf(dist_buf, "%d%s", dist, m_unit.c_str());
 
             // CGameFont::Out is printf-style: nicknames go through "%s".
             pFont->SetAligment(CGameFont::alCenter);

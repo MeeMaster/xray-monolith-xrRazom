@@ -226,7 +226,7 @@ void XrrLink::close_session(bool hosting, const xr_vector<HSteamNetConnection>& 
     if (hosting)
     {
         for (HSteamNetConnection conn : peer_conns)
-            SteamNetworkingSockets()->CloseConnection(conn, 0, "session_end", true);
+            SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_host_ended_session", true);
         // Lets the poll thread (RunCallbacks every 50 ms) flush the close frames
         // before the listen socket's transport goes.
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -261,7 +261,7 @@ void XrrLink::drain_accepts(bool hosting)
         if (!hosting)
         {
             // Session ended between callback and drain — reject cleanly.
-            SteamNetworkingSockets()->CloseConnection(conn, 0, "not_hosting", false);
+            SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_host_ended_session", false);
             continue;
         }
         EResult acc = SteamNetworkingSockets()->AcceptConnection(conn);

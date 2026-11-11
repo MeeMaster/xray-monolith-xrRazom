@@ -422,4 +422,33 @@
 	<string id="st_xrr_hf_no_fuel">
 		<text>У меня нет для этого топлива.</text>
 	</string>
+
+	<!-- Text the engine-side code draws or sends: connection warning, distances, Steam status, join notices -->
+	<string id="st_xrr_net_health_connection">
+		<text>СОЕДИНЕНИЕ</text>
+	</string>
+	<string id="st_xrr_net_health_no_response">
+		<text>НЕТ ОТВЕТА</text>
+	</string>
+	<string id="st_xrr_unit_ms">
+		<text>мс</text>
+	</string>
+	<string id="st_xrr_unit_m">
+		<text>м</text>
+	</string>
+	<string id="ui_xrr_presence_hosting">
+		<text>Хост кооперативной сессии xrRazom</text>
+	</string>
+	<string id="ui_xrr_presence_hosting_lan">
+		<text>Хост кооперативной сессии xrRazom (LAN)</text>
+	</string>
+	<string id="ui_xrr_presence_joined">
+		<text>В кооперативной сессии xrRazom</text>
+	</string>
+	<string id="ui_xrr_presence_joined_lan">
+		<text>В кооперативной сессии xrRazom (LAN)</text>
+	</string>
+	<string id="ui_xrr_join_unknown_player">
+		<text>Игрок</text>
+	</string>
 </string_table>

@@ -9,6 +9,7 @@
 #include "InventoryOwner.h"
 #include "ui_base.h"
 #include "UIGameCustom.h"
+#include "string_table.h"
 
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrEngine/IGame_Persistent.h"
@@ -93,6 +94,7 @@ void xrr_render_nameplates()
     if (!pFont) return;
 
     const float line_h = pFont->GetHeight();
+    const STRING_VALUE m_unit = CStringTable().translate("st_xrr_unit_m");
 
     for (const auto& kv : dummies)
     {
@@ -127,7 +129,7 @@ void xrr_render_nameplates()
 
         string32 dist_buf;
         const int dist = int(Device.vCameraPosition.distance_to(obj->Position()));
-        xr_sprintf(dist_buf, "%dm", dist);
+        xr_sprintf(dist_buf, "%d%s", dist, m_unit.c_str());
 
         // CGameFont::Out is printf-style: a '%' in a nickname used as the format crashes.
         pFont->SetAligment(CGameFont::alCenter);
