@@ -114,8 +114,7 @@ void CControlAnimationBase::update_frame()
 
 void CControlAnimationBase::update()
 {
-	if (m_state_attack && m_override_animation == eAnimUndefined
-		&& !m_object->xrr_mirror_anim) return;
+	if (m_state_attack && !m_object->xrr_mirror_anim) return;
 
 	// Установка Yaw
 	if (m_object->control().path_builder().is_moving_on_path() && m_object->path().enabled())
@@ -126,7 +125,7 @@ void CControlAnimationBase::update()
 	SelectAnimation();
 	// xrRazom: a mirror's position is NET-interpolated; velocities from the animation
 	// would put the step manager out of phase with it and the monster slides.
-	if (m_override_animation == eAnimUndefined && !m_object->xrr_mirror_anim)
+	if (!m_object->xrr_mirror_anim)
 		SelectVelocities();
 
 	// применить

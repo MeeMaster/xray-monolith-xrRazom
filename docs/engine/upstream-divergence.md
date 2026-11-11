@@ -102,7 +102,6 @@ Correct with no co-op at all; each is portable to upstream as-is.
 
 | Id | Edit | Function (file), commit | Solo / host effect | Fix |
 | --- | --- | --- | --- | --- |
-| L1 | Monster override animations | `CControlAnimationBase::update` (`control_animation_base_update.cpp`), `select_animation` (`control_animation_base.cpp`); `f91c15cdf`, `fafbefdb5` | Attack no longer early-returns while an override animation is set, and `SelectVelocities()` is skipped whenever one is: burer gravi/shield/tele, chimera, controller, bloodsucker sleep, attack-on-run | Gate the override term on `xrr_mirror_anim` |
 | L2 | Disabled zone particles | `CCustomZone::net_Spawn` (`CustomZone.cpp`); `fdddf4c77` via merge `450270b66` | `\|\| !xrr_zone_state_is_remote()` is always true off-peer, so a zone loaded disabled plays idle particles in solo and on the host; on MT it undoes upstream's `034bcccb9` | Restore plain `if (IsEnabled())` |
 | L3 | Poltergeist telekinesis target | `CPolterTele::update_schedule`, `tele_raise_objects`, `tele_fire_objects` (`poltergeist_telekinesis.cpp`); `150863434` | Needs `EnemyMan.get_enemy()`: a polter with no registered enemy stops throwing, one with an NPC enemy throws at the NPC. `tele_find_objects` already falls back to `Actor()` | Fall back to `Actor()` at the other three |
 | L4 | Poltergeist detection, controller psy-hit | `CPoltergeist::update_detection`, `get_post_process_factor`, `apply_local_detection_effect` (`poltergeist.cpp`; `3029e05a5`); `CControllerPsyHit::check_start_conditions`, `tube_can_target` (`controller_psy_hit.cpp`; `e0d83b836`), `CController::net_Relcase` (`17f7d3036`); `CMonsterEnemyMemory::update` (`e0d83b836`) | `m_last_actor_pos` is not refreshed during an ignore window; the tint threshold moved from `level > 0.01` to `factor > 0.001` and a failed `check_work_condition` also sets `SetActorVisibility(0)`. Psy-hit targets `xrr_pick_player_target` (in solo, the actor if alive) and deactivates when its target is released. A dead actor no longer feeds monster sound memory | Review against upstream |
@@ -119,4 +118,4 @@ None: every row has a status. Work the decisions left behind:
 - S1: move the scope byte off the version number.
 - E4: the fallback to upstream's driver animation set.
 - R1–R4: one Optick capture of a solo session.
-- L1–L10.
+- L2–L10.
