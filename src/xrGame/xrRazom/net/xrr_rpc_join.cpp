@@ -812,8 +812,8 @@ static void fire_peer_new_character(lua_State* L, XrrNetManager* mgr, u64 netid)
     PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
     if (!pd || !pd->fresh_character) return;
 
-    const u32 avatar_id = mgr->dummies().host_id(netid);
-    if (!avatar_id) return;   // the flag waits for the next world entry's PEER_LIVE
+    const u16 avatar_id = mgr->dummies().avatar_id(netid);
+    if (avatar_id == u16(-1)) return;   // the flag waits for the next world entry's PEER_LIVE
     pd->fresh_character = false;
 
     lua_pushnumber(L, avatar_id);
@@ -1067,9 +1067,9 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     // net_Find is still null here.
     if (pd)
     {
-        const u32 avatar_id = mgr->dummies().host_id(snetid);
-        if (avatar_id != 0)
-            xrr_queue_avatar_materialize(snetid, static_cast<u16>(avatar_id));
+        const u16 avatar_id = mgr->dummies().avatar_id(snetid);
+        if (avatar_id != u16(-1))
+            xrr_queue_avatar_materialize(snetid, avatar_id);
         else
             Msg("![xrRazom][possess] CLIENT_READY: no avatar registered for peer %llu — "
                 "gear stays PeerDb-only this session", snetid);

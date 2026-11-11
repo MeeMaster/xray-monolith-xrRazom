@@ -234,7 +234,7 @@ void xrr_request_npc_lock(u16 npc_id, XrrLockPurpose purpose)
     s_pending_lock_purpose  = purpose;
 
     XrrWriter w;
-    w.w_u32(npc_id);
+    w.w_u16(npc_id);
     w.w_u8(static_cast<u8>(purpose));
     mgr->send_to_host_reliable(XrrMsgType::NPC_LOCK, w.buf);
 }
@@ -333,7 +333,7 @@ void xrr_talk_host_lock(u16 npc_id)
     xrr_npc_busy_add(npc_id);
 
     XrrWriter bcast;
-    bcast.w_u32(static_cast<u32>(npc_id));
+    bcast.w_u16(npc_id);
     mgr->send_rpc_all(XrrMsgType::NPC_LOCK, bcast.buf);
     Msg("[xrRazom] xrr_talk_host_lock: self-locked NPC %u, broadcast to peers", npc_id);
 }

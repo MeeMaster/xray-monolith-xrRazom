@@ -64,8 +64,7 @@ copies are at a save or a rejoin is in [session_lifecycle.md](session_lifecycle.
 ## The registry
 
 **`XrrPlayerDummyRegistry` maps each player's netid to its avatar's id.** Every machine holds the
-avatar at the host's id: `host_id(netid)` and `avatar_id(netid)` are the same lookup, with 0 and
-`u16(-1)` as their "unknown" values, and `ids()` is the set of avatar ids. `XrrNetManager::register_player_dummy(peer_netid, id)` fills it;
+avatar at the host's id: `avatar_id(netid)` is the lookup, and `ids()` is the set of avatar ids. `XrrNetManager::register_player_dummy(peer_netid, id)` fills it;
 code reads it through `mgr->dummies()`.
 - On the host, the avatar is spawned at `CLIENT_READY` (Lua `OnClientReady` in `xrr_net_server.script`
   → `player/xrr_peer_proxy.cpp`) and registered at its spawn id.
@@ -73,7 +72,8 @@ code reads it through `mgr->dummies()`.
   registers them.
 - The host's own actor is id 0, and id 0 reads as each receiver's own actor. So its avatar goes out
   under a minted wire id (`host_actor_wire_id`, `player/xrr_peer_proxy.cpp`).
-- `dummies().host_id(netid)` returns 0 for "no avatar".
+- `dummies().avatar_id(netid)` returns `u16(-1)` for "no avatar". `xrr_proxy_host_avatar_host_id`
+  turns that into 0 and Lua's `XrrPlayers():PeerAvatarId` into `-1`.
 - The host dictates the class: the section travels in the spawn row, and every avatar uses
   `AVATAR_SECTION` (`[xrr_avatar]`, `player/xrr_peer_proxy.cpp`), whatever its faction.
 
@@ -117,8 +117,8 @@ coalesces the seed away.
 - `AI_POS`, `AI_YAW`, `AI_AIM` and `PLAYER_PHYS` go every tick. The receiver arms its interpolation off
   `PLAYER_PHYS`, and that slice is coherent only beside `AI_POS`. A seated player sends no
   `PLAYER_PHYS`.
-- `AI_FLAGS` also goes every tick (7 bytes), so a lost movement edge heals on the next packet. It holds
-  the flag byte, slot, visual tier, and a `u32` movement word whose high bits carry
+- `AI_FLAGS` also goes every tick (6 bytes), so a lost movement edge heals on the next packet. It holds
+  the flag byte, slot, and a `u32` movement word whose high bits carry
   `XRR_MSTATE_WOUNDED` and `XRR_MSTATE_SEATED`. Both writers build the word with `derive_player_mstate`.
 - `AI_HEALTH`, `PLAYER_RADIATION` and `PLAYER_LEAN` (torso roll) go when they pass a threshold.
 - `PLAYER_VEL` goes while the actor moves and on the stop sample. It is `NET_SavedAccel`, an
@@ -217,8 +217,7 @@ The avatar reads three bits of the `AI_FLAGS` byte; the others have no reader on
 - **`FLAG_SAFE`:** writes `m_bSafemode` directly. `set_safemode` would reach `g_player_hud` and Lua
   callbacks, which are the observer's own.
 - **`FLAG_AIM`:** `CWeapon::xrr_set_zoom_state`. `OnZoomIn` would touch screen DOF, night vision and
-  HUD globals. `FLAG_AIM` reuses the bit the NPC stream calls `FLAG_RUN`. It drives both the rifle
-  aim pose and the detector's `aim_0`.
+  HUD globals. It drives both the rifle aim pose and the detector's `aim_0`.
 
 **A slung weapon stays the active item.** The sender reports `NO_ACTIVE_SLOT`, and
 `apply_player_state` skips its slot activation while `FLAG_STRAPPED` is set. The flag

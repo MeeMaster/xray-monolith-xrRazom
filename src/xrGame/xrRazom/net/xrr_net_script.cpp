@@ -250,8 +250,8 @@ static u32 lua_players_avatar_move_state(XrrPlayersFacade*, u32 id)
 
 static int lua_players_peer_avatar_id(XrrPlayersFacade*, pcstr netid_str)
 {
-    const u32 id = M()->dummies().host_id(xrr_str_to_u64(netid_str));
-    return id ? static_cast<int>(id) : -1;
+    const u16 id = M()->dummies().avatar_id(xrr_str_to_u64(netid_str));
+    return id != u16(-1) ? static_cast<int>(id) : -1;
 }
 
 // Host: the connected player's nick (the PeerDb key, any case); "" when unknown.

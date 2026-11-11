@@ -125,8 +125,8 @@ void xrr_handle_peer_npc_hit(XrrReader& rd, HSteamNetConnection sender)
     if (!mgr) return;
     if (!mgr->get_player_manager()->sent_by(sender, sender_netid, "PEER_NPC_HIT")) return;
 
-    const u32 attacker_host_id = mgr->dummies().host_id(sender_netid);
-    if (attacker_host_id == 0)
+    const u16 attacker_host_id = mgr->dummies().avatar_id(sender_netid);
+    if (attacker_host_id == u16(-1))
     {
         Msg("![xrRazom] PEER_NPC_HIT: no proxy for peer %llu (pre-CLIENT_READY?)", sender_netid);
         return;
@@ -151,7 +151,7 @@ void xrr_handle_peer_npc_hit(XrrReader& rd, HSteamNetConnection sender)
         return;
     }
 
-    CObject* attacker = Level().Objects.net_Find(static_cast<u16>(attacker_host_id));
+    CObject* attacker = Level().Objects.net_Find(attacker_host_id);
     if (!attacker) return;
 
     SHit hit = wire.to_shit(attacker);
@@ -205,7 +205,7 @@ void xrr_handle_peer_npc_hit(XrrReader& rd, HSteamNetConnection sender)
     }
 
     // Coalesced: this runs once per bullet under sustained fire.
-    xrr_request_relation_sync(static_cast<u16>(attacker_host_id));
+    xrr_request_relation_sync(attacker_host_id);
 }
 
 // PEER_ACTOR_HIT (PvP): arrives at the host first; the host forwards it to the

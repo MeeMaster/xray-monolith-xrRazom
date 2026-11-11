@@ -102,9 +102,9 @@ void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender)
     if (pd)
         pd->disguise_faction = is_disguised ? bare : xr_string();
 
-    const u32 proxy_id = mgr->dummies().host_id(netid);
-    if (proxy_id != 0 && !bare.empty())
-        xrr_apply_disguise_community(static_cast<u16>(proxy_id), bare.c_str());
+    const u16 proxy_id = mgr->dummies().avatar_id(netid);
+    if (proxy_id != u16(-1) && !bare.empty())
+        xrr_apply_disguise_community(proxy_id, bare.c_str());
 
     xrr_send_disguise_mirror(mgr, netid, bare.c_str());
 }
@@ -138,10 +138,10 @@ void xrr_handle_peer_faction_change(XrrReader& rd, HSteamNetConnection sender)
     pd->faction = bare;
 
     // A disguise owns the live community until its revert, which re-asserts pd->faction.
-    const u32 proxy_id = mgr->dummies().host_id(netid);
-    if (proxy_id != 0 && pd->disguise_faction.empty())
+    const u16 proxy_id = mgr->dummies().avatar_id(netid);
+    if (proxy_id != u16(-1) && pd->disguise_faction.empty())
     {
-        xrr_apply_disguise_community(static_cast<u16>(proxy_id), bare.c_str());
+        xrr_apply_disguise_community(proxy_id, bare.c_str());
         xrr_send_disguise_mirror(mgr, netid, bare.c_str());
     }
 }

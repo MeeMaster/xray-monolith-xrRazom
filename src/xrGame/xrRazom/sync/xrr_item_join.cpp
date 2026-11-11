@@ -53,8 +53,8 @@ void xrr_send_join_player_items(HSteamNetConnection conn, u64 joiner_netid)
     for (const auto& p : mgr->get_player_manager()->peers())
     {
         if (p.netid == joiner_netid) continue;
-        const u32 avatar_h = mgr->dummies().host_id(p.netid);
-        if (avatar_h) players.push_back(static_cast<u16>(avatar_h));
+        const u16 avatar_h = mgr->dummies().avatar_id(p.netid);
+        if (avatar_h != u16(-1)) players.push_back(avatar_h);
     }
 
     u32 total = 0;

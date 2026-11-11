@@ -841,8 +841,8 @@ void xrr_item_intent_give(XrrNetManager* mgr, u64 target_netid, u16 item_id)
 
         // Only a completed transfer completes the gift, as on the peer-giver path.
         // The ownership seam sends ITEM_MOVE ahead of GIVE on the same lane.
-        const u32 avatar_h = mgr->dummies().host_id(target_netid);
-        if (!avatar_h || !xrr_transfer_item(item_id, static_cast<u16>(avatar_h), nullptr, &snap))
+        const u16 avatar_h = mgr->dummies().avatar_id(target_netid);
+        if (avatar_h == u16(-1) || !xrr_transfer_item(item_id, avatar_h, nullptr, &snap))
         {
             Msg("![xrRazom][send-to] gift %s(%u) -> avatar of %llu could not be transferred "
                 "— refused, kept", snap.section.c_str(), item_id, target_netid);

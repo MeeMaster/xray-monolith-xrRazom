@@ -184,7 +184,7 @@ from the creation fact.
 - **Materialise waits for the avatar.** `xrr_queue_avatar_materialize` (from `net/xrr_rpc_join.cpp`)
   queues it at `CLIENT_READY`, and `xrr_tick_possession` drains it once the avatar's client object
   exists, with no deadline †. The entry drops when the avatar is no longer that player's
-  (`dummies().host_id`) and at world teardown; the next `CLIENT_READY` re-queues. While it waits, and for `GEAR_INFLIGHT_MS` (3 s) after, `xrr_avatar_gear_pending` keeps the
+  (`dummies().avatar_id`) and at world teardown; the next `CLIENT_READY` re-queues. While it waits, and for `GEAR_INFLIGHT_MS` (3 s) after, `xrr_avatar_gear_pending` keeps the
   weapon-arm drain from fallback-spawning into an empty hand.
 - **`ADD`** for an id the avatar does not hold promotes the peer's new item into the avatar at the
   peer's id, or not at all (`xrr_promote_peer_item_into_avatar`, from `xrr_handle_inv_item_op`,

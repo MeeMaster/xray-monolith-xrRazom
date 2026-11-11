@@ -185,7 +185,7 @@ No lane, no shaping; the budget is the whole answer.
 
 Host handler, per packet: verify `speaker_netid`; for every other peer in
 `XrrPlayerManager::peers()` that `is_live` (`xrr_player_manager.h:54`), resolve both avatars
-(`dummies().host_id(netid)` → `Level().Objects.net_Find`, `xrr_player_dummy_registry.h:26`;
+(`dummies().avatar_id(netid)` → `Level().Objects.net_Find`, `player/xrr_player_dummy_registry.h`;
 the host's own actor for the host) and forward when both objects exist, neither
 `getDestroy()`, and the distance is ≤ `xrr_voice_range`. Forward = `send_rpc_to_conn_unreliable`
 (`xrr_net_manager.h:246`) with the payload slice of `raw`. The host's own voice takes the same
@@ -501,8 +501,8 @@ jitter/loss/reorder policy in §3.4.
 Unreliable primitives used: `send_to_host_unreliable` (`xrr_net_manager.h:247`) and
 `send_rpc_to_conn_unreliable` (`:246`). `route_any_to_any` untouched.
 
-**D. Spatialisation.** Lookup: speaker netid → `XrrNetManager::dummies().host_id(netid)` on the
-host, `.avatar_id(netid)` on a peer (the same number; `u16(-1)` instead of 0 when unknown); netid 0 on a peer → the host avatar via
+**D. Spatialisation.** Lookup: speaker netid → `XrrNetManager::dummies().avatar_id(netid)` on
+either side (`u16(-1)` when unknown); netid 0 on a peer → the host avatar via
 `xrr_proxy_host_avatar_host_id` (`xrr_peer_proxy.cpp:711-715`); then `Level().Objects.net_Find`.
 Occlusion cost and cadence, falloff choice: §3.4.
 

@@ -60,24 +60,11 @@ static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 0.01f;  // GetfHealth() is normalized 0..1
 
-// m/s
-static const float VEL_WALK  = 0.5f;
-static const float VEL_RUN   = 2.5f;
-static const float VEL_SPRINT = 4.5f;
-
 namespace {
-
-static u8 derive_velocity_tier(float v)
-{
-    if (v < VEL_WALK)   return 0; // idle / stand
-    if (v < VEL_RUN)    return 1; // walk
-    if (v < VEL_SPRINT) return 2; // run
-    return 3;                      // sprint
-}
 
 static_assert(eAnimCount < 255, "EMotionAnim must fit in u8");
 
-static u8 derive_flags_stalker(CAI_Stalker* s, CWeapon* w, float vel)
+static u8 derive_flags_stalker(CAI_Stalker* s, CWeapon* w)
 {
     u8 flags = 0;
 
@@ -106,38 +93,12 @@ static u8 derive_flags_stalker(CAI_Stalker* s, CWeapon* w, float vel)
         case MonsterSpace::eMentalStatePanic:  flags |= FLAG_MENTAL_HI; break;
         default: break; // eMentalStateFree → 00
     }
-    u8 tier = derive_velocity_tier(vel);
-    if (tier == 2) flags |= FLAG_RUN;
-    if (tier == 3) flags |= FLAG_SPRINT;
     return flags;
 }
 
 static u8 derive_flags_monster(CBaseMonster* m)
 {
     u8 flags = 0;
-
-    const u8 act = m->xrr_action;
-    if (act == ControlCom::eControlJump)
-    {
-        flags |= FLAG_MONSTER_JUMP;
-        auto* jc = m->com_man().get_jump_control();
-        if (jc && jc->is_in_ground_state())
-            flags |= FLAG_MONSTER_JUMP_GROUND;
-    }
-    else if (act == ControlCom::eControlMeleeJump)
-        flags |= FLAG_MONSTER_MELEE;
-
-    if (!(flags & (FLAG_MONSTER_JUMP | FLAG_MONSTER_MELEE)))
-    {
-        EMotionAnim cur = m->anim().GetCurAnim();
-        if (m->anim().is_attacking()
-            || cur == eAnimAttack
-            || cur == eAnimAttackRun
-            || cur == eAnimAttackFromBack
-            || cur == eAnimAttackOnRunLeft
-            || cur == eAnimAttackOnRunRight)
-            flags |= FLAG_MONSTER_MELEE;
-    }
 
     if (auto* bs = smart_cast<CAI_Bloodsucker*>(m))
     {
@@ -203,7 +164,6 @@ struct AiEntityState
     float   torso_yaw    { 0.f };
     float   torso_pitch  { 0.f };
     float   health       { 0.f };
-    float   velocity     { 0.f };
     u8      flags        { 0 };
     u8      slot         { 0xFF };
     u8      vtier        { 0 };
@@ -225,14 +185,7 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 tick,
     PIItem   aw = s->inventory().ActiveItem();
     CWeapon* w  = smart_cast<CWeapon*>(aw);
 
-    // Not gated on out.scripted: the flags need it for animation-movement-controlled NPCs.
-    float vel = 0.f;
-    if (!s->bfScriptAnimation())
-        if (auto* phys = s->character_physics_support())
-            if (auto* mc = phys->movement())
-                vel = mc->GetVelocityActual();
-
-    out.flags = derive_flags_stalker(s, w, vel);
+    out.flags = derive_flags_stalker(s, w);
     out.slot  = derive_slot_stalker(s);
 
     out.weapon_section = aw ? aw->object().cNameSect().c_str() : "";
@@ -247,7 +200,6 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 tick,
     {
         out.planner_state = static_cast<u8>(
             s->CObjectHandler::planner().current_action_state_id() & 0xFF);
-        out.velocity = vel;
     }
 
     // Found by section, as sr_light picks it: NVG shares TORCH_SLOT, and stock or
@@ -304,7 +256,7 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 tick,
     }
 
     // From movement_type(), not velocity: walking NPCs are
-    // animation_movement_controlled, which suppresses velocity above.
+    // animation_movement_controlled, which suppresses their physics velocity.
     if (!s->bfScriptAnimation())
     {
         switch (s->movement().movement_type())
@@ -320,9 +272,6 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
 {
     out.flags = derive_flags_monster(m);
     out.slot  = derive_monster_ability(m);
-    if (auto* phys = m->character_physics_support())
-        if (auto* mc = phys->movement())
-            out.velocity = mc->GetXZVelocityActual();
 
     // vtier: bits 0-3 resolved EAction (ACT_NONE → 0x0F), bits 4-5 turn state
     // (0 none, 1 run-turn-L, 2 run-turn-R, 3 stand-turn), bit 6 stand-turn right.
@@ -783,9 +732,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     for (const auto& p : pm->peers())
     {
         if (!pm->is_ready(p.netid)) continue;
-        const u32 hid = mgr->dummies().host_id(p.netid);
-        if (hid == 0) continue;                                // proxy not registered yet
-        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
+        const u16 hid = mgr->dummies().avatar_id(p.netid);
+        if (hid == u16(-1)) continue;                          // proxy not registered yet
+        CObject* dummy = Level().Objects.net_Find(hid);
         if (!dummy) continue;
 
         if (ntx == tx.size()) tx.emplace_back();

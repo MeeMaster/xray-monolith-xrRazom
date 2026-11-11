@@ -334,9 +334,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteam
         CObject* killer_obj = nullptr;
         if (auto* mgr = XrrNetManager::get())
         {
-            u32 killer_id = mgr->dummies().host_id(sender_netid);
-            if (killer_id != 0)
-                killer_obj = Level().Objects.net_Find(static_cast<u16>(killer_id));
+            const u16 killer_id = mgr->dummies().avatar_id(sender_netid);
+            if (killer_id != u16(-1))
+                killer_obj = Level().Objects.net_Find(killer_id);
         }
         if (!killer_obj)
             killer_obj = Level().CurrentControlEntity();

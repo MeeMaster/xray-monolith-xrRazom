@@ -159,8 +159,9 @@ value.**
 - **A netid (u64) of 0** is "the host" as a player identity
   (`w_u64(mgr->is_host() ? 0 : mgr->get_my_snetid())`, `sync/xrr_chat.cpp`).
 
-Separately, lookups such as `mgr->dummies().host_id(netid)` and `XrrAlife():StashHostId` return 0 for
-"not found", so `if (host_id == 0)` after one is a lookup guard.
+Separately, lookups such as `xrr_proxy_host_avatar_host_id(mgr)` and `XrrAlife():StashHostId` return 0 for
+"not found", so `if (host_id == 0)` after one is a lookup guard. `mgr->dummies().avatar_id(netid)`
+returns `u16(-1)` instead.
 
 The Lua `XrrPlayers():IsPlayerDummy(id)` takes a local id (`obj:id()`).
 

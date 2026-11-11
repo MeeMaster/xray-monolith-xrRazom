@@ -128,17 +128,12 @@ public:
 	bool in_auto_aim();
 	float get_auto_aim_factor() const { return m_auto_aim_factor; }
 	Fvector get_jump_start_pos() const { return m_jump_start_pos; }
-	bool is_in_ground_state() const { return m_anim_state_prev == eStateGround; }
-	// xrRazom: pre-call entry state captured at start_jump() time, used by
-	// broadcast tick on FLAG_MONSTER_JUMP rising edge.  See m_xrr_entry_* in
-	// the private block above for why we need the cached value rather than the
-	// live m_anim_state_*.
+	// xrRazom: the entry state captured at start_jump(), sent as MCE_JUMP_BEGIN
+	// (see m_xrr_entry_*).
 	u8 get_anim_state_current_u8() const { return m_xrr_entry_cur;  }
 	u8 get_anim_state_prev_u8()    const { return m_xrr_entry_prev; }
-	// xrRazom: peer mirror calls grounding() from FLAG_MONSTER_JUMP_GROUND
-	// rising edge to bridge host's update_frame-driven glide→ground transition
-	// (mirror doesn't tick update_frame so vanilla's is_on_the_ground() never fires).
-	// Moved from private below for that use; vanilla still calls it internally.
+	// xrRazom: public so a peer mirror can call it on MCE_JUMP_GROUND; the mirror
+	// doesn't tick update_frame, so vanilla's is_on_the_ground() never fires there.
 	void grounding();
 	// process jump
 	virtual void update_frame();

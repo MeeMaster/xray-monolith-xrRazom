@@ -90,12 +90,6 @@ u16 XrrPlayerDummyRegistry::avatar_id(u64 netid) const
     return (it != m_netid_to_id.end()) ? it->second : u16(-1);
 }
 
-u32 XrrPlayerDummyRegistry::host_id(u64 netid) const
-{
-    auto it = m_netid_to_id.find(netid);
-    return (it != m_netid_to_id.end()) ? it->second : 0;
-}
-
 u64 XrrPlayerDummyRegistry::peer_netid(u32 id) const
 {
     for (const auto& kv : m_netid_to_id)

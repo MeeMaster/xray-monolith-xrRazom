@@ -26,7 +26,6 @@ struct XrrPlayerSyncState
     float   radiation   { 0 };
     u8      flags       { 0 };
     u8      slot        { 0xFF };
-    u8      vtier       { 0 };
     u32     mstate      { 0 };     // full actor Moving() bitfield
     u8      last_inhand_slot { 0 };// 0 = NO_ACTIVE_SLOT; the weapon slung on holster
     u32     tick_count  { 0 };

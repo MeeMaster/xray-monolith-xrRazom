@@ -339,9 +339,8 @@ avatar's weapon is busy.
 with `cr_strict` returns no motion when an `xrr_cr_torso_*` clip is missing, rather than fall back to a
 `norm_torso` one. A standing pose on a crouched rig breaks the rig.
 
-**xrRazom: zoom reuses the NPC run bit.** On the player path, `FLAG_AIM` is the same bit as the NPC
-path's `FLAG_RUN`, and `FLAG_SAFE` the same as `FLAG_SPRINT` (`ai/xrr_ai_flags.h`, `static_assert`ed).
-The player and NPC encoders are mutually exclusive.
+**xrRazom: zoom and safe mode are player-only flag bits.** `FLAG_AIM` and `FLAG_SAFE`
+(`ai/xrr_ai_flags.h`) are set only by the player encoder; the NPC encoder leaves those two bits clear.
 
 **xrRazom: consumable use clips start in C++.** `CInventory::Eat` (`Inventory.cpp`) calls
 `xrr_on_actor_item_use` with the eaten section, which sends the use gesture to the other machines.

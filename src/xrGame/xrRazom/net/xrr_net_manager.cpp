@@ -1261,9 +1261,7 @@ void XrrNetManager::stamp_peer_save_load_cooldown()
 
 void XrrNetManager::send_peer_quicksave_request()
 {
-    XrrWriter w;
-    w.w_u64(get_my_snetid());            // unread: the host answers by connection
-    send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, w.buf);
+    send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, xr_vector<u8>{});
 }
 
 void XrrNetManager::send_peer_load_last_save_request()

@@ -206,8 +206,7 @@ void CStalkerAnimationManager::mirror_gait_continuity(bool anim_changed)
 	if (!b || fis_zero(b->timeTotal))
 		return;
 
-	// Airborne overrides play jump/fall/land from in_place — not a gait cycle.
-	const bool moving = !standing() && (m_mirror_airborne == 0);
+	const bool moving = !standing();
 	if (!moving)
 		return;   // phase stays frozen through the stop, ready for the resume
 

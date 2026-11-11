@@ -56,9 +56,9 @@ void xrr_handle_peer_npc_use(XrrReader& rd, HSteamNetConnection sender_conn)
 
     if (target_id == 0) return;                        // id 0 is the host's own actor
 
-    const u32 proxy_hid = mgr->dummies().host_id(sender);
-    if (proxy_hid == 0) return;
-    CEntityAlive* proxy = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(proxy_hid)));
+    const u16 proxy_hid = mgr->dummies().avatar_id(sender);
+    if (proxy_hid == u16(-1)) return;
+    CEntityAlive* proxy = smart_cast<CEntityAlive*>(Level().Objects.net_Find(proxy_hid));
     if (!proxy || !proxy->g_Alive() || xrr_wounded_is_netid(sender)) return;
 
     // Re-check on the authoritative side: the peer's view of the target can be stale.

@@ -554,9 +554,9 @@ void xrr_handle_corpse_drag(XrrReader& rd)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
 
-    const u32 proxy_hid = mgr->dummies().host_id(d.sender);
-    if (proxy_hid == 0) return;
-    CEntityAlive* proxy = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(proxy_hid)));
+    const u16 proxy_hid = mgr->dummies().avatar_id(d.sender);
+    if (proxy_hid == u16(-1)) return;
+    CEntityAlive* proxy = smart_cast<CEntityAlive*>(Level().Objects.net_Find(proxy_hid));
     if (!proxy) return;
     CCharacterPhysicsSupport* cps = proxy->character_physics_support();
     CPHMovementControl* mc = cps ? cps->movement() : nullptr;

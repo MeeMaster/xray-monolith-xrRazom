@@ -90,9 +90,6 @@ static void derive_stalker_script_anim(CAI_Stalker* s, xr_string& name, u8& flag
 static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
 {
     flags = 0;
-    if (m->anim().is_attacking())
-        flags |= FLAG_MONSTER_MELEE;
-
     if (auto* bs = smart_cast<CAI_Bloodsucker*>(m))
     {
         auto vis = bs->get_visibility_state();

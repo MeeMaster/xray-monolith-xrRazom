@@ -35,9 +35,7 @@ public:
     void    clear();
 
     bool    is_dummy(u16 id)         const { return m_ids.count(id) > 0; }
-    // The same lookup with two "unknown" values; callers test for the one they use.
     u16     avatar_id(u64 netid)     const;   // u16(-1) when unknown
-    u32     host_id(u64 netid)       const;   // 0 when unknown
     u64     peer_netid(u32 id)       const;
     const std::unordered_set<u16>& ids() const { return m_ids; }
     // Works on both sides, unlike the host-only XrrPlayerManager::peers().

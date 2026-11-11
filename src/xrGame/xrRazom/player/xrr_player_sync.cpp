@@ -52,9 +52,6 @@ static XrrPlayerSyncState s_player_sync;
 
 XrrPlayerSyncState& xrr_player_sync_state() { return s_player_sync; }
 
-// isActorAccelerated() resolves the inverted mcAccel (clear = run).
-extern bool isActorAccelerated(u32 mstate, bool ZoomMode);
-
 static u8 xrr_actor_lights(CActor* actor)
 {
     u8 lights = 0;
@@ -63,37 +60,6 @@ static u8 xrr_actor_lights(CActor* actor)
     if (CFlashlight* f = smart_cast<CFlashlight*>(actor->inventory().ItemFromSlot(DETECTOR_SLOT)))
         if (f->IsWorking()) lights |= XRR_LIGHT_HAND_LIGHT;
     return lights;
-}
-
-// vtier bits 0-1: 0 Stand, 1 Walk, 2 Run, 3 Sprint.
-// bits 2-3: 0 ground, 1 jump begin, 2 falling, 3 landing. Receivers ignore it for avatars.
-static const u8 VTIER_MOVE_MASK     = 0x03;
-static const u8 VTIER_AIRBORNE_SHIFT = 2;
-
-static u8 derive_player_vtier_from_intent(CActor* actor)
-{
-    const u32 mstate = actor->MovingState();
-
-    u8 move = 0;
-    if (mstate & mcAnyMove)
-    {
-        if (mstate & mcSprint)
-            move = 3;
-        else if (isActorAccelerated(mstate, actor->IsZoomAimingMode()))
-            move = 2;
-        else
-            move = 1;
-    }
-
-    u8 airborne = 0;
-    if (mstate & mcJump)
-        airborne = 1;
-    else if (mstate & mcFall)
-        airborne = 2;
-    else if (mstate & (mcLanding | mcLanding2))
-        airborne = 3;
-
-    return move | (airborne << VTIER_AIRBORNE_SHIFT);
 }
 
 // Not from Direction()/XFORM: that carries g_Orientate's strafe-lean delta, which
@@ -252,7 +218,7 @@ static const u16 XRR_PLAYER_FULL_STATE_MASK =
 
 static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heartbeat,
     const Fvector& vel, float torso_roll, float health, float radiation,
-    u8 flags, u8 slot, u8 vtier, u32 mstate)
+    u8 flags, u8 slot, u32 mstate)
 {
     // No AI_WEAPON_STATE even on a heartbeat: reload edges ride WPN_STATE_EDGE.
     if (is_heartbeat || !st.baseline_valid)
@@ -267,7 +233,7 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
 
     if (std::fabsf(health - st.health) > HEALTH_THRESH)
         mask |= AI_HEALTH;
-    if (flags != st.flags || slot != st.slot || vtier != st.vtier || mstate != st.mstate)
+    if (flags != st.flags || slot != st.slot || mstate != st.mstate)
         mask |= AI_FLAGS;
     if (std::fabsf(radiation - st.radiation) > RADIATION_THRESH)
         mask |= PLAYER_RADIATION;
@@ -383,7 +349,7 @@ struct XrrPlayerStateWire
     Fvector vel{ 0, 0, 0 };
     float   body_yaw{ 0 }, torso_yaw{ 0 }, torso_pitch{ 0 }, torso_roll{ 0 };
     float   health{ 0 }, radiation{ 0 };
-    u8      flags{ 0 }, slot{ 0 }, vtier{ 0 };
+    u8      flags{ 0 }, slot{ 0 };
     u32     mstate{ 0 };
     u8      weapon_state{ 0 }, weapon_substate{ 0 };
     Fvector     phys_lin_vel{ 0, 0, 0 };
@@ -411,7 +377,6 @@ static void write_player_state(XrrWriter& w, u64 snetid, u16 mask, const XrrPlay
     {
         w.w_u8(s.flags);
         w.w_u8(s.slot);
-        w.w_u8(s.vtier);
         w.w_u32(s.mstate);   // PLAYER_STATE-only extension of the AI_FLAGS slice
     }
     if (mask & AI_WEAPON_STATE)
@@ -518,16 +483,15 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     float radiation = actor->g_Radiation();
     u8 flags = derive_player_flags(actor);
     u8 slot = xrr_avatar_hand_slot(actor);
-    u8 vtier = derive_player_vtier_from_intent(actor);
 
     u32 mstate = derive_player_mstate(actor);
 
     st.tick_count++;
     bool is_heartbeat = (st.tick_count % HEARTBEAT_TICKS == 0);
     u16 mask = compute_player_delta_mask(st, is_heartbeat, vel, torso_roll, health,
-                                         radiation, flags, slot, vtier, mstate);
+                                         radiation, flags, slot, mstate);
 
-    // Always re-stated (7 B) so a dropped movement edge heals on the next packet;
+    // Always re-stated (6 B) so a dropped movement edge heals on the next packet;
     // the receiver is edge-guarded.
     mask |= AI_FLAGS;
     if (seated)
@@ -544,7 +508,6 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     ws.radiation       = radiation;
     ws.flags           = flags;
     ws.slot            = slot;
-    ws.vtier           = vtier;
     ws.mstate          = mstate;
     ws.phys_quat.x = ws.phys_quat.y = ws.phys_quat.z = 0.f; ws.phys_quat.w = 1.f;
     if (mask & PLAYER_PHYS)
@@ -576,7 +539,6 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     st.radiation = radiation;
     st.flags = flags;
     st.slot = slot;
-    st.vtier = vtier;
     st.mstate = mstate;
     st.baseline_valid = true;
 }
@@ -604,8 +566,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     ws.radiation = actor->g_Radiation();
     ws.flags     = derive_player_flags(actor);
     ws.slot      = xrr_avatar_hand_slot(actor);
-    ws.vtier  = s_player_sync.vtier;
-    ws.mstate = derive_player_mstate(actor);
+    ws.mstate    = derive_player_mstate(actor);
 
     // The only AI_WEAPON_STATE ever sent: a joiner arriving mid-reload needs it.
     ws.weapon_state = ws.weapon_substate = 0;

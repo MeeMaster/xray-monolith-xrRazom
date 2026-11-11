@@ -340,10 +340,6 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
     EBodyState body = decode_body_state(flags);
     EMentalState mental = decode_mental_state(flags);
 
-    // vtier: bits 0-1 movement tier, bits 2-3 airborne state.
-    u8 airborne = (vtier >> 2) & 0x03;
-    st->animation().set_mirror_airborne(airborne);
-
     {
         u8 move_tier = vtier & 0x03;
         EMovementType mt = (move_tier == 0) ? eMovementTypeStand :

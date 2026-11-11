@@ -136,8 +136,8 @@ void xrr_handle_peer_destroyable_hit(XrrReader& rd)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    const u32 attacker_host_id = mgr->dummies().host_id(sender_netid);
-    if (attacker_host_id == 0)
+    const u16 attacker_host_id = mgr->dummies().avatar_id(sender_netid);
+    if (attacker_host_id == u16(-1))
     {
         Msg("![xrRazom] PEER_DESTROYABLE_HIT: no proxy for peer %llu", sender_netid);
         return;
@@ -147,7 +147,7 @@ void xrr_handle_peer_destroyable_hit(XrrReader& rd)
     if (!target) return;
 
     // No CurrentEntity() fallback: it would credit the peer's hit to the host actor.
-    CObject* attacker = Level().Objects.net_Find(static_cast<u16>(attacker_host_id));
+    CObject* attacker = Level().Objects.net_Find(attacker_host_id);
     if (!attacker)
     {
         Msg("![xrRazom] PEER_DESTROYABLE_HIT: proxy %u not online — hit dropped", attacker_host_id);

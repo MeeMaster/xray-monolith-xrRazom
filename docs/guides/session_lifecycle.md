@@ -554,8 +554,8 @@ crash and keeps the frozen state. The test: in a session, let the host die, then
 **A peer's save is a request, gated twice.** A peer's F5 or save-dialog save first runs the peer's own
 `on_before_save_input` chain (`level_input`, `ui_main_menu`). Whatever reaches `CCC_ALifeSave::Execute`
 (`console_commands.cpp`) on a peer (those, F6, or a mod's `exec_console_cmd("save …")`, which runs no
-chain) sends `PEER_QUICKSAVE_REQUEST` (`u64` requester, ignored: the host answers the sending
-connection) and returns. The host (`handle_peer_quicksave_request`, `net/xrr_net_rpc.cpp`):
+chain) sends `PEER_QUICKSAVE_REQUEST` (empty: the host answers the sending connection) and
+returns. The host (`handle_peer_quicksave_request`, `net/xrr_net_rpc.cpp`):
 1. `check_peer_save_load_allowed`: its `xrr_allow_peer_save_load`, then a 3 s cooldown shared by every
    peer's saves and loads (`PEER_SAVE_LOAD_COOLDOWN_MS`, `net/xrr_net_manager.cpp`). It is one stamp
    because a save or load is host-wide, and only an accepted one stamps it

@@ -84,8 +84,7 @@ private:
 	bool m_special_danger_move;
 
 private:
-	u32     m_mirror_planner_state;  // AI_PLANNER_STATE network override for mirrors; u32(-1) = none
-	u8      m_mirror_airborne;       // 0=ground, 1=jump_begin, 2=falling, 3=landing; set by mirror apply
+	u32     m_mirror_planner_state;  // STALKER_PLANNER_EDGE network override for mirrors; u32(-1) = none
 	// xrRazom mirror gait continuity: last normalized phase of the legs MOVE cycle
 	// (+ wall time it was recorded). Vanilla's phase carry-over in
 	// CStalkerAnimationPair::play is lost whenever a transition routes through the
@@ -237,8 +236,6 @@ public:
 public:
 	IC u32  mirror_planner_state() const;
 	void    set_mirror_planner_state(u32 state);
-	IC u8   mirror_airborne() const { return m_mirror_airborne; }
-	void    set_mirror_airborne(u8 state) { m_mirror_airborne = state; }
 
 	void     set_torso_override(MotionID m) { m_torso_override = m; }
 	void     clear_torso_override()         { m_torso_override = MotionID(); }

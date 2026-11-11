@@ -314,7 +314,7 @@ hitting peer, and the hit-then-death order. This section is what xrRazom adds ar
   reliably to the host.
 
 **Host, apply** (`xrr_handle_peer_npc_hit`).
-- The attacker is the sender's avatar (`dummies().host_id(netid)`). With no avatar yet the hit is
+- The attacker is the sender's avatar (`dummies().avatar_id(netid)`). With no avatar yet the hit is
   logged and dropped.
 - A dead target whose physics shell is active gets a zero-damage `applyHit` impulse, the ragdoll shove,
   and nothing else: no damage, no echo.

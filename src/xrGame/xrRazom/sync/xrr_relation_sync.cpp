@@ -232,8 +232,8 @@ static PeerApplied apply_to_peer(XrrNetManager* mgr, u64 netid, pcstr nickname,
                                  int community, s32 value, bool is_delta)
 {
     GoodwillApplyScope apply;
-    const u16 hid = static_cast<u16>(mgr->dummies().host_id(netid));
-    if (hid != 0 && Level().Objects.net_Find(hid))
+    const u16 hid = mgr->dummies().avatar_id(netid);
+    if (hid != u16(-1) && Level().Objects.net_Find(hid))
     {
         write_community_goodwill(community, hid, value, is_delta);
         xrr_request_relation_sync(hid);
@@ -539,11 +539,11 @@ void xrr_send_npc_goodwill_on_online(u16 npc_id)
 
     for (const auto& peer : mgr->get_player_manager()->peers())
     {
-        const u32 proxy_id = mgr->dummies().host_id(peer.netid);
-        if (proxy_id == 0) continue;
+        const u16 proxy_id = mgr->dummies().avatar_id(peer.netid);
+        if (proxy_id == u16(-1)) continue;
 
         const CHARACTER_GOODWILL gw =
-            RELATION_REGISTRY().GetGoodwill(npc_id, static_cast<u16>(proxy_id));
+            RELATION_REGISTRY().GetGoodwill(npc_id, proxy_id);
 
         XrrWriter w;
         w.w_u8(0);      // no community entries

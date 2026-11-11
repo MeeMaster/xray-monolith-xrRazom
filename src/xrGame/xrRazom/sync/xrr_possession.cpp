@@ -909,8 +909,7 @@ u32 xrr_serve_peer_gear_ids(u64 netid, PeerPlayerData& pd)
     if (!mgr || !mgr->is_host()) return 0;
     if (!g_pGameLevel || !Level().Server) return 0;
 
-    const u32 avatar32  = mgr->dummies().host_id(netid);
-    const u16 avatar_id = avatar32 ? static_cast<u16>(avatar32) : u16(-1);
+    const u16 avatar_id = mgr->dummies().avatar_id(netid);
 
     // Served to the peer, the record is its inventory again, bolts included.
     pd.bolts_await_report = false;
@@ -1453,9 +1452,8 @@ static void collect_party_candidates(XrrNetManager* mgr, pcstr section, bool mul
         PeerPlayerData& pd = kv.second;
         if (!pd.connected) continue;
 
-        const u32 avatar32 = mgr->dummies().host_id(pd.netid);
-        if (avatar32 == 0 || avatar32 == u32(u16(-1))) continue;
-        const u16 avatar_id = static_cast<u16>(avatar32);
+        const u16 avatar_id = mgr->dummies().avatar_id(pd.netid);
+        if (avatar_id == u16(-1)) continue;
 
         for (const auto& item_kv : pd.inventory)
         {
@@ -1792,7 +1790,7 @@ void xrr_tick_possession()
             {
                 // No deadline: a released avatar ends the wait here, and the next
                 // CLIENT_READY re-queues with the new one.
-                if (mgr->dummies().host_id(p.netid) != p.avatar_id)
+                if (mgr->dummies().avatar_id(p.netid) != p.avatar_id)
                 {
                     Msg("[xrRazom][possess] materialize: avatar %u of peer %llu released "
                         "before it came online — gear waits for the next CLIENT_READY",

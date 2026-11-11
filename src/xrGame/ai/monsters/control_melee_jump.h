@@ -3,7 +3,7 @@
 #include "../../../Include/xrRender/KinematicsAnimated.h"
 
 // xrRazom: not mirrored. It stays idle until a script arms it (set_monster_melee_strike);
-// a host strike reaches the peer only as FLAG_MONSTER_MELEE, so the mirror plays a plain attack.
+// a host strike has no wire signal of its own, so the mirror plays a plain attack.
 
 struct SControlMeleeJumpData : public ControlCom::IComData
 {

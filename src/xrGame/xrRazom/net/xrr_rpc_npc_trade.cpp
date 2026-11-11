@@ -35,8 +35,7 @@ static u16 sender_avatar_id(XrrNetManager* mgr, HSteamNetConnection sender)
 {
     if (!mgr || !mgr->is_host()) return u16(-1);
     const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-    const u32 hid   = netid ? mgr->dummies().host_id(netid) : 0;
-    return hid ? static_cast<u16>(hid) : u16(-1);
+    return netid ? mgr->dummies().avatar_id(netid) : u16(-1);
 }
 
 static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
@@ -146,10 +145,9 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
         auto* mgr = XrrNetManager::get();
         if (!mgr || !mgr->is_host()) return;
         const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-        const u32 hid   = netid ? mgr->dummies().host_id(netid) : 0;
         xrr_host_container_disassemble(L, sender, kind, static_cast<u16>(cont_id),
                                        item_id, sec, tool,
-                                       hid ? static_cast<u16>(hid) : u16(-1));
+                                       netid ? mgr->dummies().avatar_id(netid) : u16(-1));
         return;
     }
 
@@ -211,8 +209,7 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
 
     // u16(-1) = avatar not materialised: a PUT degrades, a TAKE refuses.
     const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-    const u32 hid   = netid ? mgr->dummies().host_id(netid) : 0;
-    const u16 taker_avatar_id = hid ? static_cast<u16>(hid) : u16(-1);
+    const u16 taker_avatar_id = netid ? mgr->dummies().avatar_id(netid) : u16(-1);
 
     if (op == XRR_INTENT_TAKE)
     {
@@ -270,10 +267,10 @@ static bool host_can_peer_interact(lua_State* L, u32 npc_host_id,
     if (mgr)
     {
         u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-        u32 proxy_hid = (netid != 0) ? mgr->dummies().host_id(netid) : 0;
-        if (proxy_hid != 0)
+        const u16 proxy_hid = (netid != 0) ? mgr->dummies().avatar_id(netid) : u16(-1);
+        if (proxy_hid != u16(-1))
         {
-            CObject*      proxy_obj = Level().Objects.net_Find(static_cast<u16>(proxy_hid));
+            CObject*      proxy_obj = Level().Objects.net_Find(proxy_hid);
             CEntityAlive* proxy_ea  = smart_cast<CEntityAlive*>(proxy_obj);
             if (proxy_ea && npc_ea->is_relation_enemy(proxy_ea))
             {
@@ -366,7 +363,7 @@ static void apply_npc_start_dialog(u16 npc_id, const XrrStrView& dialog)
 
 static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    u32 npc_host_id = rd.r_u32();
+    u32 npc_host_id = rd.r_u16();
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
 
@@ -387,8 +384,8 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
             // Vanilla's snd_on_use line for a non-talkable NPC, voiced to the proxy.
             // A trade request was no use-press, so it stays silent.
             const u64 netid     = mgr->get_player_manager()->netid_by_conn(sender);
-            const u32 proxy_hid = (netid != 0) ? mgr->dummies().host_id(netid) : 0;
-            if (proxy_hid != 0 && purpose == XRR_LOCK_TALK)
+            const u16 proxy_hid = (netid != 0) ? mgr->dummies().avatar_id(netid) : u16(-1);
+            if (proxy_hid != u16(-1) && purpose == XRR_LOCK_TALK)
             {
                 lua_pushnumber(L, npc_host_id);
                 lua_pushnumber(L, proxy_hid);
@@ -427,7 +424,7 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
             }
 
             XrrWriter bcast;
-            bcast.w_u32(npc_host_id);
+            bcast.w_u16(static_cast<u16>(npc_host_id));
             mgr->send_rpc_all_except(sender, XrrMsgType::NPC_LOCK, bcast.buf);
 
             // Vanilla sets after_first_meet only on the host actor's own use. A
