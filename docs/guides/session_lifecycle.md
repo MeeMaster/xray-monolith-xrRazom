@@ -152,7 +152,9 @@ check".
 
 The manifest comes from the ini loader's own record of each file it opened
 (`CInifile::record_loaded_file`, `src/xrCore/Xr_ini.cpp`), called from `CInifile::Load` and
-`CInifile::loadFile`, so every `#include` and DLTX `mod_*` file is in it:
+`CInifile::loadFile`, so every `#include` and DLTX `mod_*` file is in it. Only `pSettings` records:
+`CInifile::s_record_loaded_files` is set around its construction in `InitSettings` and
+`reload_system_ini`, and every other ini skips the work:
 - Each entry is the config-relative lowercase path and the crc32 of the opened bytes with every `0x0D`
   skipped. `localization.ltx` is left out, since the display language is per install.
 - The rewrite files are appended as `xrr_rewrites\<name>.ltx` with the parsed crc the fingerprint folds,

@@ -28,7 +28,9 @@ CScriptIniFile* reload_system_ini()
 	string_path fname;
 	FS.update_path(fname, "$game_config$", "system.ltx");
 	CInifile::InvalidateCache();
+	CInifile::s_record_loaded_files = true;  // xrRazom
 	pSettings = xr_new<CInifile>(fname);
+	CInifile::s_record_loaded_files = false;  // xrRazom
 	return ((CScriptIniFile*)pSettings);
 }
 

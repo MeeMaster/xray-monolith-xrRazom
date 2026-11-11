@@ -112,6 +112,9 @@ public:
 
 	const xr_map<xr_string, LoadedFile>& loaded_files() const { return m_loaded_files; }
 
+	// xrRazom: set only while pSettings is built, the one ini whose record is read.
+	static bool s_record_loaded_files;
+
 	Flags8 m_flags;
 	CInifile(IReader* F,
 	         LPCSTR path = 0

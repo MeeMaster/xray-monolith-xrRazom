@@ -213,7 +213,9 @@ PROTECT_API void InitSettings()
 #ifdef DEBUG
     Msg("Updated path to system.ltx is %s", fname);
 #endif // #ifdef DEBUG
+	CInifile::s_record_loaded_files = true;  // xrRazom
 	pSettings = xr_new<CInifile>(fname, TRUE);
+	CInifile::s_record_loaded_files = false;  // xrRazom
 	CHECK_OR_EXIT(0 != pSettings->section_count(),
 	              make_string("Cannot find file %s.\nReinstalling application may fix this problem.", fname));
 

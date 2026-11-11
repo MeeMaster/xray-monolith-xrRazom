@@ -63,6 +63,7 @@ session exists, and host and peer must run identical sources.
 | R4 | Per-event bookkeeping | `xrr_vehicle_is_kinematic` per `PhDataUpdate` step, car / car-weapon / damage maps (`Car.cpp`), `xrr_on_alife_entity_release`, `xrr_on_object_net_spawn`, missile / heli / artifact sets, `TransferInfo` → `send_info_portion` | A hash lookup or set insert per event; the actor's info portions build a writer addressed to zero peers | accepted |
 | R5 | Name-translation map | `TranslateName` (`xrServer_Objects_ALife_Monsters.cpp`) → `xrr_note_name_translation`; `bca999231` | A lock and a map insert per translated name (capped at 8192); names translate at NPC load, often before a session starts, so the map must fill regardless | accepted |
 | R6 | Per-player poltergeist detection, psy-hit target, monster enemy memory | `CPoltergeist::update_detection`, `apply_local_detection_effect` (`poltergeist.cpp`; `3029e05a5`); `CControllerPsyHit` (`controller_psy_hit.cpp`; `e0d83b836`), `CController::net_Relcase` (`17f7d3036`); `CMonsterEnemyMemory::update`, `find_best_enemy` (`monster_enemy_memory.cpp`; `e0d83b836`) | Solo takes vanilla's answer: the only candidate is the actor. Left over: the tint threshold is `factor > 0.001` for vanilla's `level > 0.01`, the same at `detection_success_level = 10` and different only for the black poltergeist (`0.0`) below level 0.01; `death_glide_start` draws the fire particles before hiding the HUD and starts the sound after the weapon block, in one frame; a dead actor no longer feeds sound memory. User decision 2026-11-11. `update_detection` is a ~130-line hunk in an upstream function, a merge cost | accepted |
+| R7 | Config file record for the HELLO diff | `CInifile::record_loaded_file` (`xrCore/Xr_ini.cpp`), `CInifile::s_record_loaded_files` set around `pSettings` construction in `InitSettings` (`xrEngine/x_ray.cpp`) and `reload_system_ini` (`script_ini_file_script.cpp`); `9c5fdf4fe` | Once at boot, a CRC32 (CR bytes skipped) and a map entry per file `pSettings` opens; read only by `xrr_local_config_manifest` (`net/xrr_net_handshake.cpp`). `pSettings` exists before any session, so it records regardless; no other ini records. User decision 2026-11-11 | accepted |
 
 ## Fixes
 
@@ -104,7 +105,6 @@ Correct with no co-op at all; each is portable to upstream as-is.
 
 | Id | Edit | Function (file), commit | Solo / host effect | Fix |
 | --- | --- | --- | --- | --- |
-| L7 | ini CRC on every load | `CInifile::record_loaded_file` (`xrCore/Xr_ini.cpp`); `9c5fdf4fe` | Every ini load CRCs the file and inserts into a map, used only by the HELLO config diff | Gate or make lazy |
 | L9 | Artefact shell activation | `CArtefact` `UpdateOnFrame` (`Artefact.cpp`); `f32d720af` | `Activate(false, true)` on an inactive shell before the path-follow acceleration; probably unreachable in solo (low confidence) | Gate on peer world, or confirm unreachable |
 
 ## Open decisions
@@ -112,4 +112,4 @@ Correct with no co-op at all; each is portable to upstream as-is.
 None: every row has a status. Work the decisions left behind:
 - E4: the fallback to upstream's driver animation set.
 - R1–R4: one Optick capture of a solo session.
-- L7, L9.
+- L9.

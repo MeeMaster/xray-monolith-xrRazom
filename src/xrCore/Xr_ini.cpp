@@ -326,12 +326,14 @@ static void MergeParentSet(RStringVec* ParentsBase, RStringVec* ParentsOverride,
 	}
 };
 
-// xrRazom: byte record of every file the loader opens, read by the
-// config-mismatch diff (xrr_net_handshake.cpp). 0x0D is excluded from the crc
+bool CInifile::s_record_loaded_files = false;
+
+// xrRazom: byte record of every file the loader opens while s_record_loaded_files is
+// set, read by the config-mismatch diff (xrr_net_handshake.cpp). 0x0D is excluded from the crc
 // so a line-ending-normalised install hashes like the original; size is raw.
 void CInifile::record_loaded_file(LPCSTR full_path, IReader* F)
 {
-	if (!full_path || !full_path[0] || !F)
+	if (!s_record_loaded_files || !full_path || !full_path[0] || !F)
 		return;
 
 	const u8* p = (const u8*)F->pointer();
