@@ -109,11 +109,10 @@ Correct with no co-op at all; each is portable to upstream as-is.
 | L7 | ini CRC on every load | `CInifile::record_loaded_file` (`xrCore/Xr_ini.cpp`); `9c5fdf4fe` | Every ini load CRCs the file and inserts into a map, used only by the HELLO config diff | Gate or make lazy |
 | L8 | Last-chance values overwritten every tick | `xrr_wounded_on_condition_update` → `CEntityCondition::xrr_set_last_chance` (`EntityCondition.h`, `ActorCondition.cpp`); `12ba633d7` | Every solo actor condition tick sets `m_fKillHitTreshold`, `m_fLastChanceHealth` and `m_fInvulnerableTimeDelta` to 0. Anomaly's ltx has them at 0, so vanilla is unaffected, but a mod that sets them loses its values | Save the configured values at spawn and restore those instead of 0, or write only while armed |
 | L9 | Artefact shell activation | `CArtefact` `UpdateOnFrame` (`Artefact.cpp`); `f32d720af` | `Activate(false, true)` on an inactive shell before the path-follow acceleration; probably unreachable in solo (low confidence) | Gate on peer world, or confirm unreachable |
-| L10 | Actor can-save flag | `CSE_ALifeCreatureActor::can_save` (`xrServer_Objects_ALife_Monsters.cpp`); `0ebd30605` | Returns `flCanSave` instead of `true`. Nothing outside xrRazom clears the flag on the real actor, but it is read from spawn and save data, so an actor record with it clear would silently stop saving | Verify, or return `true` off-session |
 
 ## Open decisions
 
 None: every row has a status. Work the decisions left behind:
 - E4: the fallback to upstream's driver animation set.
 - R1–R4: one Optick capture of a solo session.
-- L2, L5, L7–L10.
+- L2, L5, L7–L9.

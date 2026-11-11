@@ -203,9 +203,9 @@ one for the host's own actor and one for each other peer, never one for itself
 **xrRazom: the avatar has a deliberate no-op binder and is never saved.** `[xrr_avatar] script_binding
 = xrr_core.bind_avatar` (`mod_system_xrr_proxy.ltx`) names an empty function: an empty
 `script_binding` makes `CScriptBinder` fail a functor lookup on every spawn, and `bind_stalker` would
-clobber `db.actor`. `CSE_ALifeCreatureActor::can_save()` (`xrServer_Objects_ALife_Monsters.h`) defers to
-`flCanSave` instead of vanilla's hard `true` (identical for the real actor, whose flag is never
-cleared), and the host clears `flCanSave` on the avatar's CSE after `switch_online` (`pin_proxy_online`,
+clobber `db.actor`. `CSE_ALifeCreatureActor::can_save()` (`xrServer_Objects_ALife_Monsters.cpp`) defers to
+`flCanSave` for `CLSID_XRR_PEER_AVATAR` only; the real actor keeps vanilla's hard `true`, so no flag
+in spawn or save data can stop it saving. The host clears `flCanSave` on the avatar's CSE after `switch_online` (`pin_proxy_online`,
 `player/xrr_peer_proxy.cpp`), as `sync/xrr_possession.cpp` does on its items.
 
 ### What the avatar carries

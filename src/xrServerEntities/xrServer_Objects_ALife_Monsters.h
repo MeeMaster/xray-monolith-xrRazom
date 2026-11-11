@@ -353,9 +353,7 @@ SERVER_ENTITY_DECLARE_BEGIN3(CSE_ALifeCreatureActor, CSE_ALifeCreatureAbstract, 
 	virtual const CSE_Abstract* base() const;
 	virtual CSE_Abstract* init();
 	virtual void load(NET_Packet& tNetPacket);
-	// xrRazom: flCanSave instead of a hard true. Nothing clears it on the real actor;
-	// the peer avatar (this class) clears it after alife create(), so no save keeps one.
-	virtual bool can_save() const { return CSE_ALifeObject::can_save(); }
+	virtual bool can_save() const;
 	virtual bool natural_weapon() const { return false; }
 	virtual bool natural_detector() const { return false; }
 #ifdef XRGAME_EXPORTS
