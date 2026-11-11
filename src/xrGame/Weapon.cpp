@@ -1282,16 +1282,14 @@ BOOL CWeapon::AlwaysTheCrow()
 
 float CWeapon::shedule_Scale()
 {
-	// xrRazom companion to AlwaysTheCrow: scale by the nearest of {camera, peer avatar}
-	// so a held weapon's first tick bootstraps the crow promptly. Measured from the owner
-	// on every machine (vanilla uses the weapon's own position); only the peer term is gated.
+	// xrRazom companion to AlwaysTheCrow: on a host with peers, scale by the nearest of
+	// {camera, peer avatar} so a held weapon's first tick bootstraps the crow promptly.
+	// Measured from the owner, since this XFORM is stale while the host does not render it.
 	if (CObject* owner = H_Parent())
 	{
-		float nearest_sq = Device.vCameraPosition.distance_to_sqr(owner->Position());
 		const float peer_sq = xrr_nearest_peer_dist_sq(owner->Position());
-		if (peer_sq >= 0.f && peer_sq < nearest_sq)
-			nearest_sq = peer_sq;
-		return _sqrt(nearest_sq) / 200.f;
+		if (peer_sq >= 0.f)
+			return _sqrt(_min(peer_sq, Device.vCameraPosition.distance_to_sqr(owner->Position()))) / 200.f;
 	}
 	return inherited::shedule_Scale();
 }
