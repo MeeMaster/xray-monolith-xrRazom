@@ -44,10 +44,10 @@ CLAUDE.md "Engine edits: three kinds".
 
 ## Testing
 
-A change is done when it has run in-game in a real session: a host and at least one peer, on installs
-deployed from your build (`build.ps1`, set up through `build.local.ps1`; see [README.md](README.md)).
-Engine and C++ changes also pass `check-cpp.ps1`. Scripted host + peer tests run through `test.ps1`
-(`tools/xrr_test/README.md`).
+A code change is done when it has run in-game in a real session: a host and at least one peer, on
+installs deployed from your build (`build.ps1`, set up through `build.local.ps1`; see
+[README.md](README.md)). `check-cpp.ps1` is a quick parse-and-typecheck of the C++ you changed without
+a build. Scripted host + peer tests run through `test.ps1` (`tools/xrr_test/README.md`).
 
 Say in the commit or PR what was run and what was not. In docs, **†** marks what was not run in-game.
 

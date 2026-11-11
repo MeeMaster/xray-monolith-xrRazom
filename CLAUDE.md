@@ -129,7 +129,7 @@ GAMMA co-op runs against ~577 active mods; we have no full map of what can break
 
 ## xrRazom C++ layout
 
-Why the code is cut this way, and what `XrrNetManager` still owns: `docs/guides/code_architecture.md`.
+Why the code is cut this way, and what `XrrNetManager` still owns: `docs/guides/code_architecture.md`. Known structural debt, not to be added to: `docs/known-debt.md`. Contributor rules in short: `CONTRIBUTING.md`.
 
 `src/xrGame/xrRazom/` holds all own code. One line per subsystem folder below — `ls` the folder for its current file list (the set changes often, so it is **not** enumerated here). Listed files are the non-obvious *anchors* worth knowing by name.
 

@@ -1,9 +1,10 @@
 # Known structural debt
 
-Structural debt in xrRazom's C++ that is known and deliberately not fixed yet: none of it is a live
-defect, and each item makes the code harder to read, review or extend. Each entry says where the debt
-lives and the intended direction; where no design exists yet, it says so. Suspected defects are a
-different list: [plans/code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md). Smaller
+Structural debt in xrRazom's C++ that is known and deliberately not fixed yet. The list is about
+structure, what makes the code harder to read, review or extend; defects, including ones this debt
+causes, are tracked elsewhere ([plans/code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md)
+and the designs linked below). Each entry says where the debt lives and the intended direction; where
+no design exists yet, it says so. Smaller
 filing and lifecycle residue is in [guides/code_architecture.md](guides/code_architecture.md#known-gaps).
 
 Paths are under `src/xrGame/xrRazom/`. Code is cited by file and function; counts are from a grep of
@@ -57,8 +58,9 @@ and where each one goes under the target model is in
 A peer's join and boot are fourteen independent `bool` members of `XrrWorldEntry`
 (`net/xrr_world_entry.h`): `m_await_bundle`, `m_await_group`, `m_boot_in_flight`, `m_coop_boot_latch`,
 `m_pending_world_sync`, `m_join_bulk_received`, `m_join_complete`, `m_pending_auto_rejoin`,
-`m_shroud_on` and more. `handle_load_level` (`net/xrr_rpc_join.cpp`) arms and clears them by hand on
-each of its paths, and nothing checks that a combination is valid.
+`m_shroud_on` and more, each with its own `arm_*` / `clear_*` or setter. `handle_load_level`
+(`net/xrr_rpc_join.cpp`) arms and clears them by hand on each of its paths, and no single state says
+which combinations are valid.
 
 On top of the latches, the inbound path has its own layers of hold and defer:
 - the pre-gates at the top of `dispatch_typed` (`net/xrr_net_rpc.cpp`);
@@ -69,9 +71,10 @@ On top of the latches, the inbound path has its own layers of hold and defer:
   `XrrNetManager::replay_deferred_client_ready` (`net/xrr_net_manager.cpp`).
 
 **Direction:** one explicit state for the peer's world entry (idle, rejoin queued, booting, holding,
-live), with the holds keyed on it instead of on latch combinations. No design yet;
+live), with the holds keyed on it instead of on latch combinations.
 [guides/code_architecture.md](guides/code_architecture.md#known-gaps) lists the same gap under
-"Lifecycle untidiness".
+"Lifecycle untidiness" and makes it conditional: the change is to be made only if it proves to help. No
+design yet.
 
 ## Two squad systems
 
@@ -87,8 +90,8 @@ feed.
 
 The host keeps two lists of newly created objects waiting to be announced, both with a struct named
 `PendingCreation`:
-- `sync/xrr_creation_rows.cpp`: every registered, saved object outside a player, queued from
-  `xrr_on_alife_object_added` and sent as creation rows;
+- `sync/xrr_creation_rows.cpp`: every registered, saved item outside a player (creatures are skipped),
+  queued from `xrr_on_alife_object_added` and sent as creation rows;
 - `sync/xrr_item_facts_host.cpp`: the items creation rows leave out (player inventories, items the
   registry never holds, registered unsaved items), queued from `xrr_on_item_created_in_parent` and
   sent as `ITEM_SPAWN` facts.
@@ -96,8 +99,10 @@ The host keeps two lists of newly created objects waiting to be announced, both 
 The split is by holder class, and each side repeats the classification to know what the other one
 takes.
 
-**Direction:** one creation ledger that classifies once and hands each entry to its channel. No design
-yet.
+**Direction:** open. One ledger that classifies once and hands each entry to its channel would remove
+the repeat, but no design proposes it, and
+[designs/architecture/xrr_network_architecture.md](designs/architecture/xrr_network_architecture.md)
+§4.3 keeps `s_pending_creations` unchanged.
 
 ## Oversized functions and files
 
@@ -119,16 +124,18 @@ No design yet.
 ## Null checks on the manager, and hand-kept module lists
 
 About 340 call sites take the manager through `XrrNetManager::get()`, which returns `s_instance` as is.
-It stays null until the first `XrrNetManager::instance()`, which comes from Lua's `XrrNet()` or a Steam
-join (`net/xrr_net_script.cpp`, `net/xrr_steam.cpp`), and again after `xrr_net_global_shutdown`. So
+It stays null until the first `XrrNetManager::instance()`, which comes from Lua's `XrrNet()`, a Steam
+join or the player manager (`net/xrr_net_script.cpp`, `net/xrr_steam.cpp`,
+`player/xrr_player_manager.cpp`), and again after `xrr_net_global_shutdown`. So
 callers test it: 76 bare `if (!mgr)` and about 360 `!mgr` tests in all, including code that runs only
 from the dispatcher or a manager tick, where the manager always exists. Not every check is dead: helpers
 such as `host_session()` (`sync/xrr_creation_rows.cpp`, `sync/xrr_item_facts_host.cpp`) return null on
 purpose when no host session is running.
 
-`XrrNetManager::run_frame_polls` and `XrrNetManager::end_session` (`net/xrr_net_manager.cpp`) are
-hand-kept lists of module calls: a new module adds its tick or reset line by hand, and nothing flags
-one that is missing.
+`XrrNetManager::run_frame_polls` (`net/xrr_net_manager.cpp`) is a hand-kept list of about thirty
+module ticks, and `XrrNetManager::reset_session_modules`, called from `end_session`, the matching list
+of resets, with a few more resets in `end_session`'s tail. A new module adds its tick or reset line by
+hand, and nothing flags one that is missing.
 
 **Direction:** no design yet. Creating the manager at boot and keeping it to shutdown would make
 `get()` non-null and let the dispatcher-only checks go. The stated rule for the two lists is in
@@ -150,7 +157,7 @@ can add one without code. No design yet.
 ## Mixed conventions
 
 - **Namespaces:** `xrr::<module>::` (`xrr::squadrows`, `xrr::worldseed`, `xrr::nethealth`),
-  `Xrr<Module>::` (`XrrSquadSync`, `XrrZoneStateSync`; about two dozen) and free `xrr_*` functions sit
+  `Xrr<Module>::` (`XrrSquadSync`, `XrrZoneStateSync`; eleven of them) and free `xrr_*` functions sit
   side by side.
 - **Log throttles:** `xrr_log_budget` (a line cap, `sync/xrr_item_facts.h`), `ReleaseLogBudget` with
   `release_log_tick` (a per-second count, `sync/xrr_alife_send.cpp`), last-log-time gates
