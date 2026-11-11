@@ -59,6 +59,14 @@ In Lua, `XrrIsHosted()` is the host's predicate (true even with no peers yet) an
 the peer's; neither is true in solo play. `XrrIsHosted()` is false through `on_game_start` on the
 host's first world entry ([lua-script-env.md](../engine/lua-script-env.md#engine-lifecycle-points-seen-from-lua)).
 
+**A host session starts only with an open listen socket.** `start_host` / `start_host_lan`
+(`net/xrr_net_manager.cpp`) return before `enter_session` when `XrrLink::open_listen_steam` /
+`open_listen_lan` fails (a LAN port already bound, say), and the link keeps no poll group or LAN
+identity. The process stays solo: `is_session_active()`, `XrrSessionActive` and `XrrIsHosted()` all read
+false. `start_host_auto` returns 0 without firing `OnConnected`, so `OnHostAutoStarted`
+(`xrr_net_client.script`) shows its "failed to start server" tip. The auto-start latch re-arms on the
+next world entry, which tries again. The Steam P2P failure branch is †.
+
 ## The main menu
 
 `xrr_menu.script` patches whichever `ui_main_menu.script` won the layer chain; the seams

@@ -175,21 +175,29 @@ void XrrLink::set_hello_nickname(pcstr name)
 
 // Session establishment
 
-void XrrLink::open_listen_steam(u16 virtual_port)
+// Accepts drain on the main thread, so the poll group may follow the socket.
+// A failed listen arms nothing: close_session is the sole reset and never runs for it.
+bool XrrLink::open_listen_steam(u16 virtual_port)
 {
-    m_poll_group = SteamNetworkingSockets()->CreatePollGroup();
     const bool listen_ok = m_server.open_listen_socket(virtual_port, &XrrLink::s_on_connection_changed);
-    Msg("[xrRazom] Listen socket on virtual port %u: %s (handle=%u)",
+    Msg("%s[xrRazom] Listen socket on virtual port %u: %s (handle=%u)", listen_ok ? "" : "!",
         virtual_port, listen_ok ? "OK" : "FAILED", (u32)m_server.socket());
+    if (listen_ok)
+        m_poll_group = SteamNetworkingSockets()->CreatePollGroup();
+    return listen_ok;
 }
 
-void XrrLink::open_listen_lan(u16 port)
+bool XrrLink::open_listen_lan(u16 port)
 {
-    m_is_lan     = true;
-    m_poll_group = SteamNetworkingSockets()->CreatePollGroup();
     const bool ok = m_server.open_listen_socket_ip(port, &XrrLink::s_on_connection_changed);
-    Msg("[xrRazom] LAN listen socket on port %u: %s (handle=%u)",
+    Msg("%s[xrRazom] LAN listen socket on port %u: %s (handle=%u)", ok ? "" : "!",
         port, ok ? "OK" : "FAILED", m_server.socket());
+    if (ok)
+    {
+        m_is_lan     = true;
+        m_poll_group = SteamNetworkingSockets()->CreatePollGroup();
+    }
+    return ok;
 }
 
 bool XrrLink::connect_steam(u64 host_steam64, u16 virtual_port)

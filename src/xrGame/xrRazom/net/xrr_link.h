@@ -28,8 +28,8 @@ public:
     void set_hello_nickname(pcstr name);
 
     // Session establishment (main thread)
-    void open_listen_steam(u16 virtual_port);
-    void open_listen_lan(u16 port);
+    bool open_listen_steam(u16 virtual_port);
+    bool open_listen_lan(u16 port);
 
     bool connect_steam(u64 host_steam64, u16 virtual_port);
     bool connect_lan(pcstr addr_port);

@@ -1337,7 +1337,8 @@ void XrrNetManager::start_host(u16 virtual_port)
             (int)xrr::transport::mode());
         return;
     }
-    m_link.open_listen_steam(virtual_port);
+    if (!m_link.open_listen_steam(virtual_port))
+        return;
     enter_session(/*as_host=*/true, "Hosting xrRazom co-op");
     xrr::idspace::log_high_water("host session start (steam)");
     xrr::idspace::host_reserve_wire_sentinels("session start");
@@ -1375,7 +1376,8 @@ void XrrNetManager::start_host_lan(u16 port)
         Msg("![xrRazom] start_host_lan: no transport available — co-op disabled this run");
         return;
     }
-    m_link.open_listen_lan(port);
+    if (!m_link.open_listen_lan(port))
+        return;
     enter_session(/*as_host=*/true, "Hosting xrRazom (LAN)");
     xrr::idspace::log_high_water("host session start (lan)");
     xrr::idspace::host_reserve_wire_sentinels("session start");
@@ -1410,15 +1412,13 @@ int XrrNetManager::start_host_auto(u16 port, bool want_steam)
             Msg("![xrRazom] Steam host requested but Steam not available — launching LAN host on port %u", port);
         start_host_lan(port);
     }
+    if (!m_is_host) return 0;
 
-    lua_State* L = ai().script_engine().lua();
-    if (L)
+    if (lua_State* L = ai().script_engine().lua())
     {
         lua_pushboolean(L, true);
         xrr_lua_call_safe(L, "OnConnected", 1);
     }
-
-    if (!m_is_host) return 0;
     return steam_host ? 2 : 1;
 }
 

@@ -72,8 +72,8 @@ public:
     void join_host_lan(pcstr addr_port);
     void connect(pcstr input);
 
-    // Fires OnConnected(true). Falls back to LAN when Steam isn't up.
-    // Returns 0 = failed, 1 = LAN, 2 = Steam.
+    // Fires OnConnected(true) once hosting. Falls back to LAN when Steam isn't up.
+    // Returns 0 = failed (no session entered), 1 = LAN, 2 = Steam.
     int start_host_auto(u16 port, bool want_steam);
 
     // Idempotent. Keeps user-scoped state (LAN id, nickname).
