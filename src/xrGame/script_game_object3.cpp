@@ -1068,9 +1068,7 @@ void CScriptGameObject::clear_animations()
 		                                make_string("CGameObject [%s]: cannot access class member clear_animations!", object().cNameSect().c_str()).c_str());
 		return;
 	}
-	// xrRazom: peer-mirror clear broadcast now rides clear_script_animations()
-	// itself (stalker_animation_script.cpp) — the single seam covering this
-	// path plus the C++ planner/holder clears.
+	// xrRazom: clear_script_animations() broadcasts the clear to peer mirrors.
 	stalker->animation().clear_script_animations();
 }
 
@@ -2191,14 +2189,13 @@ void CScriptGameObject::AmmoSetCount(u16 count)
 	if (!ammo)
 		return;
 
-	// xrRazom: the count of a host-owned box is the host's to set. Inert off-peer
-	// and for the peer's own inventory; the live caller is item_weapon's box
-	// aggregation, which a peer runs over a shared container it does not own.
+	// xrRazom: the count of a host-owned box is the host's to set; item_weapon's box
+	// aggregation runs on a peer over shared containers it does not own.
 	if (xrr_script_ammo_write_refused(object().ID()))
 		return;
 
 	ammo->m_boxCurr = count;
-	xrr_on_item_ammo_set(object().ID()); // xrRazom: host-only, a no-op outside a session
+	xrr_on_item_ammo_set(object().ID()); // xrRazom
 }
 
 u16 CScriptGameObject::AmmoBoxSize()
@@ -2613,11 +2610,7 @@ void CScriptGameObject::SetRemainingUses(u8 value)
 
 	eItm->SetRemainingUses(value);
 
-	// xrRazom: Lua-driven path for toolkit discharge (workshop),
-	// ingredient consumption (cook), and degrade-to-zero (utils_item).
-	// Bridge filters to actor-owned items so NPC scheme writes don't echo.
-	// Read back the actual stored value — SetRemainingUses silently
-	// ignores writes when value > m_iMaxUses.
+	// xrRazom: read back the stored value: SetRemainingUses ignores one above m_iMaxUses.
 	xrr_on_remaining_uses_changed(object().ID(), eItm->GetRemainingUses());
 }
 

@@ -27,20 +27,15 @@ void CControlRotationJump::activate()
 	m_man->capture_pure(this);
 	m_man->subscribe(this, ControlCom::eventAnimationEnd);
 
-	// xrRazom mirror short-circuit: skip the EnemyMan dereference (mirror has
-	// no enemy), path_stop/move_stop (mirror's path/move controllers aren't
-	// ticking), and the build_path_line work in stop_at_once/build_line_first
-	// (mirror's position is NET-driven, vanilla path would conflict).  Just
-	// seed m_stage = eStop + write anim_stop_*s motion through captured
-	// eControlAnimation, let engine drive eStop→eRun via eventAnimationEnd.
+	// xrRazom: a mirror has no enemy and a NET-driven position, so it takes the host's
+	// side, skips the path, and lets eventAnimationEnd drive eStop -> eRun.
 	if (m_data.mirror_entry_flags != 0xFF)
 	{
 		const u8 flags = m_data.mirror_entry_flags;
 		m_right_side = (flags & 0x01) != 0;
 		m_object->xrr_rotation_right = m_right_side ? 1 : 0;
 
-		// Sync the data flags so on_event(eventAnimationEnd)'s eRotateOnce
-		// branch + select-next logic see what host saw.
+		// on_event's eRotateOnce branch must see the host's flags.
 		m_data.flags.assign(0);
 		if (flags & 0x02) m_data.flags.set(SControlRotationJumpData::eStopAtOnce, TRUE);
 		if (flags & 0x04) m_data.flags.set(SControlRotationJumpData::eRotateOnce, TRUE);
@@ -71,10 +66,8 @@ void CControlRotationJump::activate()
 
 void CControlRotationJump::notify_end()
 {
-	// Host-only: broadcast termination so the mirror exits the rotation cycle
-	// cleanly even if the peer hasn't seen the final eventAnimationEnd yet
-	// (network latency, broadcast skip).  Guarded on mirror to avoid loopback
-	// when peer's handler calls notify_end().
+	// xrRazom: only the host announces the end; a mirror can lag behind the host's
+	// last eventAnimationEnd.
 	CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
 	if (!bm || !bm->xrr_mirror_anim)
 		xrr_send_monster_rotation_jump_end(u16(m_object->ID()));
@@ -87,11 +80,8 @@ void CControlRotationJump::on_release()
 	m_man->unlock(this, ControlCom::eControlPath);
 
 	SControlDirectionData* ctrl_data_dir = (SControlDirectionData*)m_man->data(this, ControlCom::eControlDir);
-	// xrRazom: a mirror's rotation-jump short-circuits the eControlDir setup in
-	// activate() (direction is NET-driven), so it may not own eControlDir at
-	// release. linear_dependency is meaningless for a NET-driven mirror — skip
-	// when absent rather than null-deref (the VERIFY here was debug-only and
-	// would also false-fire on the mirror in a debug build).
+	// xrRazom: a mirror's direction is NET-driven and it may not own eControlDir here;
+	// data() is then null.
 	if (ctrl_data_dir)
 		ctrl_data_dir->linear_dependency = true;
 
@@ -126,20 +116,15 @@ void CControlRotationJump::on_event(ControlCom::EEventType type, ControlCom::IEv
 	case ControlCom::eventAnimationEnd:
 		if ((m_stage == eStop) && (m_data.flags.is(SControlRotationJumpData::eRotateOnce) == FALSE))
 		{
-			// xrRazom mirror short-circuit: skip build_line_second's
-			// build_path_line + EnemyMan deref + SControlMovementData setup.
-			// Just write anim_run_*s motion into the captured slot and let
-			// engine drive eRun→termination via the next eventAnimationEnd.
+			// xrRazom: a mirror skips build_line_second's path and enemy work and only
+			// plays the run motion.
 			CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
 			if (bm && bm->xrr_mirror_anim)
 			{
 				SControlAnimationData* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
 				if (!ctrl_data)
 				{
-					// Mirror doesn't currently hold the animation com (slot not
-					// captured this tick) — we can't write the run motion. End the
-					// control gracefully instead of NULL-deref (the engine's own
-					// VERIFY here is compiled out in shipped builds).
+					// The mirror does not hold the animation channel.
 					notify_end();
 					break;
 				}

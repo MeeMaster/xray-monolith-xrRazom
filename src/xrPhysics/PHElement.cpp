@@ -194,13 +194,8 @@ void CPHElement::setDensity(float M)
 void CPHElement::setMass(float M)
 {
 	calculate_it_data(get_mc_data(), M);
-	// Vanilla-consistency fix: without this, setMass only updates the internal
-	// m_mass struct — ODE's contact solver keeps whatever mass was set during
-	// build(). The sibling mutators (setInertia / addInertia / ResetMass /
-	// ReleaseFixed) already push to ODE unconditionally; setMass was the odd
-	// one out. Currently inert in practice: every vanilla caller fires
-	// pre-activation or is immediately superseded by addInertia, and xrRazom
-	// itself has no setMass calls.
+	// ODE's solver otherwise keeps the mass build() set, while m_mass changes; the
+	// sibling mutators (setInertia, addInertia, ResetMass, ReleaseFixed) push it too.
 	if (isActive() && !m_flags.test(flFixed) && m_body)
 		dBodySetMass(m_body, &m_mass);
 }

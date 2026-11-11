@@ -385,10 +385,8 @@ void Manager::test_all_upgrades( CInventoryItem& item )
 					upgrade->run_effects(loading);
 					item.add_upgrade(upgrade_id, loading);
 
-					// xrRazom: notify host so peer's PeerDb upgrade list
-					// updates immediately. Skip when loading (save load /
-					// XrrItemSnapshot::apply_to) to avoid echoing upgrades
-					// we just received from host.
+					// xrRazom: voiced for the peer's PeerDb; a load (save load,
+					// XrrItemSnapshot::apply_to) would echo the host's own upgrades.
 					if (!loading)
 						xrr_on_item_upgrade_installed(item.object_id());
 

@@ -169,8 +169,7 @@ void CSE_ALifeDynamicObject::try_switch_online()
 		return;
 	}
 
-	// xrRazom: online if near ANY player (host actor or a peer proxy), not just
-	// the host actor — returns the vanilla host distance when no session active.
+	// xrRazom: online if near ANY player (host actor or a peer proxy).
 	if (xrr_nearest_actor_distance(o_Position,
 	        alife().graph().actor()->o_Position.distance_to(o_Position)) > alife().online_distance())
 	{

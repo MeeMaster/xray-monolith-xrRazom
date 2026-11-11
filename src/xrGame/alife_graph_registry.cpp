@@ -62,10 +62,9 @@ void CALifeGraphRegistry::update(CSE_ALifeDynamicObject* object)
 
 	if (m_actor && !m_level)
 	{
-		// xrRazom: seed the peer's actor onto the host-directed join level BEFORE
-		// setup_current_level() reads its graph vertex to stream geometry, so the
-		// single (bReady-latched) load targets the real level directly — matching
-		// solo new_game. No-op without a pending join (solo/host boot unchanged).
+		// xrRazom: before setup_current_level() reads the actor's graph vertex: the
+		// level load is bReady-latched, so the peer's actor must already stand on
+		// the host's join level.
 		xrr_relocate_join_actor(m_actor);
 		setup_current_level();
 	}

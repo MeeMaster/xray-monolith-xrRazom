@@ -44,10 +44,8 @@ private:
 
 
 public:
-	// The player's half of the stomp: jump dodge, effectors, slowdown, hit.
-	// on_threaten_execute runs it for the local player with hit_value scaled for
-	// distance; xrRazom runs the same block on a peer's machine against this
-	// monster's mirror, with the value the host computed (ME_STOMP_HIT).
+	// The player's half of the stomp (dodge, effectors, slowdown, hit). xrRazom: a peer
+	// runs it against the mirror with the hit value the host computed (ME_STOMP_HIT).
 	void stomp_player(CActor* pA, float hit_value);
 	// Jump, or fall when pseudogiant_dodge_stomp_while_falling is on; read per machine.
 	static bool actor_dodges_stomp(const CActor* pA);

@@ -61,7 +61,7 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	}
 
 	//	Msg("add_script_animation %f,%f,%f %f,%f,%f local=%s [%s]",
-	//		position.x,position.y,position.z,
+	//		position.x,position.y,position.z, 
 	//		rotation.x,rotation.y,rotation.z,
 	//		local_animation ? "true" : "false",
 	//		m_object->animation_movement() ? "true" : "false"
@@ -72,8 +72,7 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	transform.setXYZ(rotation);
 	transform.c = position;
 	m_script_animations.push_back(CStalkerAnimationScript(motion, hand_usage, true, &transform, local_animation));
-	// xrRazom: transform not sent — peer mirrors lack world-position context;
-	// plain add_anim suffices. Self-gating (host + session, mirrors filtered).
+	// xrRazom: the transform is not sent: a mirror lacks the world-position context.
 	xrr_send_npc_script_anim(object().ID(), animation, 0x01u | (hand_usage ? 0x02u : 0u));
 }
 
@@ -88,22 +87,16 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	}
 
 	m_script_animations.push_back(CStalkerAnimationScript(motion, hand_usage, use_movement_controller));
-	// xrRazom: self-gating (host + session, mirrors filtered)
+	// xrRazom
 	xrr_send_npc_script_anim(object().ID(), animation,
 	                         0x01u | (hand_usage ? 0x02u : 0u) | (use_movement_controller ? 0x04u : 0u));
 }
 
 void CStalkerAnimationManager::clear_script_animations()
 {
-	// xrRazom: broadcast the clear to peer mirrors from the single true seam.
-	// Planner action transitions (CStalkerActionBase::initialize/finalize) and
-	// attach_Holder clear this queue directly in C++, bypassing the Lua
-	// CScriptGameObject::clear_animations path — without a broadcast here the
-	// mirror keeps replaying its last script anim (campfire sit) while AI_BULK
-	// slides its position. Gated on non-empty so the common empty clear (every
-	// planner transition on every NPC) sends nothing. The sender is self-gating
-	// (host + active session, mirrors filtered), so this is a no-op on peers,
-	// in solo, and for mirror stalkers.
+	// xrRazom: here, not in the Lua clear_animations: planner transitions and
+	// attach_Holder clear this queue directly. An empty clear, the common case on
+	// every planner transition, sends nothing.
 	if (!m_script_animations.empty())
 		xrr_send_npc_script_anim_clear(object().ID());
 

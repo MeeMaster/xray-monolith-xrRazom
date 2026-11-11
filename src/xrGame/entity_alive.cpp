@@ -337,10 +337,9 @@ void CEntityAlive::Die(CObject* who)
 	const CGameObject* who_object = smart_cast<const CGameObject*>(who);
 	callback(GameObject::eDeath)(lua_game_object(), who_object ? who_object->lua_game_object() : 0);
 
-	// xrRazom: replicate the death to peers. NPC_DIED plus a corpse snapshot —
-	// NOT a release: the corpse keeps existing and keeps its id, which is what
-	// corpse loot and the peer's dead-mirror table both rely on. (On the peer
-	// this arm instead reports a locally-died mirror back to the host.)
+	// xrRazom: replicate the death to peers, NOT a release: corpse loot and the
+	// peer's dead-mirror table rely on the corpse keeping its id. On a peer this
+	// reports a locally-died mirror to the host.
 	xrr_on_entity_die(this, smart_cast<CGameObject*>(who));
 
 	if (!getDestroy() && (GameID() == eGameIDSingle))
@@ -761,10 +760,9 @@ void CEntityAlive::net_Relcase(CObject* object)
 	inherited::net_Relcase(object);
 	conditions().remove_links(object);
 
-	// xrRazom: if the dying object is this corpse's grafted active weapon
-	// (AddActiveWeaponCollision) whose shell never activated, strip its geoms
-	// from our ragdoll shell — they hold ph_ref_object = the weapon and would
-	// dangle after the destroy (physics-thread UAF in play_object).
+	// xrRazom: a grafted active weapon (AddActiveWeaponCollision) whose shell never
+	// activated leaves geoms in our ragdoll holding ph_ref_object = the weapon;
+	// they dangle after its destroy (physics-thread UAF in play_object).
 	if (xrr_session_active())
 	{
 		if (CCharacterPhysicsSupport* cs = character_physics_support())

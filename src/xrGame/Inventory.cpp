@@ -927,14 +927,8 @@ void CInventory::UpdateDropItem(PIItem pIItem)
 		pIItem->SetDropManual(FALSE);
 		pIItem->DenyTrade();
 
-		// xrRazom: a DropManual item normally still has its owner as H_Parent.
-		// xrRazom's orphan destroy (xrr_destroy_client_object, an item with no
-		// server entity) NULLs the parent before setDestroy; if such an item is
-		// still referenced from a slot when UpdateDropTasks runs, H_Parent() is
-		// NULL and the original code derefs it. Skip the now-meaningless
-		// ownership reject when there is no parent to reject to. Byte-identical
-		// to vanilla whenever a parent exists (the only state single-player ever
-		// produces).
+		// xrRazom: an orphan destroy (xrr_destroy_client_object) NULLs H_Parent before
+		// setDestroy while the item can still sit in a slot, leaving no owner to reject to.
 		if (OnServer() && pIItem->object().H_Parent())
 		{
 			NET_Packet P;
@@ -1155,10 +1149,7 @@ bool CInventory::Eat(PIItem pIItem)
 		if (IsGameTypeSingle())
 			Actor()->callback(GameObject::eUseObject)((smart_cast<CGameObject*>(pIItem))->lua_game_object());
 
-		// xrRazom: mirror the local actor's consumable use to peers as a played
-		// torso animation. Self-gating free function (no-op outside a session),
-		// so vanilla / single-player is byte-for-byte unchanged. This is the sole
-		// engine emitter of the actor_on_item_use script callback it replaces.
+		// xrRazom: the actor's consumable use plays on its avatar as a gesture.
 		xrr_on_actor_item_use(pItemToEat->object().cNameSect().c_str());
 
 		if (pItemToEat->IsUsingCondition() && pItemToEat->GetRemainingUses() < 1 && pItemToEat->CanDelete())

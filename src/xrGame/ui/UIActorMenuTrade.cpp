@@ -599,7 +599,7 @@ void CUIActorMenu::OnBtnPerformTradeBuy(CUIWindow* w, void* d)
 
 				FilterActorTradeBagList(i);
 			}
-
+				
 		}
 	}
 

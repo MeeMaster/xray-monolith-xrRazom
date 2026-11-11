@@ -319,6 +319,10 @@ state enum, so `eThrowStart == eFire` and `eThrow == eReload` numerically.
 sentinel, a racing edge would read as a reload. The projectile itself spawns only from
 `PLAYER_GRENADE_THROW`.
 
+**Vanilla: `CWeapon::SwitchState` only queues the state.** It calls `SetNextState` and sends
+`GE_WPN_STATE_CHANGE` to the weapon's own id (`Weapon.cpp`); `OnStateSwitch` and `SetState` run when
+that event is dispatched, so a state sampled inside `SwitchState` can be stale by then.
+
 **xrRazom: relay a toggle at the point it flips, as an absolute state.** The grenade-launcher mode is
 sent from `CWeaponMagazinedWGrenade::OnStateSwitch(eSwitch)` after `SwitchMode()` succeeds, carrying
 the post-flip mode, not the intent sampled in `CWeapon::SwitchState`. The receiver converges on the
@@ -800,6 +804,14 @@ What still runs:
 - A corpse's binder ticks. `xrr_is_remote_authored` is false for a dead mirror, so its binder can
   install the loot callback.
 
+**Vanilla: two stalker animation reads assume the planner runs.**
+- `CObjectHandler::weapon_strapped(weapon)` (`object_handler.cpp`) calls `actualize_strap_mode`, which
+  rewrites the weapon's `strapped_mode` from the planner's `eWorldPropertyStrapped` on every query, so
+  a stalker whose planner never runs reads that property's default.
+- `CStalkerAnimationPair::play` (`stalker_animation_pair.cpp`) carries the clip phase across a legs
+  swap but forces it to 0.5 while `CStalkerAnimationManager::standing()`, so a walk → stand → walk
+  through the idle clip restarts the walk cycle.
+
 **xrRazom: on top of the C++ cut, the peer replaces vanilla AI Lua with no-ops.**
 `xrRazom/gamedata/scripts/xrr_patch_client.script` makes dozens of `xr_*` / `axr_*` / `state_mgr_*`
 evaluators return false, empties `state_manager:update` and `move_mgr:update`, and turns the strafe
@@ -964,6 +976,12 @@ yaw reaches the body in one of two ways:
 Neither runs while `animation_movement_controlled()`, that is while a script clip with
 `use_movement_controller` plays. Such a mirror (a sitting or guarding NPC) keeps its spawn heading.
 
+**Vanilla: `CCustomMonster::UpdateCL` applies `NET_Last` only partly.** The yaw and torso-pitch rotation
+needs `m_update_rotation_on_frame`, and both it and `translate_over(NET_Last.p_pos)` are skipped while
+`animation_movement_controlled()`, which a stalker's walk or run cycle also turns on. So a stalker mirror
+sets the flag before `inherited::UpdateCL` and moves its `XFORM` itself afterwards
+(`xrr_mirror_stalker_update_cl`, `mirror/xrr_mirror_stalker.cpp`).
+
 **Known defect: a monster's streamed heading comes from its `XFORM`.** The host's bulk encoder takes a
 monster's yaw from `XFORM().getHPB` (`ai/xrr_ai_broadcast.cpp`), not from `m_body.current.yaw`. So a
 host monster that is online but has not yet run `UpdateCL` after a save load streams a stale heading.
@@ -1008,6 +1026,17 @@ On the peer, `xrr_handle_monster_control_edge` (`mirror/xrr_mirror_apply.cpp`) s
 (`ai/monsters/control_manager_custom.cpp`). These bypass the com's start conditions. Each falling edge
 first checks that its com still owns `eControlAnimation`, so a late or duplicate edge cannot end a com
 that a newer begin edge started.
+
+**Vanilla: a com that no longer captures a control reads null data.** `CControl_Manager::data(who, type)`
+(`control_manager.cpp`) returns null unless `who` is that control's current capturer, and the
+`VERIFY(ctrl_data)` after it in `CControlJump::select_next_anim_state`, `CControllerPsyHit::play_anim`
+and `CControlRotationJump::on_release` is debug-only. A queued `eventAnimationEnd` that reaches a com
+after its capture was released writes through null in a shipping build.
+
+**Vanilla: a psy-dog phantom ignores hits until its parent id is set.**
+`CPsyDogPhantom::is_wait_to_destroy_object()` (`psy_dog.h`) is `m_parent_id == 0xffff`, and `Think` and
+`Hit` return at once while it holds. `m_parent_id` comes from the server entity's `m_spec_object_id`,
+which only `CPsyDog::spawn_phantom` (`psy_dog.cpp`) writes.
 
 **Vanilla: a jump can end without grounding.** `CControlJump` can terminate by a velocity bounce or at
 the path's end without ever calling `grounding()`. A mirror fed only the ground edge would park in the

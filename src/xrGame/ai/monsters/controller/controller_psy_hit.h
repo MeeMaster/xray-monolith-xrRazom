@@ -33,15 +33,11 @@ class CControllerPsyHit : public CControl_ComCustom<>
 
 	u32 m_time_last_tube;
 
-	// xrRazom: generalized targeting — Actor or peer proxy
+	// xrRazom: the actor or a peer's avatar
 	CEntityAlive* m_target;
 	bool          m_target_is_proxy;
 
-	// xrRazom mirror entry sentinel.  When non-0xFF (set by mirror_activate),
-	// CControllerPsyHit::activate skips host-only side effects (path_stop,
-	// move_stop, ctrl_dir target-angle, set_sound_state) and just seeds the
-	// 4-stage anim sequence so eventAnimationEnd drives stage advance on the
-	// mirror.  Cleared by activate() after consumed.
+	// xrRazom: not 0xFF for a psy-hit a mirror plays on the host's word; activate() clears it.
 	u8 m_xrr_mirror_entry { 0xFF };
 
 public:
@@ -58,11 +54,7 @@ public:
 	bool tube_ready() const;
 	void on_target_relcase(CObject* O);
 
-	// xrRazom: peer-side activation of CControllerPsyHit on a mirrored
-	// controller.  Bypasses check_start_conditions (no target on mirror), sets
-	// m_xrr_mirror_entry sentinel, captures eComCustom1 + activates.  Vanilla
-	// eventAnimationEnd drives the 4-stage progression internally; mirror
-	// short-circuits skip death_glide_*/hit (host-only damage/camera/weapon).
+	// xrRazom: start a mirror's psy-hit the host already started; a mirror has no target.
 	void mirror_activate();
 
 private:

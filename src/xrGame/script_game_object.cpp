@@ -124,10 +124,9 @@ BIND_FUNCTION10(&object(), CScriptGameObject::GetFOV, CEntityAlive, ffGetFov, fl
 BIND_FUNCTION10(&object(), CScriptGameObject::GetRange, CEntityAlive, ffGetRange, float, -1);
 
 BIND_FUNCTION10(&object(), CScriptGameObject::GetHealth, CEntityAlive, conditions().GetHealth, float, -1);
-// xrRazom: a mirror's health is owned elsewhere and streamed in (NPCs through
-// ALIFE_NPC_STATE_BULK, avatars through PLAYER_STATE); a script write would fight
-// that stream. Corpses too: g_Alive() is health > 0, so a positive write revives
-// one locally. set_health_ex refuses the same. Null when the write must not happen.
+// xrRazom: a mirror's health is streamed in (NPCs through ALIFE_NPC_STATE_BULK,
+// avatars through PLAYER_STATE); a script write would fight that stream. Corpses
+// too: g_Alive() is health > 0, so a positive write revives one locally.
 static CEntityAlive* xrr_health_writable(CGameObject& obj, pcstr member)
 {
 	CEntityAlive* entity = smart_cast<CEntityAlive*>(&obj);
@@ -825,7 +824,7 @@ void CScriptGameObject::SetAmmoElapsed(int ammo_elapsed)
 	CWeapon* weapon = smart_cast<CWeapon*>(&object());
 	if (!weapon) return;
 	weapon->SetAmmoElapsed(ammo_elapsed);
-	xrr_on_item_ammo_set(object().ID()); // xrRazom: host-only, a no-op outside a session
+	xrr_on_item_ammo_set(object().ID()); // xrRazom
 }
 
 //Alundaio
@@ -1031,10 +1030,8 @@ void CScriptGameObject::SetCondition(float val)
 	val -= inventory_item->GetCondition();
 	inventory_item->ChangeCondition(val);
 
-	// xrRazom: Lua-driven discrete condition write (workshop repair, field
-	// repair, utils_item.degrade). Read back post-write since ChangeCondition
-	// may clamp. The bridge decides who voices it; a discrete write also covers companion and
-	// NPC-ruck items.
+	// xrRazom: read back, since ChangeCondition may clamp. A discrete write also
+	// covers companion and NPC-ruck items.
 	xrr_on_item_condition_set(object().ID(), inventory_item->GetCondition(), true /*discrete write*/);
 }
 

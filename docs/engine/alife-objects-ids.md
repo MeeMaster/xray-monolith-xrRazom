@@ -349,6 +349,12 @@ zone's own state machine also emits this event continuously, so a scripted write
 Confirm a write on a later pass, and find out who else writes the field. (xrRazom: the host owns zone
 state, so on a peer `SwitchZoneState` returns at once, via `xrr_zone_state_is_remote`.)
 
+**Vanilla: a zone's state timers reset before its state does, and on/off zones skip `SwitchZoneState`.**
+`CCustomZone::SwitchZoneState` zeroes `m_iStateTime` at the call, not at the drain, so a call that lands
+while the zone is still in blowout re-arms `UpdateBlowout`'s one-shot thresholds.
+`CCustomZone::UpdateOnOffState` sends `GE_ZONE_STATE_CHANGE` straight from `GoEnabledState` /
+`GoDisabledState`, phased on the machine's own `m_StartTime` + `m_TimeShift` (`CustomZone.cpp`).
+
 **Vanilla: `CInventory::Activate()` completes over several ticks.** For a few frames a slot switch reads
 as "not done". A single `false` from a state check therefore does not mean the item is absent; probe the
 inventory before acting on it.

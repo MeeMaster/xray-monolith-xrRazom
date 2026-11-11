@@ -170,10 +170,8 @@ void CPoltergeist::Load(LPCSTR section)
 
 float CPoltergeist::get_post_process_factor() const
 {
-	// Drives the attached PP effector's strength each frame. m_pp_factor is the
-	// local-observer factor: on the host it's the host-actor-only detection, on a
-	// peer mirror it's the value synced from the host (xrr_set_detection_factor).
-	// This is what decouples the host's screen from a peer's proximity.
+	// m_pp_factor is this machine's own observer: the host actor's level on the host,
+	// the value the host sent on a peer.
 	float factor = m_pp_factor;
 	clamp(factor, 0.f, 1.f);
 	return factor;
@@ -197,12 +195,8 @@ void CPoltergeist::remove_pp_effector()
 
 void CPoltergeist::update_detection()
 {
-	// PEER mirror: detection is host-authoritative. The factor arrives via
-	// ME_POLTER_DETECT (xrr_set_detection_factor) and we apply it to the local actor's
-	// screen/radar with the same machinery the host uses for itself. We must NOT
-	// self-accumulate here — a mirror is AI-gated (it never aggros or takes the Hit()
-	// max-out), so its own detection would be wrong: the "host got the tint, peer
-	// didn't" bug. m_current_detection_level is irrelevant on the peer (AI is host-side).
+	// xrRazom: a mirror runs no AI, so its own detection would be wrong; it shows the
+	// factor the host sends (ME_POLTER_DETECT).
 	if (xrr_peer_world_live(this))
 	{
 		apply_local_detection_effect(m_pp_factor);
@@ -235,9 +229,7 @@ void CPoltergeist::update_detection()
 		float const speed_fac  = get_detection_speed_factor();
 		Fvector const self_pos = Position();
 
-		// Host actor contribution → m_det_local (drives the HOST's OWN screen/radar)
-		// AND the AI level. m_current_detection_level is fed exactly as before, so
-		// detected_enemy() / aggro behaviour is unchanged.
+		// The host actor feeds both the host's own screen (m_det_local) and the AI level.
 		if (Actor() && Actor()->g_Alive())
 		{
 			Fvector const actor_pos = Actor()->Position();
@@ -256,9 +248,8 @@ void CPoltergeist::update_detection()
 			m_last_actor_pos = actor_pos;
 		}
 
-		// Peer proxy contribution (closest proxy only) → m_det_proxy (streamed to that
-		// peer) AND the AI level. Nearest-only matches the existing AI model; with 3+
-		// players only the closest peer gets the tint, an accepted limitation.
+		// The nearest avatar feeds its peer's screen (m_det_proxy) and the AI level. With 3+
+		// players only the nearest peer gets the tint.
 		CEntityAlive* proxy = xrr_find_nearest_proxy(self_pos, far_range);
 		if (proxy)
 		{
@@ -322,10 +313,8 @@ void CPoltergeist::update_detection()
 	send_proxy_detection();
 }
 
-// Apply the local-observer detection effect (PP screen tint + radar visibility) from
-// a 0..1 factor. Shared by the host path (host-actor level) and the peer-mirror path
-// (host-synced factor). The PP effector pulls its strength each frame from
-// get_post_process_factor() == m_pp_factor, so callers must set m_pp_factor first.
+// Callers set m_pp_factor first: the PP effector reads its strength from it every frame
+// through get_post_process_factor().
 void CPoltergeist::apply_local_detection_effect(float factor)
 {
 	clamp(factor, 0.f, 1.f);
@@ -352,9 +341,7 @@ void CPoltergeist::apply_local_detection_effect(float factor)
 	}
 }
 
-// Host → nearest peer proxy: stream that peer its own detection factor (throttled to
-// ≤10 Hz, on meaningful change). On a peer / single-player / peerless host the send is
-// a no-op (xrr_is_host() false, or the dummy registry resolves no owning peer).
+// xrRazom: the nearest avatar's owner drives its own tint from the factor sent here.
 void CPoltergeist::send_proxy_detection()
 {
 	if (!xrr_is_host()) return;
@@ -577,9 +564,8 @@ void CPoltergeist::Hit(SHit* pHDS)
 		m_current_detection_level = m_detection_max_level;
 		m_det_local               = m_detection_max_level;   // keep the local hit-flash
 	}
-	// xrRazom: a hit from a peer avatar maxes the AI detection level the same
-	// way; the shooter's own screen flash rides the per-peer stream when it is
-	// the currently-tracked nearest peer (m_det_proxy → send_proxy_detection).
+	// xrRazom: an avatar's hit maxes the AI level too; its owner gets the flash only
+	// while it is the tracked nearest peer.
 	else if (pHDS->who && xrr_is_player_dummy(pHDS->who->ID()))
 	{
 		m_current_detection_level = m_detection_max_level;

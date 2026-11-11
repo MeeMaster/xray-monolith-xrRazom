@@ -124,10 +124,8 @@ void CControlAnimationBase::update()
 	}
 
 	SelectAnimation();
-	// xrRazom: mirrors derive position from the NET deque interp, not from
-	// vanilla move().set_velocity(anim_vel.linear). Letting SelectVelocities
-	// run on mirrors mis-phases the step manager against external position
-	// drive — feels like the monster is sliding rather than animating.
+	// xrRazom: a mirror's position is NET-interpolated; velocities from the animation
+	// would put the step manager out of phase with it and the monster slides.
 	if (m_override_animation == eAnimUndefined && !m_object->xrr_mirror_anim)
 		SelectVelocities();
 
@@ -251,13 +249,8 @@ void CControlAnimationBase::SelectAnimation()
 
 void CControlAnimationBase::SetTurnAnimation()
 {
-	// xrRazom: mirrors have no synced direction().yaw_target, so vanilla's
-	// delta_yaw would be unreliable and fire spurious turns. Turn intent comes
-	// from the host via m_object->xrr_turn_sync, written by
-	// apply_monster_locomotion. This branch re-asserts the stand-turn each
-	// SelectAnimation pass — same persistence model as m_bRunTurnLeft/Right —
-	// so vanilla's per-tick SelectAnimation→set_motion(StandIdle) reset doesn't
-	// stomp the turn anim.
+	// xrRazom: a mirror has no synced yaw_target, so it plays the host's turn, re-asserted
+	// every pass because SelectAnimation resets the motion to idle each tick.
 	if (m_object->xrr_mirror_anim)
 	{
 		const u8 cur_ts = m_object->xrr_turn_sync;
@@ -268,8 +261,7 @@ void CControlAnimationBase::SetTurnAnimation()
 			m_object->SetTurnAnimation(false);
 		const int motion_after = (int)cur_anim_info().get_motion();
 
-		// Diagnostic: log when our SetCurAnim *should* have flipped motion
-		// (sync set) but didn't. Edge-throttled per monster to avoid spam.
+		// Diagnostic: the host's turn did not change the motion.
 		if (cur_ts != 0 && motion_before == motion_after)
 		{
 			static std::unordered_map<u32, u32> s_last_log;
@@ -313,7 +305,7 @@ void CControlAnimationBase::SetTurnAnimation()
 //////////////////////////////////////////////////////////////////////////
 // SelectVelocities
 // In:	path, target_yaw, анимация
-// Out:	установить linear и angular velocities,
+// Out:	установить linear и angular velocities, 
 //		по скорости движения выбрать финальную анимацию из Velocity_Chain
 //		установить скорость анимации в соответствие с физ скоростью
 void CControlAnimationBase::SelectVelocities()
@@ -362,7 +354,7 @@ void CControlAnimationBase::SelectVelocities()
 	//	R_ASSERT(fsimilar(path_vel.linear,	anim_vel.linear));
 	//	R_ASSERT(fsimilar(path_vel.angular,	anim_vel.angular));
 
-	// установка линейной скорости
+	// установка линейной скорости	
 	if (m_object->state_invisible)
 	{
 		// если невидимый, то установить скорость из пути
@@ -440,7 +432,7 @@ void CControlAnimationBase::CheckVelocityBounce()
 	float prev_speed = m_prev_character_velocity;
 	float cur_speed = temp_vec.magnitude();
 
-	// prepare
+	// prepare 
 	if (fis_zero(prev_speed)) prev_speed = 0.01f;
 	if (fis_zero(cur_speed)) cur_speed = 0.01f;
 

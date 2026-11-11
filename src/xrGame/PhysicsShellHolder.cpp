@@ -156,19 +156,8 @@ void CPhysicsShellHolder::PHHit(SHit& H)
 		const bool is_phys_prop = !smart_cast<CEntity*>(this) && !smart_cast<CInventoryItem*>(this);
 		const bool is_strike    = (H.type() == ALife::eHitTypeStrike);
 
-		// xrRazom: host-authoritative kinematic prop sync.
-		//   - On HOST: character/proxy contact with active prop body fires
-		//     PHHit Strike → local applyHit drives the prop via ODE.  This
-		//     is the primary push mechanism.  Without this local apply, the
-		//     proxy can only push via ODE contact-joint penetration
-		//     resolution (weak, no momentum transfer through the Strike
-		//     notification).
-		//   - On PEER: prop body is Disable()d by push_kinematic_snapshot →
-		//     applyHit queues forces that never integrate.  Harmless no-op.
-		// We keep the WIRE REPLICATION gate to avoid 75 Hz PHYS_IMPULSE spam
-		// from peer's per-frame contact frames.  Peer's actual push routes
-		// to host via velocity-fed proxy (ai_stalker.cpp UpdateCL) — host's
-		// PHHit Strike then fires there.
+		// xrRazom: a Strike on a prop is a character's contact push, fired every contact frame,
+		// so in a session it still applies locally but is never relayed.
 		const bool gate_wire = is_phys_prop && is_strike && xrr_session_active();
 
 		if (m_pPhysicsShell) m_pPhysicsShell->applyHit(H.bone_space_position(), H.direction(), H.phys_impulse(),

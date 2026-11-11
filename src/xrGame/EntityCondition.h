@@ -164,17 +164,12 @@ public:
 	void UpdateConditionTime();
 	IC void SetConditionDeltaTime(float DeltaTime) { m_fDeltaTime = DeltaTime; };
 
-	// xrRazom: drop the game-time baseline so the next UpdateConditionTime() takes the
-	// "first update" path — zero delta + cleared m_fDelta* accumulators. Called on the
-	// peer right after the co-op join clock fast-forward so the actor isn't charged a
-	// single giant satiety/health/power step for the host's elapsed playtime.
+	// xrRazom: the next UpdateConditionTime() takes the first-update path (zero delta),
+	// so a peer's join clock fast-forward is not charged as one giant condition step.
 	IC void XrrResetConditionTimeBaseline() { m_bTimeValid = false; };
 
-	// xrRazom: wounded co-op drives the engine's dormant last-chance clamp at
-	// runtime (killing_hit_treshold / last_chance_health / invulnerable_time are
-	// all 0.0 in Anomaly's ltx — mechanism present, disabled). Re-asserted every
-	// actor condition tick by xrr_wounded_on_condition_update; all-zero restores
-	// the vanilla config state exactly.
+	// xrRazom: drives the engine's last-chance clamp, which Anomaly's ltx leaves at 0.
+	// Set on every actor condition tick, so a mod's own values for these are lost.
 	IC void xrr_set_last_chance(float kill_hit_threshold, float last_chance_health, float invulnerable_delta)
 	{
 		m_fKillHitTreshold      = kill_hit_threshold;
@@ -182,10 +177,8 @@ public:
 		m_fInvulnerableTimeDelta = invulnerable_delta;
 	};
 
-	// xrRazom: arm the same invulnerability window the last-chance clamp arms, for a
-	// wounded entry the clamp did not cause (health crossing the threshold by ordinary
-	// damage or bleeding). The window freezes health application entirely, so it also
-	// absorbs the bleed tick, not just the volley.
+	// xrRazom: the last-chance clamp's invulnerability window, for a wounded entry the
+	// clamp did not cause. It freezes health application, the bleed tick included.
 	void xrr_arm_invulnerable(float seconds);
 
 

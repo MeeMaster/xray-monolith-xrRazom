@@ -335,9 +335,8 @@ protected:
 
 
 public:
-	// xrRazom: the local actor is downed (sync/xrr_wounded.cpp); avatars carry XRR_MSTATE_WOUNDED
-	// instead. Gates the crawl speed, sprint/jump and vehicle attach/exit. False outside a
-	// session unless xrr_wounded_debug forces it.
+	// xrRazom: the local actor is downed; avatars carry XRR_MSTATE_WOUNDED instead.
+	// False outside a session unless xrr_wounded_debug forces it.
 	bool m_xrr_wounded{ false };
 
 	// xrRazom: a full-body gesture or a torso overlay has the hands. Keeps the aim off
@@ -349,11 +348,8 @@ public:
 	void xrr_play_torso_overlay(const MotionID& m, bool part_only, float duration_sec);
 	void xrr_stop_torso_overlay();
 
-	// xrRazom: the model's own yaw, WITHOUT g_Orientate's r_model_yaw_delta
-	// strafe lean. The peer-state sender needs the un-offset value: the
-	// receiving avatar's own g_Orientate re-derives that lean from the synced
-	// mstate, so shipping the XFORM-derived yaw (which already carries it)
-	// applied it twice.
+	// xrRazom: the model's yaw without g_Orientate's strafe lean (r_model_yaw_delta),
+	// which the receiving avatar re-derives from the synced mstate.
 	float xrr_model_yaw() const { return r_model_yaw; }
 
 	SActorMotions* m_anims;

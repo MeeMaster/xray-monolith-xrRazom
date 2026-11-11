@@ -553,12 +553,8 @@ BOOL CActor::net_Spawn(CSE_Abstract* DC)
 	if (!inherited::net_Spawn(DC)) return FALSE;
 
 	CSE_ALifeTraderAbstract* pTA = smart_cast<CSE_ALifeTraderAbstract*>(e);
-	// inherited::net_Spawn above nests CScriptBinder::net_Spawn which fires Lua
-	// on_game_load. For new games the callback calls give_money, setting m_money
-	// from the faction profile. Unconditionally writing m_dwMoney here would
-	// overwrite that value with the base "actor" profile's 1 RU.  For save-game
-	// loads, Lua does not touch money, so m_money is still 0 (from reload) and
-	// we must apply the saved m_dwMoney.
+	// The on_game_load that inherited::net_Spawn fired has already given a new game
+	// its faction money, which m_dwMoney (the base profile's) must not overwrite.
 	if (get_money() == 0)
 		set_money(pTA->m_dwMoney, false);
 
@@ -720,9 +716,7 @@ BOOL CActor::net_Spawn(CSE_Abstract* DC)
 	//Alun: In theory it will call SwitchNightVision 'true' when outfit or helmet spawn and moved to slot if m_bNightVisionOn is true
 	m_bNightVisionOn = !!m_trader_flags.test(CSE_ALifeTraderAbstract::eTraderFlagNightVisionActive);
 
-	// xrRazom: gate on local-player flag — matches the g_actor assignment at line ~531.
-	// In Anomaly this is always the case (no remote-player CActor instances),
-	// but the explicit gate keeps the contract tight.
+	// xrRazom: the same local-player test as the g_actor assignment; peer avatars are CActors too.
 	if (E->s_flags.test(M_SPAWN_OBJECT_LOCAL) && E->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
 		xrr_on_local_actor_net_spawned();
 

@@ -170,15 +170,10 @@ void CUIGameSP::Render()
 void CUIGameSP::StartTrade(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOwner)
 {
 	//.	if( MainInputReceiver() )	return;
-
-	// xrRazom: the single entry to trade — the talk window, and any mod that
-	// trades without one. Take the NPC interaction lock unless we hold it, then
-	// (first trade only) request stock and open the UI on the response.
-	//
-	// Above the mode functor by necessity: in Anomaly it always returns true
-	// (ui_inventory displaces the engine actor menu), so anything below is
-	// unreachable. A functor that vetoes WITHOUT opening a window therefore
-	// leaves this lock with no closer — xrr_trade_lock_tick reclaims those.
+	
+	// xrRazom: every trade passes here, talk window or not. Above the mode functor, which in Anomaly
+	// always returns true (ui_inventory replaces the actor menu); a functor that vetoes without
+	// opening a window leaves the lock unclosed, and xrr_trade_lock_tick reclaims it.
 	if (CGameObject* GO = smart_cast<CGameObject*>(pOtherOwner))
 	{
 		if (xrr_trade_acquire_lock(GO->ID()))
@@ -255,7 +250,7 @@ void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryOwner* pOther
 		
 	ActorMenu->SetActor(pActorInv);
 	ActorMenu->SetPartner(pOtherOwner);
-
+	
 	ActorMenu->SetMenuMode(mmDeadBodySearch);
 	ActorMenu->ShowDialog(true);
 }

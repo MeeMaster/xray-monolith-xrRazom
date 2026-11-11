@@ -138,7 +138,7 @@ void CStateBurerAttackGravi<Object>::ExecuteGraviFire()
 	object->m_gravi_object.activate(object->EnemyMan.get_enemy(), from_pos, target_pos);
 
 	// xrRazom: the wave is drawn as it travels, on every machine, whoever it is
-	// aimed at. Host-only inside; a no-op in solo.
+	// aimed at. Sends only on the host.
 	xrr_broadcast_monster_ability_effect(u32(object->ID()), ME_GRAVI_WAVE, 0.f,
 	                                     target_pos.x, target_pos.y, target_pos.z);
 

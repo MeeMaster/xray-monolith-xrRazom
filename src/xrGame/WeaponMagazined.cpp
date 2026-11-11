@@ -173,7 +173,7 @@ void CWeaponMagazined::Load(LPCSTR section)
 			m_sounds.LoadSound(section, "snd_silncer_shot_misfire", "sndSilencerShotMisfire", false, m_eSoundShot);
 		if (WeaponSoundExist(section, "snd_silncer_shot_misfire_actor"))
 			m_sounds.LoadSound(section, "snd_silncer_shot_misfire_actor", "sndSilencerShotMisfireActor", false, m_eSoundShot);
-
+		
 	}
 
 	m_iBaseDispersionedBulletsCount = READ_IF_EXISTS(pSettings, r_u8, section, "base_dispersioned_bullets_count", 0);
@@ -482,15 +482,11 @@ void CWeaponMagazined::UnloadMagazine(bool spawn_ammo)
 // xrRazom: Refill magazine for mirror NPC sync - visual only, no ammo consumption
 void CWeaponMagazined::RefillMagazineForMirror()
 {
-	// Clear old state
 	UnloadMagazine(false);
 
-	// Refill to full magazine
 	iAmmoElapsed = iMagazineSize;
 
-	// Create a valid cartridge from the weapon's loaded ammo type. m_ammoType is
-	// synced from the host (XrrItemSnapshot / ITEM_INTENT), so mirror tracers match
-	// the round the owner actually has chambered, not always the first ammo class.
+	// m_ammoType comes from the host, so mirror tracers match the round the owner has chambered.
 	CCartridge default_cart;
 	if (m_ammoTypes.size() > 0)
 	{
@@ -498,7 +494,7 @@ void CWeaponMagazined::RefillMagazineForMirror()
 		default_cart.Load(m_ammoTypes[t].c_str(), t, m_APk);
 	}
 	else
-		default_cart.Load("ammo_5.45x39_fmj", 0, m_APk);  // fallback
+		default_cart.Load("ammo_5.45x39_fmj", 0, m_APk);
 
 	m_magazine.assign(iMagazineSize, default_cart);
 
@@ -617,11 +613,8 @@ void CWeaponMagazined::ReloadMagazine()
 
 	VERIFY((u32) iAmmoElapsed == m_magazine.size());
 
-	// xrRazom: notify host of magazine + ammo-box change. If reload recursed
-	// (different ammo type), this fires from each level — the outer call
-	// reflects the final state. box_id=0 when unlimited / no ammo consumed.
-	// cast_inventory_item() disambiguates the diamond — m_pCurrentAmmo's
-	// CWeaponAmmo->CInventoryItemObject path has ambiguous object().
+	// xrRazom: a reload that recursed for another ammo type fires this at each level; the outer
+	// call carries the final state. cast_inventory_item() disambiguates the diamond's object().
 	xrr_on_weapon_reload(
 		ID(),
 		static_cast<u16>(iAmmoElapsed),
@@ -974,10 +967,7 @@ void CWeaponMagazined::OnShot()
 	// Эффект сдвига (отдача)
 	AddHUDShootingEffect();
 
-	// xrRazom: per-shell shot replication. Hit once per ++m_iShotNum in state_Fire,
-	// so it's the exact per-shell chokepoint. Routes the shell to the matching
-	// reliable channel: the local player's actor → ACTOR_SHOTS, a host-owned NPC →
-	// NPC_SHOTS; proxies/mirrors and solo are no-ops (see xrr_on_weapon_shot).
+	// xrRazom: shot replication; OnShot runs once per shell (++m_iShotNum in state_Fire).
 	xrr_on_weapon_shot(smart_cast<CGameObject*>(H_Parent()));
 }
 
@@ -1036,7 +1026,7 @@ void CWeaponMagazined::OnAnimationEnd(u32 state)
 		break; // End of Show
 	case eIdle: switch2_Idle();
 		break; // Keep showing idle
-	case eFire:
+	case eFire: 
 		if (!bWorking || 0 == iAmmoElapsed)
 			SwitchState(eIdle);
 		break; // Switch to idle if we stopped shooting
@@ -1248,7 +1238,7 @@ bool CWeaponMagazined::Action(u16 cmd, u32 flags)
 				// avatar's reload must not clear the observer's safemode.
 				if (ParentIsLocalActor() && Actor()->is_safemode())
 					Actor()->set_safemode(false);
-
+	
 				if (iAmmoElapsed < iMagazineSize || IsMisfire())
 					Reload();
 			}
@@ -1470,9 +1460,7 @@ bool CWeaponMagazined::Attach(PIItem pIItem, bool b_send_event)
 
 	if (result)
 	{
-		// xrRazom: capture the consumed addon's id BEFORE DestroyObject
-		// invalidates the reference, so the peer bridge can emit REMOVE
-		// alongside the addon_state mutation.
+		// xrRazom: read before DestroyObject invalidates pIItem.
 		const u16 consumed_id = pIItem->object().ID();
 
 		if (b_send_event && OnServer())
@@ -1758,7 +1746,7 @@ void CWeaponMagazined::PlayAnimReload()
 		else
 			PlayHUDMotion("anm_reload", TRUE, this, GetState());
 	}
-	else
+	else 
 	{
 		if (iAmmoElapsed == 0)
 		{
@@ -1776,7 +1764,7 @@ void CWeaponMagazined::PlayAnimReload()
     PlayHUDMotion("anm_reload", TRUE, this, GetState());
 #endif //-NEW_ANIM
 }
-
+		
 void CWeaponMagazined::PlayAnimAim()
 {
 	iAmmoElapsed == 0 && HudAnimationExist("anm_idle_aim_empty")

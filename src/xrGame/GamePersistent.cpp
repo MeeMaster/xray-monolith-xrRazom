@@ -78,12 +78,12 @@ CGamePersistent::CGamePersistent(void)
     m_frame_counter = 0;
     m_last_stats_frame = u32(-2);
 #endif
-	//
+	// 
 	//dSetAllocHandler			(ode_alloc		);
 	//dSetReallocHandler			(ode_realloc	);
 	//dSetFreeHandler				(ode_free		);
 
-	//
+	// 
 	BOOL bDemoMode = Core.ParamsData.test(ECoreParams::demomode);
 	if (bDemoMode)
 	{
@@ -562,12 +562,8 @@ namespace crash_saving {
 
 void CGamePersistent::game_loaded()
 {
-	// xrRazom level-transition hold: keep the peer on the load screen (no
-	// "Press Any Key" prompt) until the host's full bulk + mirror NPCs land.
-	// Returning here without clearing m_intro_event leaves it bound, so the
-	// per-frame load_screen_renderer.stop() in OnFrame is skipped (the load image
-	// stays up) while FrameMove keeps ticking the sim so the bulk applies behind
-	// it. Self-disarms when ready → vanilla prompt path runs as normal.
+	// xrRazom: holds a peer on the load screen until the host's bulk and mirrors land.
+	// m_intro_event stays bound, so OnFrame keeps the load image up while the sim ticks.
 	if (xrr_should_hold_load())
 		return;
 
@@ -576,12 +572,9 @@ void CGamePersistent::game_loaded()
 
 	if (Device.dwPrecacheFrame <= 2)
 	{
-		// xrRazom: a co-op-directed reload (another player's transition -> LOAD_LEVEL,
-		// or a peer-delegated save load) can begin while this machine still sits on the
-		// PREVIOUS level's "Press Any Key" sequencer. Vanilla cannot reach that state —
-		// the prompt grabs input, so no local action can start another load (hence the
-		// VERIFY(NULL == m_intro) below). Left alive, the stale sequencer leaks when
-		// m_intro is overwritten and its pulsing prompt renders in seqRender forever.
+		// xrRazom: a co-op reload can start under the previous level's still-open prompt,
+		// which vanilla's input grab rules out (the VERIFY below). Left alive, that
+		// sequencer leaks when m_intro is overwritten and keeps rendering.
 		if (xrr_session_active())
 			DismissIntro("co-op reload struck while prompt was up");
 

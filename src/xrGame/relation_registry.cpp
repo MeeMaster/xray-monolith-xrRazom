@@ -146,10 +146,9 @@ CHARACTER_GOODWILL RELATION_REGISTRY::GetGoodwill(u16 from, u16 to) const
 		}
 	}
 
-	// xrRazom: player-dummy proxies inherit the actor's personal relations — quest
-	// scripts force-set NPC goodwill toward the actor only, so without this fallback
-	// story NPCs made neutral/friendly to the actor stay community-hostile to peer
-	// proxies. An explicit from→to entry (above) always wins. No-op outside a session.
+	// xrRazom: player-dummy proxies inherit the actor's personal relations: quest
+	// scripts force-set NPC goodwill toward the actor only. An explicit from→to
+	// entry (above) always wins.
 	{
 		int xrr_gw;
 		if (xrr_proxy_goodwill_fallback(from, to, xrr_gw))
@@ -208,6 +207,7 @@ CHARACTER_GOODWILL RELATION_REGISTRY::GetCommunityGoodwill(CHARACTER_COMMUNITY_I
                                                            u16 to_character) const
 {
 	const RELATION_DATA* relation_data = relation_registry().registry().objects_ptr(to_character);
+
 
 	if (relation_data)
 	{
@@ -274,6 +274,6 @@ CHARACTER_GOODWILL RELATION_REGISTRY::GetReputationRelation(CHARACTER_REPUTATION
 void RELATION_REGISTRY::SetCommunityRelation(CHARACTER_COMMUNITY_INDEX index1, CHARACTER_COMMUNITY_INDEX index2,
                                              CHARACTER_GOODWILL goodwill)
 {
-	xrr_on_community_relation_set(index1, index2, goodwill); // xrRazom: replicate to peers (no-op solo)
+	xrr_on_community_relation_set(index1, index2, goodwill); // xrRazom: replicate to peers
 	CHARACTER_COMMUNITY::set_relation(index1, index2, goodwill);
 }

@@ -145,7 +145,7 @@ void CActor::RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break)
 			return;
 	}
 
-	// xrRazom: host checks if NPC is already locked by a peer.
+	// xrRazom: a peer's dialog holds this NPC.
 	if (GO && xrr_talk_host_is_locked(GO->ID()))
 		return;
 

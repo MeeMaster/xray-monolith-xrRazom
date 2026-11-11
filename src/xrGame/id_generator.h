@@ -57,7 +57,7 @@ private:
 	}
 
 	// xrRazom: IDs a block held at construction — tBlockSize everywhere except
-	// the tail block, which stops at tMaxValue. Used by the telemetry probes.
+	// the tail block, which stops at tMaxValue.
 	IC CHUNK_ID tfInitialCount(u32 tBlockID) const
 	{
 		const u32 l_tFirst = u32(tMinValue) + tBlockID * u32(tBlockSize);
@@ -113,11 +113,8 @@ public:
 	}
 
 	// ---- xrRazom (shared ID space) -------------------------------------------
-	// Const probes only; the vanilla allocation paths are untouched.
 
-	// Non-destructive test: is tValueID still in its block's free-list?
-	// The generator otherwise offers no way to ask — a failed reservation is an
-	// R_ASSERT CTD inside tfGetFromBlock.
+	// Reserving a taken id is an R_ASSERT CTD inside tfGetFromBlock: probe first.
 	IC bool bIsFree(VALUE_ID tValueID) const
 	{
 		// Unsigned-wrap range test: covers tInvalidValueID and anything outside
@@ -136,8 +133,6 @@ public:
 	IC u32 uBlockSize() const { return (u32(tBlockSize)); }
 
 	// Telemetry: IDs currently taken in one block; 0 means entirely free.
-	// Free-block distribution analysis lives in xrRazom, not here — this is the
-	// only per-block primitive the engine header needs to expose.
 	IC u32 uBlockUsedCount(u32 tBlockID) const
 	{
 		VERIFY(tBlockID < m_tBlockCount);

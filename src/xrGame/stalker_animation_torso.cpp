@@ -129,9 +129,8 @@ MotionID CStalkerAnimationManager::unknown_object_animation(u32 slot, const EBod
 	// stalker shortcuts
 	const CAI_Stalker& stalker = object();
 	const stalker_movement_manager_smart_cover& movement = stalker.movement();
-	// mirror_planner_state() returns the real planner state for host-owned NPCs and the
-	// network-synced override (STALKER_PLANNER_EDGE) for mirrors. Sentinel u32(-1) matches no
-	// switch case, falling through to the Layer 1 mental-state-based base-pose path.
+	// xrRazom: a mirror's state is the STALKER_PLANNER_EDGE override; u32(-1) matches no
+	// case and falls through to the mental-state base pose.
 	u32 id = mirror_planner_state();
 
 	switch (id)

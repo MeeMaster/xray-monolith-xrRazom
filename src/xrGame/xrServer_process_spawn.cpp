@@ -140,9 +140,8 @@ CSE_Abstract* xrServer::Process_spawn(NET_Packet& P, ClientID sender, BOOL bSpaw
 
 			e_parent->children.push_back(E->ID);
 
-			// xrRazom: creation seam — an item was created INTO a parent, which
-			// never touches the server ownership path, so no move hook can see
-			// it. No-op solo/peer.
+			// xrRazom: an item created INTO a parent never touches the server
+			// ownership path, so no move hook sees it.
 			xrr_on_item_created_in_parent(E->ID, E->ID_Parent);
 		}
 	}

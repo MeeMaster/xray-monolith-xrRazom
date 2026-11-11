@@ -293,6 +293,11 @@ running behind the ESC menu. A host with no peers yet still pauses at the second
 keys on `IsActive()`, which stays true behind Options, MCM and the faction screen, so a sub-dialog
 does not stall it.
 
+**Vanilla: a save from the menu re-registers the level for one frame.** `CMainMenu::Screenshot`
+(`SM_FOR_GAMESAVE`) adds `g_pGameLevel` back to `seqFrame` / `seqRender`, which `Activate` removed, so the
+thumbnail renders; `CMainMenu::OnFrame` removes it again after `Render->Screenshot`. `CRegistrator::Add`
+does not dedupe, so the add must be skipped while `Activate` left the level registered.
+
 ## The options store
 
 **Vanilla: the options menu has two stores.** `ui_options.script`'s `UIOptions:On_Accept` writes every

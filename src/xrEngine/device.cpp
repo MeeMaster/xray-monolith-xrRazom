@@ -648,6 +648,7 @@ void CRenderDevice::Run()
 	Timer_MM_Delta = 0;
 	{
 		u32 time_mm = timeGetTime();
+
 		while (timeGetTime() == time_mm); // wait for next tick
 		u32 time_system = timeGetTime();
 		u32 time_local = TimerAsync();

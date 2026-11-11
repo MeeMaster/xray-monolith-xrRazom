@@ -1322,15 +1322,9 @@ void CCustomZone::OnStateSwitch(EZoneState new_state)
 
 void CCustomZone::SwitchZoneState(EZoneState new_state)
 {
-	// xrRazom: on a peer the host owns zone state, so this machine generates
-	// nothing and follows the replicated stream instead — the vanilla MP client
-	// condition, which OnServer() alone no longer expresses (both machines run
-	// their own local server). The whole call must no-op, timer reset included:
-	// the local state machine keeps calling this after blowout_time while the
-	// state is still the replicated blowout, and zeroing m_iStateTime here makes
-	// UpdateBlowout's one-shot thresholds fire again — a full phantom replay
-	// (particles, sound, hit) every blowout_time until the host's next delta
-	// lands. OnStateSwitch resets the timers when a real transition applies.
+	// xrRazom: a peer follows the host's zone state (OnServer() is true on both). The timer
+	// reset is skipped too: re-zeroing m_iStateTime in a replicated blowout re-fires
+	// UpdateBlowout's one-shot thresholds; OnStateSwitch resets it on a real transition.
 	if (xrr_zone_state_is_remote())
 		return;
 
@@ -1542,11 +1536,8 @@ void CCustomZone::PlayAwakingParticles()
 
 void CCustomZone::UpdateOnOffState()
 {
-	// xrRazom: unlike every other transition source this one bypasses
-	// SwitchZoneState — GoEnabledState/GoDisabledState generate the event
-	// unconditionally — and its phase comes from this machine's own m_StartTime,
-	// so a peer would fight the host from a different phase. The host's timer
-	// drives both through ZONE_STATE.
+	// xrRazom: this source bypasses SwitchZoneState (GoEnabledState/GoDisabledState send
+	// the event directly) and phases on this machine's own m_StartTime.
 	if (xrr_zone_state_is_remote()) return;
 
 	if (!m_zone_flags.test(eUseOnOffTime)) return;

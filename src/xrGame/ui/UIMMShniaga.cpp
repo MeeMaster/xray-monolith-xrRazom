@@ -184,8 +184,7 @@ void CUIMMShniaga::SetPage(enum_page_id page_id, LPCSTR xml_file, LPCSTR xml_pat
 	CreateList(*lst, tmp_xml, xml_path);
 }
 
-// xrRazom: grey out + deactivate a menu button by window name. See the header
-// comment; OnBtnClick swallows clicks on a disabled button.
+// xrRazom: OnBtnClick swallows clicks on a disabled button.
 void CUIMMShniaga::SetButtonDisabled(LPCSTR name, bool disabled)
 {
 	xr_vector<CUITextWnd*>* lists[] = { &m_buttons, &m_buttons_new, &m_buttons_new_network };

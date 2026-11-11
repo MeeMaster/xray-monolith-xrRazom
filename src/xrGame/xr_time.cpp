@@ -17,8 +17,7 @@ ALife::_TIME_ID __game_time()
 	if (ai().get_alife())
 		return ai().alife().time().game_time();
 	// xrRazom: Lua can run with neither alife nor level alive (net-layer
-	// callbacks between worlds during a co-op rejoin); vanilla never reaches
-	// this state, and dereferencing a null Level() here was a peer CTD.
+	// callbacks between worlds during a co-op rejoin).
 	if (!g_pGameLevel)
 		return 0;
 	return Level().GetGameTime();

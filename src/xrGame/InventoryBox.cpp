@@ -40,8 +40,8 @@ void CInventoryBox::OnEvent(NET_Packet& P, u16 type)
 			itm->setVisible(FALSE);
 			itm->setEnabled(FALSE);
 
-			// xrRazom: host states this item's arrival in this box to the peers
-			// (quest spawn, scripted drop, baked child on box online). No-op off-host.
+			// xrRazom: the host tells peers of every arrival here, including quest spawns,
+			// scripted drops and children baked in when the box comes online.
 			xrr_on_box_item_added(ID(), id);
 
 			CInventoryItem* pIItem = smart_cast<CInventoryItem*>(itm);

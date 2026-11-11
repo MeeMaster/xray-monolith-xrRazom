@@ -88,12 +88,9 @@ void CStringTable::Init()
 	//---
 	ReparseKeyBindings();
 
-	// xrRazom: brand the engine version line (main-menu footer, "ui_st_game_version")
-	// and the loading-screen title ("ls_header") with the co-op build's name + version.
-	// By now DXML has already appended "Modded Exes, <ver>" to ui_st_game_version, so
-	// our tag trails it. Cosmetic and unconditional — branding the build is the mod's
-	// identity. Version comes from xrr_mod_version() (XRR_MOD_VERSION in
-	// xrr_net_handshake.cpp) — the single source of truth, also sent over HELLO.
+	// xrRazom: brand the main-menu version line and the loading-screen title with the
+	// co-op build's version. DXML has already appended "Modded Exes, <ver>" to
+	// ui_st_game_version, so our tag trails it.
 	{
 		const LPCSTR brand_keys[] = { "ui_st_game_version", "ls_header" };
 		for (LPCSTR key : brand_keys)
@@ -254,7 +251,7 @@ STRING_VALUE CStringTable::translate(const STRING_ID& str_id) const
 	{
 		STRING_VALUE res = pData->m_StringTable[str_id];
 		// xrRazom: journal recent translations so co-op news broadcasts can be
-		// rebuilt in each peer's locale (no-op unless hosting with peers).
+		// rebuilt in each peer's locale.
 		xrr_note_translation(str_id, res);
 		return res;
 	}

@@ -35,12 +35,8 @@ namespace
 
     static constexpr auto crc32_table = generate_crc32_lookup_table();
 
-    // Deliberately unreferenced: _mm_crc32 computes a different function than
-    // the table above (CRC-32C polynomial, no final inversion), so dispatching
-    // to it per-CPU made every cross-machine CRC compare fail between SSE4.2
-    // and pre-SSE4.2 machines — xrRazom's HELLO config fingerprint and
-    // zone-state section CRCs foremost. Kept only in case a strictly
-    // process-local caller ever wants to opt in.
+    // Unreferenced: _mm_crc32 is CRC-32C with no final inversion, not the table's
+    // function, so a per-CPU dispatch breaks every CRC compared across machines.
     [[maybe_unused]] u32 crc32_sse42(const void* P, u32 len, u32 starting_crc = ~0u) noexcept
     {
         const u8* buffer = static_cast<const u8*>(P);

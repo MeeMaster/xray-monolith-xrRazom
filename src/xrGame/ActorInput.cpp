@@ -183,12 +183,12 @@ void CActor::IR_OnKeyboardPress(int cmd)
 		}
 	case kXRR_TAG:
 		{
-			xrr_tag_keypress();	// xrRazom: no-op outside an active co-op session
+			xrr_tag_keypress();	// xrRazom
 			break;
 		}
 	case kXRR_CHAT:
 		{
-			xrr_chat_toggle_input();	// xrRazom: open/close chat box (no-op outside a session)
+			xrr_chat_toggle_input();	// xrRazom
 			break;
 		}
 
@@ -562,15 +562,14 @@ void CActor::ActorUse()
 	if (character_physics_support()->movement()->PHCapture())
 		character_physics_support()->movement()->PHReleaseObject();
 
-	// xrRazom: if this peer was drag-relaying a mirror corpse, tell the host's proxy
-	// to release it (the peer has no local capture to toggle). No-op on host / solo.
+	// xrRazom: a peer's corpse drag is the host proxy's capture, so release it there.
 	xrr_corpse_drag_release();
 
 
 	if (m_pUsableObject && NULL == m_pObjectWeLookingAt->cast_inventory_item())
 	{
 		// xrRazom: a live mirrored monster's use callback lives on the host — relay the
-		// press instead of running the peer's empty one. False on host / solo.
+		// press instead of running the peer's empty one.
 		if (!xrr_relay_mirror_npc_use(m_pObjectWeLookingAt))
 			m_pUsableObject->use(this);
 	}
@@ -607,11 +606,8 @@ void CActor::ActorUse()
 
 			if (b_allow && !character_physics_support()->movement()->PHCapture())
 			{
-				// xrRazom: a peer grabbing a mirror corpse relays the drag to the host
-				// (whose proxy PHCaptures the authoritative ragdoll) and skips the local
-				// capture — the mirror is host-authoritative CORPSE_POSE playback, so a
-				// local capture would only fight the stream. Returns false on host / for
-				// non-corpse objects → normal capture below.
+				// xrRazom: a peer relays a mirror corpse drag to the host's proxy; a local
+				// capture would fight the streamed CORPSE_POSE playback.
 				if (xrr_corpse_drag_capture(object, element))
 				{
 					bCaptured = true;

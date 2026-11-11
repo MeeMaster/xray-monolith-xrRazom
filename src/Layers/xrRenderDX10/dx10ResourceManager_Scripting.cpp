@@ -413,7 +413,7 @@ void CResourceManager::LS_Load()
 		.def("dx10zfunc", &adopt_compiler::_dx10ZFunc, return_reference_to<1>())
 
 		.def("dx10sampler", &adopt_compiler::_dx10sampler) // returns sampler-object
-		.def("dx10Options", &adopt_compiler::_dx10Options), // returns options-object			
+		.def("dx10Options", &adopt_compiler::_dx10Options), // returns options-object	
 
 
 		class_<adopt_blend>("blend")

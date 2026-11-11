@@ -78,23 +78,8 @@ public:
 	                    u32 flags);
 	bool is_jumping();
 
-	// xrRazom: peer-side activation of CControlJump on a mirrored monster.
-	// Bypasses check_start_conditions / GetScriptControl (host has already
-	// approved); pulls motions + flags from m_jump's reinit-populated m_data;
-	// seeds the anim state machine via SControlJumpData::mirror_entry_cur/prev
-	// so CControlJump::activate skips start_jump and lets eventAnimationEnd
-	// drive prepare→glide phase advance.  Called from MONSTER_JUMP_BEGIN
-	// dispatch in xrr_net_rpc.cpp.
+	// xrRazom: start a mirror's jump / rotation-jump the host already started.
 	void mirror_jump(u8 entry_cur, u8 entry_prev);
-
-	// xrRazom: peer-side activation of CControlRotationJump on a mirrored
-	// monster.  Same pattern as mirror_jump — bypasses check_start_conditions /
-	// GetScriptControl, copies a SControlRotationJumpData entry from
-	// m_rot_jump_data (uses first config — mirror doesn't have host's RNG
-	// state but motion IDs match per-entity), overwrites flags from synced
-	// bits, sets mirror_entry_flags so CControlRotationJump::activate skips
-	// EnemyMan/path work.  Called from MONSTER_ROTATION_JUMP_BEGIN dispatch.
-	// flags layout: bit 0=right_side, bit 1=eStopAtOnce, bit 2=eRotateOnce.
 	void mirror_rotation_jump(u8 flags);
 
 	bool check_if_jump_possible(Fvector const& target, bool full_check);
@@ -134,20 +119,11 @@ public:
 
 	CControlJump* get_jump_control() { return m_jump; }
 	CControlRunAttack* get_run_attack_control() { return m_run_attack; }
-	// xrRazom: needed by xrr_ai_broadcast for the rotation-jump rising-edge
-	// hook to read setup_data().flags before sending MONSTER_ROTATION_JUMP_BEGIN.
+	// xrRazom
 	CControlRotationJump* get_rotation_jump_control() { return m_rotation_jump; }
-	// xrRazom: needed by MONSTER_THREATEN_END handler to call notify_end() on
-	// the mirror's CControlThreaten instance.
 	CControlThreaten* get_threaten_control() { return m_threaten; }
 
-	// xrRazom: peer-side activation of CControlThreaten on a mirrored monster.
-	// Bypasses check_start_conditions (no enemy on mirror), copies the
-	// per-monster m_threaten_anim/m_threaten_time (snork's stand_threaten_0,
-	// pseudogigant's stand_kick_0, etc.) into the data struct, sets
-	// mirror_entry_flags so CControlThreaten::activate short-circuits the
-	// EnemyMan deref / path stops / on_threaten_execute add_anim_event.
-	// Called from MONSTER_THREATEN_BEGIN dispatch.
+	// xrRazom: start a mirror's threaten the host already started.
 	void mirror_threaten();
 private:
 

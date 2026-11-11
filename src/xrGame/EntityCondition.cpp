@@ -644,10 +644,8 @@ void CEntityCondition::UpdateHealth()
 {
 	float bleeding_speed = BleedingSpeed() * m_fDeltaTime * change_v().m_fV_Bleeding;
 	m_bIsBleeding = fis_zero(bleeding_speed) ? false : true;
-	// xrRazom: a wounded co-op player bleeds at the same reduced scale as hits,
-	// rate-capped to the rescue window (the natural bleed-out clock); untouched
-	// for everyone else / inactive. m_bIsBleeding above stays on the unscaled
-	// value so the indicator still reads true.
+	// xrRazom: a wounded player bleeds at the hit scale, capped to the rescue window.
+	// After m_bIsBleeding, so the indicator reads the unscaled value.
 	xrr_wounded_clamp_bleed(m_object, m_fDeltaTime, bleeding_speed);
 	m_fDeltaHealth -= CanBeHarmed() ? bleeding_speed : 0;
 	m_fDeltaHealth += m_fDeltaTime * (change_v().m_fV_HealthRestore + m_health_restore_boost);

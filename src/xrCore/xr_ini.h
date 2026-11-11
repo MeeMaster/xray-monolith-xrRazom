@@ -102,8 +102,7 @@ public:
 
 	// xrRazom: every file this ini pulled in (root, #include, DLTX mod_*), as
 	// opened, before parsing. Key = path relative to the root file's directory,
-	// lowercased (basename for reader-constructed instances). crc skips 0x0D so a
-	// line-ending-normalised install hashes like the original; size is raw.
+	// lowercased (basename for reader-constructed instances).
 	struct LoadedFile
 	{
 		u32 crc;

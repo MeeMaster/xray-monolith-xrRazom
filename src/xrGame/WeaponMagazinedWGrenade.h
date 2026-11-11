@@ -105,12 +105,8 @@ public:
 			PerformSwitchGL();
 	}
 
-	// xrRazom: mode-independent read of the two magazines. PerformSwitchGL swaps
-	// the primary and GL magazines (m_magazine <-> m_magazine2, m_ammoType <->
-	// m_ammoType2) but does NOT keep iAmmoElapsed2 in sync across the swap — so
-	// the only reliable count is the cartridge-vector size of whichever magazine
-	// currently holds the grenades. Returns the TRUE primary mag + TRUE underbarrel
-	// GL state regardless of m_bGrenadeMode. GL count is <= 63 (engine grenade_count_t).
+	// xrRazom: the two magazines whatever m_bGrenadeMode is. PerformSwitchGL swaps m_magazine and
+	// m_magazine2 with their ammo types but leaves iAmmoElapsed2 stale, so the inactive count is m_magazine2's size.
 	void GetCanonicalMagazines(u16& primary_count, u8& primary_type,
 	                           u8& gl_count, u8& gl_type)
 	{

@@ -127,10 +127,8 @@ void CLevel::ClientReceive()
 				while (!P->r_eof())
 				{
 					tmpP.B.count = P->r_u8();
-					// xrRazom: truncated pack guard — a mis-framed/overflowed pack
-					// (see xrServer_process_event_destroy) would otherwise read past
-					// B.count (unchecked r() in release) and manufacture a corrupt
-					// inner event. Never taken for a well-formed pack.
+					// xrRazom: r() is unchecked in release, so a mis-framed pack would read
+					// past its end and manufacture a corrupt inner event.
 					if (tmpP.B.count > P->r_elapsed())
 					{
 						Msg("! [xrRazom] M_EVENT_PACK truncated: inner count=%u elapsed=%u — rest of pack dropped",
@@ -325,6 +323,7 @@ void CLevel::ClientReceive()
 #endif // #ifdef DEBUG
                 Msg("Device.LuaGC clear");
                 Device.LuaGC.clear();
+
                 Device.LuaGCDebug.clear();
 
 				if (m_type == M_LOAD_GAME || m_type == M_RELOAD_GAME)

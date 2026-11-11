@@ -83,15 +83,9 @@ bool CEnemyManager::useful(const CEntityAlive* entity_alive) const
 	if ((entity_alive->SpatialComponent->spatial.type & STYPE_VISIBLEFORAI) != STYPE_VISIBLEFORAI)
 		return (false);
 
-	// xrRazom: during a Bar-arena monster-fight walk-in, a monster must not treat
-	// the peer proxy as a useful enemy. The arena monster is community-hostile to
-	// all players (relActor=1); vanilla relies on the player being unreachable
-	// behind the closed arena door, but the mobile proxy gets perceived and chased
-	// out of the pit, so the monster never reaches its waypoint and the fight never
-	// starts. Suppress proxy targeting for that window only (m_stalker is null for
-	// monsters; stalkers keep their xr_combat_ignore handling). After the fight
-	// begins the proxy is a normal enemy again. No-op off-host / solo / outside the
-	// window.
+	// xrRazom: during a Bar-arena monster-fight walk-in the monster would chase a
+	// peer proxy out of the pit and never start the fight; vanilla relies on the
+	// player being out of reach behind the arena door. Stalkers use xr_combat_ignore.
 	if (!m_stalker && xrr_is_player_dummy(entity_alive->ID()) && xrr_arena_walkin_active())
 		return (false);
 

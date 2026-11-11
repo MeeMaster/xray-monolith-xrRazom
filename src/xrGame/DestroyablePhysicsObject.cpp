@@ -95,11 +95,8 @@ void CDestroyablePhysicsObject::Hit(SHit* pHDS)
 	//	inherited::Hit(P,dir,who,element,p_in_object_space,impulse,hit_type);
 	inherited::Hit(&HDS);
 
-	// xrRazom: peer suppresses health damage, forwards hit to host. INTENTIONALLY
-	// placed AFTER the eHit callback / AffectHit / HitScale / inherited::Hit above:
-	// the peer keeps the local physics reaction (object jiggles on impact) and the
-	// host's authoritative phys sync corrects the pose; only health/death is
-	// suppressed. Do not hoist this guard above the side effects.
+	// xrRazom: a peer forwards the hit and takes no health damage. Kept below the side
+	// effects above: the local impact reaction stays, and the host's phys sync corrects it.
 	if (xrr_send_peer_destroyable_hit(ID(), *pHDS))
 		return;
 

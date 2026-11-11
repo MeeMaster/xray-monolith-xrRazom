@@ -90,10 +90,8 @@ void CActor::g_cl_ValidateMState(float dt, u32 mstate_wf)
 				}
 			}
 
-			// xrRazom: peer avatars are CActor-derived, and shedule_Update's remote
-			// branch runs this validation for them too. The callback is global — it
-			// reaches every actor_on_land listener — so an avatar firing it makes the
-			// observer's own camera/sound/HUD mods react to a remote player's landing.
+			// xrRazom: shedule_Update's remote branch runs this for peer avatars too, and
+			// every actor_on_land listener treats the landing as the local player's.
 			::luabind::functor<bool> on_land;
 			if (!xrr_is_player_dummy(ID()) && ai().script_engine().functor("_G.CActor_on_land", on_land))
 				on_land(character_physics_support()->movement()->GetContactSpeed());

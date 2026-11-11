@@ -60,14 +60,9 @@ extern bool b_shniaganeed_pp;
 
 CMainMenu* MainMenu() { return (CMainMenu*)g_pGamePersistent->m_pMainMenu; };
 
-// Called when the first peer joins while the host is sitting in the menu.
-// Only the timer needs restoring: Activate() paused it ("mm_activate2") but for a
-// host is_session_active() is always true, so the `!xrr_active` guard in Activate()
-// already SKIPPED removing g_pGameLevel from seqFrame — it is still registered once.
-// Do NOT Add() it again: CRegistrator::Add unconditionally push_backs, so a second
-// Add double-registers the level and CLevel::OnFrame runs twice per frame. The bullet
-// manager then queues duplicate EVENT_REMOVE events and double-pops m_Bullets with a
-// stale index -> out-of-bounds ref_sound _dec -> CTD (only repro'd from the menu).
+// xrRazom: first peer joined while the host sits in the menu; only the "mm_activate2" pause needs undoing.
+// Activate() left the level in seqFrame, and CRegistrator::Add does not dedupe; a second Add
+// runs CLevel::OnFrame twice per frame, which crashes the bullet manager.
 void xrr_net_unpause_for_multiplayer()
 {
     auto* mm = static_cast<CMainMenu*>(g_pGamePersistent->m_pMainMenu);
@@ -522,10 +517,8 @@ void CMainMenu::OnFrame()
 	}
 	CDialogHolder::OnFrame();
 
-	// xrRazom: menu-time network pump. IsActive() stays true behind Options / MCM /
-	// the faction screen, so a hidden sub-dialog no longer stalls a connect. Guarded
-	// on the level: mid-session it stays in seqFrame (see Activate) and drives
-	// XrrNetManager::update, a superset of tick() — without this we would tick twice.
+	// xrRazom: menu-time network pump; IsActive() stays true behind Options / MCM / the faction
+	// screen. Not with a ready level: it stays in seqFrame and its XrrNetManager::update covers tick().
 	if (IsActive() && (!g_pGameLevel || !g_pGameLevel->bReady))
 		xrr_menu_tick();
 
@@ -584,10 +577,8 @@ void CMainMenu::Screenshot(IRender_interface::ScreenshotMode mode, LPCSTR name)
 	{
 		m_Flags.set(flGameSaveScreenshot, TRUE);
 		xr_strcpy(m_screenshot_name, name);
-		// In vanilla, Level was removed from seqFrame by Activate(); re-add it here so
-		// the engine can render one frame for the save thumbnail, then remove it again in
-		// OnFrame(). In xrRazom, Level is never removed (game must keep running for peers),
-		// so skip the Add — otherwise Level ends up in seqFrame twice.
+		// xrRazom: in a session Activate() leaves the level in seqFrame, so adding it for the
+		// thumbnail frame would register it twice.
 		if (g_pGameLevel && m_Flags.test(flActive) && !xrr_session_active())  // xrRazom
 		{
 			Device.seqFrame.Add(g_pGameLevel);
@@ -694,7 +685,7 @@ void CMainMenu::OnDownloadPatch(CUIWindow*, void*)
 	//	m_sPatchFileName = fname;
 	//}
 	//else
-	//	m_sPatchFileName.printf	("downloads\\%s", FileName);
+	//	m_sPatchFileName.printf	("downloads\\%s", FileName);	
 	//
 	//m_sPDProgress.IsInProgress	= true;
 	//m_sPDProgress.Progress		= 0;
@@ -845,7 +836,7 @@ bool CMainMenu::IsCDKeyIsValid()
 	//		m_pGameSpyFull->GetGameSpyHTTP()->xrGS_GetGameID(&GameID, i);
 	//		if (VerifyClientCheck(CDKey, unsigned short (GameID)) == 1)
 	//			return true;
-	//	};
+	//	};	
 	//	return false;
 }
 
@@ -893,7 +884,7 @@ LPCSTR CMainMenu::GetPlayerName()
 {
 	m_player_name = "Stalker";
 	//gamespy_gp::login_manager* l_mngr		= GetLoginMngr();
-	//gamespy_gp::profile const * tmp_prof	= l_mngr ?
+	//gamespy_gp::profile const * tmp_prof	= l_mngr ? 
 	//	l_mngr->get_current_profile() : NULL;
 
 	//if (tmp_prof)

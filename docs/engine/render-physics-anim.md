@@ -240,6 +240,11 @@ override in `UpdateZoomParams`, `UpdateUIScope` and `Load` to the weapon `g_play
 **Vanilla: `custom_ui_func` is first-person only.** `CHudItem::Load` reads it, and the HUD paths that
 use it are gated by `GetHUDmode` (`HudItem.cpp`). Other players see the item's world model.
 
+**Vanilla: a factor-driven post-process effector pulls its strength every frame.** `AddEffector(...,
+GET_KOEFF_FUNC)` (`ActorEffector.cpp`) installs a `CPostprocessAnimatorLerp`, whose `Process`
+(`PostprocessAnimator.cpp`) re-reads the factor delegate each frame until stopped. Writing the value the
+delegate returns is enough; the poltergeist's detection tint (`get_post_process_factor`) relies on it.
+
 **Vanilla: Lua's key callbacks run before Esc.** `CLevel::IR_OnKeyboardPress` calls
 `level_input.on_key_press` (`on_before_key_press`) before it handles `kQUIT`, `kCONSOLE` and
 `kPAUSE` (`Level_input.cpp`), so blocking every bind there blocks Esc and the console too. A lock
@@ -275,7 +280,10 @@ own shell activates.
 would then collide through geoms that point at a freed object. `CEntityAlive::net_Relcase`
 (`entity_alive.cpp`) calls `ForgetActiveWeaponCollision`, which strips them. The destroy queue
 (`CObjectList::ProcessDestroyQueueImpl`, `xr_object_list.cpp`) relcases each dying object against every
-live one just before that object's own `net_Destroy`, so this runs in time.
+live one just before that object's own `net_Destroy`, so this runs in time. A normal peer release
+does not need it: `xrr_destroy_client_object` (`sync/xrr_entity_release.cpp`) sends
+`GE_OWNERSHIP_REJECT` before `GE_DESTROY`, so the weapon drops and vanilla's strip runs. The path that
+does is its orphan teardown (no server entity), which detaches with `dont_create_shell`.
 
 **Vanilla: a thrown object ignores its thrower on contact.** A throw starts at a camera-derived point
 inside the thrower's capsule. `CMissile::activate_physic_shell` (`Missile.cpp`) adds

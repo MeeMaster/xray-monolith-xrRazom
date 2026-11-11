@@ -345,13 +345,9 @@ void CALifeSimulator__release(CALifeSimulator* self, CSE_Abstract* object, bool)
 	THROW(alife_object);
 	if (!alife_object) return;
 
-	// xrRazom: emit ITEM_INTENT REMOVE here, BEFORE the offline release or
-	// the GE_DESTROY dispatch.  For online items the dispatch unparents
-	// before the underlying CALifeSimulatorBase::release runs, so the hook
-	// there sees pid=65535 and can't recover the actor-owned link.  Catching
-	// it at the Lua binding preserves the original ID_Parent.  Idempotent on
-	// host so the offline-branch's downstream release(true) hook firing
-	// again is harmless.
+	// xrRazom: here, while ID_Parent is intact: the GE_DESTROY dispatch unparents
+	// an online item before CALifeSimulatorBase::release runs. The repeat there
+	// is idempotent.
 	xrr_on_alife_actor_item_release(object->ID, object->ID_Parent);
 
 	if (!alife_object->m_bOnline)
@@ -716,7 +712,7 @@ static CSE_Abstract* xrr_gated_register(CALifeSimulator* self, CSE_Abstract* obj
 	if (!actor_parented && xrr_client_alife_create_blocked("register")) return nullptr;
 	// xrRazom: reprocess_spawn frees the entity without unregistering it; on one
 	// already registered (a parentless "unregistered" create is) that leaves the
-	// registries pointing at freed memory. In-session only.
+	// registries pointing at freed memory.
 	if (object && xrr_session_active() && ai().get_alife()
 	    && ai().alife().objects().object(object->ID, true) == object)
 	{
@@ -736,7 +732,7 @@ static void xrr_gated_release(CALifeSimulator* self, CSE_Abstract* object, bool 
 	CALifeSimulator__release(self, object, flag);
 }
 
-// xrRazom: a world fixture's move replicates; outside a session this is the vanilla call.
+// xrRazom: a world fixture's move replicates.
 static void xrr_gated_teleport(CALifeSimulator* self, ALife::_OBJECT_ID id, GameGraph::_GRAPH_ID game_vertex_id,
                                u32 level_vertex_id, const Fvector& position)
 {

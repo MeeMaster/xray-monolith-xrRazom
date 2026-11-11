@@ -101,9 +101,7 @@ void CHelicopter::UpdateHeliParticles()
 
 void CHelicopter::ExplodeHelicopter()
 {
-	// xrRazom: a peer mirror only explodes when the host says so (m_mirror_explode
-	// is set by the HELI_LIFECYCLE explode handler in UpdateCL); local self-triggers
-	// are suppressed.
+	// xrRazom: a mirror explodes only on the host's HELI_LIFECYCLE edge (UpdateCL).
 	if (xrr_is_mirror_heli(ID()) && !m_mirror_explode)
 		return;
 
@@ -122,9 +120,7 @@ void CHelicopter::ExplodeHelicopter()
 	m_brokenSound.stop();
 	m_layered_sounds.PlaySound("sndExplode", Position(), this, false);
 
-	// xrRazom: host broadcasts the explosion so each peer replays it on its mirror
-	// (no-op on peer / outside a session).
-	xrr_on_heli_explode(this);
+	xrr_on_heli_explode(this); // xrRazom
 }
 
 void CHelicopter::SetDestPosition(Fvector* pos)
@@ -231,9 +227,7 @@ void CHelicopter::Hit(SHit* pHDS)
 {
 	//	inherited::Hit(pHDS);
 
-	// xrRazom: a peer mirror takes no local damage — forward the hit to the host
-	// so it damages the authoritative heli (and aggros the peer's proxy).  The
-	// forward self-gates to the local actor's hits; other hit sources are dropped.
+	// xrRazom: a mirror takes no local damage; only the local actor's hits reach the host.
 	if (xrr_is_mirror_heli(ID()))
 	{
 		xrr_send_peer_heli_hit(ID(), *pHDS);
@@ -310,9 +304,7 @@ void CHelicopter::DieHelicopter()
 {
 	if (state() == CHelicopter::eDead)
 		return;
-	// xrRazom: a peer mirror never runs the local physics death — the
-	// authoritative death arrives as HELI_STATE's dead bit and is applied by
-	// MirrorVisualDeath (visual only; transform stays host-driven).
+	// xrRazom: a mirror dies through MirrorVisualDeath, on the host's HELI_STATE dead bit.
 	if (xrr_is_mirror_heli(ID()))
 		return;
 	CEntity::Die(NULL);
@@ -362,10 +354,8 @@ void CHelicopter::DieHelicopter()
 	m_dead = true;
 }
 
-// xrRazom: peer-side visual-only death.  Mirrors the non-physics parts of
-// DieHelicopter (broken sound, hide death bones, stop engine, mark dead) WITHOUT
-// enabling the physics shell — the wreck's transform keeps arriving via
-// HELI_STATE (host streams its ragdoll pose), so the peer must not run its own ODE.
+// xrRazom: DieHelicopter without the physics shell: the host streams the wreck's
+// pose through HELI_STATE, so a mirror must not simulate its own.
 void CHelicopter::MirrorVisualDeath()
 {
 	if (state() == CHelicopter::eDead)

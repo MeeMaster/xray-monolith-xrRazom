@@ -477,10 +477,8 @@ void CHangingLamp::Hit(SHit* pHDS)
 	if (m_pPhysicsShell) m_pPhysicsShell->applyHit(pHDS->p_in_bone_space, pHDS->dir, pHDS->impulse, pHDS->boneID,
 	                                               pHDS->hit_type);
 
-	// xrRazom: host-authoritative lamps. The peer applies only the local physics
-	// jiggle above, then forwards the hit to the host and suppresses the local
-	// health/turn-off — the host owns the lit state and broadcasts the kill back
-	// via DESTROYABLE_DESTROY. Mirrors CDestroyablePhysicsObject::Hit.
+	// xrRazom: the host owns a lamp's lit state; a peer keeps only the physics reaction
+	// above and forwards the hit, as CDestroyablePhysicsObject::Hit does.
 	if (xrr_send_peer_destroyable_hit(ID(), *pHDS))
 		return;
 
@@ -490,16 +488,12 @@ void CHangingLamp::Hit(SHit* pHDS)
 	if (bWasAlive && (!Alive()))
 	{
 		TurnOff();
-		// xrRazom: on the host, replicate the kill to peers (+ track for late-join
-		// replay). No-op on peer / single-player.
-		xrr_on_destroyable_destroyed(ID(), pHDS->dir);
+		xrr_on_destroyable_destroyed(ID(), pHDS->dir); // xrRazom
 	}
 }
 
-// xrRazom: peer-side apply of a host-broadcast lamp kill. Reproduces the local
-// effect of a fatal Hit (light off, bulb bone hidden) without re-entering Hit —
-// no eHit callback, no physics impulse, no re-broadcast. fHealth=0 also stops a
-// flickering lamp from re-lighting (its toggle is gated on Alive()). Idempotent.
+// xrRazom: a fatal Hit's effect without Hit's callback, impulse or re-broadcast, for a
+// host-broadcast kill. fHealth = 0 also keeps a flickering lamp from re-lighting.
 void CHangingLamp::ForceKill()
 {
 	if (!Alive()) return;

@@ -2299,7 +2299,7 @@ public:
 			return;
 		};
 
-		if (!g_pGameLevel) return;   // xrRazom: reachable from the main menu now
+		if (!g_pGameLevel) return;   // xrRazom: reachable from the main menu in release
 		CObject* obj = Level().CurrentViewEntity();	VERIFY(obj);
 		shared_str ssss = args;
 
@@ -2350,10 +2350,8 @@ public:
 					return;
 				}
 
-				// xrRazom: weapon world-model fallback (e.g. avatar binoculars —
-				// armed as a real CWeapon, placed via m_Offset, not attach_*):
-				// the weapon object itself under the crosshair, or the item the
-				// looked-at NPC has armed.  An arg must match the weapon section.
+				// xrRazom: weapon world-model fallback: avatar binoculars are a real
+				// CWeapon placed via m_Offset, not attach_*.
 				CWeapon* w = smart_cast<CWeapon*>(looked);
 				if (!w)
 				{
@@ -2729,8 +2727,7 @@ public:
     }
 };
 
-// xrRazom: wounded/rescue solo test gate + forced enter/exit — body in
-// xrRazom/sync/xrr_wounded.cpp behind the bridge declaration.
+// xrRazom: wounded/rescue solo test gate + forced enter/exit.
 class CCC_XrrWoundedDebug : public IConsole_Command
 {
 public:
@@ -2747,9 +2744,8 @@ public:
 	virtual void Info(TInfo& I) { xr_strcpy(I, "<object id> - stand the actor beside that object"); }
 };
 
-// xrRazom: GNS network-condition simulator (fake lag/loss/reorder) — body in
-// xrRazom/net/xrr_transport.cpp behind the bridge declaration. bEmptyArgsHandled
-// because the argument-less form prints the current values.
+// xrRazom: GNS network-condition simulator (fake lag/loss/reorder). Without
+// arguments it prints the current values.
 class CCC_XrrNetSim : public IConsole_Command
 {
 public:
@@ -2758,11 +2754,9 @@ public:
 	virtual void Info(TInfo& I) { xr_strcpy(I, "<lag_ms> [loss_pct] [reorder_pct] [reorder_ms] | off — fake network conditions, this process only"); }
 };
 
-// xrRazom settings: the two variable classes whose value is cached elsewhere and
-// so needs pushing on change. Thin registration only — every applier body lives
-// in xrRazom/core/xrr_settings.cpp behind the bridge declarations. The
-// before/after compare is what gives the appliers "on change" semantics, so an
-// options Apply that re-sends an unchanged value stays silent.
+// xrRazom settings whose value is cached elsewhere, so a change must be pushed.
+// The before/after compare keeps an options Apply that re-sends an unchanged
+// value silent.
 class CCC_XrrMask : public CCC_Mask
 {
 public:
@@ -2906,33 +2900,30 @@ void CCC_RegisterCommands()
 	CMD3(CCC_Mask, "ai_dbg_lua", &psAI_Flags, aiLua);
 #endif // MASTER_GOLD
 
-	// xrRazom: periodic 5 s RPC volume dump per message type (0 = off). See
-	// g_xrr_rpc_stats in xrr_net_rpc.cpp.
+	// xrRazom: periodic 5 s RPC volume dump per message type.
 	CMD4(CCC_Integer, "xrr_rpc_stats", &g_xrr_rpc_stats, 0, 1);
 
 	// xrRazom: world-row codec (0 rtc default, 1 rtc9) and a one-shot skipped chunk
-	// (-1 = none). Both persist in user.ltx. See xrRazom/sync/xrr_world_rows.cpp.
+	// (-1 = none). Both persist in user.ltx.
 	CMD4(CCC_Integer, "xrr_rows_codec", &g_xrr_rows_codec, 0, 1);
 	CMD4(CCC_Integer, "xrr_rows_drop_chunk", &g_xrr_rows_drop_chunk, -1, 4095);
 
-	// xrRazom: perf probe — frame-stutter detection +
-	// windowed engine-timer capture (the latter needs rs_stats 1). 0 = off.
-	// See g_xrr_perf_probe in xrr_perf_probe.cpp.
+	// xrRazom: perf probe — frame-stutter detection + windowed engine-timer
+	// capture (the latter needs rs_stats 1).
 	CMD4(CCC_Integer, "xrr_perf_probe", &g_xrr_perf_probe, 0, 1);
 	CMD4(CCC_Integer, "xrr_perf_stutter_ms", &g_xrr_perf_stutter_ms, 0, 1000);
 
 	// xrRazom: name the keys the actor-pstor ownership filter drops at join
-	// (0 = count only). See g_xrr_pstor_dump_dropped in xrr_join_sync.cpp.
+	// (0 = count only).
 	CMD4(CCC_Integer, "xrr_pstor_dump_dropped", &g_xrr_pstor_dump_dropped, 0, 1);
 
 	// xrRazom: PLAYER_STATE send period in ms — a netcode tuning lever, not one
-	// of the player-facing options below. See xrRazom/player/xrr_player_sync.h.
+	// of the player-facing options below.
 	CMD4(CCC_Integer, "xrr_player_sync_ms", &g_xrr_player_sync_ms, 20, 150);
 
-	// xrRazom: the player-facing settings, edited through Options → xrRazom
-	// (modxml_xrr_options.script) and persisted in user.ltx. Defaults live in the
-	// variable initialisers — see xrRazom/core/xrr_settings.h. Bools are masks,
-	// not integers: the options page sends "on"/"off".
+	// xrRazom: the player-facing settings, edited through Options → xrRazom and
+	// persisted in user.ltx; defaults live in the variable initialisers. Bools are
+	// masks, not integers: the options page sends "on"/"off".
 	CMD3(CCC_XrrPlayerName, "xrr_player_name", g_xrr_player_name, (int)sizeof(g_xrr_player_name));
 	CMD3(CCC_XrrMask, "xrr_host_session", &g_xrr_flags, XRR_SET_HOST_SESSION);
 	CMD3(CCC_XrrMask, "xrr_host_steam", &g_xrr_flags, XRR_SET_HOST_STEAM);

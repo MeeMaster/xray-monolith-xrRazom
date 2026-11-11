@@ -1018,13 +1018,9 @@ bool CHudItem::ParentIsActor()
 	return !!EA->cast_actor();
 }
 
-// xrRazom: a peer avatar (CXrrPeerAvatar) is CActor-derived, so ParentIsActor()
-// is true for its items — but it is never the local first-person player. Items
-// it holds must take the third-person (non-HUD) timing path like NPC weapons:
-// attaching them to the single global g_player_hud evicts the real player's
-// item, and the HUD animation prologue then fails (no hands rig for a remote
-// body), leaving the state machine wedged in eShowing. Dummy check is ID-based
-// (registry), so vanilla behaviour is byte-for-byte when xrRazom is inactive.
+// xrRazom: ParentIsActor() minus the CActor-derived peer avatar. Its items take the
+// third-person path: on the one g_player_hud they would evict the local player's item
+// and wedge the state machine in eShowing.
 bool CHudItem::ParentIsLocalActor()
 {
 	if (!ParentIsActor())

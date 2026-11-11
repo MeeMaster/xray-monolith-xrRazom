@@ -305,7 +305,7 @@ void CLevelSoundManager::Load()
 		{
 			LPCSTR music_sect = gameLtx.r_string(Level().name(), "music_tracks");
 			if (music_sect && music_sect[0])
-			{
+			{	
 #ifdef DEBUG
 				Msg("- Loading music tracks from '%s'...",music_sect);
 #endif // #ifdef DEBUG
