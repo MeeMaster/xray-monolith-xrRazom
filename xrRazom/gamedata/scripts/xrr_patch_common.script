@@ -619,6 +619,20 @@ function upvalue(fn, name)
     end
 end
 
+-- A burst of mark() calls yields one due() == true, delay_ms after the last mark.
+-- Poll due() from actor_on_update.
+function debounce(delay_ms)
+    local marked_at = nil
+    return {
+        mark = function() marked_at = time_global() end,
+        due  = function()
+            if not marked_at or time_global() - marked_at < delay_ms then return false end
+            marked_at = nil
+            return true
+        end,
+    }
+end
+
 -- Keyed on the frame counter, not time_global(): that freezes across the level-change
 -- pause and would hand the new level's first frame a table of freed objects.
 local DEVICE = device()

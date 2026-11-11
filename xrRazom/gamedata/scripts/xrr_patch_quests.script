@@ -209,24 +209,16 @@ local function install_pump_station_defense()
     end
 end
 
--- fate_task ("Lost Signal") team helpers
--- tasks_fate's search_dist: corpse-discovery radius and RF target range.
-local FATE_SEARCH_DIST = 200
-
-local function fate_peer_near(pos)
-    local players = XrrPlayers()
-    for i = 1, players:GetPeerCount() do
-        local cid = players:GetPeerLocalIdAt(i)
-        if cid and cid > 0 and cid ~= 65535 then
-            local obj = level.object_by_id(cid)
-            if obj and obj:alive()
-               and pos:distance_to(obj:position()) <= FATE_SEARCH_DIST then
-                return true
-            end
-        end
+local function peer_near(pos, dist)
+    for _, obj in ipairs(xrr_patch_common.alive_proxies()) do
+        if pos:distance_to(obj:position()) <= dist then return true end
     end
     return false
 end
+
+-- fate_task ("Lost Signal") team helpers
+-- tasks_fate's search_dist: corpse-discovery radius and RF target range.
+local FATE_SEARCH_DIST = 200
 
 -- Stage 2 itself stays host-position-bound: this covers a shared level only.
 local function fate_register_for_peer(tsk, task_id, var)
@@ -237,7 +229,7 @@ local function fate_register_for_peer(tsk, task_id, var)
     local se_target = alife_object(var.target_id)
     if not se_target then return end
     if se_target.position:distance_to(db.actor:position()) <= FATE_SEARCH_DIST then return end
-    if not fate_peer_near(se_target.position) then return end
+    if not peer_near(se_target.position, FATE_SEARCH_DIST) then return end
 
     local obj_target = db.storage[var.target_id] and db.storage[var.target_id].object
                        or level.object_by_id(var.target_id)
@@ -275,21 +267,6 @@ end
 -- anomaly_measure_dist in tasks_measure: the radius the measurement arms in.
 local MEASURE_DIST = 10
 
-local function measure_peer_near(pos)
-    local players = XrrPlayers()
-    for i = 1, players:GetPeerCount() do
-        local cid = players:GetPeerLocalIdAt(i)
-        if cid and cid > 0 and cid ~= 65535 then
-            local obj = level.object_by_id(cid)
-            if obj and obj:alive()
-               and pos:distance_to(obj:position()) <= MEASURE_DIST then
-                return true
-            end
-        end
-    end
-    return false
-end
-
 -- The spawn stays host-relative: spawn_squad_dynamic takes only online smarts,
 -- so it quietly declines when the players are apart.
 local function measure_arm_peer_ambush(task_id, var)
@@ -299,7 +276,7 @@ local function measure_arm_peer_ambush(task_id, var)
     local se_target = alife_object(var.target_id)
     if not se_target then return end
     if se_target.position:distance_to(db.actor:position()) <= MEASURE_DIST then return end
-    if not measure_peer_near(se_target.position) then return end
+    if not peer_near(se_target.position, MEASURE_DIST) then return end
 
     local mutants = parse_list(task_manager.task_ini, task_id, "task_measure_mutants")
     if #mutants > 0 then
@@ -1290,89 +1267,72 @@ function apply()
         return has
     end
 
-    dialogs.actor_has_finished_ordered_task = function(a, b)
-        if XrrIsHost() then return _orig_actor_has_finished(a, b) end
-        local npc = dialogs.who_is_npc(a, b)
-        if not npc then return false end
-        local tid = peer_get_first_finished_task(npc, false)
-        printf("[xrRazom][quest] actor_has_finished_ordered_task PEER npc=%s result=%s",
-            tostring(npc:id()), tostring(tid))
-        return tid ~= nil
+    local function peer_has_finished(orig, is_sim, name)
+        return function(a, b)
+            if XrrIsHost() then return orig(a, b) end
+            local npc = dialogs.who_is_npc(a, b)
+            if not npc then return false end
+            local tid = peer_get_first_finished_task(npc, is_sim)
+            printf("[xrRazom][quest] %s PEER npc=%s result=%s",
+                name, tostring(npc:id()), tostring(tid))
+            return tid ~= nil
+        end
     end
+
+    local function default_finish_text()
+        return game.translate_string("st_default_task_finished_" .. math.random(1, 3))
+    end
+
+    local function peer_finish_text(orig, is_sim, name)
+        return function(a, b)
+            if XrrIsHost() then return orig(a, b) end
+            local npc = dialogs.who_is_npc(a, b)
+            if not npc then return default_finish_text() end
+            local tid = peer_get_first_finished_task(npc, is_sim)
+            printf("[xrRazom][quest] %s PEER npc=%s tid=%s",
+                name, tostring(npc:id()), tostring(tid))
+            if tid then
+                local descr = task_manager.task_ini:r_string_ex(tid, "task_complete_descr")
+                if descr then return game.translate_string(descr) end
+            end
+            return default_finish_text()
+        end
+    end
+
+    local function peer_set_finished(orig, is_sim, name)
+        return function(a, b)
+            if XrrIsHost() then return orig(a, b) end
+            local npc = dialogs.who_is_npc(a, b)
+            if not npc then return end
+            local tid = peer_get_first_finished_task(npc, is_sim)
+            printf("[xrRazom][quest] %s PEER npc=%s tid=%s",
+                name, tostring(npc:id()), tostring(tid))
+            if tid then
+                task_manager.get_task_manager():set_task_completed(tid)
+            end
+        end
+    end
+
+    dialogs.actor_has_finished_ordered_task = peer_has_finished(
+        _orig_actor_has_finished, false, "actor_has_finished_ordered_task")
+    dialogs.actor_sim_has_finished_ordered_task = peer_has_finished(
+        _orig_actor_sim_has_finished, true, "actor_sim_has_finished")
 
     dialogs.actor_has_not_finished_ordered_task = function(a, b)
         return not dialogs.actor_has_finished_ordered_task(a, b)
-    end
-
-    dialogs.actor_sim_has_finished_ordered_task = function(a, b)
-        if XrrIsHost() then return _orig_actor_sim_has_finished(a, b) end
-        local npc = dialogs.who_is_npc(a, b)
-        if not npc then return false end
-        local tid = peer_get_first_finished_task(npc, true)
-        printf("[xrRazom][quest] actor_sim_has_finished PEER npc=%s result=%s",
-            tostring(npc:id()), tostring(tid))
-        return tid ~= nil
     end
 
     dialogs.actor_sim_has_not_finished_ordered_task = function(a, b)
         return not dialogs.actor_sim_has_finished_ordered_task(a, b)
     end
 
-    dialogs.text_task_finish = function(a, b)
-        if XrrIsHost() then return _orig_text_task_finish(a, b) end
-        local npc = dialogs.who_is_npc(a, b)
-        if not npc then
-            return game.translate_string("st_default_task_finished_" .. math.random(1, 3))
-        end
-        local tid = peer_get_first_finished_task(npc, false)
-        printf("[xrRazom][quest] text_task_finish PEER npc=%s tid=%s",
-            tostring(npc:id()), tostring(tid))
-        if tid then
-            local descr = task_manager.task_ini:r_string_ex(tid, "task_complete_descr")
-            if descr then return game.translate_string(descr) end
-        end
-        return game.translate_string("st_default_task_finished_" .. math.random(1, 3))
-    end
+    dialogs.text_task_finish     = peer_finish_text(_orig_text_task_finish,     false, "text_task_finish")
+    dialogs.text_sim_task_finish = peer_finish_text(_orig_text_sim_task_finish, true,  "text_sim_task_finish")
 
-    dialogs.text_sim_task_finish = function(a, b)
-        if XrrIsHost() then return _orig_text_sim_task_finish(a, b) end
-        local npc = dialogs.who_is_npc(a, b)
-        if not npc then
-            return game.translate_string("st_default_task_finished_" .. math.random(1, 3))
-        end
-        local tid = peer_get_first_finished_task(npc, true)
-        printf("[xrRazom][quest] text_sim_task_finish PEER npc=%s tid=%s",
-            tostring(npc:id()), tostring(tid))
-        if tid then
-            local descr = task_manager.task_ini:r_string_ex(tid, "task_complete_descr")
-            if descr then return game.translate_string(descr) end
-        end
-        return game.translate_string("st_default_task_finished_" .. math.random(1, 3))
-    end
-
-    dialogs.npc_set_finished_task_complete = function(a, b)
-        if XrrIsHost() then return _orig_npc_set_finished(a, b) end
-        local npc = dialogs.who_is_npc(a, b)
-        if not npc then return end
-        local tid = peer_get_first_finished_task(npc, false)
-        printf("[xrRazom][quest] npc_set_finished_task_complete PEER npc=%s tid=%s",
-            tostring(npc:id()), tostring(tid))
-        if tid then
-            task_manager.get_task_manager():set_task_completed(tid)
-        end
-    end
-
-    dialogs.npc_sim_set_finished_task_complete = function(a, b)
-        if XrrIsHost() then return _orig_npc_sim_set_finished(a, b) end
-        local npc = dialogs.who_is_npc(a, b)
-        if not npc then return end
-        local tid = peer_get_first_finished_task(npc, true)
-        printf("[xrRazom][quest] npc_sim_set_finished_task_complete PEER npc=%s tid=%s",
-            tostring(npc:id()), tostring(tid))
-        if tid then
-            task_manager.get_task_manager():set_task_completed(tid)
-        end
-    end
+    dialogs.npc_set_finished_task_complete = peer_set_finished(
+        _orig_npc_set_finished, false, "npc_set_finished_task_complete")
+    dialogs.npc_sim_set_finished_task_complete = peer_set_finished(
+        _orig_npc_sim_set_finished, true, "npc_sim_set_finished_task_complete")
 
     dialogs.npc_skip_task = function(a, b)
         local result = _orig_npc_skip(a, b)

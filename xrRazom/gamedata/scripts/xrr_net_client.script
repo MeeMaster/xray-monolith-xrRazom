@@ -147,6 +147,28 @@ local function stash_synced_task_text(task_id, title, descr)
     end
 end
 
+-- pcall: a failed anchor must not abort the caller's give; the resolver retries every tick.
+local function store_task_target(task_id, host_id, section, x, y, z, lvid, gvid)
+    local ok, anchor_id = pcall(xrr_resolve_task_anchor, host_id, section, x, y, z, lvid, gvid)
+    if not ok then
+        log("[xrRazom][shadow] anchor pre-create failed task=" .. tostring(task_id)
+            .. " err=" .. tostring(anchor_id))
+        anchor_id = nil
+    end
+
+    if host_id and host_id > 0 then
+        _G.xrr_synced_task_targets[task_id] = {
+            host_id        = host_id,
+            shadow_section = section,
+            shadow_x       = x, shadow_y = y, shadow_z = z,
+            shadow_lvid    = lvid, shadow_gvid = gvid,
+        }
+    else
+        _G.xrr_synced_task_targets[task_id] = nil
+    end
+    return anchor_id
+end
+
 function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, task_stage,
                      shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid,
                      task_title, task_descr)
@@ -166,26 +188,8 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
         end
     end
 
-    -- pcall: a failed anchor must not abort the give below; the resolver retries every tick.
-    local anchor_ok, anchor_id = pcall(xrr_resolve_task_anchor, task_mid,
+    local anchor_id = store_task_target(task_id, task_mid,
         shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
-    if not anchor_ok then
-        log("[xrRazom][shadow] anchor pre-create failed task=" .. tostring(task_id)
-            .. " err=" .. tostring(anchor_id))
-        anchor_id = nil
-    end
-
-    if task_mid and task_mid > 0 then
-        _G.xrr_synced_task_targets[task_id] = {
-            host_id        = task_mid,
-            shadow_section = shadow_section,
-            shadow_x       = shadow_x, shadow_y = shadow_y, shadow_z = shadow_z,
-            shadow_lvid    = shadow_lvid, shadow_gvid = shadow_gvid,
-        }
-    else
-        _G.xrr_synced_task_targets[task_id] = nil
-    end
-
     stash_synced_task_text(task_id, task_title, task_descr)
 
     printf("[xrRazom][quest] OnPlayerTask task=%s giver=%s task_mid=%s anchor=%s state=%s stage=%s",
@@ -313,40 +317,43 @@ function xrr_resolve_task_anchor(host_target_id,
     return nil
 end
 
--- nil lets the caller fall back to tsk.current_target / task_giver_id.
-function xrr_resolve_synced_target(task_id)
-    local synced = _G.xrr_synced_task_targets[task_id]
-    if not synced then return nil end
-
-    if type(synced) ~= "table" or not synced.host_id then return nil end
-
-    local live = resolve_live_target(synced.host_id, synced.shadow_section)
+-- t: { host_id, shadow_* }, re-resolved every tick. A failed shadow create backs off
+-- 10 s through t.create_block_until.
+local function resolve_target_ladder(t)
+    local live = resolve_live_target(t.host_id, t.shadow_section)
     if live then
-        release_superseded_shadow(synced.host_id, live)
+        release_superseded_shadow(t.host_id, live)
         return live
     end
 
     -- Squad targets carry the commander's id, which resolves to nothing off-bubble:
     -- the squad registry's live anchor beats a frozen shadow.
-    local sq = XrrAlife():SquadAnchor(synced.host_id)
+    local sq = XrrAlife():SquadAnchor(t.host_id)
     if sq and sq ~= 65535 and alife_object(sq) then
-        release_superseded_shadow(synced.host_id, sq)
+        release_superseded_shadow(t.host_id, sq)
         return sq
     end
 
-    local sec = synced.shadow_section
+    local sec = t.shadow_section
     if sec and sec ~= "" then
-        if synced.create_block_until and time_global() < synced.create_block_until then
+        if t.create_block_until and time_global() < t.create_block_until then
             return nil
         end
-        local id = xrr_create_shadow_npc(synced.host_id, sec,
-                                         synced.shadow_x, synced.shadow_y, synced.shadow_z,
-                                         synced.shadow_lvid, synced.shadow_gvid)
+        local id = xrr_create_shadow_npc(t.host_id, sec,
+                                         t.shadow_x, t.shadow_y, t.shadow_z,
+                                         t.shadow_lvid, t.shadow_gvid)
         if id then return id end
-        synced.create_block_until = time_global() + 10000
+        t.create_block_until = time_global() + 10000
     end
 
     return nil
+end
+
+-- nil lets the caller fall back to tsk.current_target / task_giver_id.
+function xrr_resolve_synced_target(task_id)
+    local synced = _G.xrr_synced_task_targets[task_id]
+    if type(synced) ~= "table" or not synced.host_id then return nil end
+    return resolve_target_ladder(synced)
 end
 
 -- So the peer renders what the host rendered, instead of re-running the functor locally.
@@ -420,26 +427,8 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     local tm = task_manager.get_task_manager()
     if not tm then return end
 
-    -- pcall: a failed anchor must not abort the meta store / give below.
-    local anchor_ok, anchor_id = pcall(xrr_resolve_task_anchor, target_id,
+    local anchor_id = store_task_target(task_id, target_id,
         shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
-    if not anchor_ok then
-        log("[xrRazom][shadow] anchor pre-create failed task=" .. tostring(task_id)
-            .. " err=" .. tostring(anchor_id))
-        anchor_id = nil
-    end
-
-    if target_id and target_id > 0 then
-        _G.xrr_synced_task_targets[task_id] = {
-            host_id        = target_id,
-            shadow_section = shadow_section,
-            shadow_x       = shadow_x, shadow_y = shadow_y, shadow_z = shadow_z,
-            shadow_lvid    = shadow_lvid, shadow_gvid = shadow_gvid,
-        }
-    else
-        _G.xrr_synced_task_targets[task_id] = nil
-    end
-
     stash_synced_task_text(task_id, task_title, task_descr)
 
     if _G.XrrDebugTasks then
@@ -517,31 +506,6 @@ local function enemy_spot_remove(st)
     st.local_id = nil
 end
 
-local function enemy_spot_resolve(st)
-    local live = resolve_live_target(st.host_id, st.shadow_section)
-    if live then
-        release_superseded_shadow(st.host_id, live)
-        return live
-    end
-    local sq = XrrAlife():SquadAnchor(st.host_id)
-    if sq and sq ~= 65535 and alife_object(sq) then
-        release_superseded_shadow(st.host_id, sq)
-        return sq
-    end
-    local sec = st.shadow_section
-    if sec and sec ~= "" then
-        if st.create_block_until and time_global() < st.create_block_until then
-            return nil
-        end
-        local id = xrr_create_shadow_npc(st.host_id, sec,
-                                         st.shadow_x, st.shadow_y, st.shadow_z,
-                                         st.shadow_lvid, st.shadow_gvid)
-        if id then return id end
-        st.create_block_until = time_global() + 10000
-    end
-    return nil
-end
-
 local function ensure_enemy_spot_loop()
     if _enemy_loop_on then return end
     _enemy_loop_on = true
@@ -562,7 +526,7 @@ local function ensure_enemy_spot_loop()
                 enemy_spot_remove(st)
                 _enemy_spots[task_id] = nil
             else
-                local id = enemy_spot_resolve(st)
+                local id = resolve_target_ladder(st)
                 if id ~= st.local_id then
                     enemy_spot_remove(st)
                     if id then
@@ -745,6 +709,19 @@ local function close_faction_screen(msg)
     return true
 end
 
+-- The menu shows msg once the deferred disconnect lands there.
+local function disconnect_with_error(msg, kick_event)
+    xrr_session_cleanup()
+    XrrNet():SetPendingError(msg)
+    if db.actor then
+        news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
+    end
+    CreateTimeEvent(0, kick_event, 0, function()
+        exec_console_cmd("disconnect")
+        return true
+    end)
+end
+
 local function OnSessionReset(reason)
     reason = reason or 0
     local msg = game.translate_string("ui_xrr_host_ended_session")
@@ -769,31 +746,14 @@ local function OnSessionReset(reason)
         return
     end
 
-    xrr_session_cleanup()
-    XrrNet():SetPendingError(msg)
-    if db.actor then
-        news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
-    end
-    CreateTimeEvent(0, "xrr_session_reset_kick", 0, function()
-        exec_console_cmd("disconnect")
-        return true
-    end)
+    disconnect_with_error(msg, "xrr_session_reset_kick")
 end
 
 -- The co-op rejoin boot completed into fake_start with the session already gone.
 local function OnCoopBootLost()
     local msg = game.translate_string("ui_xrr_session_lost_during_load")
     log("[xrRazom] OnCoopBootLost — stranded in fake_start, returning to main menu")
-
-    xrr_session_cleanup()
-    XrrNet():SetPendingError(msg)
-    if db.actor then
-        news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
-    end
-    CreateTimeEvent(0, "xrr_coop_boot_lost_kick", 0, function()
-        exec_console_cmd("disconnect")
-        return true
-    end)
+    disconnect_with_error(msg, "xrr_coop_boot_lost_kick")
 end
 
 local function OnSessionLost(reason)
