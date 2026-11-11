@@ -553,9 +553,10 @@ BOOL CActor::net_Spawn(CSE_Abstract* DC)
 	if (!inherited::net_Spawn(DC)) return FALSE;
 
 	CSE_ALifeTraderAbstract* pTA = smart_cast<CSE_ALifeTraderAbstract*>(e);
-	// The on_game_load that inherited::net_Spawn fired has already given a new game
-	// its faction money, which m_dwMoney (the base profile's) must not overwrite.
-	if (get_money() == 0)
+	// xrRazom: a peer's new character gets its faction money from the on_game_load that
+	// inherited::net_Spawn fired, with no fake_start save/load after it to reconcile, so
+	// m_dwMoney (the base profile's) must not overwrite it.
+	if (!xrr_peer_world() || get_money() == 0)
 		set_money(pTA->m_dwMoney, false);
 
 	//.	if(	TRUE == E->s_flags.test(M_SPAWN_OBJECT_LOCAL) && TRUE == E->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
