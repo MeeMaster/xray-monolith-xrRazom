@@ -8,41 +8,41 @@
 -- Top-level m_data keys that belong to the peer alone; a key absent here stays
 -- empty every session. Never list a key another channel replicates live.
 manifest = {
-	-- Skill System (haru_skills) — skill name → level.
-	"skills_levels",
+    -- Skill System (haru_skills) — skill name → level.
+    "skills_levels",
 
-	-- Doom-like weapon inspection — section name → seen flag.
-	"inspected_weapons",
+    -- Doom-like weapon inspection — section name → seen flag.
+    "inspected_weapons",
 
-	-- Psy health (arszi_psy).
-	"psy_table",
+    -- Psy health (arszi_psy).
+    "psy_table",
 
-	-- Body Health System head-injury state (zzz_player_injuries).
-	"head_tbl",
+    -- Body Health System head-injury state (zzz_player_injuries).
+    "head_tbl",
 
-	-- Campfires seen on the map — keyed by world ids, valid on both machines.
-	"visited_campfires",
+    -- Campfires seen on the map — keyed by world ids, valid on both machines.
+    "visited_campfires",
 
-	-- SortingPlus favourite / junk marks — keyed by item SECTION, not id.
-	"rax_favorite_itms",
-	"rax_junk_itms",
+    -- SortingPlus favourite / junk marks — keyed by item SECTION, not id.
+    "rax_favorite_itms",
+    "rax_junk_itms",
 
-	-- BaS NVG scope toggle.
-	"snk_bas_nvg_flag",
+    -- BaS NVG scope toggle.
+    "snk_bas_nvg_flag",
 
-	-- Per-weapon-section ADS / grenade-mode FOV overrides (scope_fov_mcm).
-	"snk_saved_hud_fov",
-	"snk_saved_gl_fov",
+    -- Per-weapon-section ADS / grenade-mode FOV overrides (scope_fov_mcm).
+    "snk_saved_hud_fov",
+    "snk_saved_gl_fov",
 
-	-- Radio tuning frequency (item_radio).
-	"RF_freq",
+    -- Radio tuning frequency (item_radio).
+    "RF_freq",
 
-	-- "Angered the garrison" flags (Bar peace zone, Duty outpost).
-	"gameplay_peace_zone",
-	"gameplay_duty_outpost_storage_data",
+    -- "Angered the garrison" flags (Bar peace zone, Duty outpost).
+    "gameplay_peace_zone",
+    "gameplay_duty_outpost_storage_data",
 
-	-- Artefact perk cooldowns (perk_based_artefacts), on a campaign-absolute timebase.
-	"perk_based_artefacts_cooldowns",
+    -- Artefact perk cooldowns (perk_based_artefacts), on a campaign-absolute timebase.
+    "perk_based_artefacts_cooldowns",
 }
 
 -- Keys whose table mixes peer-owned with host/transient state: key → the sub-keys
@@ -52,14 +52,14 @@ sub_filter = {}
 -- Call from on_game_start: the engine reads the manifest when the sweep arms.
 -- `subs` nil means the key travels whole.
 function register(key, subs)
-	for _, k in ipairs(manifest) do
-		if k == key then
-			if subs then sub_filter[key] = subs end
-			return
-		end
-	end
-	manifest[#manifest + 1] = key
-	sub_filter[key] = subs
+    for _, k in ipairs(manifest) do
+        if k == key then
+            if subs then sub_filter[key] = subs end
+            return
+        end
+    end
+    manifest[#manifest + 1] = key
+    sub_filter[key] = subs
 end
 
 -- Log per-sweep timing once a minute.
@@ -78,69 +78,69 @@ local MAX_DEPTH = 8
 local CTIME_TAG = "__xrr_ctime"
 
 local function decode_value(v, depth)
-	if type(v) ~= "table" then
-		return v
-	end
-	if v[CTIME_TAG] then
-		return utils_data.CTime_from_table(v[CTIME_TAG])
-	end
-	if depth <= 0 then
-		return v
-	end
-	local out = {}
-	for k, sub in pairs(v) do
-		out[k] = decode_value(sub, depth - 1)
-	end
-	return out
+    if type(v) ~= "table" then
+        return v
+    end
+    if v[CTIME_TAG] then
+        return utils_data.CTime_from_table(v[CTIME_TAG])
+    end
+    if depth <= 0 then
+        return v
+    end
+    local out = {}
+    for k, sub in pairs(v) do
+        out[k] = decode_value(sub, depth - 1)
+    end
+    return out
 end
 
 -- No Lua caller: the engine reads both in one call when the sweep arms, so the
 -- two cannot drift apart within a session.
 function xrr_peer_mdata_manifest()
-	return manifest, sub_filter
+    return manifest, sub_filter
 end
 
 -- No Lua caller; needs a live world. Refreshes keys a mod rebuilds in save_state and
 -- aliases live tables into m_data for the sweep. Fired on the real m_data: mods
 -- read get_state(), not the callback argument.
 function xrr_peer_mdata_prime()
-	SendScriptCallback("save_state", alife_storage_manager.get_state())
+    SendScriptCallback("save_state", alife_storage_manager.get_state())
 end
 
 -- No save_state fire here: at world-create those bodies would read a db.actor
 -- that does not exist yet.
 function xrr_peer_mdata_apply(surrogate)
-	local m = alife_storage_manager.get_state()
+    local m = alife_storage_manager.get_state()
 
-	local n = 0
-	for _, key in ipairs(manifest) do
-		local v = surrogate[key]
-		if v ~= nil then
-			local subs = sub_filter[key]
-			if subs then
-				-- Merge, never replace: the rest of a filtered key is the half the peer
-				-- rebuilds locally (e.g. EF's nls_storage).
-				local live = m[key]
-				if type(live) ~= "table" then
-					live = {}
-					m[key] = live
-				end
-				for _, sub in ipairs(subs) do
-					if v[sub] ~= nil then
-						live[sub] = decode_value(v[sub], MAX_DEPTH - 1)
-					end
-				end
-			else
-				m[key] = decode_value(v, MAX_DEPTH)
-			end
-			n = n + 1
-		end
-	end
-	-- Every declared rider key gets a table before load_state, so each mod aliases
-	-- one the later riders reach.
-	if xrr_item_mdata_ensure_tables then xrr_item_mdata_ensure_tables(m) end
-	SendScriptCallback("load_state", m)
-	return n
+    local n = 0
+    for _, key in ipairs(manifest) do
+        local v = surrogate[key]
+        if v ~= nil then
+            local subs = sub_filter[key]
+            if subs then
+                -- Merge, never replace: the rest of a filtered key is the half the peer
+                -- rebuilds locally (e.g. EF's nls_storage).
+                local live = m[key]
+                if type(live) ~= "table" then
+                    live = {}
+                    m[key] = live
+                end
+                for _, sub in ipairs(subs) do
+                    if v[sub] ~= nil then
+                        live[sub] = decode_value(v[sub], MAX_DEPTH - 1)
+                    end
+                end
+            else
+                m[key] = decode_value(v, MAX_DEPTH)
+            end
+            n = n + 1
+        end
+    end
+    -- Every declared rider key gets a table before load_state, so each mod aliases
+    -- one the later riders reach.
+    if xrr_item_mdata_ensure_tables then xrr_item_mdata_ensure_tables(m) end
+    SendScriptCallback("load_state", m)
+    return n
 end
 
 _G.xrr_peer_mdata_apply    = xrr_peer_mdata_apply

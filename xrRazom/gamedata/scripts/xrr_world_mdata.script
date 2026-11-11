@@ -8,18 +8,18 @@
 
 -- WORLD-class m_data keys the host owns and peers only read.
 manifest = {
-	-- Player-deployed stashes, id → item section (Craft From Stashes et al.).
-	"player_created_stashes",
+    -- Player-deployed stashes, id → item section (Craft From Stashes et al.).
+    "player_created_stashes",
 
-	-- Hideout Furniture workbench → its hidden box; mods walk the whole table.
-	"workshop_stashes",
+    -- Hideout Furniture workbench → its hidden box; mods walk the whole table.
+    "workshop_stashes",
 
-	-- Anomalous Stash: the one shared hidden box, and the set of placed backpacks.
-	"anomalous_hidden_stash",
-	"anomalous_stashes",
+    -- Anomalous Stash: the one shared hidden box, and the set of placed backpacks.
+    "anomalous_hidden_stash",
+    "anomalous_stashes",
 
-	-- Multifetch item lists, built only by the host's offer setup.
-	"multifetch_data",
+    -- Multifetch item lists, built only by the host's offer setup.
+    "multifetch_data",
 }
 
 -- Must match VALUE_DEPTH engine-side — both walks bottom out together or the
@@ -31,25 +31,25 @@ local MAX_DEPTH = 8
 local appliers = {}
 
 function on_apply(key, fn)
-	appliers[key] = fn
+    appliers[key] = fn
 end
 
 -- The manifest as a flat array — C++ reads it once when the rotation arms.
 function xrr_world_mdata_manifest()
-	return manifest
+    return manifest
 end
 
 -- Peer: replaced wholesale with no merge; a peer-local edit is meant to be
 -- overwritten on the next rotation.
 function xrr_world_mdata_apply(key, value)
-	local m = alife_storage_manager.get_state()
-	if value ~= nil then
-		m[key] = xrr_mdata_decode(value, MAX_DEPTH)
-	else
-		m[key] = nil
-	end
-	local fn = appliers[key]
-	if fn then fn(m[key]) end
+    local m = alife_storage_manager.get_state()
+    if value ~= nil then
+        m[key] = xrr_mdata_decode(value, MAX_DEPTH)
+    else
+        m[key] = nil
+    end
+    local fn = appliers[key]
+    if fn then fn(m[key]) end
 end
 
 _G.xrr_world_mdata_manifest = xrr_world_mdata_manifest
