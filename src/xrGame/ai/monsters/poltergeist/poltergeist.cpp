@@ -245,7 +245,6 @@ void CPoltergeist::update_detection()
 				m_current_detection_level += add;
 				m_det_local               += add;
 			}
-			m_last_actor_pos = actor_pos;
 		}
 
 		// The nearest avatar feeds its peer's screen (m_det_proxy) and the AI level. With 3+
@@ -284,11 +283,12 @@ void CPoltergeist::update_detection()
 	}
 	else if (time_passed_sec >= 2.f)
 	{
-		if (Actor() && Actor()->g_Alive())
-			m_last_actor_pos = Actor()->Position();
 		m_last_threat_id = u16(-1);
 		m_det_proxy = 0.f;
 	}
+
+	if (time_passed_sec != 0.f && Actor() && Actor()->g_Alive())
+		m_last_actor_pos = Actor()->Position();
 
 	float const decay = time_passed_sec * get_detection_loose_speed();
 

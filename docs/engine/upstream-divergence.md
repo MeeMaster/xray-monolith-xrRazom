@@ -62,6 +62,7 @@ session exists, and host and peer must run identical sources.
 | R3 | Mod script rewrites | `CScriptStorage::reinit` / `do_file` (`script_storage.cpp`) → `xrr_rewrite_script_source`; `1819f105b` | Every script load applies the `configs\xrr_rewrites\*.ltx` exact-string rewrites (gamma_ai, nta_brain_game, silent_kills, trader_autoinject, useful_idiots) and adds a `package.loaders` searcher. The rewritten text keeps solo semantics, but solo runs rewritten mod source with a Lua call per rewritten check | accepted |
 | R4 | Per-event bookkeeping | `xrr_vehicle_is_kinematic` per `PhDataUpdate` step, car / car-weapon / damage maps (`Car.cpp`), `xrr_on_alife_entity_release`, `xrr_on_object_net_spawn`, missile / heli / artifact sets, `TransferInfo` → `send_info_portion` | A hash lookup or set insert per event; the actor's info portions build a writer addressed to zero peers | accepted |
 | R5 | Name-translation map | `TranslateName` (`xrServer_Objects_ALife_Monsters.cpp`) → `xrr_note_name_translation`; `bca999231` | A lock and a map insert per translated name (capped at 8192); names translate at NPC load, often before a session starts, so the map must fill regardless | accepted |
+| R6 | Per-player poltergeist detection, psy-hit target, monster enemy memory | `CPoltergeist::update_detection`, `apply_local_detection_effect` (`poltergeist.cpp`; `3029e05a5`); `CControllerPsyHit` (`controller_psy_hit.cpp`; `e0d83b836`), `CController::net_Relcase` (`17f7d3036`); `CMonsterEnemyMemory::update`, `find_best_enemy` (`monster_enemy_memory.cpp`; `e0d83b836`) | Solo takes vanilla's answer: the only candidate is the actor. Left over: the tint threshold is `factor > 0.001` for vanilla's `level > 0.01`, the same at `detection_success_level = 10` and different only for the black poltergeist (`0.0`) below level 0.01; `death_glide_start` draws the fire particles before hiding the HUD and starts the sound after the weapon block, in one frame; a dead actor no longer feeds sound memory. User decision 2026-11-11. `update_detection` is a ~130-line hunk in an upstream function, a merge cost | accepted |
 
 ## Fixes
 
@@ -97,13 +98,13 @@ Correct with no co-op at all; each is portable to upstream as-is.
 | X26 | A click elsewhere left an edit box uncommitted | `CDialogHolder::IR_UIOnKeyboardPress` (`UIDialogHolder.cpp`); `dcacad3ac` (medium confidence) |
 | X27 | A dead actor's sight turned a poltergeist into a crow | `CPoltergeist::UpdateCL` (`poltergeist.cpp`); `53c875c4c` (medium confidence) |
 | X28 | An NPC-held flare or flashlight could attach to the player HUD | `CFlare::OnStateSwitch` (`flare.cpp`), `CFlashlight::OnStateSwitch`; `5e2d602e5` (low confidence) |
+| X29 | A dead poltergeist, or one whose actor died, left its last value in the actor's visibility map | `CPoltergeist::update_detection` (`poltergeist.cpp`), `SetActorVisibility(ID(), 0)` on a failed `check_work_condition`; `3029e05a5` (medium confidence) |
 
 ## Owed
 
 | Id | Edit | Function (file), commit | Solo / host effect | Fix |
 | --- | --- | --- | --- | --- |
 | L2 | Disabled zone particles | `CCustomZone::net_Spawn` (`CustomZone.cpp`); `fdddf4c77` via merge `450270b66` | `\|\| !xrr_zone_state_is_remote()` is always true off-peer, so a zone loaded disabled plays idle particles in solo and on the host; on MT it undoes upstream's `034bcccb9` | Restore plain `if (IsEnabled())` |
-| L4 | Poltergeist detection, controller psy-hit | `CPoltergeist::update_detection`, `get_post_process_factor`, `apply_local_detection_effect` (`poltergeist.cpp`; `3029e05a5`); `CControllerPsyHit::check_start_conditions`, `tube_can_target` (`controller_psy_hit.cpp`; `e0d83b836`), `CController::net_Relcase` (`17f7d3036`); `CMonsterEnemyMemory::update` (`e0d83b836`) | `m_last_actor_pos` is not refreshed during an ignore window; the tint threshold moved from `level > 0.01` to `factor > 0.001` and a failed `check_work_condition` also sets `SetActorVisibility(0)`. Psy-hit targets `xrr_pick_player_target` (in solo, the actor if alive) and deactivates when its target is released. A dead actor no longer feeds monster sound memory | Review against upstream |
 | L5 | Money on spawn | `CActor::net_Spawn` (`Actor_Network.cpp`); `9e5571a32` | Money is set only when the balance is 0, so a balance Lua gave earlier beats the saved one | Gate on session |
 | L6 | Weapon schedule distance | `CWeapon::shedule_Scale` (`Weapon.cpp`); `e71553f5d` | Any held weapon schedules by its owner's distance, not its own; near-zero visible effect | Owner path only when `xrr_nearest_peer_dist_sq() >= 0` |
 | L7 | ini CRC on every load | `CInifile::record_loaded_file` (`xrCore/Xr_ini.cpp`); `9c5fdf4fe` | Every ini load CRCs the file and inserts into a map, used only by the HELLO config diff | Gate or make lazy |
@@ -117,4 +118,4 @@ None: every row has a status. Work the decisions left behind:
 - S1: move the scope byte off the version number.
 - E4: the fallback to upstream's driver animation set.
 - R1–R4: one Optick capture of a solo session.
-- L2, L4–L10.
+- L2, L5–L10.
