@@ -40,6 +40,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [guides/hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
 | [plans/code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects from the docs cleanup, to revalidate and fix |
+| [known-debt.md](known-debt.md) | reference | Structural debt in the C++ known and not fixed yet (deferred-queue clocks, join latches, two squad systems, two creation ledgers, oversized files, manager null checks, gesture table, mixed conventions), each with where it lives and the direction |
 
 ## designs/architecture/
 
