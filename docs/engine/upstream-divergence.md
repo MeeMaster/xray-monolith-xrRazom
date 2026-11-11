@@ -107,7 +107,6 @@ Correct with no co-op at all; each is portable to upstream as-is.
 | L2 | Disabled zone particles | `CCustomZone::net_Spawn` (`CustomZone.cpp`); `fdddf4c77` via merge `450270b66` | `\|\| !xrr_zone_state_is_remote()` is always true off-peer, so a zone loaded disabled plays idle particles in solo and on the host; on MT it undoes upstream's `034bcccb9` | Restore plain `if (IsEnabled())` |
 | L5 | Money on spawn | `CActor::net_Spawn` (`Actor_Network.cpp`); `9e5571a32` | Money is set only when the balance is 0, so a balance Lua gave earlier beats the saved one | Gate on session |
 | L7 | ini CRC on every load | `CInifile::record_loaded_file` (`xrCore/Xr_ini.cpp`); `9c5fdf4fe` | Every ini load CRCs the file and inserts into a map, used only by the HELLO config diff | Gate or make lazy |
-| L8 | Last-chance values overwritten every tick | `xrr_wounded_on_condition_update` → `CEntityCondition::xrr_set_last_chance` (`EntityCondition.h`, `ActorCondition.cpp`); `12ba633d7` | Every solo actor condition tick sets `m_fKillHitTreshold`, `m_fLastChanceHealth` and `m_fInvulnerableTimeDelta` to 0. Anomaly's ltx has them at 0, so vanilla is unaffected, but a mod that sets them loses its values | Save the configured values at spawn and restore those instead of 0, or write only while armed |
 | L9 | Artefact shell activation | `CArtefact` `UpdateOnFrame` (`Artefact.cpp`); `f32d720af` | `Activate(false, true)` on an inactive shell before the path-follow acceleration; probably unreachable in solo (low confidence) | Gate on peer world, or confirm unreachable |
 
 ## Open decisions
@@ -115,4 +114,4 @@ Correct with no co-op at all; each is portable to upstream as-is.
 None: every row has a status. Work the decisions left behind:
 - E4: the fallback to upstream's driver animation set.
 - R1–R4: one Optick capture of a solo session.
-- L2, L5, L7–L9.
+- L2, L5, L7, L9.

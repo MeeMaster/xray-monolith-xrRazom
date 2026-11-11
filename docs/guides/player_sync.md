@@ -864,7 +864,10 @@ in `sync/xrr_wounded.cpp`'s constants block:
 **The lethal clamp is the engine's dormant last-chance mechanism.** `xrr_wounded_on_condition_update`
 (around `inherited::UpdateCondition()` in `CActorCondition::UpdateCondition`) re-asserts
 `CEntityCondition::xrr_set_last_chance(ENTER_T, FLOOR_HP, INVUL_S)` every tick while armed and not
-wounded, and zeros otherwise, so a wounded or unarmed player dies as in vanilla. A falling edge across
+wounded, and zeros while armed and wounded, so a wounded player can still die. On the first unarmed
+tick it reloads vanilla's `actor_thd_<difficulty>` values (`restore_two_hits_death`, as
+`CActor::OnDifficultyChanged` does) and writes nothing after, so solo keeps a mod's two-hits-death
+settings. A falling edge across
 `ENTER_T` also enters; the cause byte (`XRR_WCAUSE_LETHAL_CLAMP` or `XRR_WCAUSE_THRESHOLD`) only reaches
 the log. Script health writes go through the wounded seam
 ([scripted health writes](../engine/actor-avatar-npc.md#scripted-health-writes-and-death)).
@@ -1129,8 +1132,8 @@ Wounded and rescue:
   downed player; rescue on held F; a flat revive health, not scaled by medkit tier; fully disarmed
   while wounded; no special PvP or friendly-fire rules; the only failure clock is the bleed-out.
 - **The engine clamp, not a hand-rolled death veto.** Entry drives `killing_hit_treshold`,
-  `last_chance_health` and `invulnerable_time` (all 0 in Anomaly's `actor.ltx`); zeroing them restores
-  vanilla exactly. Damage is staged and applied on the condition tick, so that one seam sees the lethal
+  `last_chance_health` and `invulnerable_time` (vanilla's two-hits-death, all 0 in Anomaly's
+  `actor.ltx`); disarming reloads the difficulty's own values. Damage is staged and applied on the condition tick, so that one seam sees the lethal
   delta before it commits.
 - **Wounded is state, not an event.** It rides the movement word that picks the crawl, so state and
   pose arrive in one packet. Do not add a join seed or an edge-driven wounded set.
