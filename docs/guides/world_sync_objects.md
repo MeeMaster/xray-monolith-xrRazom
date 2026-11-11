@@ -762,8 +762,8 @@ Engine seams (`CustomZone.cpp`):
   `SwitchZoneState`, and its phase is this machine's `m_StartTime`. `GoEnabledState` / `GoDisabledState`
   themselves are not gated; `CZoneCampfire::turn_on_script` / `turn_off_script` call them, which on a peer
   only happens as the host's interact apply.
-- `CCustomZone::net_Spawn` starts idle particles only if the zone is enabled or not remote: one that
-  arrives disabled must not start particles `Disable()` would never stop.
+- Upstream's `CCustomZone::net_Spawn` starts idle particles only for an enabled zone, which also covers a
+  peer's zone that arrives disabled: particles started there are ones `Disable()` would never stop.
 - `CCustomZone::OnStateSwitch` calls `xrr_on_zone_state_switch(this, old, new)` after the assignment.
 - `CCustomZone::shedule_Scale` measures from the nearer of the host camera and the nearest peer. Only
   `shedule_Update` notices objects, asks `anomaly_on_before_activate` and wakes the zone, and vanilla

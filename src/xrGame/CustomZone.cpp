@@ -419,10 +419,7 @@ BOOL CCustomZone::net_Spawn(CSE_Abstract* DC)
 
 	setEnabled(TRUE);
 
-	// xrRazom: a peer's zone can arrive disabled (the cut carries the host's client data, and load()
-	// restored eZoneStateDisabled). Idle particles started here would never stop: Disable() early-outs
-	// on disabled -> disabled. A later enable plays them itself.
-	if (IsEnabled() || !xrr_zone_state_is_remote())
+	if (IsEnabled())
 		PlayIdleParticles();
 
 	m_iPreviousStateTime = m_iStateTime = 0;
