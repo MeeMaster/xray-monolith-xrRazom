@@ -662,6 +662,13 @@ also reads `db.storage[id].object`, so the registration stays even if helicopter
 Only `AC_ID` reaches the actor branch, and that branch refuses a same-community actor too. So a peer of
 the heli's own faction never draws its fire, exactly as the local player would not.
 
+**Vanilla: `actor_always_enemy` is read in the actor branch alone.** A heli section with it (vanilla's
+two Monolith helis, New Tasks' Skyfall heli) fires on the actor on sight; anyone else must have hit it
+first. **xrRazom:** for such a heli the wrapper runs `is_enemy` under the avatar's full identity
+(`XrrPlayerIdentityCall`), so the avatar takes the actor branch and gets the player's verdict. Other
+helis keep the `IsStalker` swap, because the actor branch reads the pstor `heli_enemy_flag`, while
+`heli_binder:on_hit` flags an avatar in `db.storage`. †
+
 ### Anomalies
 
 **Vanilla: an anomaly activates only for stalkers, monsters and bolts.**

@@ -290,8 +290,8 @@ local function patch_combat_ignore_proxy_bypass()
 
     local orig_ignore_overrides = xr_combat_ignore.ignore_enemy_by_overrides
     -- Per (NPC, candidate) per think, per frame in some mods: no C++ call without peers.
-    -- Under that avatar's identity the condlists judge it as the player; elsewhere
-    -- (heli, minigun) they would read the host's state, so the avatar stays unignored.
+    -- Under that avatar's identity (an actor_always_enemy heli among the callers) the
+    -- condlists judge it as the player; elsewhere they would read the host's state.
     xr_combat_ignore.ignore_enemy_by_overrides = function(obj, enemy, no_check_job)
         if XrrPeerCount > 0 and enemy and enemy:id() ~= AC_ID
             and XrrPlayers():IsPlayerDummy(enemy:id()) then
@@ -448,7 +448,14 @@ local function patch_combat_ignore_proxy_bypass()
         local orig_heli_is_enemy = heli_cls.is_enemy
         function heli_cls:is_enemy(obj)
             if XrrPeerCount > 0 and obj and XrrPlayers():IsPlayerDummy(obj:id()) then
-                local ok, result = call_with_proxy_isstalker(orig_heli_is_enemy, self, obj)
+                local ok, result
+                -- actor_always_enemy is read in the AC_ID branch alone. Only then: that branch
+                -- reads the pstor heli_enemy_flag, not the db.storage one on_hit sets on an avatar.
+                if self.actor_always_enemy then
+                    ok, result = pcall(call_with_player_identity, obj, orig_heli_is_enemy, self, obj)
+                else
+                    ok, result = call_with_proxy_isstalker(orig_heli_is_enemy, self, obj)
+                end
                 if not ok then
                     log("[xrRazom][combat] heli_combat:is_enemy crashed: " .. tostring(result))
                     return false
@@ -671,6 +678,16 @@ function alive_players()
     local proxies = alive_proxies()
     for i = 1, #proxies do out[#out + 1] = proxies[i] end
     return out
+end
+
+-- A downed player still passes alive(), and vanilla IsWounded tests stalkers only.
+function player_downed(id)
+    local P = XrrPlayers()
+    if id == 0 then return P:IsLocalWounded() end
+    for i = 1, P:GetPeerCount() do
+        if P:GetPeerLocalIdAt(i) == id then return P:IsPeerWoundedAt(i) end
+    end
+    return false
 end
 
 function nearest_player_obj(pos)
