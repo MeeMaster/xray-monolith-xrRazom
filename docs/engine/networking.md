@@ -28,7 +28,7 @@ The message table, wire format and handshake rules are in CLAUDE.md → *Message
   the host's level change, the peer's same-level rejoin, `Level().Send` inline.
 - [Sending](#sending) — failed sends, reach, the shared recipient buffer, solo as host, throws.
 - [The world clock](#the-world-clock) — reading it mid-frame, sub-minute corrections, `TIME_SYNC`,
-  the world-create seed, the ChangeLevel drift.
+  the world-create seed, the ChangeLevel drift, forced vs deferred weather.
 - [The host's NPC stream rates](#the-hosts-npc-stream-rates) — crows and the scope wedge's three copies.
 - [The game type stays single](#the-game-type-stays-single) — what a non-`single` type would switch,
   the MP branches xrRazom reimplements, the `&&` co-guard, what the guards cost.
@@ -337,6 +337,21 @@ ship an elapsed time and subtract it from the receiver's fields. Ship the absolu
 anchor and `set()` them verbatim, as the emission anchor does in
 `xrRazom/gamedata/scripts/xrr_patch_weather.script`.
 
+### Weather keyframes
+
+**Vanilla: an unforced weather switch waits for the next weather keyframe.**
+`CEnvironment::SetWeather(name, forced)` (`Environment.cpp`) always sets the cycle name:
+- `forced == false`: it swaps `CurrentWeather` (when no weather effect runs) and nothing else. The two
+  blended keyframes stay. `SelectEnvs` picks the next keyframe from the new cycle only when the game
+  time passes the current target keyframe.
+- `forced == true`: it also calls `Invalidate()` and `SelectEnvs(fGameTime)`, so both keyframes come
+  from the new cycle at once.
+
+**xrRazom:** a machine that always forces runs ahead of one that defers. The peer therefore passes
+the host's own `forced` flag through (`OnWeatherChanged` in `xrr_patch_weather.script`). On a synced
+clock an unforced change then folds in at the same keyframe as the host's. When the join carries a
+running weather effect, the peer forces the cycle before starting the effect (`net/xrr_rpc_world.cpp`).
+
 ## The host's NPC stream rates
 
 The host sends creature state to peers in `ALIFE_NPC_STATE_BULK`, encoded per tick by
@@ -456,7 +471,7 @@ xrr predicate is conjoined to it:
 - `CEntityAlive::Die` (`entity_alive.cpp`): `IsGameTypeSingle() && !xrr_is_remote_authored_or_corpse(this)`
   before `RELATION_REGISTRY().Action(… KILL)`;
 - `MainMenu.cpp`: `IsGameTypeSingle() && !xrr_has_active_peers()` for the pause
-  ([ui-dxml-fonts.md](ui-dxml-fonts.md#the-main-menu)).
+  ([ui.md](ui.md#the-main-menu)).
 
 **xrRazom: what the guards cost, and the workarounds.**
 - `CInventoryItem::net_Export` bails under the guard, so `CSE_ALifeInventoryItem::UPDATE_Read`'s

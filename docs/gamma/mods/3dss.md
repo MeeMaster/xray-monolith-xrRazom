@@ -28,7 +28,7 @@ and transition with the magnifier AUG active: its range became 42.86–40, so sc
 max until an addon change rebuilt it. A host loading a save builds its inventory before Lua's first
 update, so it never saw it; single-player can hit it when a weapon comes online while a magnifier
 weapon is drawn. Fixed in the engine, not in the mod: the hud_adjust entry in
-`docs/engine/render-physics-anim.md`; verified on a GAMMA peer. Which peer call rebuilds the K98 after the AUG claims the mode
+`docs/engine/rendering.md`; verified on a GAMMA peer. Which peer call rebuilds the K98 after the AUG claims the mode
 was not pinned; the engine fix does not depend on it.
 
 ## Shader swaps from NPC slot changes

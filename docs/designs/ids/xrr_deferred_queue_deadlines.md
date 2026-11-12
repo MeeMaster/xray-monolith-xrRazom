@@ -6,7 +6,7 @@ the normal paths of the rest; their waiting states were not forced †.
 
 The host sends most state once, so a queued entry dropped at its deadline is lost for the session. The
 rule, and the queues already bounded by invalidation edges or frame deadlines, are in
-[deferred and id-keyed queues](../engine/alife-objects-ids.md#deferred-and-id-keyed-queues).
+[deferred and id-keyed queues](../../engine/alife-objects-ids.md#deferred-and-id-keyed-queues).
 
 ## What a deadline is exposed to
 
@@ -14,7 +14,7 @@ Load length and frame rate vary widely across machines and mod sets, and each cl
 
 - **`Device.dwTimeGlobal` is the frame's start.** An entry stamped in frame N is first tested in frame
   N+1 with an age equal to frame N's whole length. A peer's join frames last 10–30 s
-  ([frame time during a join](../engine/threads-timing.md#frame-time-during-a-join)), and a host's
+  ([frame time during a join](../../engine/threads-timing.md#frame-time-during-a-join)), and a host's
   frame that replays a deferred `CLIENT_READY` has been logged at 13.3 s. An entry stamped at a
   frame's start by work done late in that frame is already old when it is created.
 - **`Device.dwTimeGlobal` is frozen during a load.** An entry stamped on it before or during a load

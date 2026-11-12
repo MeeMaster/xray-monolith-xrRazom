@@ -33,7 +33,7 @@ Firing the open callback on the host for a peer is safe only because of several 
 Listeners do not filter on `who`; only `ui_inventory` checks `who:id() == AC_ID`. The guards
 are `IsInvbox`, the sound mute, the `xrr_host_box_open_for_peer()` flag, and per-mod shims like
 this one. If such shims pile up, a scoped `db.actor` swap is the general mechanism
-([the identity swap](../../engine/actor-avatar-npc.md#the-identity-swap)).
+([the identity swap](../../engine/actor-and-avatar.md#the-identity-swap)).
 
 ## Open
 

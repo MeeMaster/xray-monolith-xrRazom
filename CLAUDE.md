@@ -167,15 +167,22 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
 
 `docs/engine/` holds engine and vanilla behaviour by subject, with xrRazom's additions; each fact names the code it describes. Read the matching doc before changing that area:
 
-- `docs/engine/actor-avatar-npc.md` — the actor's movement and health, the peer avatar and how code and Lua see it, hits, mirror NPCs, monster abilities, NPC refresh.
+- `docs/engine/actor-and-avatar.md` — the actor's movement and health, the peer avatar and how code and Lua see it, hits.
+- `docs/engine/mirror-npcs.md` — what a mirror NPC still runs, monster abilities on mirrors, NPC refresh and interpolation, bones and perception on the host.
+- `docs/engine/npcs-against-players.md` — how host NPCs choose, hold, see, aim at and shoot a player; the Lua enemy filter; GAMMA stealth.
 - `docs/engine/build-configs.md` — which builds evaluate `VERIFY`, what the shipping build does not check, cross-module include paths, the vanilla 1.5.3 commit.
 - `docs/engine/alife-objects-ids.md` — ids, spawning and registering, release and destroy, online/offline switching, saving, items.
 - `docs/engine/lua-script-env.md` — the Lua VM, globals and namespaces, luabind binding rules, callbacks, monkey-patching (`xrr_patch_*`), engine lifecycle from Lua.
-- `docs/engine/networking.md` — network threads, the dispatch pumps and when a message may dispatch, sending and reach, clock sync, the NPC stream, wire traps.
-- `docs/engine/render-physics-anim.md` — objects never drawn after a load-time spawn, outfit visuals and bone callbacks, torso hold clips, corpse and grab physics, throws, weather switching, the `rs_stats` profiler.
+- `docs/engine/networking.md` — network threads, the dispatch pumps and when a message may dispatch, sending and reach, clock sync and weather keyframes, the NPC stream, wire traps.
+- `docs/engine/rendering.md` — objects never drawn after a load-time spawn, outfit visuals, attachments and bone callbacks, the first-person camera and HUD.
+- `docs/engine/animation.md` — the actor's torso hold clips, full-body gestures, HUD hand animations.
+- `docs/engine/physics.md` — corpse and grab physics, ragdoll playback, throws, the live creature's capsule, collision damage.
+- `docs/engine/profiling.md` — the `rs_stats` frame profiler, Optick threads in `ProfiledDX11`.
 - `docs/engine/threads-timing.md` — the MT frame and what runs on which thread, the scheduler's two queues, Lua on workers, which xrRazom hooks run on a worker (and the rules for a new one), the threading console variables, the level loader, frame time during a join, MT upstream merges. The MT track's standing decisions and merge record are in `docs/mt/`.
 - `docs/engine/upstream-divergence.md` — every ungated engine change from upstream (fixes, features, formats) and the ones still owed a gate or a restore; the upstream-merge checklist.
-- `docs/engine/ui-dxml-fonts.md` — script windows and their callbacks, the Lua inventory and trade windows, dxml and XML loading, the options store and console variables, map spots, fonts and HUD text.
+- `docs/engine/ui.md` — script windows and their callbacks, the Lua inventory and trade windows, the main menu, map spots, fonts and HUD text.
+- `docs/engine/config-loading.md` — dxml and XML loading, string tables, ltx and DLTX loading, system ini reloads.
+- `docs/engine/options-store.md` — the options store and console variables.
 - `docs/engine/vanilla-game-logic.md` — info portions and their replication, the encyclopedia funnel, relations and goodwill, the `reset_all_relations` bug, level-transition seams, time events, level sizes.
 
 A new engine or vanilla fact goes into the matching doc, committed with the work that found it — not into memory.
@@ -294,7 +301,7 @@ Runtime script override chain (highest wins):
 2. `db/mods/*.db0` — `10_fdda` / `11_ua` = `3rd party mods\*\gamedata`
 3. loose install `gamedata\` = **repo-root `gamedata/`**, then xrMPE (never packed — an archive loses to every loose file, so under MO2 any mod would override it), then deployed `xrRazom/gamedata/` + MCM over it (no file paths overlap today)
 
-**String tables are not UTF-8.** `configs/text/{eng,rus,ukr}/*.xml` are windows-1251 without a BOM; the Edit tool writes UTF-8 and corrupts every non-ASCII byte already there (all Cyrillic, and eng's `•` bullets), so a table with non-ASCII content is spliced from PowerShell in cp1251, never edited in place — the method is in [`docs/engine/ui-dxml-fonts.md`](docs/engine/ui-dxml-fonts.md#dxml-and-xml-loading). Every new string goes into eng, rus **and** ukr, and the three locales' `<string>` counts must match afterwards.
+**String tables are not UTF-8.** `configs/text/{eng,rus,ukr}/*.xml` are windows-1251 without a BOM; the Edit tool writes UTF-8 and corrupts every non-ASCII byte already there (all Cyrillic, and eng's `•` bullets), so a table with non-ASCII content is spliced from PowerShell in cp1251, never edited in place — the method is in [`docs/engine/config-loading.md`](docs/engine/config-loading.md#dxml-and-xml-loading). Every new string goes into eng, rus **and** ukr, and the three locales' `<string>` counts must match afterwards.
 
 When hunting live script behaviour, search all three layers — the repo already contains layers 2–3 as plain files (repo-root `gamedata/`, `3rd party mods/`, `xrRazom/gamedata/`), so grep those before unpacking anything.
 

@@ -263,7 +263,7 @@ is now that doc's row-owned park (C3).
 - **Acting player.** Give C++ a scoped acting-player context, the counterpart of Lua's
   `call_with_player_identity`, so host-side credit, fees and witness checks ask "who acted" instead
   of `Actor()`.
-- **Related:** [the Lua enemy filter](../../engine/actor-avatar-npc.md#the-lua-enemy-filter), which
+- **Related:** [the Lua enemy filter](../../engine/npcs-against-players.md#the-lua-enemy-filter), which
   applies the identity swap to NPC perception.
 
 **F3: one writer per row, replace-not-merge, digests for drift.**

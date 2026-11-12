@@ -278,7 +278,7 @@ Two halves, one per language, both set from the sender E2 resolved and neither a
   machine's player.
 
 **Two uses of one identity primitive, named.** `XrrPlayerIdentityCall` already serves
-[the Lua enemy filter](../../engine/actor-avatar-npc.md#the-lua-enemy-filter), where an NPC's perception of an
+[the Lua enemy filter](../../engine/npcs-against-players.md#the-lua-enemy-filter), where an NPC's perception of an
 avatar runs vanilla's body under that avatar's identity. That is the *perceived player* ("whom is
 this NPC judging"); A5 is the *acting player* ("who did this"). The acting identity comes from the
 dispatch context; the perceived one from the NPC-side hook; a site asks the one that matches its
@@ -607,7 +607,7 @@ doc already covers.
 | [xrr_gns_lane_separation.md](xrr_gns_lane_separation.md) | a `lane` column under E1, if its trigger fires | it breaks "one ordered stream" ([world_sync_overview.md](../../guides/world_sync_overview.md#rules-every-path-follows)), which C3 and the reliable digest lean on. Its own §4 names the ordering audit as the cost; E1's classification pass is that audit's first half |
 | [xrr_script_fingerprint.md](xrr_script_fingerprint.md) | the handshake, beside the table fingerprint | none |
 | [xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md) | C3 answers its "classify the three parks": one park, the row's. Its materialize and grenade rows stay as written | none |
-| NPC-player parity (built: [NPCs against players](../../engine/actor-avatar-npc.md#npcs-against-players)) | the *perceived player* use of the identity primitive (A5) | the two uses share `XrrPlayerIdentityCall`; A5 names them so a site picks the right one |
+| NPC-player parity (built: [NPCs against players](../../engine/npcs-against-players.md#npcs-against-players)) | the *perceived player* use of the identity primitive (A5) | the two uses share `XrrPlayerIdentityCall`; A5 names them so a site picks the right one |
 | [xrr_host_authoritative_ph_logic.md](../world/xrr_host_authoritative_ph_logic.md), [xrr_psy_phantoms.md](../world/xrr_psy_phantoms.md) | A1 applied to physics-object logic and phantoms: a Lua-only simulation of host-owned state on the peer (A4 kind 1) replaced by a host fact | none |
 
 ## 6. Migration

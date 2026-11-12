@@ -3,7 +3,8 @@
 How a mirror NPC moves, fires, takes hits, uses its abilities, talks and follows as a companion on a
 peer once it exists, and how it goes away. [world_sync_creatures.md](world_sync_creatures.md) covers how a mirror is created and kept
 passive; read it first. Engine behaviour lives in
-[actor-avatar-npc.md](../engine/actor-avatar-npc.md) (mirror AI, interpolation, abilities, hits) and
+[mirror-npcs.md](../engine/mirror-npcs.md) (mirror AI, interpolation, abilities),
+[actor-and-avatar.md](../engine/actor-and-avatar.md) (hits) and
 [networking.md](../engine/networking.md) (dispatch, the NPC stream rates); this guide links there
 instead of repeating it. Paths are relative to `src/xrGame/xrRazom/` unless stated otherwise.
 
@@ -168,9 +169,9 @@ an offset plus an allowance `J`, and pushes each sample into the mirror's `NET` 
 (`apply_net_update`). The offset follows the fastest arrival; `J` (16–60 ms) covers how much later a
 typical packet comes, so the mirror renders `NET_Latency + J` behind the host and a late sample still
 arrives before the render time passes the previous one. How `J` is built and what it shifts:
-[NPC refresh and interpolation](../engine/actor-avatar-npc.md#npc-refresh-and-interpolation).
+[NPC refresh and interpolation](../engine/mirror-npcs.md#npc-refresh-and-interpolation).
 `CCustomMonster::UpdateCL` then interpolates the queue, as for any vanilla network object; the rules of
-that buffer are in [NPC refresh and interpolation](../engine/actor-avatar-npc.md#npc-refresh-and-interpolation).
+that buffer are in [NPC refresh and interpolation](../engine/mirror-npcs.md#npc-refresh-and-interpolation).
 
 - **A clock step heals the timeline.** A sample stamped more than 3000 ms behind the queue's newest
   (`TIMELINE_RESET_MS`) rebases the whole queue. A smaller backward step is nudged to one millisecond
@@ -191,7 +192,7 @@ that buffer are in [NPC refresh and interpolation](../engine/actor-avatar-npc.md
   interpolated pose: a visible twitch.
 - **The capsule follows the drawn pose.** Launcher rounds, props and the actor hit a creature's capsule,
   which only the AI path step a mirror skips would move
-  ([render-physics-anim.md](../engine/render-physics-anim.md#physics)); without a follow it stays where
+  ([physics.md](../engine/physics.md#physics)); without a follow it stays where
   the mirror spawned. `xrr_mirror_follow_capsule` (`mirror/xrr_mirror_apply.cpp`) runs from the
   live-mirror branch of `CAI_Stalker::UpdateCL` and `CBaseMonster::UpdateCL`: it feeds the stream's XZ
   velocity, keeps the body enabled and `SetPosition`s it to `Position()`. A dormant or stale mirror,
@@ -224,7 +225,7 @@ near the host's camera, so the host extends each of its distance throttles to th
 | Bone computation (MT) | the host camera's frustum | a 100 m sphere around each avatar, the crow wedge to 200 m, and the scope sightline capped at fog distance | `CalculateBonesThread`, `xrEngine/EngineThreading.cpp` |
 
 The engine facts behind each row are in
-[NPC refresh and interpolation](../engine/actor-avatar-npc.md#npc-refresh-and-interpolation).
+[NPC refresh and interpolation](../engine/mirror-npcs.md#npc-refresh-and-interpolation).
 
 - **Bones matter for AI, not only for drawing.** On the MT engine, eye and aim bones come only from
   `CalculateBonesThread`. Without the peer bubble, an NPC far from the host but near a peer gets no eye
@@ -259,7 +260,7 @@ muzzle flash and sound then come from engine code.
    NPC.
 
 `fire_mirror_shells` is shared with the avatar's `ACTOR_SHOTS`
-([replaying weapons on the avatar](../engine/actor-avatar-npc.md#replaying-weapons-on-the-avatar)).
+([replaying weapons on the avatar](../engine/actor-and-avatar.md#replaying-weapons-on-the-avatar)).
 It must respect how the vanilla weapon fires:
 - **A burst accumulates.** `state_Fire` fires as its rate-of-fire timer allows, over several frames.
   So when the weapon is already firing, the replay extends the queue (`SetQueueSize(GetQueueSize() +
@@ -293,7 +294,7 @@ machine would finish at once on the force-filled magazine. A dropped packet can 
 
 ## Hits
 
-Every hit is judged on the host. The engine half is in [Hits](../engine/actor-avatar-npc.md#hits): the
+Every hit is judged on the host. The engine half is in [Hits](../engine/actor-and-avatar.md#hits): the
 draftsman, the real `weaponID` on the wire, the six steps of a peer's hit, invulnerability against the
 hitting peer, and the hit-then-death order. This section is what xrRazom adds around it, all in
 `net/xrr_rpc_npc_hit.cpp` unless stated otherwise.
@@ -319,7 +320,7 @@ hitting peer, and the hit-then-death order. This section is what xrRazom adds ar
 - A dead target whose physics shell is active gets a zero-damage `applyHit` impulse, the ragdoll shove,
   and nothing else: no damage, no echo.
 - A live target goes through `Hit()` with the avatar as `who`, under the invulnerability rule in
-  [invulnerability and relayed hits](../engine/actor-avatar-npc.md#invulnerability-and-relayed-hits).
+  [invulnerability and relayed hits](../engine/actor-and-avatar.md#invulnerability-and-relayed-hits).
   The host's before-hit listeners run under the peer's identity (`patch_before_hit_identity_swap`,
   `xrr_patch_common.script`).
 - **The echo goes only for an applied hit.** Applied means the hit was not refused as invulnerable, and
@@ -376,7 +377,7 @@ world runs on the host. The half that observes the hit runs on the hitter's mach
 | `grok_bo` (Close Quarter Combat copy) | `set_health_ex` on the NPC, `PBA_*` dispatch, then `power = 0.0001` | Host applies it; the peer's write is refused |
 | Perk-Based Artefacts (Artefacts Reinvention) | belt perks scale damage; death perks | [Player-owned hit perks](#player-owned-hit-perks) |
 | `haru_skills` | the hitter's skill multiplier | [Player-owned hit perks](#player-owned-hit-perks) |
-| Living Fire (`tasks_the_living_fire`, New Tasks) | on Prometheus: `power = 0`, `set_health_ex(1)`; a player's first hit kills that player (the revenge); in the finale a gauss head shot releases him | `xrr_patch_nta`: the revenge runs on the hitter's own machine (the host skips it for a peer's hit), the finale only on the host (the peer skips it, and the host needs the peer's weapon to resolve). Prometheus is an invulnerable stalker, so the relayed hit still reaches his listeners ([invulnerability and relayed hits](../engine/actor-avatar-npc.md#invulnerability-and-relayed-hits)) |
+| Living Fire (`tasks_the_living_fire`, New Tasks) | on Prometheus: `power = 0`, `set_health_ex(1)`; a player's first hit kills that player (the revenge); in the finale a gauss head shot releases him | `xrr_patch_nta`: the revenge runs on the hitter's own machine (the host skips it for a peer's hit), the finale only on the host (the peer skips it, and the host needs the peer's weapon to resolve). Prometheus is an invulnerable stalker, so the relayed hit still reaches his listeners ([invulnerability and relayed hits](../engine/actor-and-avatar.md#invulnerability-and-relayed-hits)) |
 | `grok_killing_friends_reduces_goodwill` | tests `draftsman:id() == 0` or a companion | The peer's own raise records the aggression; `xrr_patch_killing_friends` runs `relation_kill_check` in the own-goodwill scope on both sides |
 | `gameplay_silent_kills`, Catspaw's `stealth_kill_detection` | credit a silent kill | Rewrite `configs/xrr_rewrites/xrr_silent_kills.ltx` (`XrrIsPlayerId`); `xrr_patch_silent_kills` turns it off on a peer, so only the host judges, and `xrr_patch_stealth_kill_detection` credits the peer |
 | Arszi's Mutants Bleeding | — | Off in GAMMA: the enabled fixes mod ships an empty `arszi_mutant_bleeding.script` |
@@ -511,7 +512,7 @@ Three channels, each for a different shape of event.
 | `MONSTER_ABILITY_EFFECT` | a one-shot effect, mostly on a peer's actor | yes | the targeted peer, or every peer |
 
 How a mirror replays a control com is in
-[monster abilities on mirrors](../engine/actor-avatar-npc.md#monster-abilities-on-mirrors).
+[monster abilities on mirrors](../engine/mirror-npcs.md#monster-abilities-on-mirrors).
 
 ### The ability byte
 
@@ -611,7 +612,7 @@ writer. Its journey is
 
 How a heli reaches a peer (rows, release, the binder mute) is in
 [classes with their own rules](world_sync_objects.md#classes-with-their-own-rules); how heli AI targets
-an avatar is in [helicopters](../engine/actor-avatar-npc.md#helicopters). This section is the live
+an avatar is in [helicopters](../engine/actor-and-avatar.md#helicopters). This section is the live
 part, in `sync/xrr_heli_sync.*` and `Helicopter.cpp` / `Helicopter2.cpp`.
 
 A `CHelicopter` is kinematic while alive: its shell is disabled, and `MoveStep` writes `XFORM`. The
@@ -674,7 +675,7 @@ vanilla and then extends the result to avatars.
 - The focus is the nearest player in meet range, stored as an id (`self.xrr_focus_id`) and resolved at
   each use, because an avatar can be released between ticks.
 - Condlists are evaluated with the avatar as "the actor"; the two conditions that ignore their argument
-  are patched ([meet, talk and conditions](../engine/actor-avatar-npc.md#meet-talk-and-conditions)).
+  are patched ([meet, talk and conditions](../engine/actor-and-avatar.md#meet-talk-and-conditions)).
   They read the avatar's safe mode (`CActor::m_bSafemode`, set from `FLAG_SAFE`) and strapped state
   (`CXrrPeerAvatar::m_xrr_strapped`, from `FLAG_STRAPPED`) through `XrrPlayers():IsProxySafemode` and
   `IsProxyWeaponStrapped`.
@@ -687,8 +688,8 @@ bulk. The sim bubble keeps the evaluator ticking near a peer.
 
 A peer talks to or trades with an NPC by claiming it with `NPC_LOCK`; the host grants or refuses.
 - **The talk gate** is `can_peer_talk_eval` (`xrr_patch_meet.script`). It judges the peer by its own
-  faction ([meet, talk and conditions](../engine/actor-avatar-npc.md#meet-talk-and-conditions)), and the
-  avatar's community is fixed globally ([class tests](../engine/actor-avatar-npc.md#class-tests)).
+  faction ([meet, talk and conditions](../engine/actor-and-avatar.md#meet-talk-and-conditions)), and the
+  avatar's community is fixed globally ([class tests](../engine/actor-and-avatar.md#class-tests)).
 - **The NPC's live state wins over its baked profile.** When `mm.use == "false"` but
   `npc:is_talk_enabled()` is true, the gate allows talk.
   - Vanilla never produces that pair, so it means a mod enabled talk (GAMMA's Modular Tweaks enables it
@@ -726,7 +727,7 @@ A peer talks to or trades with an NPC by claiming it with `NPC_LOCK`; the host g
 ### The wounded dialog
 
 The grant carries the NPC's pstor, so wounded and surrender preconditions read host state; the
-mechanism is in [wounded NPCs and dialogs](../engine/actor-avatar-npc.md#wounded-npcs-and-dialogs).
+mechanism is in [wounded NPCs and dialogs](../engine/mirror-npcs.md#wounded-npcs-and-dialogs).
 The help actions run on the host (`xrr_patch_wounded.script`):
 1. The peer's `transfer_medkit` and `transfer_medkit_to_hip` forward `"__help_wounded"`, and
    `transfer_bandage` forwards `"__help_wounded_bandage"`, through `SendQuestAccept`.
@@ -886,7 +887,7 @@ These ride `SendQuestAccept` pseudo-ids. The NPC comes from the peer's talk lock
   - Avatar ids per nick are rebuilt at most once a second and re-validated by section.
   - If `axr_beh.action_beh.execute` is missing, it logs a `printe` and installs nothing.
   - Condlists under the swap read infos through the avatar, which forwards `HasInfo` to the host actor
-    ([info portions](../engine/actor-avatar-npc.md#info-portions)).
+    ([info portions](../engine/actor-and-avatar.md#info-portions)).
 - **After the recruit, the leader changes only on an order** (`install_follow_tracking`). The orders that set it are:
   - `set_companion_squad_move_mode(2, npc)`;
   - a `cycle_companions_move_mode` that results in mode 2 (not while recruiting);
@@ -1089,7 +1090,7 @@ timeout.
 - **The crow wedge is centred on the avatar's body**, which lags a fast camera turn. Narrowing it below
   140° needs it re-centred on the synced aim yaw first.
 - **A monster's streamed heading comes from its `XFORM`**, stale until its first `UpdateCL` after a save
-  load ([facing](../engine/actor-avatar-npc.md#facing)).
+  load ([facing](../engine/mirror-npcs.md#facing)).
 - **A save load has no settle before the join sync**, unlike a transition. Do not add a wall-clock one:
   its arming seam (`actor_on_first_update`) does not fire on a same-level quick load, and a wall-clock
   deadline expires at the "press any key" prompt. If a mid-placement artefact is ever seen, arm from
@@ -1119,11 +1120,11 @@ timeout.
   avatar. Fragments come from the peer's copy (the host copy's are off, `CExplosive::Explode`). Blast on
   a player comes from the peer's copy; blast on anything else (creatures, breakables, barrels, lamps,
   cars, props) only from the host's (`CExplosive::ExplodeWaveProcessObject`). So a launcher shot the
-  avatar fails to replay (a [dud](../engine/actor-avatar-npc.md#replaying-weapons-on-the-avatar)) deals
+  avatar fails to replay (a [dud](../engine/actor-and-avatar.md#replaying-weapons-on-the-avatar)) deals
   its fragments but no blast to the world, and a mod's Lua `explode` run on a peer blasts no one but
   players †.
 - **An echo-raised `eHit` reaches the mirror's set-up scheme handlers.** A mirror's `net_spawn` sets up
-  `xr_logic` ([callbacks past the binder gate](../engine/actor-avatar-npc.md#callbacks-past-the-binder-gate)),
+  `xr_logic` ([callbacks past the binder gate](../engine/mirror-npcs.md#callbacks-past-the-binder-gate)),
   so the hit reaches `st.hit` and `st.combat_ignore` on the peer. Section switches are refused there.
   Any other side effect of a scheme's hit handler has not been checked.
 - **Undeclared player-owned changes land nowhere.** Factors are multiplicative, so a consumer that adds

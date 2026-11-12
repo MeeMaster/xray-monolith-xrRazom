@@ -9,7 +9,7 @@ Mirrors 100 m and more from a peer step and snap, with or without a scope. Three
 each one alone keeps the far NPCs choppy:
 
 1. **The host has nothing new to send.** Past the 100 m crow wedge, an NPC far from the host moves
-   once per schedule tick: 360–625 ms ([NPC refresh and interpolation](../../engine/actor-avatar-npc.md#npc-refresh-and-interpolation)).
+   once per schedule tick: 360–625 ms ([NPC refresh and interpolation](../../engine/mirror-npcs.md#npc-refresh-and-interpolation)).
 2. **The per-tick extraction cap is always full.** At most 20 NPCs are extracted per tick
    (`XRR_AMORT_CAP`), round-robin, with no notion of which are late. This is audit item 9 in
    [83_complexity_audit.md](../../perf/83_complexity_audit.md), and a standing decision in
@@ -174,7 +174,7 @@ rewritten in the Stage 3 commit, not before: until then it still describes the c
 
 The engine doc has a standing decision: "do not change `NET_Latency` or the engine's interpolation",
 and "a per-mirror deeper buffer carries the same risk"
-([actor-avatar-npc.md](../../engine/actor-avatar-npc.md#npc-refresh-and-interpolation)). The
+([mirror-npcs.md](../../engine/mirror-npcs.md#npc-refresh-and-interpolation)). The
 commit that wrote it (`412d95e5c`, a doc consolidation) gives no reason beyond "both are global".
 Option B is a deeper buffer by another route, so it overturns that decision.
 
@@ -252,7 +252,7 @@ near 1. The Stage 3 commit rewrites the engine doc's rule to name what stays for
 Each stage is its own commit and updates, in the same commit:
 - [npc_mirror_sync.md](../../guides/npc_mirror_sync.md);
 - [networking.md](../../engine/networking.md#the-hosts-npc-stream-rates);
-- [actor-avatar-npc.md](../../engine/actor-avatar-npc.md#npc-refresh-and-interpolation), for Stages 2–3.
+- [mirror-npcs.md](../../engine/mirror-npcs.md#npc-refresh-and-interpolation), for Stages 2–3.
 
 None needs a protocol bump.
 

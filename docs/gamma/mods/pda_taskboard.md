@@ -31,10 +31,33 @@ The board is a headless dialog, run once per nearby NPC (`478/pda_taskboard.scri
   `task_manager.get_task_manager():give_task(task_id, npc_id)` with the row's real npc id.
 
 The mod's `create_overrides` rewires `get_speaker`, `mob_trade.GetTalkingNpc` and `db.actor:is_talking`
-game-wide while that id is set: [ui-dxml-fonts.md](../../engine/ui-dxml-fonts.md#the-pda-taskboard).
+game-wide while that id is set: [Speaker override and sim givers](#speaker-override-and-sim-givers).
 Its `GetTalkingNpc` wrap is installed from `on_game_load`, after our `apply()`. Our `GetTalkingNpc` and
 `get_speaker` wrap the installed originals, so the order no longer matters and both wraps chain †
 ([HOOK_SURFACE.md](../HOOK_SURFACE.md#capture-timing-audit)).
+
+## Speaker override and sim givers
+
+**Vanilla (GAMMA): the PDA Taskboard rewires "who is the player talking to" for the whole game.**
+`478- Custom iTheon's PDA Taskboard` replaces, in `z_taskboard_overrides.create_overrides`, the three
+functions every mod uses to ask that question. While `pda_taskboard.get_currently_processed_npc_id()`
+returns an id:
+- `_G.get_speaker` and `mob_trade.GetTalkingNpc` return that NPC;
+- `db.actor:is_talking()` returns true.
+
+The mod sets that private local only inside its own `prepare_task`, `accept_task` and
+`trigger_generate_available_tasks`. Making `get_currently_processed_npc_id` return an id at any other
+time, even for one call, puts the actor "in conversation" game-wide. A peer that did this to render a
+task got a PDA that opened empty, with no tabs and no cursor, and no Lua error.
+
+**xrRazom: never fake `get_currently_processed_npc_id`.** `xrr_patch_pda_taskboard.script` renders a
+peer's task row from the host's capture instead. Treat any mod global that answers "who is the player
+talking to" the same way: design the peer path so it needs no speaker.
+
+**xrRazom: whether a giver offers sim tasks is decided by the giver NPC's section name.**
+`xrr_patch_quests.script` treats an NPC as a sim giver when its section contains `sim_` or `simulation_`
+or is in `_G.xrr_task_sim_overrides`. `xrr_patch_pda_taskboard.script` adds the taskboard's own sim-giver
+NPC sections (`ACTUALLY_IS_SIM`, a copy of its module-local `actually_is_sim`).
 
 ## What xrRazom proper provides
 
@@ -80,7 +103,7 @@ Refresh spam, the timeout path, and Sidorovich / Forester on a peer's board.
 
 - **The general half is xrRazom proper**, the patch is thin glue: any mod that generates or gives tasks
   off-dialog reuses it.
-- **Never fake `get_currently_processed_npc_id`** ([ui-dxml-fonts.md](../../engine/ui-dxml-fonts.md#the-pda-taskboard)).
+- **Never fake `get_currently_processed_npc_id`** ([why](#speaker-override-and-sim-givers)).
   The gap it would close needs a `fetch_func` whose var is not `<task_id>_fetch`; none in the set.
 - **Mod data stays in the mod patch.** The six sim sections are duplicated here; the seam in
   `xrr_patch_quests.script` carries none.

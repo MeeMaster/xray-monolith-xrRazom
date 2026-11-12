@@ -39,7 +39,6 @@ script layer on top. Where files live:
   `on_game_start`, `level.present()` during a boot, `actor_item_to_slot` at spawn.
 - [Vanilla script state traps](#vanilla-script-state-traps) — state that looks settled but is not.
 - [Strings and formatting](#strings-and-formatting) — `strformat` and `printf` substitute `%s` only.
-- [System ini reloads](#system-ini-reloads) — `pSettings` can be replaced mid-level.
 
 ## The companion gamedata
 
@@ -73,9 +72,9 @@ drops the registration. Before adding an engine injection point, check whether
 
 **Vanilla (modded exes): `dxml_core.script` loads every root `modxml_*.script` by file name** and calls
 its `on_xml_read`. The prefix is what makes xrRazom's four `modxml_xrr_*.script` files load
-([ui-dxml-fonts.md](ui-dxml-fonts.md#dxml-and-xml-loading)). `modxml_xrr_options.script` builds the
+([config-loading.md](config-loading.md#dxml-and-xml-loading)). `modxml_xrr_options.script` builds the
 Options → xrRazom page with the companion `options_builder.script`
-([ui-dxml-fonts.md](ui-dxml-fonts.md#the-options-store)).
+([options-store.md](options-store.md#the-options-store)).
 
 **Vanilla (modded exes): three companion scripts patch the environment for all Lua.**
 - `_g_patches.script` sets `_G.MODDED_EXES_VERSION` from the engine's `get_modded_exes_version()` and
@@ -705,18 +704,3 @@ argument (a vector prints as its components); `%d` and `%.1f` print literally.
 For anything but `%s`, use `tostring` (LuaJIT formats a number with `%.14g`, exact enough for world
 coordinates and radians) or the real `string.format`. A `%` in a task title is a C++-side trap
 instead; see [the `const char*` fact](#luabind-binding-rules).
-
-## System ini reloads
-
-**Vanilla: `pSettings` can be destroyed and recreated mid-level.** `reload_system_ini()`
-(`script_ini_file_script.cpp`, under `INI_FILE_EXTENDED_EXPORTS`) destroys the system ini, `pSettings`,
-and builds a new one from `system.ltx`. `_g.script`'s `reload_ini_sys` wraps it and refreshes the Lua
-global `ini_sys`. GAMMA's language mods call it from the options menu, mid-level. Consequences:
-- A C++ cache over `pSettings` must notice the new instance. xrRazom's `section_traits`
-  (`sync/xrr_possession.cpp`) clears itself when the `pSettings` pointer changes. A pointer key is not
-  airtight, though: the new instance is allocated right after the old one is freed, so it can land at
-  the same address.
-- A Lua module that kept `system_ini()` in its own local before the reload still holds the destroyed
-  instance. Only the global `ini_sys` is refreshed.
-- The HELLO config fingerprint is computed once per process (`xrr_local_config_fingerprint`,
-  `net/xrr_net_handshake.cpp`), so it reflects the first `pSettings`, not a reloaded one.

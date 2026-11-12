@@ -38,7 +38,7 @@ CLAUDE.md "Engine edits: three kinds".
   the dispatch chain, and a Lua handler if needed. Reuse an existing message (sentinel flag, sub-action
   byte) before adding one (CLAUDE.md "Message protocol").
 - **Strings:** every new string goes into `eng`, `rus` and `ukr`. The tables are windows-1251; splice
-  them as [docs/engine/ui-dxml-fonts.md](docs/engine/ui-dxml-fonts.md#dxml-and-xml-loading) describes,
+  them as [docs/engine/config-loading.md](docs/engine/config-loading.md#dxml-and-xml-loading) describes,
   never save them as UTF-8.
 - **Scripts:** edit `xrRazom/gamedata/scripts/` in the repo, never an install's `gamedata`.
 

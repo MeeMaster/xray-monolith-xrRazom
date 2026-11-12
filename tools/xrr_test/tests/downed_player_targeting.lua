@@ -1,6 +1,6 @@
 -- Host + peer: a downed player is left for any other enemy, by mutants and stalkers alike,
 -- and is attacked again once it is the only enemy left
--- (docs/engine/actor-avatar-npc.md, holding and switching targets).
+-- (docs/engine/npcs-against-players.md, holding and switching targets).
 -- The peer downs itself and holds its health under the entry threshold; the host spawns a
 -- dog and a stalker beside the peer, hits each, and watches who they target. Needs a spot
 -- with no other NPCs near: test_place, vanilla or -Gamma (in the Bar the guards join in).

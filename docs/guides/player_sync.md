@@ -9,10 +9,10 @@ This guide describes how each player's body reaches the other machines and is ke
 
 What the other players see on their HUD and map is in [coop_ui.md](coop_ui.md).
 
-Engine facts about the body itself are in [actor-avatar-npc.md](../engine/actor-avatar-npc.md): what
+Engine facts about the body itself are in [actor-and-avatar.md](../engine/actor-and-avatar.md): what
 `CXrrPeerAvatar` overrides, the real inventory it holds on the host, local-view landmines in `CActor`
 code, weapon replay, torso animation, class tests and the identity swap. Clip, camera and attachment
-traps are in [render-physics-anim.md](../engine/render-physics-anim.md). This guide links there
+traps are in [animation.md](../engine/animation.md) and [rendering.md](../engine/rendering.md). This guide links there
 instead of repeating them. How the host's world reaches a peer is in
 [world_sync_overview.md](world_sync_overview.md); players are not rows there.
 
@@ -122,7 +122,7 @@ coalesces the seed away.
   `XRR_MSTATE_WOUNDED` and `XRR_MSTATE_SEATED`. Both writers build the word with `derive_player_mstate`.
 - `AI_HEALTH`, `PLAYER_RADIATION` and `PLAYER_LEAN` (torso roll) go when they pass a threshold.
 - `PLAYER_VEL` goes while the actor moves and on the stop sample. It is `NET_SavedAccel`, an
-  acceleration, not a speed ([local-view landmines](../engine/actor-avatar-npc.md#local-view-landmines-in-cactor-code)).
+  acceleration, not a speed ([local-view landmines](../engine/actor-and-avatar.md#local-view-landmines-in-cactor-code)).
 - `AI_WEAPON_STATE` is sent only by `send_full` ([join seeding](#join-seeding)).
 
 **`PLAYER_EQUIPPED` is polled.** The sender compares its gear every 250 ms and sends on change; a join
@@ -227,7 +227,7 @@ weapon's `strap_bone0/1`, cached per weapon id, or the hand bones when the skele
 
 **An unarmed or lowered actor stands relaxed.** `xrr_relaxed` in `CActor::g_SetAnimation` picks relaxed
 legs and a lowered-arm torso in the normal stance (not crouch or climb) with no active item, safe mode, a slung
-weapon or binoculars not zoomed ([animation](../engine/actor-avatar-npc.md#animation)). It runs on every
+weapon or binoculars not zoomed ([animation](../engine/actor-and-avatar.md#animation)). It runs on every
 actor, solo included (see [Decisions that stand](#decisions-that-stand)).
 
 ### Equipment
@@ -236,7 +236,7 @@ actor, solo included (see [Decisions that stand](#decisions-that-stand)).
 1. `ChangeVisual` to the wire visual. `CCustomOutfit::ApplySkinModel` skips avatars, so the wire is the
    only source of the body model.
 2. `reconcile_worn_gear` slots outfit, helmet and torch by id
-   ([what the avatar carries](../engine/actor-avatar-npc.md#what-the-avatar-carries)), and holds the
+   ([what the avatar carries](../engine/actor-and-avatar.md#what-the-avatar-carries)), and holds the
    hand device by id (below).
 3. `MirrorRegistry::ensure_weapon` puts the weapon in the hand by id.
    `PLAYER_STATE`'s slot goes through `reconcile_drawn_weapon`, as an NPC mirror's does, so a pending
@@ -305,7 +305,7 @@ diverges from what the avatar can show.
 ### Weapons and throws
 
 Rocket attach, knife swings, misfires, the shared missile and weapon state enum, and launcher-mode
-edges are in [replaying weapons on the avatar](../engine/actor-avatar-npc.md#replaying-weapons-on-the-avatar).
+edges are in [replaying weapons on the avatar](../engine/actor-and-avatar.md#replaying-weapons-on-the-avatar).
 
 **A reload edge runs the real reload where it can.** `CXrrPeerAvatar::apply_weapon_state` runs a
 magazine weapon's own `OnStateSwitch(eReload)` (its safe-mode tail is `ParentIsLocalActor`-gated). A
@@ -354,14 +354,14 @@ latch and pin the torso for good.
 **A gesturing body lowers its hands.** `CActor::m_xrr_gesture_playing`, set while a full-body gesture
 or a torso overlay runs, turns off the spine and shoulder aim bend and hides the in-hand world model
 unless it is a strapped weapon (render only;
-[visuals and attachments](../engine/render-physics-anim.md#visuals-and-attachments)).
+[visuals and attachments](../engine/rendering.md#visuals-and-attachments)).
 
 **The avatar's motions come from the OMFs in `modded_stalker_animations/`,** which load after the
-stalker bank and shadow its clips ([full-body gestures](../engine/render-physics-anim.md#full-body-gestures)).
+stalker bank and shadow its clips ([full-body gestures](../engine/animation.md#full-body-gestures)).
 xrRazom ships `xrr_proxy_player.omf` (the general set), `xrr_wounded.omf` (the crawl),
 `xrr_leer_rescue_anims.omf` (the rescue kneel), `xrr_leer_search_anims.omf` (the loot kneel) and
 `xrr_leer_outfit_anims.omf` (the outfit change). The hand-device torso machine is in
-[animation](../engine/actor-avatar-npc.md#animation).
+[animation](../engine/actor-and-avatar.md#animation).
 
 **xrMPE's aim clips are fidgets under vanilla names.** xrMPE's `stalker_animation_new.omf` files a
 401-frame idle fidget as `*_aim_0` / `aim_1`. Vanilla `STorsoWpn` plays `aim_1`–`aim_3` as the plain
@@ -384,7 +384,7 @@ it (`Actor_Network.cpp`).
 
 **A phased gesture is a clip family the receiver sequences.** The sender sends only edges; the body
 runs every transition on the clip-end signal
-([full-body gestures](../engine/render-physics-anim.md#full-body-gestures)). The loot kneel is the user.
+([full-body gestures](../engine/animation.md#full-body-gestures)). The loot kneel is the user.
 `xrr_leer_search_anims.omf` holds `xrr_leer_search_in`, `_idle` (looped), `_action`, `_out` and
 `_action_out`, full-skeleton, at authored speed; a speed change goes in the OMF's `spd`. Its
 `root_stalker` is at identity, as in vanilla clips, so a re-export must keep the armature unrotated.
@@ -430,7 +430,7 @@ machine: `XrrPlayers():SendPeerGesture(base, edge)` sends the edge and applies i
 Every `CActor` method, and every global the local player's actor touches, also runs for each avatar.
 Vanilla and modded-exes code written for one `CActor` writes player-wide state without asking whose
 actor it is. How the avatar meets the class objections (not the player, no binder, its own clsid,
-third-person render, its own death) is in [the peer avatar](../engine/actor-avatar-npc.md#the-peer-avatar).
+third-person render, its own death) is in [the peer avatar](../engine/actor-and-avatar.md#the-peer-avatar).
 What stays open is every site that tests "is a `CActor`" and means "is the player".
 
 **The guard idioms in the tree:**
@@ -443,7 +443,7 @@ What stays open is every site that tests "is a `CActor`" and means "is the playe
 | Identity, `== Actor()` | The choice is "the local player or someone else" | Monster abilities (controller, burer, bloodsucker, gigant, psy-dog) choose the local effect or `xrr_send_monster_ability_effect`; `xrr_on_weapon_shot` (`ai/xrr_ai_broadcast.cpp`). Never `smart_cast<CActor*>`: a class test echoes replayed shots back as the observer's own |
 | An avatar override | The base method keeps player-wide state | `UpdateArtefactsOnBeltAndOutfit` is empty; `TransferInfo` / `HasInfo` forward to the local actor; `g_fireParams` uses the sender's ray |
 | Owner check on the item | An inventory bridge fires for avatars too | `CActor::OnItemTake` / `OnItemDrop` call `xrr_on_actor_item_take` / `_drop` for avatars; the bridge checks `H_Parent()`, or `xrr_actor_owned_item` for the mutation bridges (`net/xrr_item_intent_send.cpp`) |
-| The Lua swaps | Lua tests the player by class or by `db.actor` | `XrrAvatarAwareCall`, `XrrPlayerIdentityCall`, the `character_community` fix, the `death_manager.decide_items_to_keep` guard (`xrr_patch_common.script`; see [class tests](../engine/actor-avatar-npc.md#class-tests) and [the identity swap](../engine/actor-avatar-npc.md#the-identity-swap)) |
+| The Lua swaps | Lua tests the player by class or by `db.actor` | `XrrAvatarAwareCall`, `XrrPlayerIdentityCall`, the `character_community` fix, the `death_manager.decide_items_to_keep` guard (`xrr_patch_common.script`; see [class tests](../engine/actor-and-avatar.md#class-tests) and [the identity swap](../engine/actor-and-avatar.md#the-identity-swap)) |
 | `XrrIsPlayerId(id)` | A Lua `id == 0` player test | `id == 0`, or in a session any player-dummy id (`xrr_patch_common.script`); in a mod body, through an `xrr_rewrites` row ([literal player ids](#literal-player-ids)) |
 
 Vanilla's own correct guards are `IsFocused()` (`CurrentEntity() == this`) and `CurrentViewEntity()`.
@@ -460,7 +460,7 @@ class `CXrrPeerAvatar` and the server class `CSE_ALifeCreatureActor` under one c
 `heli_sync_proxy_targets` (`xrr_callbacks.script`) puts each live avatar in `db.storage[id].object`
 every 1.5 s, for heli targeting. GAMMA's corpse-danger rewrite (`xrr_gamma_ai.ltx` `[xr_danger]`) reads
 that entry too, so a kill in the first 1.5 s resolves late. The class tests, site by site, are in
-[actor-avatar-npc.md](../engine/actor-avatar-npc.md#class-tests).
+[actor-and-avatar.md](../engine/actor-and-avatar.md#class-tests).
 
 **An avatar's community is `actor_<faction>`.** It follows a disguise, so an armour-less peer reads
 `actor_stalker`. A mod that keys a table by plain faction names drops avatars even after an
@@ -478,9 +478,9 @@ literal, and `obj:id()` is also the key scripts store and look up by, so no shim
 - **Identity sites** run inside a scoped surface (before-hit, danger). The literal is rewritten to
   `XrrIsPlayerId(...)`, and the surface's identity swap does the rest. The danger surface is the
   `xr_danger.evaluator_danger:evaluate` wrap, keyed on the danger's source
-  ([the identity swap](../engine/actor-avatar-npc.md#the-identity-swap)); the enemy surface is
+  ([the identity swap](../engine/actor-and-avatar.md#the-identity-swap)); the enemy surface is
   `xr_combat_ignore.is_enemy` for an avatar enemy
-  ([the Lua enemy filter](../engine/actor-avatar-npc.md#the-lua-enemy-filter)).
+  ([the Lua enemy filter](../engine/npcs-against-players.md#the-lua-enemy-filter)).
 - **"Any player" sites** have no acting player to swap to: polling loops, task conditions, companion
   updates, `npc_on_death_callback` readers (`tasks_*` `best_enemy():id() == 0`, `parent_id == 0`
   quest-item checks, `axr_task_manager` bounty credit, `axr_companions` assist). Each is fixed per task
@@ -871,7 +871,7 @@ tick it reloads vanilla's `actor_thd_<difficulty>` values (`restore_two_hits_dea
 settings. A falling edge across
 `ENTER_T` also enters; the cause byte (`XRR_WCAUSE_LETHAL_CLAMP` or `XRR_WCAUSE_THRESHOLD`) only reaches
 the log. Script health writes go through the wounded seam
-([scripted health writes](../engine/actor-avatar-npc.md#scripted-health-writes-and-death)).
+([scripted health writes](../engine/actor-and-avatar.md#scripted-health-writes-and-death)).
 
 **`enter_wounded`** sets `CActor::m_xrr_wounded`; ejects from a seat or mounted gun
 (`use_HolderEx(nullptr, true)`) before the weapon block, so the block holsters what the exit restores
@@ -1003,7 +1003,7 @@ push-fronted zoom runs first. The HUD section follows the medkit (`rescue_hud_se
 - **The zoom** eases in and out with smoothstep `t²(3−2t)`, so a reversal does not snap. It is relative
   to the current camera, so it composes with bobbing, hits and the `.anm`. Its state is in module
   statics, cleared by its destructor and by `xrr_wounded_view_forget` on actor respawn
-  ([first-person camera](../engine/render-physics-anim.md#first-person-camera-and-hud)).
+  ([first-person camera](../engine/rendering.md#first-person-camera-and-hud)).
 - **The zoom tunables** are keys of the HUD section, read at each arm (the army and scientific
   sections inherit them):
 
@@ -1030,7 +1030,7 @@ model; a missing ref is fatal at `script_anim_play`, so a re-export must referen
 ships. The prop helper `xrr_attach_prop` (`player/xrr_prop.h`) puts a prop
 in any body's single `script_attachment` slot, offsets in degrees (`xrr_hand_offset_pos/rot`); in first
 person the rescuer's own prop shows only in its shadow
-([visuals and attachments](../engine/render-physics-anim.md#visuals-and-attachments)).
+([visuals and attachments](../engine/rendering.md#visuals-and-attachments)).
 
 ### The session rules
 
@@ -1068,7 +1068,7 @@ Avatar:
 - **No custom server entity and no Lua binder.** The avatar is a stock `CSE_ALifeCreatureActor`,
   paired in the factory like vanilla's actor row.
 - **No global `IsStalker` flip.** Many vanilla gates must keep excluding the avatar, so the swap is
-  per site ([class tests](../engine/actor-avatar-npc.md#class-tests)).
+  per site ([class tests](../engine/actor-and-avatar.md#class-tests)).
 - **No per-item body rig.** The outfit visual replaces the whole body.
 - **No faction-ID card for avatars.** The mod's card does not render when driven from outside its own
   flow; revisit only on a complaint.

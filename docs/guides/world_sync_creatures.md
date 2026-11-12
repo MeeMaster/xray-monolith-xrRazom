@@ -212,7 +212,7 @@ While the drain or the setup queue is non-empty, the join and transition load sc
   and waits out the destroy window for everything else (`xrr_peer_online_waits`).
 
 The live mirror's AI cut (`shedule_Update`, the binder gate) and the other engine sites are in
-[actor-avatar-npc.md](../engine/actor-avatar-npc.md#mirror-npcs).
+[mirror-npcs.md](../engine/mirror-npcs.md#mirror-npcs).
 
 **Lua, peer-only** (`xrr_patch_client.script`):
 - `se_smart_terrain:register_npc` and `try_respawn` are no-ops: a host NPC must not take a job on the
@@ -297,7 +297,7 @@ the host's except the peer's own actor, task shadows and psy-field phantoms (`CP
 | `xrr_is_remote_authored_or_corpse(o)`, `_se(se)`, `_at(id)` | an avatar or an npc mirror, dead included; `_at` asks the object when `net_Find` finds one, else the server entity |
 
 Inside a creature-class method the flag alone says "the host's". Which engine site asks which predicate is
-in [actor-avatar-npc.md](../engine/actor-avatar-npc.md#which-predicate-a-site-asks). `MirrorRegistry::resolve_obj`
+in [mirror-npcs.md](../engine/mirror-npcs.md#which-predicate-a-site-asks). `MirrorRegistry::resolve_obj`
 is `net_Find` accepted only for `xrr_is_remote_authored_or_corpse`: every handler that *drives* a mirror
 (state bulk, corpse pose, weapon, monster ability, the attacker of a relayed NPC hit, trade, grenade throw)
 uses it, so a wire id this peer does not mirror never reaches an unrelated local object wearing it.
@@ -621,7 +621,7 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
 - **A failed host-actor mint** (the host's generator within `HOST_ID_RESERVE` of exhaustion) leaves the
   host-avatar row out of that join bulk, so the peer draws no host avatar; the next join asks again.
 - **† A peer that disconnects during its grenade's fuse** leaves the host's copy inert, where it used to deal
-  the frags (the initiator latch, [actor-avatar-npc.md](../engine/actor-avatar-npc.md#which-predicate-a-site-asks)).
+  the frags (the initiator latch, [mirror-npcs.md](../engine/mirror-npcs.md#which-predicate-a-site-asks)).
   The peer-side half, a thrower killed during the fuse, has not been run in-game.
 - **Squads:** the peer holds a squad only while it holds one of its members, and an offline membership
   change reaches it at the squad's next online. A member whose creature record is not held is not

@@ -71,7 +71,7 @@ next world entry, which tries again. The Steam P2P failure branch is †.
 
 `xrr_menu.script` patches whichever `ui_main_menu.script` won the layer chain; the seams
 (`modxml_xrr_main_menu.script`, `main_menu_on_init`, class-method assignment) are in
-[ui-dxml-fonts.md](../engine/ui-dxml-fonts.md#the-main-menu). `xrr_menu.INSTANCE` is the menu of the
+[ui.md](../engine/ui.md#the-main-menu). `xrr_menu.INSTANCE` is the menu of the
 moment; C++ and `xrr_net_client.script` reach the menu only through it.
 
 **Connect opens a direct-IP box.** `OnButton_multiplayer_clicked` opens `msg_box_xrr_direct_ip`,
@@ -727,7 +727,7 @@ the write gate. C++ readers coerce across tags (`XrrMcm():OverlayTag/Bool/Number
 `gameplay/backpack_travel/*` as `options/<path>`, which a peer reads through the store wrap, and
 `push_session_rules` pushes every session rule as `options/xrrazom/xrr_session/<id>` from the cvars,
 which a peer reads through `session_rule(id)` (`ui_options.get` cannot
-reach an appended page, see [ui-dxml-fonts.md](../engine/ui-dxml-fonts.md#the-options-store)). The
+reach an appended page, see [options-store.md](../engine/options-store.md#the-options-store)). The
 host re-collects on every `on_option_change`, debounced 250 ms; C++ drops unchanged values. Its
 `apply()` runs right after `xrr_mcm_authority.apply()` and locks the travel panels on a peer. So "never
 authored" for `cmd` options holds for the MCM walk only: xrRazom's own cvar-backed rules are pushed

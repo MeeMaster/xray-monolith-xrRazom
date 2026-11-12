@@ -299,7 +299,7 @@ on that avatar's nameplate; a "talking" marker on any avatar whose source is pla
 the voice module at render time (plain C++ state, no Lua, so the render-thread rule holds).
 
 Strings, all three locales (`configs/text/{eng,rus,ukr}/ui_xrrazom.xml`; rus/ukr are
-cp1251 and are spliced, not edited, per `docs/engine/ui-dxml-fonts.md`, dxml and XML loading), following
+cp1251 and are spliced, not edited, per `docs/engine/config-loading.md`, dxml and XML loading), following
 the caption convention at `ui_xrrazom.xml:134`:
 
 - `kb_xrr_voice_ptt`

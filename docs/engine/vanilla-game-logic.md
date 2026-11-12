@@ -9,7 +9,7 @@ the file and function it describes, so you can re-check it against the tree. **V
 or base-script behaviour; **xrRazom** marks what this repo adds.
 
 [lua-script-env.md](lua-script-env.md) covers the script layer these rules run in;
-[actor-avatar-npc.md](actor-avatar-npc.md) covers why the peer avatar has no info portions of its own;
+[actor-and-avatar.md](actor-and-avatar.md) covers why the peer avatar has no info portions of its own;
 [networking.md](networking.md) covers how messages reach each machine. Where files live:
 - A bare engine file is in `src/xrGame/`. `character_info.cpp` is in `src/xrServerEntities/`.
 - `net/` and `sync/` are under `src/xrGame/xrRazom/`.
@@ -138,7 +138,7 @@ five clause prefixes `+`, `-`, `=`, `!` and `~` as 1–5. It converts each funct
 `task_manager.script` evaluate every task condlist (`on_init`, `on_complete`, `on_fail`, `on_cancel`,
 `on_reversed`, the status and reward condlists) with `(db.actor, db.actor)`. On a host that is the host's actor, whichever player acted.
 How a condlist treats an avatar passed as the actor is in
-[actor-avatar-npc.md](actor-avatar-npc.md#meet-talk-and-conditions).
+[actor-and-avatar.md](actor-and-avatar.md#meet-talk-and-conditions).
 
 ## The encyclopedia
 

@@ -16,7 +16,7 @@ MT engine behaviour, by subject:
 - [threads-timing.md](../engine/threads-timing.md): the frame and its worker threads; which xrRazom
   code runs on a worker; the threading console variables and what diverges between machines; the
   level loader; frame time during a join; merging the MT upstream.
-- [actor-avatar-npc.md](../engine/actor-avatar-npc.md): NPC refresh (crows, the scheduler interval,
+- [mirror-npcs.md](../engine/mirror-npcs.md): NPC refresh (crows, the scheduler interval,
   `CalculateBonesThread` and the host's bubbles around peers), and actor-anchored sites.
 - [networking.md](../engine/networking.md): the network threads, the dispatch pumps, and the gates
   around a level transition.

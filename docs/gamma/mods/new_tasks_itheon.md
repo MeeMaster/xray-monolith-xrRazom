@@ -110,7 +110,7 @@ choice is sticky: a closer player does not pull the heli off the one it holds. S
 `xrr_patch_common.player_downed`, since `is_enemy` never rejects a downed player (`IsWounded` tests
 stalkers only). A downed or Military-disguised host no longer makes the target flip every tick. The
 heli's `actor_always_enemy` reaches avatars through the general
-[heli rule](../../engine/actor-avatar-npc.md#helicopters).
+[heli rule](../../engine/actor-and-avatar.md#helicopters).
 
 ## The Living Fire
 
@@ -141,13 +141,13 @@ him with explosions. The mod's code is `tasks_the_living_fire.script` (403) and 
   The host skips a peer's early hit because the mod's 2 s time event would fire after the swap ends,
   with `db.actor` restored, and burn the host. The peer's hit reaches the host's listeners at all
   because Prometheus is an invulnerable stalker: [invulnerability and relayed
-  hits](../../engine/actor-avatar-npc.md#invulnerability-and-relayed-hits). Under the swap the
-  finale's info lands on the host's actor: [info portions](../../engine/actor-avatar-npc.md#info-portions).
+  hits](../../engine/actor-and-avatar.md#invulnerability-and-relayed-hits). Under the swap the
+  finale's info lands on the host's actor: [info portions](../../engine/actor-and-avatar.md#info-portions).
 - **The revenge is a real death** (`install_living_fire`, the `prometheus_kill_actor` replacement). In
   a session it repeats the mod's sequence (sound; after 2 s `zone_zhar` at the actor through
   `spawn_helper`, inert on a peer; after 0.2 s death) but ends in `db.actor:kill(db.actor)`, because a
   script's lethal `set_health_ex(0)` only downs a player in a session ([scripted health writes and
-  death](../../engine/actor-avatar-npc.md#scripted-health-writes-and-death)). Both callers (the
+  death](../../engine/actor-and-avatar.md#scripted-health-writes-and-death)). Both callers (the
   before-hit revenge and the stage timer) call it bare. The replacement then clears the mod's
   `hit_already` latch with `debug.setupvalue` (index found once through `upvalue`; missing → `… hit_already
   not found — latch not cleared`), because a death does not always rebuild the VM: GAMMA's soulslike

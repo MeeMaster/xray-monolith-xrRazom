@@ -103,7 +103,7 @@ then carries upstream's changelog for the release doc.
    `Actor()`, and degrades co-op silently with no crash. Grep the release's `+` lines for
    `vCameraPosition|CalcSSA|GetPerceivedDist|ViewBase|listener_position|Actor()|CurrentEntity`.
    Classify each hit as camera-anchored, actor-singleton or type test
-   ([actor-avatar-npc.md](../../engine/actor-avatar-npc.md)). The bones thread centred on the host
+   ([actor-and-avatar.md](../../engine/actor-and-avatar.md)). The bones thread centred on the host
    camera was this kind.
 8. **Frame-core placement**, when the release touches `device.cpp`, `EngineThreading.cpp`,
    `xr_object_list.cpp` or `CustomMonster.cpp`. Check that `xrr_tick` is still called only from

@@ -10,7 +10,7 @@ this repo adds.
 [networking.md](networking.md) covers the network threads, the message pumps and keeping the clock in
 step across machines; [alife-objects-ids.md](alife-objects-ids.md) covers the world and its entities,
 [lua-script-env.md](lua-script-env.md) the script layer, and
-[actor-avatar-npc.md](actor-avatar-npc.md#npc-refresh-and-interpolation) the per-NPC side of the
+[mirror-npcs.md](mirror-npcs.md#npc-refresh-and-interpolation) the per-NPC side of the
 scheduler, crows and bones. The multithreading track's standing decisions and merge record are in
 [docs/mt/](../mt/README.md). Where files live:
 - `device.cpp`, `EngineThreading.cpp`, `xrSheduler.cpp`, `xr_object.cpp` and `xr_object_list.cpp` are
@@ -40,7 +40,7 @@ join.** `CRenderDevice::on_idle` (`device.cpp`) runs a frame in this order:
 1. Main thread: the `seqParallelBeforRender` callbacks queued by the previous frame, under
    `Device.seqParallelBeforRenderCS`.
 2. Main thread: `FrameMove` — input, `Objects.Update` (the crows' `UpdateCL`, see
-   [NPC refresh](actor-avatar-npc.md#npc-refresh-and-interpolation)), the `seqFrame` callbacks, the
+   [NPC refresh](mirror-npcs.md#npc-refresh-and-interpolation)), the `seqFrame` callbacks, the
    scheduler's main-thread part.
 3. Main thread: the particle update; then `PreRenderThread` (rain items, the particle worker) starts on
    `Device.secondary_tasks`, a PPL task group.
@@ -207,7 +207,7 @@ never compute the same skeleton at once. A non-exact caller that arrives after t
 `LL_GetTransform` reads do not: AI code on `GameThread` can read a skeleton mid-update.
 `CCF_Skeleton::BuildState` (`xr_collide_form.cpp`) only try-locks a neighbour skeleton, because it runs
 inside an IK callback that already holds its own. Which objects the pass covers is in
-[Bones on the host](actor-avatar-npc.md#bones-on-the-host).
+[Bones on the host](mirror-npcs.md#bones-on-the-host).
 
 The network threads (the link's poll thread and the transport pump) are in
 [networking.md](networking.md#network-threads).
@@ -339,7 +339,7 @@ in one of three classes:
 - **Host-defined.** The AI variables (`ai_aim_*`, `ai_fire_*`, `ai_cover_*`, `ai_grenade_throw_*`,
   `ai_reload_threshold`, `ai_die_in_anomaly`, `g_ai_unlimited_ammo`) are read by AI only the host runs.
   A stalker mirror still runs vision and memory on the peer
-  ([what a mirror still runs](actor-avatar-npc.md#what-a-mirror-still-runs)), so `ai_vision_speed_boost`,
+  ([what a mirror still runs](mirror-npcs.md#what-a-mirror-still-runs)), so `ai_vision_speed_boost`,
   `ai_enhanced_vision`, `ai_enemy_inertia_*` and `g_npcs_look_at_actor*` also act on the peer's local
   verdicts. Those are not sent back, but they feed the peer's before-hit seam.
 - **Local.** Every other threading variable, `scheduler_batch_size`, `r_*`: free to differ, with no

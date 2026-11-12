@@ -85,7 +85,7 @@ Verified in GAMMA: a peer shoots, NPCs react, and they stand down on the actor's
 
 `illish/patches/xr_combat_ignore.lua` replaces `xr_combat_ignore.is_enemy` outright, so in GAMMA it is
 the body `patch_combat_ignore_proxy_bypass` runs under a peer's identity
-([the Lua enemy filter](../../engine/actor-avatar-npc.md#the-lua-enemy-filter)). It names the player
+([the Lua enemy filter](../../engine/npcs-against-players.md#the-lua-enemy-filter)). It names the player
 with literal `enemy:id() == 0` in four live tests: the bribe, the stale-enemy timeout, keep_when_attacked,
 and the NPC-only safe-zone branch (`~= 0`). The fifth is `DEV_DEBUG`-only and is left alone.
 
