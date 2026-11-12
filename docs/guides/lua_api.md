@@ -1,8 +1,7 @@
 # xrRazom Lua API
 
-Everything Lua-callable that xrRazom exports. Most of it is registered in
-`src/xrGame/xrRazom/net/xrr_net_script.cpp` (`xrr_script_register`); the few
-methods xrRazom adds to engine classes are listed in
+Everything Lua-callable that xrRazom exports. The few methods xrRazom adds to
+engine classes are listed in
 [Additions to engine classes](#additions-to-engine-classes), and the script
 callbacks it raises in [Script callbacks](#script-callbacks).
 
@@ -10,7 +9,8 @@ This is the reference. For *how* to make a mod co-op aware — which machine
 runs what, and which tool to reach for — start with the
 [modding guide](modding_guide.md).
 
-Updating a mod from 1.3? See [Changes since 1.3](#changes-since-13).
+Updating a mod from 1.4? See [Changes since 1.4](#changes-since-14); from 1.3,
+read [Changes since 1.3](#changes-since-13) first.
 
 Seven global accessor functions return seven singleton objects:
 
@@ -24,7 +24,7 @@ Seven global accessor functions return seven singleton objects:
 | `XrrPda()` | `XrrPdaType` | the actor's own knowledge and record: knowledge grants, stats, ranking |
 | `XrrWorld()` | `XrrWorldType` | world-state sync RPCs |
 
-Plus eleven free functions registered in the global namespace (bottom of this doc).
+Plus a set of global functions (bottom of this doc).
 
 **The accessors never return nil**, even in single-player — they are registered
 at script-engine export time and the manager is lazily constructed on first
@@ -33,69 +33,127 @@ call. What *is* session-dependent is behaviour: nearly every `Send*` /
 no session, or when called from the wrong side (host-only sends no-op on a
 peer and vice versa).
 
-You will still see `if XrrNet and XrrNet() then` in xrRazom's own scripts.
-That guards the *global* being absent — i.e. the scripts running under a stock
-exe without xrRazom compiled in. Copy the idiom if your mod must also work
-without xrRazom; the inner `XrrNet()` check is belt-and-braces.
+xrRazom's own scripts never guard the accessors: they only ship with the dll.
+The one exception is code that runs at the main menu of any exe — the
+`modxml_*` injections — which gates once on
+`get_console_cmd(0, "xrr_player_name")`. A third-party mod that must also run
+on an exe without xrRazom guards the global itself: `if XrrNet then`.
 
 ## Contents
 
-- [Changes since 1.3](#changes-since-13)
-- [Conventions used throughout](#conventions-used-throughout)
-- [`XrrNet()` — session / connection](#xrrnet--session--connection)
-  - [Session state](#session-state)
-  - [Starting / ending a session](#starting--ending-a-session)
-  - [Settings](#settings)
-  - [Cross-machine text (i18n)](#cross-machine-text-i18n)
-  - [Extension hooks](#extension-hooks)
-- [`XrrMcm()` — host-authored MCM settings](#xrrmcm--host-authored-mcm-settings)
-- [`XrrPlayers()` — peer avatars & party](#xrrplayers--peer-avatars--party)
-  - [Identity / party list](#identity--party-list)
-  - [Where the players are](#where-the-players-are)
-  - [Peer vars — persistent per-peer key→value store](#peer-vars--persistent-per-peer-keyvalue-store)
-  - [Avatar lifecycle (internal)](#avatar-lifecycle-internal)
-  - [Peer → peer actions](#peer--peer-actions)
-  - [Teleport](#teleport)
-  - [Publishing this machine's own state](#publishing-this-machines-own-state)
-  - [Save / transition coordination](#save--transition-coordination)
-  - [Peer posture queries (for NPC-reaction logic)](#peer-posture-queries-for-npc-reaction-logic)
-  - [Hits a peer deals](#hits-a-peer-deals)
-  - [Wounded / rescue](#wounded--rescue)
-  - [Disguise](#disguise)
-  - [Warfare](#warfare)
-  - [Animations](#animations)
-- [`XrrMirrors()` — mirror NPCs](#xrrmirrors--mirror-npcs)
-- [`XrrAlife()` — entities, tasks, quests](#xrralife--entities-tasks-quests)
-  - [Entity lifecycle & id resolution](#entity-lifecycle--id-resolution)
-  - [Tasks](#tasks)
-  - [Quest delegation (peer talks to an NPC that lives on the host)](#quest-delegation-peer-talks-to-an-npc-that-lives-on-the-host)
-  - [Party-wide fetch items](#party-wide-fetch-items)
-  - [Radio bindings](#radio-bindings)
-- [`XrrPda()` — the actor's knowledge & record](#xrrpda--the-actors-knowledge--record)
-  - [Knowledge grants](#knowledge-grants)
-  - [Stats & ranking](#stats--ranking)
-  - [PDA contents](#pda-contents)
-  - [Map markers](#map-markers)
-- [`XrrWorld()` — world state](#xrrworld--world-state)
-  - [Interactables & doors](#interactables--doors)
-  - [Restrictors & goodwill](#restrictors--goodwill)
-  - [Weather, time, anomalies](#weather-time-anomalies)
-  - [HUD & effectors](#hud--effectors)
-  - [Containers (boxes / corpses)](#containers-boxes--corpses)
-  - [Per-object script store](#per-object-script-store)
-  - [World m_data sync](#world-m_data-sync)
-  - [Stashes](#stashes)
-  - [Mines](#mines)
-  - [Sleep](#sleep)
-  - [Mutant corpse loot](#mutant-corpse-loot)
-- [`map_marks` — map marks](#map_marks--map-marks)
-- [`sticky_pointers` — the engine's extra arrows](#sticky_pointers--the-engines-extra-arrows)
-- [Global free functions](#global-free-functions)
-- [Additions to engine classes](#additions-to-engine-classes)
-- [Script callbacks](#script-callbacks)
-- [Writing a mod against this API](#writing-a-mod-against-this-api)
+- [xrRazom Lua API](#xrrazom-lua-api)
+  - [Contents](#contents)
+  - [Changes since 1.4](#changes-since-14)
+  - [Changes since 1.3](#changes-since-13)
+  - [Conventions used throughout](#conventions-used-throughout)
+  - [`XrrNet()` — session / connection](#xrrnet--session--connection)
+    - [Session state](#session-state)
+    - [Starting / ending a session](#starting--ending-a-session)
+    - [Settings](#settings)
+    - [Cross-machine text (i18n)](#cross-machine-text-i18n)
+    - [Extension hooks](#extension-hooks)
+  - [`XrrMcm()` — host-authored MCM settings](#xrrmcm--host-authored-mcm-settings)
+  - [`XrrPlayers()` — peer avatars \& party](#xrrplayers--peer-avatars--party)
+    - [Identity / party list](#identity--party-list)
+    - [Where the players are](#where-the-players-are)
+    - [Peer vars — persistent per-peer key→value store](#peer-vars--persistent-per-peer-keyvalue-store)
+    - [Avatar lifecycle (internal)](#avatar-lifecycle-internal)
+    - [Peer → peer actions](#peer--peer-actions)
+    - [Teleport](#teleport)
+    - [Publishing this machine's own state](#publishing-this-machines-own-state)
+    - [Save / transition coordination](#save--transition-coordination)
+    - [Peer posture queries (for NPC-reaction logic)](#peer-posture-queries-for-npc-reaction-logic)
+    - [Hits a peer deals](#hits-a-peer-deals)
+    - [Wounded / rescue](#wounded--rescue)
+    - [Disguise](#disguise)
+    - [Warfare](#warfare)
+    - [Animations](#animations)
+  - [`XrrMirrors()` — mirror NPCs](#xrrmirrors--mirror-npcs)
+  - [`XrrAlife()` — entities, tasks, quests](#xrralife--entities-tasks-quests)
+    - [Entity lifecycle \& id resolution](#entity-lifecycle--id-resolution)
+    - [Tasks](#tasks)
+    - [Quest delegation (peer talks to an NPC that lives on the host)](#quest-delegation-peer-talks-to-an-npc-that-lives-on-the-host)
+    - [Party-wide fetch items](#party-wide-fetch-items)
+    - [Radio bindings](#radio-bindings)
+  - [`XrrPda()` — the actor's knowledge \& record](#xrrpda--the-actors-knowledge--record)
+    - [Knowledge grants](#knowledge-grants)
+    - [Stats \& ranking](#stats--ranking)
+    - [PDA contents](#pda-contents)
+    - [Map markers](#map-markers)
+  - [`XrrWorld()` — world state](#xrrworld--world-state)
+    - [Interactables \& doors](#interactables--doors)
+    - [Restrictors \& goodwill](#restrictors--goodwill)
+    - [Weather, time, anomalies](#weather-time-anomalies)
+    - [HUD \& effectors](#hud--effectors)
+    - [Containers (boxes / corpses)](#containers-boxes--corpses)
+    - [Per-object script store](#per-object-script-store)
+    - [World m\_data sync](#world-m_data-sync)
+    - [Stashes](#stashes)
+    - [Mines](#mines)
+    - [Sleep](#sleep)
+    - [Mutant corpse loot](#mutant-corpse-loot)
+  - [`map_marks` — map marks](#map_marks--map-marks)
+  - [`sticky_pointers` — the engine's extra arrows](#sticky_pointers--the-engines-extra-arrows)
+  - [Global free functions](#global-free-functions)
+  - [Additions to engine classes](#additions-to-engine-classes)
+  - [Script callbacks](#script-callbacks)
+  - [Writing a mod against this API](#writing-a-mod-against-this-api)
 
 ---
+
+## Changes since 1.4
+
+What 1.5 changes for a patch written against 1.4.
+
+**Removed** — the call fails in 1.5:
+
+| 1.4 | What to do instead |
+| --- | --- |
+| `XrrMirrors():IsMirror(id)` | On a peer (`XrrIsConnected()`) every stalker and monster is a mirror — test the class (`IsStalker` / `IsMonster`). Its other half, "is this a player avatar", is `XrrPlayers():IsPlayerDummy(id)`. See [`XrrMirrors()`](#xrrmirrors--mirror-npcs). |
+| `XrrMirrors():IsMirrorOrCorpse(id)` | The same rule: on a peer a dead stalker or monster is the host's too. |
+| `XrrAlife():PinShadow(se_id)` | `XrrAlife():CreateShadow(section, pos, lvid, gvid)` |
+| `XrrWorld():BroadcastContainerContents(id, kind)` | nothing — a box's contents exist on peers at the host's ids and sync as items |
+| `XrrPlayers():SpawnPeerProxy(...)`, `EmitJoinSyncTo(netid)` | nothing — the avatar spawn and the join snapshot run in C++ |
+| global `OnTeleportApply(...)` (`xrr_patch_teleport.script`) | nothing — C++ moves the local actor when a teleport applies; no Lua runs (see [Teleport](#teleport)) |
+| `XrrPda():SendPdaInfo(blob, len)` | nothing — a PDA's `info` reaches peers through item sync's `se_object` `info` key † |
+| `XrrAlife():SendFactionSet(conn, community)` | `XrrAlife():SendFactionSetTo(netid_str, community)`; `XrrPlayers():PeerNetidByConn(conn)` maps a connection to its netid † |
+
+**Changed:**
+
+- `XrrPda():SendRouteOpened(map1, map2)` takes a third argument, `no_msg`
+  (`bool`); a two-argument call fails.
+- `XrrPlayers():SetPeerVar` refuses a peer's 33rd var on the peer too, so it
+  never reads back a var the host would drop.
+- `XrrWorld():SendUseIntent`'s `obj_id` is a `u32`.
+- `alife():teleport_object` in a session goes through the host for a world
+  fixture and is refused on a peer for a host-owned NPC or squad;
+  `alife():register` of an already-registered object returns it unchanged;
+  the new `alife():create_on_level` is gated like `create`. See
+  [Additions to engine classes](#additions-to-engine-classes).
+- `level.map_change_spot_hint` on the host reaches the peers (see
+  [Map markers](#map-markers)).
+
+**Added:**
+
+| Where | What |
+| --- | --- |
+| [`XrrPlayers()`](#xrrplayers--peer-avatars--party) | `AvatarMoveState`, `PeerNickByNetid`, `PeerNickByConn`, `PeerNetidByConn`, `MyColor`, `SetWornLight` |
+| [`XrrMirrors()`](#xrrmirrors--mirror-npcs) | the companion roster: `CompanionCount`, `CompanionIdAt`, `CompanionKnownCount` |
+| [`XrrAlife()`](#xrralife--entities-tasks-quests) | `CreateShadow`, `IsTrackedSquad`, `SendFactionSetTo`, `GatherPartyItems`, `PeerRecordHolds` |
+| [`XrrPda()`](#map-markers) | `RegisterMapSpot` — sync a mod's own map spot types |
+| [`map_marks`](#map_marks--map-marks), [`sticky_pointers`](#sticky_pointers--the-engines-extra-arrows) | player map marks and the engine's extra arrows; mark icons and palette in `system.ltx` `[map_marks]` |
+| [Global free functions](#global-free-functions) | the `XrrTickWnd` HUD window class |
+| [Extension hooks](#extension-hooks) | `xrr_squad_pda_shows(faction)`, a global you define to own the peer's squad-marker rule |
+| [Script callbacks](#script-callbacks) | `xrr_on_peer_item_before_pickup`, `avatar_on_attach_vehicle`, `avatar_on_detach_vehicle`, `avatar_on_weapon_fired`, `on_map_mark_right_click`, `on_map_mark_menu_clicked` |
+| Lua modules | `xrr_world_mdata.on_apply(key, fn)` ([World m_data sync](#world-m_data-sync)); `xrr_dialog_delegate.run_on_host` and `xrr_use_intent.register_linked_box` ([modding guide](modding_guide.md)); `xrr_patch_common.player_downed(id)` |
+
+**Scripts removed:** `xrr_patch_quest_spawns.script` is gone, and so are
+xrRazom's whole-file overrides of `tasks_pump_station_defense.script` and
+`tasks_stash.script` — vanilla's files load again.
+
+The engine's own Lua surface also grew with the upstream merges (monster
+control on `game_object`, the minimap widget, `shader_bus`, …); those are
+upstream's API, not xrRazom's, and are not listed here.
 
 ## Changes since 1.3
 
@@ -130,15 +188,6 @@ exists where it used to.
 changes. `xrr_peer_mdata.dump_keys` is gone; set the flag
 `xrr_peer_mdata.dump_sends = true` to log the keys each send carries.
 
-## Changes since 1.4
-
-**Removed:**
-
-| 1.4 | What to do instead |
-| --- | --- |
-| `XrrPda():SendPdaInfo(blob, len)` | nothing — a PDA's `info` reaches peers through item sync's `se_object` `info` key † |
-| `XrrAlife():SendFactionSet(conn, community)` | `XrrAlife():SendFactionSetTo(netid_str, community)`; `XrrPlayers():PeerNetidByConn(conn)` maps a connection to its netid † |
-
 ---
 
 ## Conventions used throughout
@@ -161,6 +210,7 @@ changes. `xrr_peer_mdata.dump_keys` is gone; set the flag
   contain embedded zeros — do not rely on `#blob`).
 - "**Host**" = the machine that started the session. "**Peer**" = a client.
   Host is also a player; it is not a dedicated server.
+- **†** marks behaviour that has not been run in-game yet.
 
 Convenience predicates defined in `xrr_core.script` (not in this file, but
 what most patch scripts actually call):
@@ -168,7 +218,7 @@ what most patch scripts actually call):
 ```lua
 XrrIsConnected()  -- peer-only: this machine is a connected client
 XrrIsHosted()     -- this machine is hosting a session, with or without peers yet
-XrrIsHost()       -- host, or solo
+XrrIsHost()       -- host, or solo (a peer whose host dropped stays a client while its level is loaded)
 XrrIsClient()     -- not XrrIsHost()
 XrrWillHost()     -- hosting, or about to: the check for on_game_start
 ```
@@ -257,7 +307,7 @@ Use this for any Lua-owned channel that ships composed player-facing text
 | `SetPeerChainWindow(on)` / `PeerChainWindow()` | `bool` / — | The peer-chain window: one scoped window around a dialog click that bypasses the create gate, forwards a host-owned `alife_release` instead of refusing it, and forwards the peer's field writes to container-held items. Open, `pcall` the chain, close — an error with the window open defeats all three for the session (see `run_peer_chain` in `xrr_patch_workshop.script`). Per-call alternative for a spawn alone: `alife():xrr_create_direct(...)`, the ungated alias of `create`. |
 | `XrrMcmDeclare(prefix, authority)` | `string, "host"\|"local"` | **Mod extension point** (a Lua global, not a method — listed here because this is where you look for one). Declares an MCM subtree host-authored or peer-local. Full semantics and the three rules: [`XrrMcm()`](#xrrmcm--host-authored-mcm-settings). |
 | `xrr_script_event.register(name, handler)` | `string, function` | **Mod extension point** (a Lua module, not a method — listed here because this is where you look for one). Registers a handler for a named cross-machine event sent with `SendScriptEvent` / `xrr_script_event.send`. See the [modding guide](modding_guide.md#7-telling-another-players-machine-to-do-something-xrr_script_event). |
-| `xrr_squad_pda_shows(faction)` | `string` → `bool` | **Mod extension point** (a Lua global *you define*; the engine calls it). A peer draws non-warfare squad markers from the host's squad registry, by vanilla's `sim_squad_scripted:show()` PDA rule (PDA 2.0: own faction, PDA 3.1: not enemy). A mod that replaces that rule defines this global to answer for every PDA instead — it then decides alone, with or without a PDA. Every 500 ms the peer asks it once per faction that has such a squad on the peer's level; `faction` is the squad's community name. Monster and zombied squads never reach the registry, so it is never asked about them. An error is logged and hides that faction for the pass. `xrr_patch_milspec_pda.script` defines it. |
+| `xrr_squad_pda_shows(faction)` | `string` → `bool` | **Mod extension point** (a Lua global *you define*; the engine calls it). A peer draws non-warfare squad markers from the host's squad registry, by vanilla's `sim_squad_scripted:show()` PDA rule (PDA 2.0: own faction, PDA 3.1: not enemy). A mod that replaces that rule defines this global to answer for every PDA instead — it then decides alone, with or without a PDA. Every 500 ms the peer asks it once per faction that has such a squad on the peer's level; `faction` is the squad's community name. Monster and zombied squads never reach the registry, so it is never asked about them. An error hides that faction for the pass and is logged at most every 30 s. `xrr_patch_milspec_pda.script` defines it. |
 
 ---
 
@@ -352,7 +402,7 @@ only for the duration of one UI build, and key persistent state on netid.
 | --- | --- | --- | --- |
 | `GetPeerCount()` | — | `number` | Number of peer avatars currently registered. |
 | `GetPeerNetidAt(idx)` | `number` | `string` | Netid at index; `""` if out of range. |
-| `GetPeerLocalIdAt(idx)` | `number` | `number` | The peer's client id; `0` if unresolved. |
+| `GetPeerLocalIdAt(idx)` | `number` | `number` | The player's avatar entity id, the same on every machine; `0` if unresolved. |
 | `GetPeerNicknameAt(idx)` | `number` | `string` | Read from the live avatar entity, so it works symmetrically on host and peer (a `peer_db` lookup would return empty on peers). |
 | `GetPeerHealthAt(idx)` | `number` | `number` | 0.0–1.0; `0` if dead or unresolved. |
 | `GetPeerOutfitAt(idx)` | `number` | `string` | Equipped outfit section; `""` when unknown (fall back to the faction portrait). |
@@ -443,9 +493,8 @@ because only the host-owned families above ever go host → peer.
 | `SendTeleportRequest(...)` | same | Peer: ask the host to run the same teleport. While the host's own `xrr_sync_teleport` is off only the requester moves; otherwise the host gates it on its own `xrr_teleport_radius`. |
 
 The local actor is never moved by these calls directly — it moves when the
-host's teleport arrives and passes the level, radius and dedup gate
-(`xrr_teleport_apply_filtered`, `sync/xrr_teleport_sync.cpp`), which moves it in
-C++ with ±0.5 m of jitter and logs `[xrRazom][tp] applied`. No Lua callback fires.
+host's teleport arrives and passes the level, radius and dedup gate, which
+moves it in C++ with ±0.5 m of jitter and logs `[xrRazom][tp] applied`. No Lua callback fires.
 
 ### Publishing this machine's own state
 
@@ -559,8 +608,7 @@ player avatar is identified with `XrrPlayers():IsPlayerDummy(obj:id())`.
 Mirrors run no AI. Do not attach scheme logic to them. Script health writes to a
 mirror or a mirror corpse are ignored — the host streams that health.
 
-The accessor itself carries the co-op companion roster (the mechanism is in
-[npc_mirror_sync.md](npc_mirror_sync.md)):
+The accessor itself carries the co-op companion roster:
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
@@ -595,7 +643,7 @@ The accessor itself carries the co-op companion roster (the mechanism is in
 | `SendTaskEnemySpot(task_id, show, squad_srv_id)` | `string, bool, number` | Host: the assault-task "Unknown enemy" red spot. Send on the edge, then keep alive with a ~5 s repeat while shown. |
 | `SetPeerDialogActive(on)` | `bool` | Arm alongside a temporary NPC dialog entry so the vanilla task generators' `db.actor:is_talking()` guard agrees with the peer-dialog shim it guards. |
 | `SetNpcFlags(npc_id, talkable, trader)` | `number(u16), bool, bool` | Host: feed the per-NPC capability bits `xrr_patch_meet` re-evaluates on the vanilla usability cadence — "may peers talk to this NPC" (xr_meet's `use` condlist against the nearest peer avatar) and "the NPC's logic declares a `trade` line". C++ dedupes and broadcasts the flips. |
-| `IsNpcTrader(npc_id)` | `number(u16)` → `bool` | Peer: the replicated trader bit. A mirror runs no xr_logic, so vanilla's `utils_obj.is_trader` cannot see the trade line itself — the patch in `xrr_patch_client` consults this first. |
+| `IsNpcTrader(npc_id)` | `number(u16)` | Peer: returns the replicated trader bit (`bool`). A mirror runs no xr_logic, so vanilla's `utils_obj.is_trader` cannot see the trade line itself — the patch in `xrr_patch_client` consults this first. |
 | `OnTradeUiOpened()` | — | The trade window appeared (`ActorMenu_on_mode_changed`, mode 2). Tells C++ a trade lock now has a window behind it, so the watchdog stops counting. |
 | `OnTradeUiClosed()` | — | The actor menu closed (mode 0). Releases the NPC interaction lock only if this machine took it to open trade with no dialog behind it **and** a window had actually opened; a dialog's lock is left alone, and so is one whose window is still in flight. |
 
@@ -646,15 +694,15 @@ one, which is what the two `IsApplyingRemote*` predicates are for.
 guard on the caller side — the inbound apply path calls the saved vanilla
 original, never the wrapper that calls these.
 
-| Method | Args | Notes |
-| --- | --- | --- |
-| `SendAchievementEarned(name)` | `string` | Call from `actor_on_achievement_earned` after vanilla applied its own rewards. |
-| `IsApplyingRemoteAchievement()` | — → `bool` | True inside the remote-apply scope. Guard your own achievement hooks with this to avoid re-broadcasting. |
-| `IsApplyingRemoteInfo()` | — → `bool` | True while a *synced* info portion is being applied to the local actor. Lets `actor_on_info_callback` distinguish an info this client originated (local dialog/action) from one received over the wire — used to attribute restrictor-given quest items to the player who actually triggered them. |
-| `SendRouteOpened(map1, map2)` | `string, string` | Route discovery — call after the route was applied locally. |
-| `SendEncyclopediaUnlocked(section)` | `string` | Call after the vanilla `unlock_note`/`unlock_article` original returned true. |
-| `BlockInfoPortion(name)` | `string` | **Mod extension point.** Adds `name` to the info-portion send filter, so giving/disabling it locally is *not* replicated to other players. Use for infos that are per-player state masquerading as world state (personal UI flags, per-actor gates). xrRazom ships its own built-in blocked list — this API exists for mods to extend it. |
-| `IsLocalInfoPortion(name)` | `string` → `bool` | True when `name` never leaves this machine: the built-in list, the `ui_` prefix, or a `BlockInfoPortion` entry. |
+| Method | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `SendAchievementEarned(name)` | `string` | — | Call from `actor_on_achievement_earned` after vanilla applied its own rewards. |
+| `IsApplyingRemoteAchievement()` | — | `bool` | True inside the remote-apply scope. Guard your own achievement hooks with this to avoid re-broadcasting. |
+| `IsApplyingRemoteInfo()` | — | `bool` | True while a *synced* info portion is being applied to the local actor. Lets `actor_on_info_callback` distinguish an info this client originated (local dialog/action) from one received over the wire — used to attribute restrictor-given quest items to the player who actually triggered them. |
+| `SendRouteOpened(map1, map2, no_msg)` | `string, string, bool` | — | Route discovery — call after the route was applied locally. `no_msg = true` keeps the peers' route news silent. |
+| `SendEncyclopediaUnlocked(section)` | `string` | — | Call after the vanilla `unlock_note`/`unlock_article` original returned true. |
+| `BlockInfoPortion(name)` | `string` | — | **Mod extension point.** Adds `name` to the info-portion send filter, so giving/disabling it locally is *not* replicated to other players. Use for infos that are per-player state masquerading as world state (personal UI flags, per-actor gates). xrRazom ships its own built-in blocked list — this API exists for mods to extend it. |
+| `IsLocalInfoPortion(name)` | `string` | `bool` | True when `name` never leaves this machine: the built-in list, the `ui_` prefix, or a `BlockInfoPortion` entry. |
 
 ### Stats & ranking
 
@@ -733,13 +781,13 @@ see the [modding guide](modding_guide.md#49-cutscenes-and-restrictor-effects-reg
 Peer-side container edits are **request/echo with no local prediction** — the
 host's authoritative result states the outcome as fact.
 
-| Method | Args | Notes |
-| --- | --- | --- |
-| `RequestContainerContents(id, kind)` | `number(u16), number(u8)` | Peer → host on open. `kind`: `0` = box, `1` = corpse. Self-gates (session active, not host) and debounces on the synced-container TTL. A `use` (the key or `obj:use(db.actor)`) already sends it from C++; call it only for a box your own UI opens without `use`, including one opened by raising `physic_object_on_use_callback` yourself. |
-| `SendContainerDetach(cont_id, wpn_id, typ)` | `number, number, number(u8)` | Peer → host: detach an addon from a weapon inside a container. `typ`: `0` scope, `1` silencer, `2` grenade launcher. |
-| `SendContainerUnload(cont_id, wpn_id)` | `number, number` | Peer → host: unload a weapon inside a container. |
-| `SendContainerDisassemble(cont_id, item_id, tool_section)` | `number, number, string` | Peer → host: disassemble inside a container. The peer's local half is tool wear + statistic + animation only; the parts arrive via the host's facts. |
-| `IsItemIntentPending(id)` | `number` | Returns `bool`: `true` while an item action routed to the host has no answer yet. Veto the click on `true`; there is no container analogue of the ground-item feel-deny, so this is it. |
+| Method | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `RequestContainerContents(id, kind)` | `number(u16), number(u8)` | — | Peer → host on open. `kind`: `0` = box, `1` = corpse. Self-gates (session active, not host) and debounces on the synced-container TTL. A `use` (the key or `obj:use(db.actor)`) already sends it from C++; call it only for a box your own UI opens without `use`, including one opened by raising `physic_object_on_use_callback` yourself. |
+| `SendContainerDetach(cont_id, wpn_id, typ)` | `number, number, number(u8)` | — | Peer → host: detach an addon from a weapon inside a container. `typ`: `0` scope, `1` silencer, `2` grenade launcher. |
+| `SendContainerUnload(cont_id, wpn_id)` | `number, number` | — | Peer → host: unload a weapon inside a container. |
+| `SendContainerDisassemble(cont_id, item_id, tool_section)` | `number, number, string` | — | Peer → host: disassemble inside a container. The peer's local half is tool wear + statistic + animation only; the parts arrive via the host's facts. |
+| `IsItemIntentPending(id)` | `number` | `bool` | `true` while an item action routed to the host has no answer yet. Veto the click on `true`; there is no container analogue of the ground-item feel-deny, so this is it. |
 
 ### Per-object script store
 
@@ -860,7 +908,8 @@ navigation (a compass, a watch) so it points where the PDA does.
 
 ## Global free functions
 
-Registered in the Lua global namespace, not on an accessor object.
+Globals, not methods on an accessor object: the C++ registrations, plus the
+three Lua ones from `xrr_core.script` and the `XrrTickWnd` class.
 
 | Function | Args | Returns | Notes |
 | --- | --- | --- | --- |
@@ -874,6 +923,9 @@ Registered in the Lua global namespace, not on an accessor object.
 | `xrr_with_news_broadcast(fn, ...)` | `function, ...` | fn's own return values | Calls `fn(...)` with every news line it raises on the host sent to the peers, forwarding every argument and returning every result; an error inside `fn` is re-raised after the scope closes. Host news is local by default — use this where host-only logic raises a line meant for the party. |
 | `xrr_without_news_broadcast(fn, ...)` | `function, ...` | fn's own return values | The same call with the news kept local, overriding a share scope or a shared origin. For funnels every machine runs from synced state (`send_task`, `relocate_*`) that a shared origin can reach. |
 | `xrr_share_news_from(x)` | `string` or `function` | — | Declares a shared origin: a news line the host raises with any frame of script `x` (namespace name), or of function `x`, on the Lua stack goes to the peers. Declare the host-only system, never a funnel it calls. A function declaration misses lines from a `CreateTimeEvent` closure created inside it and from a `return funnel(...)` tail call; a coroutine's lines stay local. Cleared per game start. |
+| `xrr_register_cleanup(fn)` | `function` | — | Runs `fn` (in `pcall`) whenever a session ends, on either side — the place to reset module state that holds session data. Register it from `on_game_start` (or file scope), once per game. Defined in `xrr_core.script`. |
+| `alife_release_client(se_obj, msg)` / `alife_release_client_id(id, msg)` | `se_obj` or `number`, `string` | — | Either-side release: `alife_release` on the host or solo, `XrrAlife():RequestEntityDespawn` on a peer. Defined in `xrr_core.script`. |
+| `XrrTickWnd(period_ms, fn)` | `number, string` | window | A luabind class, not a function: a `CUIWindow` whose children update in C++ every frame and which calls the Lua function named `fn` (`"module.function"`) at most once per `period_ms`. A HUD parent that costs no Lua call per frame. |
 | `xrr_news_share_scope_open()` | — | `bool` | Internal: `true` inside an `xrr_with_news_broadcast` scope (not overridden by `xrr_without_news_broadcast`) while hosting with peers. A `CreateTimeEvent` armed then fires inside a share scope too — which is how a time event created inside `xrr_with_news_broadcast` keeps its news shared. |
 
 ---
@@ -886,7 +938,7 @@ Methods xrRazom adds to, or changes on, the engine's own Lua classes.
 | --- | --- | --- | --- |
 | `cond:ApplyItemEffects(section)` | `string` | `bool` | On `db.actor:cast_Actor():conditions()`. Applies an eatable section's whole effect — instant `eat_*` values, the timed heal, every `boost_*` line — without an item. Works solo too, local player only. `false` when the section lacks a complete set of eatable keys, or while an earlier timed heal is running (then only the boosters land). Absent on other executables: guard with `if cond.ApplyItemEffects then`. |
 | `alife():xrr_create_direct(...)` | as `create` | as `create` | The ungated alias of `alife():create`, same overloads. For a peer-side spawn the host has sanctioned — see `SetPeerChainWindow`. |
-| `alife():create` / `create_ammo` / `create_on_level` / `register` | unchanged | unchanged | On a connected peer, return `nil` unless the call names the local actor as parent (`create(section, pos, lv, gv, 0)`, `create_ammo(…, 0, …)`, `register` of an actor-parented object) or a peer-chain window is open (see `SetClientCreateGate`). `create(spawn_id)` and `create_on_level` take no parent and are always refused there. |
+| `alife():create` / `create_ammo` / `create_on_level` / `register` | unchanged | unchanged | On a connected peer, return `nil` unless the call names the local actor as parent (`create(section, pos, lv, gv, 0)`, `create_ammo(…, 0, …)`, `register` of an actor-parented object) or a peer-chain window is open (see `SetClientCreateGate`). `create(spawn_id)`, the parentless `create(section, pos, lv, gv)` and `create_on_level` are always refused there. In a session, `register` of an object that is already registered returns it unchanged, on either side. |
 | `alife():release` | unchanged | unchanged | On a connected peer, a host-owned object is refused with a log line — see `xrr_release_entity`. |
 | `alife():teleport_object` | unchanged | unchanged | In a session a world fixture's move goes through the host, which moves it and tells the peers; on a peer a host-owned NPC or squad is refused. Anything else is the vanilla call. |
 
@@ -918,6 +970,10 @@ Two more fire solo too, for the map-mark menu on the PDA map:
 | --- | --- | --- |
 | `on_map_mark_right_click` | `property_ui, mark_id` | A mark is right-clicked: add its menu items with `property_ui:AddItem(text, tag)`. Overlapping marks raise it once each. |
 | `on_map_mark_menu_clicked` | `property_ui, mark_id, text, tag` | One of those items is clicked. Mark items never reach `map_spot_menu_property_clicked`, and a mark never reaches `map_spot_menu_add_property` or `on_map_right_click`. |
+
+An `xrr_on_*` global that is not in these tables (`xrr_on_stash_cleaned`,
+`xrr_on_peer_npc_talk`, …) is an internal handler C++ calls by name, not a
+callback: don't register against it or replace it.
 
 Cross-machine events between mods are not callbacks: they go through
 `xrr_script_event.register` / `.send` (see [Extension hooks](#extension-hooks)).
