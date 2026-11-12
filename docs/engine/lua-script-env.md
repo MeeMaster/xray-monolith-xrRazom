@@ -524,6 +524,16 @@ precede every lookup of that VM, including xrRazom's own `CScriptEngine::functor
 `tasks_multifetch.script` calls `task_functor.multifetch_task_descr_functor` with a fifth argument. A
 wrapper must forward `...` (xrRazom: `xrr_patch_task_guards.script`).
 
+**Vanilla: a callback set from inside a coroutine runs on that coroutine's thread.** A luabind
+`functor` keeps the `lua_State* L_` it was built from and calls through `lua_state()`
+(`src/3rd party/luabind/functor.hpp`). Script code run from a coroutine that sets an engine-held
+callback (an object `set_callback`, an `xr_logic` scheme reset such as a door switching section)
+therefore leaves one bound to that thread. If the engine fires it while the coroutine is suspended,
+the coroutine's stack is corrupted: a later resume fails with `cannot resume dead coroutine`. After
+the coroutine has finished the call runs safely †. xrRazom: the scripted-test runner
+(`tools/xrr_test/modxml_xrr_test.script`, `run_test`) gives each test body a thread of its own for this
+reason.
+
 ## Monkey-patching and capture timing
 
 A monkey-patch replaces another script's function or method at runtime with a wrapper that usually
