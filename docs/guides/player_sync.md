@@ -718,9 +718,10 @@ itself (`game_relations.set_level_faction_community` stays shared). In C++, `Xrr
 covers the hit and kill cascade in `RELATION_REGISTRY::Action`, so it penalises the attacker alone. In
 Lua, `XrrWorld():BeginOwnGoodwill()` / `EndOwnGoodwill()` wrap as Begin, `pcall(orig, ...)`, End,
 rethrow, or an error leaves the scope stuck. Users: `patch_reset_goodwill_own`
-(`game_relations.reset_goodwill`) and `xrr_patch_killing_friends.script` (GAMMA's
-`relation_kill_check`, re-registered on `npc_on_death_callback`, which holds it by value); both are
-inert outside a session.
+(`game_relations.reset_goodwill`), `xrr_patch_killing_friends.script` (GAMMA's
+`relation_kill_check`, re-registered on `npc_on_death_callback`, which holds it by value) and
+`xrr_patch_nta.script` (Skyfall's `blow_cover`, run on the shooter's machine); all are inert outside
+a session.
 
 **Goodwill is signed end to end** (snapshot, restore, sidecar, `RELATION_SYNC`; limits −3000..3000).
 Nothing unregisters an avatar's `RELATION_DATA`, so `restore_peer_session_state` calls

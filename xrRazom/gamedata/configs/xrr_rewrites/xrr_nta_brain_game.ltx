@@ -1,9 +1,0 @@
-; xrRazom — New Tasks (iTheon), Brain Game: a peer's clean controller kill counts.
-;
-; The kill credit is a literal AC_ID test in monster_on_death_callback, which runs
-; without an identity swap. Safe to widen here: the branch only sets the mod's own
-; success flag and never reads db.actor. Only the host's status functor advances
-; the task, so the peer's mirror-death copy of the flag is inert.
-[tasks_brain_game]
-from_1 = "(killer and killer:id() == AC_ID)"
-to_1   = "(killer and XrrIsPlayerId(killer:id()))"

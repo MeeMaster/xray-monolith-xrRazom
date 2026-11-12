@@ -1,0 +1,19 @@
+; xrRazom — New Tasks (iTheon): a peer's kill completes the kill tasks.
+;
+; Each test is a literal AC_ID in monster_on_death_callback, which runs with no
+; identity swap. The branches only set the mod's own success flag; only the host's
+; status functor advances a task, so the peer's copy of the flag is inert.
+
+[tasks_brain_game]
+from_1 = "(killer and killer:id() == AC_ID)"
+to_1   = "(killer and XrrIsPlayerId(killer:id()))"
+
+; The knife-only half is judged at before-hit, which already runs as the hitter.
+[tasks_gambling_with_life]
+from_1 = "(killer and killer:id() == AC_ID)"
+to_1   = "(killer and XrrIsPlayerId(killer:id()))"
+
+; is_axe() reads db.actor's active item, so it is asked as the killer.
+[tasks_vengence_amplified]
+from_1 = "(killer and killer:id() == AC_ID) and nta_utils.is_axe()"
+to_1   = "(killer and XrrIsPlayerId(killer:id())) and XrrPlayerIdentityCall(killer, nta_utils.is_axe)"

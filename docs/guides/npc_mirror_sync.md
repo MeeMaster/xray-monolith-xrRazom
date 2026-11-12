@@ -380,14 +380,16 @@ world runs on the host. The half that observes the hit runs on the hitter's mach
 | `grok_killing_friends_reduces_goodwill` | tests `draftsman:id() == 0` or a companion | The peer's own raise records the aggression; `xrr_patch_killing_friends` runs `relation_kill_check` in the own-goodwill scope on both sides |
 | `gameplay_silent_kills`, Catspaw's `stealth_kill_detection` | credit a silent kill | Rewrite `configs/xrr_rewrites/xrr_silent_kills.ltx` (`XrrIsPlayerId`); `xrr_patch_silent_kills` turns it off on a peer, so only the host judges, and `xrr_patch_stealth_kill_detection` credits the peer |
 | Arszi's Mutants Bleeding | — | Off in GAMMA: the enabled fixes mod ships an empty `arszi_mutant_bleeding.script` |
+| New Tasks kill tasks (`tasks_brain_game`, `tasks_gambling_with_life`) | void a kill: a controller head hit; a bloodsucker hit by anything but the player's knife (`draftsman:id() ~= AC_ID`, `nta_utils.is_strike`, `is_axe`) | The host judges a peer's hit under the identity swap, so `AC_ID` and `is_axe`'s `db.actor` are the avatar; bone and hit type ride `XrrHitWire`. The death-time credit is the rewrite `configs/xrr_rewrites/xrr_nta.ltx` ([mod notes](../gamma/mods/new_tasks_itheon.md#kill-tasks)) |
+| Mystery of the Swamps (New Tasks) | particles at the hit bone on its Baba Yaga controller | Cosmetic: the host plays them on the applied hit, the peer through its raise |
 
 The host-side declines that drop the player-owned half are `xrr_patch_skills`, `xrr_patch_pba`,
 `xrr_patch_npe_tutorial`, `xrr_patch_rostok_peace_zone` and `xrr_patch_nta`. The profile's other
 before-hit consumers were not re-read: `xcv_phantoms`, Stealth Overhaul, Hit Effects, Voiced Actor, Body
 Health System, AI Rework, `half_damage`, `hxf_tough_important_npcs`,
 `grok_additional_storyline_npc_invincible`, `grok_no_npc_friendly_fire`, `npe_gamma_tutorial_ammo_mcm`,
-`visual_memory_manager`, `grok_sin_allied_to_mutants`, `gameplay_peace_zone`, `tasks_brain_game`,
-`tasks_gambling_with_life`, `tasks_mystery_of_the_swamps`, `drx_da_main` and `momo_multihit_fix`. Re-run
+`visual_memory_manager`, `grok_sin_allied_to_mutants`, `gameplay_peace_zone`, `drx_da_main` and
+`momo_multihit_fix`. Re-run
 the sweep when the GAMMA profile changes.
 
 ## Player-owned hit perks

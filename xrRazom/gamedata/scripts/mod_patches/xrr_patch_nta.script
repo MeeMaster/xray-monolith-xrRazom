@@ -3,7 +3,8 @@
   Разом нас багато. (Together we are many.)
 
   New Tasks - iTheon: task triggers test db.actor alone; mod spawns crash peers.
-  The Living Fire's revenge and finale each need one owner.
+  The Living Fire's revenge and finale each need one owner; Skyfall's blown cover
+  is the shooter's alone, and its heli hunts any player.
 ]]
 
 local _applied = false
@@ -502,6 +503,104 @@ local function install_intercept_artifact()
     end
 end
 
+-- Outside an own-scope a goodwill write on either machine goes to every player.
+local function own_goodwill_call(fn)
+    XrrWorld():BeginOwnGoodwill()
+    local ok, err = pcall(fn)
+    XrrWorld():EndOwnGoodwill()
+    if not ok then error(err, 0) end
+end
+
+local SKYFALL_COVER_EVT = "nta:skyfall_blow_cover"
+local SKYFALL_HELI_SECTION = "new_tasks_addon_heli_strong_static"
+
+-- Skyfall's stealth heli: every player's hit counts toward blowing it, and a hit
+-- blows only the hitter's cover, on the hitter's own machine.
+local function install_skyfall()
+    local mod = tasks_skyfall
+    local orig = mod and mod.physic_object_on_hit_callback
+    if not (type(orig) == "function" and type(mod.blow_cover) == "function"
+            and type(mod.blow_static_heli) == "function"
+            and type(mod.is_enemies_with_military) == "function"
+            and type(mod.set_player_enemy) == "function"
+            and type(mod.get_dynamic_heli) == "function") then
+        log("[xrRazom] NTA: skyfall hooks missing — skipped")
+        return
+    end
+
+    -- Stage 2 re-pins the dynamic heli to db.actor every tick. Re-pin the player it
+    -- holds while that one stands and is still its enemy, else the nearest who does.
+    local common = xrr_patch_common
+    local function huntable(combat, p)
+        return not common.player_downed(p:id()) and combat:is_enemy(p)
+    end
+    local orig_set_player_enemy = mod.set_player_enemy
+    mod.set_player_enemy = function()
+        if not XrrIsHosted() then return orig_set_player_enemy() end
+        local heli = mod.get_dynamic_heli()
+        local bound = heli and heli:binded_object()
+        local combat = bound and bound.st.combat
+        if not combat then return end
+        local cur = combat.st.enemy_id
+        local target = cur and XrrIsPlayerId(cur) and level.object_by_id(cur)
+        if not (target and huntable(combat, target)) then
+            target = nil
+            local pos, best_d = heli:position()
+            local players = common.alive_players()
+            for i = 1, #players do
+                local p = players[i]
+                local d = p:position():distance_to_sqr(pos)
+                -- heli_combat resolves its enemy through db.storage, which takes an avatar
+                -- only once the host's 1.5 s registration has run.
+                if db.storage[p:id()] and (not best_d or d < best_d) and huntable(combat, p) then
+                    target, best_d = p, d
+                end
+            end
+        end
+        if target then combat:set_enemy(target) end
+    end
+
+    local function blow_own_cover()
+        if not mod.is_enemies_with_military() then own_goodwill_call(mod.blow_cover) end
+    end
+
+    xrr_script_event.register(SKYFALL_COVER_EVT, function(args, sender)
+        if sender == "host" then blow_own_cover() end
+    end)
+
+    local hitters, hit_count = {}, 0
+    local function wrapped(obj, damage, direction, who, bone_id)
+        if not XrrIsHosted() then return orig(obj, damage, direction, who, bone_id) end
+        -- Before live_state, which builds a table: this runs on every physic object hit.
+        if obj:section() ~= SKYFALL_HELI_SECTION then return end
+        local st = live_state(mod, "skyfall_task_data")
+        if not (st and st.static_heli_id and obj:id() == st.static_heli_id) then return end
+        if XrrIsPlayerId(who:id()) then
+            hitters[who:id()] = true
+            -- The mod's burst: more than 15 hits in 0.1 s is taken for an explosion.
+            CreateTimeEvent(0, "xrr_skyfall_hits", 0.1, function()
+                if hit_count > 15 then mod.blow_static_heli() end
+                for id in pairs(hitters) do
+                    local netid = id ~= 0 and XrrPlayers():PlayerDummyPeerNetid(id)
+                    if id == 0 then
+                        blow_own_cover()
+                    elseif netid and netid ~= "0" then
+                        xrr_script_event.send(SKYFALL_COVER_EVT, netid, "")
+                    end
+                end
+                hitters, hit_count = {}, 0
+                return true
+            end)
+            hit_count = hit_count + 1
+        end
+        local sec = who:section()
+        if sec == "rpg_new_blow" or sec == "ied_new_blow" then mod.blow_static_heli() end
+    end
+    mod.physic_object_on_hit_callback = wrapped
+    UnregisterScriptCallback("physic_object_on_hit_callback", orig)
+    RegisterScriptCallback("physic_object_on_hit_callback", wrapped)
+end
+
 -- The mod's spawn choke point: spawn_helper and mass_spawn_helper call it bare,
 -- so it resolves through the module table. Peer mirrors run [death] effects and
 -- before-hit too, and alife_create returns nil there.
@@ -621,6 +720,7 @@ function on_game_start()
     install_mirage()
     install_stash_tasks()
     install_intercept_artifact()
+    install_skyfall()
     install_peer_spawn_guard()
     install_living_fire()
     install_living_fire_quake()

@@ -175,7 +175,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [gamma_economy.md](gamma/mods/gamma_economy.md) | reference | G.A.M.M.A. Economy quarters Lua-sourced rank gains; which co-op credit goes through Lua and which through the engine setters |
 | [useful_idiots.md](gamma/mods/useful_idiots.md) | reference | Useful Idiots replaces base-script functions from `illish/patches/*.lua`; finding the live body with `debug.getinfo`; why NPCs ignored a peer's gunfire (literal-0 `is_danger`) and the patch |
 | [new_storylines.md](gamma/mods/new_storylines.md) | implemented † | New Storylines' story scanner: the peer FATAL on a refused create, and the host's party-inventory view |
-| [new_tasks_itheon.md](gamma/mods/new_tasks_itheon.md) | implemented | New Tasks (iTheon): stage machines gated on the host's actor made party-aware, The Living Fire's revenge and finale split per machine, and the techniques the patch uses |
+| [new_tasks_itheon.md](gamma/mods/new_tasks_itheon.md) | implemented | New Tasks (iTheon): stage machines gated on the host's actor made party-aware, a peer's kill credited in the kill tasks, Skyfall's cover blown per shooter, The Living Fire's revenge and finale split per machine, and the techniques the patch uses |
 | [body_health_system.md](gamma/mods/body_health_system.md) | implemented | Body Health System's head/torso lethal latch re-downing a rescued player, and the revive floor |
 | [psy_rework.md](gamma/mods/psy_rework.md) | implemented | G.A.M.M.A. Psy rework's psy-health lethal latch re-downing a rescued player, and the revive lift |
 | [zcp.md](gamma/mods/zcp.md) | implemented | ZCP `smr_loot` peer crash on opening a box; host-generated container loot and how box-open listeners are contained |

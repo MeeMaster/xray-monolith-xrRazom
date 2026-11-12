@@ -1,6 +1,7 @@
 # Mod notes — New Tasks (iTheon): party-aware triggers
 
-`403- New Tasks - iTheon`, enabled. Patch: `xrRazom/gamedata/scripts/mod_patches/xrr_patch_nta.script`.
+`403- New Tasks - iTheon`, enabled. Patch: `xrRazom/gamedata/scripts/mod_patches/xrr_patch_nta.script`;
+rewrites: `xrRazom/gamedata/configs/xrr_rewrites/xrr_nta.ltx`.
 
 ## The mechanism
 
@@ -50,6 +51,66 @@ Techniques the patch relies on:
 - Area anchors follow whoever actually entered; the far-away host is never pulled in.
 - A registered callback's body is redirected by swapping the module function it calls at runtime
   (`tasks_baba_yaga.teleport`, called from `actor_on_item_take`).
+
+## Kill tasks
+
+Brain Game (a controller, never hit in the head), Gambling with Life (a bloodsucker, hit only by
+the player's knife) and Vengeance Amplified (a chimera, killed with an axe) credit the kill in
+`monster_on_death_callback` with a literal `killer:id() == AC_ID`. That callback runs with no
+identity swap, so on the host a peer's kill (the avatar as killer) never counted.
+
+`configs/xrr_rewrites/xrr_nta.ltx` widens each test to `XrrIsPlayerId`:
+
+- **The hit half needs nothing.** Brain Game and Gambling with Life void a kill in
+  `monster_on_before_hit`, which the host runs under the hitter's identity: `AC_ID` and
+  `nta_utils.is_axe`'s `db.actor` are the avatar, and bone and hit type ride the relayed hit
+  ([before-hit consumers](../../guides/npc_mirror_sync.md#gamma-before-hit-consumers)).
+- **Vengeance Amplified asks `is_axe` as the killer.** It reads `db.actor:active_item()` at death,
+  where `db.actor` is the host, so the row calls it through `XrrPlayerIdentityCall(killer, …)`; the
+  avatar holds the peer's in-hand weapon. For the host's own kill the call is an identity no-op.
+- **Each branch only sets the mod's success flag**, and only the host's status functor reads it,
+  so the peer's mirror-death copy is inert and nothing is charged to the host.
+
+Not covered, and why: a global identity swap around death callbacks would fix the class at once,
+but death listeners credit `db.actor` (stats, goodwill), and today the host deliberately does not
+count a peer's kill twice.
+
+## Skyfall: the shooter's cover
+
+In the stealth branch the player blows up a parked heli. The mod's `physic_object_on_hit_callback`
+counts hits on it in 0.1 s bursts: more than 15 in one burst (an explosion) blows it up, and any
+hit while not an enemy of the Military runs `blow_cover`, which resets `gameplay_disguise` and sets
+Military goodwill to -3000. It counts only `who:section() == "actor"`, and a peer's hit reaches the
+host with the avatar as `who`: a bullet through `PEER_DESTROYABLE_HIT`, a grenade as an explosion
+the host detonates with the avatar as initiator (`xrr_mirror_spawn.cpp`; a launcher rocket's
+initiator was not traced †). Hits by the timed explosives `rpg_new_blow` / `ied_new_blow` blow the
+heli whoever placed them.
+
+`install_skyfall` replaces the callback while `XrrIsHosted()`. It is the mod's logic with two
+changes:
+
+- **Every player's hit counts** (`XrrIsPlayerId`), so a peer's charge blows the heli. The heli is
+  world state and stays on the host.
+- **Each hitter's cover is blown on its own machine.** At the end of a burst the host runs
+  `blow_cover` for itself and sends each other hitter `nta:skyfall_blow_cover` through
+  `xrr_script_event`. Each machine tests its own `is_enemies_with_military()` and runs `blow_cover`
+  inside `XrrWorld():BeginOwnGoodwill()`. Without the own-scope the host's -3000 would be shared
+  with every peer, as any host write toward its actor is
+  ([goodwill](../../guides/player_sync.md#goodwill-and-relations)). The peer's disguise reset
+  reaches the host through the disguise poll.
+
+Solo and the peer run the mod's own callback; a peer's returns at once, because only the host's
+status functor spawns the heli.
+
+**The dynamic heli hunts any player.** Stage 2 calls `set_player_enemy` on every status tick, and the
+mod's version pins the heli to `db.actor` (`heli_combat:set_enemy`, a 25 s keep per call). While
+hosted, the replacement re-pins the player the heli already holds while that player stands and
+`is_enemy` still accepts it, else the nearest such player, else leaves the heli's own choice. The
+choice is sticky: a closer player does not pull the heli off the one it holds. Standing is
+`xrr_patch_common.player_downed`, since `is_enemy` never rejects a downed player (`IsWounded` tests
+stalkers only). A downed or Military-disguised host no longer makes the target flip every tick. The
+heli's `actor_always_enemy` reaches avatars through the general
+[heli rule](../../engine/actor-avatar-npc.md#helicopters).
 
 ## The Living Fire
 
@@ -124,6 +185,21 @@ Tested in-game, House of Horrors, the stash tasks and The Living Fire included.
 
 ## Open
 
+- **Kill tasks by a peer:** Brain Game, Gambling with Life and Vengeance Amplified completed by a
+  peer's kill; not run. †
+- **Skyfall's shooter-only cover:** a peer's bullets, a peer's explosive and a host shot, each
+  blowing only its shooter's cover and the heli for everyone; not run. †
+- **Skyfall's cover event is not state:** a peer mid level change or still joining when its burst
+  ends keeps its cover.
+- **Skyfall's dynamic heli on a peer:** it opens fire on a peer that never hit it, leaves a
+  Military-disguised peer alone, and switches to a standing peer when the host goes down; not run. †
+- **Other helis keep firing on a downed player:** only Skyfall's picker skips one; vanilla
+  `heli_combat` has no downed test for an actor or avatar.
+- **Skyfall's other stage logic is still the host's:** stage 0 picks the stealth or the
+  confrontation branch from the host's standing with the Military, and stage 1 swaps to the dynamic
+  heli only when the host's cover is blown.
+- **Mystery of the Swamps, the dead ecologists:** `npc_on_use` tests `who:id() == AC_ID`. It runs
+  on the looting player's own machine, where that holds, and the info portion replicates; not run. †
 - **A peer kills a quest Sin stalker:** expected no crash and one `[srm] refused` line, as for the
   poltergeists; not run. †
 - **The cosmetic layer does not reach the peer:** body-tear particles, whispers and screams. The mod
