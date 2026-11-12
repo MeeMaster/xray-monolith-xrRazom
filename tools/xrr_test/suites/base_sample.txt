@@ -1,0 +1,9 @@
+# A short base Anomaly suite: host + peer, save 29.
+# session_rules waits for the peer to leave, so it stays last.
+save 29
+smoke
+peer_release_and_patch_guards
+despawn_request
+item_possession
+upstream_2026_10_11
+session_rules

@@ -28,6 +28,40 @@ and no `FATAL ERROR`, then exited cleanly: its log ends with
 `[xrLogger] InternalCloseLog called` and the process returned 0. A role that
 passed but failed that last check is reported as `CRASH at exit`.
 
+## Suites: many tests per launch
+
+```powershell
+.\test.ps1 -Suite base_sample -Peer                  # tools\xrr_test\suites\base_sample.txt
+.\test.ps1 -Suite base_sample -Peer -From despawn_request
+.\test.ps1 -Suite base_sample -Peer -Isolated        # one launch per test, to bisect a leak
+```
+
+A suite file holds a `save <name>` line (`-Save` overrides it), then test names in
+run order; `#` starts a comment. The whole list runs in one launch:
+- Each test logs `BEGIN <test> timeout=<s>` and `END <test> ok|failed|aborted`;
+  `test.ps1` prints one row per test with each role's verdict, `NOT RUN` for
+  tests the launch never reached.
+- The host starts test *k* on every peer (`xrr_t_go = <run>|<k>`) and waits for
+  each peer's `xrr_t_end` before *k+1*. A test with no peer function leaves the
+  peer idle.
+- Between tests each role puts its own actor back where the first test started,
+  at full health. Nothing else is reset: a test leaves the world as it found it,
+  or runs late.
+- `timeout` counts from the test's `BEGIN`. `t.wait` / `t.wait_until` fail the
+  test when it runs out, when a peer leaves mid-suite (host), or when the host
+  ends the launch (peer). The failure is raised inside the test, so its own
+  `pcall` restores still run.
+- A `t.check` failure lets the launch go on. An abort, a crash, a stall (a test
+  past its timeout + 60 s by the wall clock, e.g. a dead actor that no longer
+  ticks) or a world restart mid-test ends the launch, and `test.ps1` relaunches
+  the rest from the next test. `-NoRelaunch` prints that `-From` line instead.
+- The last test is today's single test: when it returns, the peers quit and the
+  host waits for them to leave. A test that waits for the peer to leave
+  (`GetPeerCount() == 0`) must be last, or call `t.peers_done()` instead.
+- Test files are copied into the run folder's `suite\` and loaded at their turn.
+  Only the first loads at the first actor update, so a test with file-scope code
+  goes first or runs alone.
+
 ## Two peers
 
 ```powershell
@@ -113,6 +147,7 @@ Role functions run as coroutines from `actor_on_update`, so they can block:
 | `t.fail(msg)` | log `FAIL msg` and abort the role |
 | `t.cmd(c)` | run a console command |
 | `t.log(msg)` | log a `[xrr_test]` line |
+| `t.peers_done()` | host: wait until every peer has finished this test; on a launch's last test, until they have left |
 
 Every line is flushed immediately, so a crashed run still shows how far it got.
 Saves are per-machine; a test's `save` must exist in the host install.

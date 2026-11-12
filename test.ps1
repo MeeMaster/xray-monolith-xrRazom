@@ -25,6 +25,20 @@
 .PARAMETER Test
     Path to the test .lua file.
 
+.PARAMETER Suite
+    Run tools\xrr_test\suites\<name>.txt in one launch instead: a `save <name>`
+    line, then test names in run order. A test that aborts, crashes or stalls
+    ends the launch, and the rest is relaunched from the next test.
+
+.PARAMETER From
+    With -Suite: start at this test.
+
+.PARAMETER Isolated
+    With -Suite: run each test in a launch of its own.
+
+.PARAMETER NoRelaunch
+    With -Suite: stop after the first launch that ends early.
+
 .PARAMETER Peer
     Also launch the peer install once the host reports READY.
 
@@ -65,7 +79,11 @@
     .\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer -Gamma -Peer2 remote
 #>
 param(
-    [Parameter(Mandatory = $true)][string] $Test,
+    [string] $Test = '',
+    [string] $Suite = '',
+    [string] $From = '',
+    [switch] $Isolated,
+    [switch] $NoRelaunch,
     [switch] $Peer,
     [string] $HostTarget = 'host',
     [string] $PeerTarget = 'peer',
@@ -87,15 +105,73 @@ $ErrorActionPreference = 'Stop'
 $xrr     = Initialize-XrrBuild -Root $PSScriptRoot -Quiet
 $runner  = Join-Path $PSScriptRoot 'tools\xrr_test\modxml_xrr_test.script'
 $agentPs = Join-Path $PSScriptRoot 'tools\xrr_test\remote_agent.ps1'
-$Test    = (Resolve-Path -LiteralPath $Test).Path
 $stamp   = Get-Date -Format 'yyyyMMdd-HHmmss'
-$outDir  = Join-Path $PSScriptRoot "_build\_test\$stamp-$([IO.Path]::GetFileNameWithoutExtension($Test))"
+
+# This run's own switches, for re-invoking the script on a slice of the suite.
+$passOn = @{}
+foreach ($kv in $PSBoundParameters.GetEnumerator()) {
+    if ($kv.Key -notin 'Test', 'Suite', 'From', 'Isolated', 'NoRelaunch', 'TimeoutSec') { $passOn[$kv.Key] = $kv.Value }
+}
+
+$suiteTests = @()
+if ($Suite) {
+    if ($Test) { throw '-Test and -Suite are exclusive.' }
+    $suiteFile = Join-Path $PSScriptRoot "tools\xrr_test\suites\$Suite.txt"
+    if (-not (Test-Path -LiteralPath $suiteFile)) { throw "No suite $suiteFile" }
+    $suiteSave = ''
+    foreach ($line in Get-Content -LiteralPath $suiteFile) {
+        $l = ($line -replace '#.*$', '').Trim()
+        if (-not $l) { continue }
+        if ($l -match '^save\s+(.+)$') { $suiteSave = $Matches[1]; continue }
+        $f = Join-Path $PSScriptRoot "tools\xrr_test\tests\$($l -replace '\.lua$', '').lua"
+        if (-not (Test-Path -LiteralPath $f)) { throw "Suite $Suite names $l, but there is no $f" }
+        $suiteTests += $f
+    }
+    if (-not $Save) { $Save = $suiteSave }
+    if (-not $Save) { throw "Suite $Suite has no save line." }
+    $passOn.Save = $Save
+    if ($From) {
+        $names = @($suiteTests | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+        $at = [array]::IndexOf($names, ($From -replace '\.lua$', ''))
+        if ($at -lt 0) { throw "Suite $Suite has no test $From" }
+        $suiteTests = @($suiteTests | Select-Object -Skip $at)
+    }
+    if ($Isolated) {
+        $allOk = $true
+        foreach ($f in $suiteTests) {
+            & $PSCommandPath -Test $f @passOn
+            if ($LASTEXITCODE -ne 0) { $allOk = $false }
+        }
+        exit $(if ($allOk) { 0 } else { 1 })
+    }
+    if (-not $PSBoundParameters.ContainsKey('TimeoutSec')) {
+        # A backstop only: the per-test clock below normally fires first.
+        $TimeoutSec = 300 + 300 * ([int][bool]$Peer + [int][bool]$Peer2)
+        foreach ($f in $suiteTests) {
+            $TimeoutSec += $(if ((Get-Content -LiteralPath $f -Raw) -match '\btimeout\s*=\s*(\d+)') { [int]$Matches[1] } else { 300 })
+        }
+    }
+    $outDir = Join-Path $PSScriptRoot "_build\_test\$stamp-suite-$Suite"
+} else {
+    if (-not $Test) { throw 'Give -Test <file> or -Suite <name>.' }
+    $Test   = (Resolve-Path -LiteralPath $Test).Path
+    $outDir = Join-Path $PSScriptRoot "_build\_test\$stamp-$([IO.Path]::GetFileNameWithoutExtension($Test))"
+}
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+
+# The runner reads the suite as file names beside its list, so a remote role gets the same folder.
+if ($suiteTests.Count) {
+    $suiteDir = Join-Path $outDir 'suite'
+    New-Item -ItemType Directory -Path $suiteDir -Force | Out-Null
+    $suiteTests | ForEach-Object { Copy-Item -LiteralPath $_ -Destination $suiteDir }
+    Set-Content -LiteralPath (Join-Path $suiteDir 'list.txt') -Encoding ascii `
+        -Value @($suiteTests | ForEach-Object { Split-Path $_ -Leaf })
+}
 
 # keypress_on_start would hold every run on "press any key" with game time frozen.
 $forced = @{
-    host = @('g_always_active on', 'keypress_on_start off', 'xrr_host_session on', 'xrr_host_steam off')
-    peer = @('g_always_active on', 'keypress_on_start off')
+    host = @('g_always_active on', 'keypress_on_start off', 'log_timestamps 1', 'xrr_host_session on', 'xrr_host_steam off')
+    peer = @('g_always_active on', 'keypress_on_start off', 'log_timestamps 1')
 }
 $forced.peer2 = $forced.peer
 
@@ -261,10 +337,15 @@ function Start-Role($r) {
         }
         $repl = Join-Path $r.RunDir 'repl'
         New-Item -ItemType Directory -Path $repl -Force | Out-Null
-        Copy-Item -LiteralPath $Test -Destination $r.RunDir
         New-Item -ItemType Directory -Path (Join-Path $outDir 'repl') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $outDir "repl\$($r.Role).link") -Value $repl -Encoding utf8
-        $testArg = Get-AgentPath $r (Join-Path $r.RunDir (Split-Path $Test -Leaf))
+        if ($suiteTests.Count) {
+            Copy-Item -LiteralPath $suiteDir -Destination $r.RunDir -Recurse
+            $testArg = Get-AgentPath $r (Join-Path $r.RunDir 'suite\list.txt')
+        } else {
+            Copy-Item -LiteralPath $Test -Destination $r.RunDir
+            $testArg = Get-AgentPath $r (Join-Path $r.RunDir (Split-Path $Test -Leaf))
+        }
         $replArg = Get-AgentPath $r $repl
     } else {
         if (Test-Path -LiteralPath $r.Log) {
@@ -272,11 +353,12 @@ function Start-Role($r) {
         }
         $repl = Join-Path $outDir "repl\$($r.Role)"
         New-Item -ItemType Directory -Path $repl -Force | Out-Null
-        $testArg = $Test
+        $testArg = if ($suiteTests.Count) { Join-Path $suiteDir 'list.txt' } else { $Test }
         $replArg = $repl
     }
 
-    $argLine = "-ltx xrr_test.ltx -nointro -no_focus -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_run $stamp -xrr_test `"$testArg`" -xrr_repl `"$replArg`""
+    $testFlag = if ($suiteTests.Count) { '-xrr_suite' } else { '-xrr_test' }
+    $argLine = "-ltx xrr_test.ltx -nointro -no_focus -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_run $stamp $testFlag `"$testArg`" -xrr_repl `"$replArg`""
     if ($Save) { $argLine += " -xrr_save `"$Save`"" }
     if ($ExtraArgs) { $argLine += " $ExtraArgs" }
     if ($r.Connect) { $argLine += " -xrr_connect $($r.Connect)" }
@@ -327,7 +409,8 @@ function Start-Mo2Game($r, [string] $argLine) {
     $mo2Was  = @(Get-Process -Name $mo2Name -ErrorAction SilentlyContinue).Count
     $mo2Args = Get-Mo2Args $r.ExePath $argLine
     Write-Host "[$($r.Role)] via $($r.Install.Mo2) $mo2Args" -ForegroundColor DarkGray
-    $mo2 = Start-Process -FilePath $r.Install.Mo2 -ArgumentList $mo2Args -WorkingDirectory (Split-Path $r.Install.Mo2) -PassThru
+    # Minimized: the game gets -no_focus, but MO2's own window and lock dialog would still take focus.
+    $mo2 = Start-Process -FilePath $r.Install.Mo2 -ArgumentList $mo2Args -WorkingDirectory (Split-Path $r.Install.Mo2) -WindowStyle Minimized -PassThru
     if (-not $mo2Was) { $script:mo2Started = $mo2 }
     $until = (Get-Date).AddSeconds(120)
     while (-not ($p = (& $running) | Select-Object -First 1)) {
@@ -337,7 +420,35 @@ function Start-Mo2Game($r, [string] $argLine) {
     $r.Proc = $p
 }
 
+# Reads what the role's log gained since the last call and tracks its open test,
+# so a role that stops ticking (a dead actor, a hung load) is caught per test.
+function Update-RoleProgress($r) {
+    $log = Get-RoleLog $r
+    if (-not $log -or -not (Test-Path -LiteralPath $log)) { return }
+    $fs = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite')
+    try {
+        if ($fs.Length -lt $r.Offset) { $r.Offset = 0; $r.Pending = '' }
+        $null = $fs.Seek([long]$r.Offset, 'Begin')
+        $text = (New-Object IO.StreamReader($fs, [Text.Encoding]::Default)).ReadToEnd()
+        $r.Offset = $fs.Length
+    } finally { $fs.Dispose() }
+    $parts = ($r.Pending + $text) -split "`n"
+    $r.Pending = $parts[-1]
+    foreach ($line in $parts | Select-Object -SkipLast 1) {
+        if ($line -cmatch "\[xrr_test\]\[$($r.Role)\] BEGIN (\S+) timeout=(\d+)") {
+            $r.OpenTest  = $Matches[1]
+            $r.OpenUntil = (Get-Date).AddSeconds([int]$Matches[2] + 60)
+        } elseif ($line -cmatch "\[xrr_test\]\[$($r.Role)\] END ") {
+            $r.OpenTest = $null
+        } elseif ($line -cmatch "\[xrr_test\]\[$($r.Role)\] DONE ") {
+            $r.Progress = $line
+        }
+    }
+}
+
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
+$script:stalled = $null
+foreach ($r in $roles) { $r.Offset = 0; $r.Pending = '' }
 try {
     # Each role starts on the previous one's READY, so the peers join one at a time.
     for ($i = 0; $i -lt $roles.Count; $i++) {
@@ -353,14 +464,28 @@ try {
         Start-Role $roles[$i]
     }
 
-    # The host outlives its peers, so a peer still running 90 s after it is stuck.
-    foreach ($r in $roles) {
-        if ($r -ne $roles[0] -and (Test-RoleExited $roles[0])) {
-            $cap = (Get-Date).AddSeconds(90)
-            if ($cap -lt $deadline) { $deadline = $cap }
+    while (@($roles | Where-Object { -not (Test-RoleExited $_) }).Count) {
+        $now = Get-Date
+        foreach ($r in $roles) { Update-RoleProgress $r }
+        $stuck = @($roles | Where-Object { $_.OpenTest -and $now -gt $_.OpenUntil -and -not (Test-RoleExited $_) })
+        if ($stuck.Count) {
+            $script:stalled = $stuck[0].OpenTest
+            Write-Host "[$($stuck[0].Role)] $($stuck[0].OpenTest) ran past its timeout + 60 s - STALLED" -ForegroundColor Red
+            break
         }
-        $left = [int][Math]::Max(0, ($deadline - (Get-Date)).TotalMilliseconds)
-        if (-not (Wait-Role $r $left)) {
+        # The host outlives its peers, so a peer still running 90 s after it is stuck;
+        # a peer that ended without DONE ok leaves the others 60 s.
+        foreach ($r in $roles) {
+            if ($r.ExitSeen -or -not (Test-RoleExited $r)) { continue }
+            $r.ExitSeen = $true
+            $grace = if ($r -eq $roles[0]) { 90 } elseif ($r.Progress -notmatch "\[xrr_test\]\[$($r.Role)\] DONE ok ") { 60 } else { 0 }
+            if ($grace -and $now.AddSeconds($grace) -lt $deadline) { $deadline = $now.AddSeconds($grace) }
+        }
+        if ($now -gt $deadline) { break }
+        Start-Sleep -Seconds 2
+    }
+    foreach ($r in $roles) {
+        if (-not (Test-RoleExited $r)) {
             Write-Host "[$($r.Role)] still running at the deadline - killed" -ForegroundColor Red
             Stop-Role $r
             $r.Killed = $true
@@ -420,7 +545,49 @@ foreach ($r in $roles) {
     } elseif ($ok) { 'PASS' } else { 'FAIL' }
     Write-Host "  => $verdict" -ForegroundColor $(if ($verdict -eq 'PASS') { 'Green' } else { 'Red' })
     if ($r.Install.IsRemote) { Remove-Item -LiteralPath "$($r.Job).exited" -Force -ErrorAction SilentlyContinue }
+    $r.Lines = $ours
+}
+
+$relaunchFrom = $null
+if ($suiteTests.Count) {
+    $names = @($suiteTests | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+    foreach ($r in $roles) {
+        $r.Verdicts = @{}
+        $open = $null
+        foreach ($line in $r.Lines) {
+            if ($line -cmatch "\[xrr_test\]\[$($r.Role)\] BEGIN (\S+)") { $open = $Matches[1] }
+            elseif ($line -cmatch "\[xrr_test\]\[$($r.Role)\] END (\S+) (\w+)") { $r.Verdicts[$Matches[1]] = $Matches[2]; $open = $null }
+        }
+        if ($open) {
+            $r.Verdicts[$open] = if ($script:stalled -eq $open) { 'STALLED' } elseif ($r.Killed) { 'KILLED' } else { 'CRASH' }
+        }
+    }
+    Write-Host "`n== suite $Suite" -ForegroundColor Cyan
+    Write-Host (('  {0,-36}' -f 'test') + (($roles | ForEach-Object { '{0,-10}' -f $_.Role }) -join ''))
+    $ended = $false
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        $row = @($roles | ForEach-Object { if ($_.Verdicts.ContainsKey($names[$i])) { $_.Verdicts[$names[$i]] } else { 'NOT RUN' } })
+        $bad = @($row | Where-Object { $_ -notin 'ok', 'NOT RUN' }).Count
+        $color = if ($bad) { 'Red' } elseif ($row -contains 'NOT RUN') { 'DarkGray' } else { 'Green' }
+        Write-Host (('  {0,-36}' -f $names[$i]) + (($row | ForEach-Object { '{0,-10}' -f $_ }) -join '')) -ForegroundColor $color
+        # A launch that ended early is relaunched past the test that ended it, so it cannot loop.
+        if (-not $ended -and @($row | Where-Object { $_ -in 'aborted', 'STALLED', 'KILLED', 'CRASH' }).Count) {
+            $ended = $true
+            if ($i + 1 -lt $names.Count) { $relaunchFrom = $names[$i + 1] }
+        }
+        if ($bad) { $allOk = $false }
+    }
 }
 
 Write-Host "`nLogs: $outDir"
+if ($relaunchFrom) {
+    if ($NoRelaunch) {
+        Write-Host "The launch ended early; the rest: .\test.ps1 -Suite $Suite -From $relaunchFrom" -ForegroundColor Yellow
+        $allOk = $false
+    } else {
+        Write-Host "`nThe launch ended early - relaunching from $relaunchFrom" -ForegroundColor Yellow
+        & $PSCommandPath -Suite $Suite -From $relaunchFrom @passOn
+        if ($LASTEXITCODE -ne 0) { $allOk = $false }
+    }
+}
 exit $(if ($allOk) { 0 } else { 1 })
