@@ -36,7 +36,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/ids/xrr_item_rows.md](designs/ids/xrr_item_rows.md) | proposed | Where each item field lives in the engine's serializers; why `ITEM_STATE`'s field mask stays and `net_Import` is not used; the two record fields step D3 needs; PeerDb as the last hand-rolled whole-item format |
 | [designs/world/xrr_host_authoritative_ph_logic.md](designs/world/xrr_host_authoritative_ph_logic.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; Noah oscillator first |
 | [designs/world/xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
-| [designs/world/xrr_psy_phantoms.md](designs/world/xrr_psy_phantoms.md) | proposed | Psy phantoms per player: host-side fight cue over `SCRIPT_EVENT`, vanilla's antenna and cap tests on the peer; replaces the peer's `xrr_peer_phantoms` loop (review row B7) |
+| [designs/world/xrr_psy_phantoms.md](designs/world/xrr_psy_phantoms.md) | proposed | Psy phantoms per player: the peer's `xrr_peer_phantoms` loop gains vanilla's fighting test (the mirror's current enemy from the NPC stream) and antenna test; nothing is sent (review row B7) |
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [guides/hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
 | [plans/code_issues_to_revalidate.md](plans/code_issues_to_revalidate.md) | in-progress | Suspected code defects from the docs cleanup, to revalidate and fix |
@@ -75,7 +75,7 @@ When a doc's state changes, update its row here. The document's own header is no
 |---|---|---|
 | [xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
 | [xrr_host_authoritative_ph_logic.md](designs/world/xrr_host_authoritative_ph_logic.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; fix the Noah oscillator first. The built restrictor model: [guides/world_sync_objects.md](guides/world_sync_objects.md#restrictors-and-doors) |
-| [xrr_psy_phantoms.md](designs/world/xrr_psy_phantoms.md) | proposed | Psy phantoms per player: the host cues a peer when a monster fights its avatar, the peer runs vanilla's antenna and cap tests and spawns its own phantom |
+| [xrr_psy_phantoms.md](designs/world/xrr_psy_phantoms.md) | proposed | Psy phantoms per player: the peer spawns its own phantom when a mirror monster's current enemy is the peer, under vanilla's antenna and cap tests |
 
 ## journeys/
 
