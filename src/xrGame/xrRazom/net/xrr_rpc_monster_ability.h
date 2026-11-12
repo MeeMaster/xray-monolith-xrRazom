@@ -5,3 +5,4 @@
 void xrr_tick_gravi_waves();
 
 void xrr_cleanup_monster_ability_effects();
+void xrr_monster_ability_release_sounds();

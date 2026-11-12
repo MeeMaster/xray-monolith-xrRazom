@@ -378,10 +378,12 @@ void xrr_artifact_sync_clear()
     s_art_sent.clear();
     s_last_beep_send = 0;
     s_last_reveal_ping = 0;
+    xrr_artifact_release_sound();
+}
 
-    if (s_beep_loaded)
-    {
-        s_beep_snd.destroy();
-        s_beep_loaded = false;
-    }
+void xrr_artifact_release_sound()
+{
+    if (!s_beep_loaded) return;
+    s_beep_snd.destroy();
+    s_beep_loaded = false;
 }

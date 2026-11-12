@@ -23,6 +23,7 @@ void xrr_chat_send(const char* text);
 bool xrr_chat_apply_wire(XrrReader& rd);
 
 void xrr_chat_set_sound(bool on);
+void xrr_chat_release_sound();
 
 // Open shows the full history unfaded; closed lets lines fade out.
 void xrr_chat_set_input_open(bool open);

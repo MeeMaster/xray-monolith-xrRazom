@@ -659,6 +659,12 @@ void xrr_cleanup_monster_ability_effects()
     xrr_tele_cleanup_peer_effects();
 }
 
+void xrr_monster_ability_release_sounds()
+{
+    for (ref_sound* s : { &s_tube_start, &s_tube_pull, &s_tube_hit_left, &s_tube_hit_right })
+        if (s->_p) s->destroy();
+}
+
 void xrr_on_vampire_start(u16 target_id, u16 source_id)
 {
     xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_START, 0.f, 0.f, 0.f, 0.f);

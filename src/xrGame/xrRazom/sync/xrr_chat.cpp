@@ -102,6 +102,14 @@ bool xrr_chat_apply_wire(XrrReader& rd)
 }
 
 void xrr_chat_set_sound(bool on)       { s_sound_on = on; }
+
+void xrr_chat_release_sound()
+{
+    if (!s_snd_loaded) return;
+    s_snd.destroy();
+    s_snd_loaded = false;
+}
+
 void xrr_chat_set_input_open(bool open) { s_input_open = open; }
 bool xrr_chat_input_open()              { return s_input_open; }
 

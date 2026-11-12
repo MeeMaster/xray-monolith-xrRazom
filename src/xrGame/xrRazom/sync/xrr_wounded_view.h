@@ -16,3 +16,5 @@ void xrr_wounded_view_stop();
 
 // The local actor was recreated: drop the state without touching the new actor.
 void xrr_wounded_view_forget();
+
+void xrr_wounded_view_release_sound();

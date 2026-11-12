@@ -207,6 +207,13 @@ void xrr_wounded_view_forget()
     s_phase        = 0.f;
 }
 
+void xrr_wounded_view_release_sound()
+{
+    if (!s_snd_loaded) return;
+    s_snd.destroy();
+    s_snd_loaded = false;
+}
+
 float xrr_wounded_rescue_hud_fov(CActor* actor, float fov)
 {
     if (s_phase <= 0.f || s_hud_fov <= 0.f || actor != g_actor) return fov;
