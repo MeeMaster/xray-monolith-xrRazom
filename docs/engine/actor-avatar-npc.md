@@ -667,7 +667,8 @@ two Monolith helis, New Tasks' Skyfall heli) fires on the actor on sight; anyone
 first. **xrRazom:** for such a heli the wrapper runs `is_enemy` under the avatar's full identity
 (`XrrPlayerIdentityCall`), so the avatar takes the actor branch and gets the player's verdict. Other
 helis keep the `IsStalker` swap, because the actor branch reads the pstor `heli_enemy_flag`, while
-`heli_binder:on_hit` flags an avatar in `db.storage`. †
+`heli_binder:on_hit` flags an avatar in `db.storage`. Tested on the Skyfall heli; the Monolith helis
+not run. †
 
 ### Anomalies
 

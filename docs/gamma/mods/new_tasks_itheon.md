@@ -181,18 +181,20 @@ The rest reaches peers through general mechanisms:
 
 ## Verification
 
-Tested in-game, House of Horrors, the stash tasks and The Living Fire included.
+Tested in-game, House of Horrors, the stash tasks and The Living Fire included. Also tested, in a
+private build: a peer's kill completing a kill task, and Skyfall's attack heli firing on a peer that
+never hit it and moving to a peer when the host went down. Not every kill task was run.
 
 ## Open
 
-- **Kill tasks by a peer:** Brain Game, Gambling with Life and Vengeance Amplified completed by a
-  peer's kill; not run. †
+- **Kill tasks, the negative cases:** a peer's gun kill not counting for Gambling with Life or
+  Vengeance Amplified; not run. †
 - **Skyfall's shooter-only cover:** a peer's bullets, a peer's explosive and a host shot, each
   blowing only its shooter's cover and the heli for everyone; not run. †
 - **Skyfall's cover event is not state:** a peer mid level change or still joining when its burst
   ends keeps its cover.
-- **Skyfall's dynamic heli on a peer:** it opens fire on a peer that never hit it, leaves a
-  Military-disguised peer alone, and switches to a standing peer when the host goes down; not run. †
+- **Skyfall's dynamic heli and a Military-disguised peer:** expected to leave that peer alone; not
+  run. †
 - **Other helis keep firing on a downed player:** only Skyfall's picker skips one; vanilla
   `heli_combat` has no downed test for an actor or avatar.
 - **Skyfall's other stage logic is still the host's:** stage 0 picks the stealth or the
