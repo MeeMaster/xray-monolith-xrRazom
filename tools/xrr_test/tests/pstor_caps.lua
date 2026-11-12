@@ -4,7 +4,7 @@
 -- the pstor table): past the 256-key cap, no delete churn. (c) cleanup. Each phase
 -- compares the peer's "report(...) (.. held)" with the host's "stored ... (N held)",
 -- read from each role's own log.
-local GO    = "xrr_t_go"      -- host -> peer: phase to run ("a", "x", "b", "c")
+local GO    = "xrr_t_pstor_go" -- host -> peer: phase to run ("a", "x", "b", "c")
 local HELD  = "xrr_t_held"    -- peer -> host: "<phase>:<held>" once that phase is reported
 local BIG_N, BIG_LEN = 20, 4000
 local SMALL_BATCHES = { "s", "t" }   -- 300 keys each
@@ -80,9 +80,9 @@ return {
         local p = XrrPlayers()
         local nick
         t.wait_until(function() nick = peer_nick(); return nick and nick ~= "" end, 120, "the peer")
-        -- PeerDb logs the record's lowercased nickname.
-        local who = nick:lower()
-        local stored = "%[xrRazom%]%[PeerPstor%] " .. who:gsub("%p", "%%%0")
+        -- The record's nickname may be logged lowercased or as typed, so match either case.
+        local who = nick:gsub("%p", "%%%0"):gsub("%a", function(c) return "[" .. c:lower() .. c:upper() .. "]" end)
+        local stored = "%[xrRazom%]%[PeerPstor%] " .. who
                     .. ": stored (%d+) keys, (%d+) deleted %((%d+) held%)"
 
         for _, phase in ipairs({ "a", "x", "b", "c" }) do

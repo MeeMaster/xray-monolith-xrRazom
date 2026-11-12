@@ -98,7 +98,7 @@ return {
         t.check(campfire(id):is_on(), "the peer's lit campfire reached the host")
 
         campfire(id):turn_off()
-        t.wait_until(function() return p:GetPeerCount() == 0 end, 60, "the peer to leave")
+        t.peers_done()
         p:SetPeerVarOf(nick, GO, "")
         p:SetPeerVarOf(nick, ACK, "")
     end,

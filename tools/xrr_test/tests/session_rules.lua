@@ -104,7 +104,7 @@ return {
             push_rules()
         end)
         -- Clearing PHASE earlier could overwrite "end" before the peer reads it.
-        t.wait_until(function() return p:GetPeerCount() == 0 end, 60, "the peer to leave")
+        t.peers_done()
         p:SetPeerVarOf(nick, PHASE, "")
         p:SetPeerVarOf(nick, ACK, "")
     end,

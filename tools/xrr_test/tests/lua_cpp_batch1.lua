@@ -118,7 +118,7 @@ return {
         t.check(pinged == 1, "host ran the use-intent handler", tostring(pinged))
 
         say("end", "")
-        t.wait_until(function() return p:GetPeerCount() == 0 end, 60, "the peer to leave")
+        t.peers_done()
         p:SetPeerVarOf(nick, GO, "")
         p:SetPeerVarOf(nick, ACK, "")
     end,

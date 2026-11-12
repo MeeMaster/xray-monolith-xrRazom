@@ -104,7 +104,7 @@ return {
         _G.OnPlayerSwitchButton = orig_switch
         if not ok then error(err, 0) end
 
-        t.wait_until(function() return p:GetPeerCount() == 0 end, 90, "the peer to leave")
+        t.peers_done()
         p:SetPeerVarOf(nick, GO, "")
         p:SetPeerVarOf(nick, ACK, "")
     end,
