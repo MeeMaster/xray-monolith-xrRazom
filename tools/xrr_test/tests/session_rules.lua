@@ -143,8 +143,9 @@ return {
                 return host ~= nil
             end, 30, "the host's avatar")
             -- vertex_in_direction stops at the navmesh edge, so try until one lands clear.
-            local dirs = { vector():set(1, 0, 0), vector():set(-1, 0, 0), vector():set(0, 0, 1), vector():set(0, 0, -1) }
-            for _, step in ipairs({ 15, 30 }) do
+            local dirs = {}
+            for a = 0, 315, 45 do dirs[#dirs + 1] = vector_rotate_y(vector():set(1, 0, 0), a) end
+            for _, step in ipairs({ 12, 25, 50 }) do
                 for _, dir in ipairs(dirs) do
                     if db.actor:position():distance_to(host:position()) >= 8 then break end
                     local v = level.vertex_in_direction(host:level_vertex_id(), dir, step)

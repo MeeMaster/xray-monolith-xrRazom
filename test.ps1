@@ -26,9 +26,12 @@
     Path to the test .lua file.
 
 .PARAMETER Suite
-    Run tools\xrr_test\suites\<name>.txt in one launch instead: a `save <name>`
-    line, then test names in run order. A test that aborts, crashes or stalls
-    ends the launch, and the rest is relaunched from the next test.
+    Run tools\xrr_test\suites\<name>.txt instead: a `save <name>` line, then
+    test names in run order, all in one launch. A `---` line starts another
+    world, which may have its own save line: the host loads it in the running
+    game. A failed or aborted test ends only itself; a crash, a stall or a peer
+    lost mid-world ends the launch, and the tests it never reached are
+    relaunched.
 
 .PARAMETER From
     With -Suite: start at this test.
@@ -37,10 +40,13 @@
     With -Suite: run each test in a launch of its own.
 
 .PARAMETER NoRelaunch
-    With -Suite: stop after the first launch that ends early.
+    With -Suite: do not relaunch the rest of a launch that ends early.
+
+.PARAMETER Launch
+    With -Suite: run only the n-th world of the suite file (1-based).
 
 .PARAMETER Peer
-    Also launch the peer install once the host reports READY.
+    Also launch the peer install; it connects once the host reports READY.
 
 .PARAMETER HostTarget / PeerTarget
     $XrrDeployTargets names from build.local.ps1. Default: host / peer.
@@ -54,7 +60,7 @@
     build_gamma.ps1 first.
 
 .PARAMETER Peer2
-    A second peer, started once the first reports READY: a $XrrDeployTargets name,
+    A second peer, connecting once the first reports READY: a $XrrDeployTargets name,
     or with -Gamma a $XrrGammaEnvs name. It runs the test's peer function.
 
 .PARAMETER ExtraArgs
@@ -84,6 +90,7 @@ param(
     [string] $From = '',
     [switch] $Isolated,
     [switch] $NoRelaunch,
+    [int] $Launch = 0,
     [switch] $Peer,
     [string] $HostTarget = 'host',
     [string] $PeerTarget = 'peer',
@@ -110,7 +117,7 @@ $stamp   = Get-Date -Format 'yyyyMMdd-HHmmss'
 # This run's own switches, for re-invoking the script on a slice of the suite.
 $passOn = @{}
 foreach ($kv in $PSBoundParameters.GetEnumerator()) {
-    if ($kv.Key -notin 'Test', 'Suite', 'From', 'Isolated', 'NoRelaunch', 'TimeoutSec') { $passOn[$kv.Key] = $kv.Value }
+    if ($kv.Key -notin 'Test', 'Suite', 'From', 'Isolated', 'Launch', 'TimeoutSec') { $passOn[$kv.Key] = $kv.Value }
 }
 
 $suiteTests = @()
@@ -118,40 +125,70 @@ if ($Suite) {
     if ($Test) { throw '-Test and -Suite are exclusive.' }
     $suiteFile = Join-Path $PSScriptRoot "tools\xrr_test\suites\$Suite.txt"
     if (-not (Test-Path -LiteralPath $suiteFile)) { throw "No suite $suiteFile" }
-    $suiteSave = ''
+    # A `---` line starts the next world; a save line before the first test is every world's default.
+    $fileSave = ''
+    $launches = @(@{ Save = ''; Tests = @() })
     foreach ($line in Get-Content -LiteralPath $suiteFile) {
         $l = ($line -replace '#.*$', '').Trim()
         if (-not $l) { continue }
-        if ($l -match '^save\s+(.+)$') { $suiteSave = $Matches[1]; continue }
+        if ($l -eq '---') { $launches += @{ Save = ''; Tests = @() }; continue }
+        if ($l -match '^save\s+(.+)$') {
+            if ($launches.Count -eq 1 -and -not $launches[0].Tests.Count) { $fileSave = $Matches[1] } else { $launches[-1].Save = $Matches[1] }
+            continue
+        }
         $f = Join-Path $PSScriptRoot "tools\xrr_test\tests\$($l -replace '\.lua$', '').lua"
         if (-not (Test-Path -LiteralPath $f)) { throw "Suite $Suite names $l, but there is no $f" }
-        $suiteTests += $f
+        $launches[-1].Tests += $f
     }
-    if (-not $Save) { $Save = $suiteSave }
-    if (-not $Save) { throw "Suite $Suite has no save line." }
-    $passOn.Save = $Save
+    $launches = @($launches | Where-Object { $_.Tests.Count })
+    foreach ($ln in $launches) {
+        if ($Save) { $ln.Save = $Save } elseif (-not $ln.Save) { $ln.Save = $fileSave }
+        if (-not $ln.Save) { throw "Suite $Suite has a world with no save line." }
+    }
+    if ($Launch) {
+        if ($Launch -gt $launches.Count) { throw "Suite $Suite has $($launches.Count) worlds." }
+        $launches = @($launches[$Launch - 1])
+        $passOn.Launch = $Launch
+    }
     if ($From) {
-        $names = @($suiteTests | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
-        $at = [array]::IndexOf($names, ($From -replace '\.lua$', ''))
+        $fromName = $From -replace '\.lua$', ''
+        $at = -1
+        for ($i = 0; $i -lt $launches.Count -and $at -lt 0; $i++) {
+            $names = @($launches[$i].Tests | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+            $j = [array]::IndexOf($names, $fromName)
+            if ($j -ge 0) { $at = $i; $launches[$i].Tests = @($launches[$i].Tests | Select-Object -Skip $j) }
+        }
         if ($at -lt 0) { throw "Suite $Suite has no test $From" }
-        $suiteTests = @($suiteTests | Select-Object -Skip $at)
+        $launches = @($launches | Select-Object -Skip $at)
     }
     if ($Isolated) {
         $allOk = $true
-        foreach ($f in $suiteTests) {
-            & $PSCommandPath -Test $f @passOn
-            if ($LASTEXITCODE -ne 0) { $allOk = $false }
+        foreach ($ln in $launches) {
+            $p = $passOn.Clone()
+            $p.Remove('Launch')
+            $p.Save = $ln.Save
+            foreach ($f in $ln.Tests) {
+                & $PSCommandPath -Test $f @p
+                if ($LASTEXITCODE -ne 0) { $allOk = $false }
+            }
         }
         exit $(if ($allOk) { 0 } else { 1 })
     }
+    # The first world's save is on the command line; each later one is a "--- <save>" list line.
+    $Save = $launches[0].Save
+    $suiteTests = @($launches | ForEach-Object { $_.Tests })
+    $suiteList = @(for ($i = 0; $i -lt $launches.Count; $i++) {
+        if ($i) { "--- $($launches[$i].Save)" }
+        $launches[$i].Tests | ForEach-Object { Split-Path $_ -Leaf }
+    })
     if (-not $PSBoundParameters.ContainsKey('TimeoutSec')) {
         # A backstop only: the per-test clock below normally fires first.
-        $TimeoutSec = 300 + 300 * ([int][bool]$Peer + [int][bool]$Peer2)
+        $TimeoutSec = 300 + 300 * ([int][bool]$Peer + [int][bool]$Peer2) + 180 * ($launches.Count - 1)
         foreach ($f in $suiteTests) {
             $TimeoutSec += $(if ((Get-Content -LiteralPath $f -Raw) -match '\btimeout\s*=\s*(\d+)') { [int]$Matches[1] } else { 300 })
         }
     }
-    $outDir = Join-Path $PSScriptRoot "_build\_test\$stamp-suite-$Suite"
+    $outDir = Join-Path $PSScriptRoot "_build\_test\$stamp-suite-$Suite$(if ($Launch) { "-$Launch" })"
 } else {
     if (-not $Test) { throw 'Give -Test <file> or -Suite <name>.' }
     $Test   = (Resolve-Path -LiteralPath $Test).Path
@@ -164,8 +201,7 @@ if ($suiteTests.Count) {
     $suiteDir = Join-Path $outDir 'suite'
     New-Item -ItemType Directory -Path $suiteDir -Force | Out-Null
     $suiteTests | ForEach-Object { Copy-Item -LiteralPath $_ -Destination $suiteDir }
-    Set-Content -LiteralPath (Join-Path $suiteDir 'list.txt') -Encoding ascii `
-        -Value @($suiteTests | ForEach-Object { Split-Path $_ -Leaf })
+    Set-Content -LiteralPath (Join-Path $suiteDir 'list.txt') -Encoding ascii -Value $suiteList
 }
 
 # keypress_on_start would hold every run on "press any key" with game time frozen.
@@ -356,6 +392,7 @@ function Start-Role($r) {
         $testArg = if ($suiteTests.Count) { Join-Path $suiteDir 'list.txt' } else { $Test }
         $replArg = $repl
     }
+    $r.Repl = $repl
 
     $testFlag = if ($suiteTests.Count) { '-xrr_suite' } else { '-xrr_test' }
     $argLine = "-ltx xrr_test.ltx -nointro -no_focus -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_run $stamp $testFlag `"$testArg`" -xrr_repl `"$replArg`""
@@ -435,9 +472,18 @@ function Update-RoleProgress($r) {
     $parts = ($r.Pending + $text) -split "`n"
     $r.Pending = $parts[-1]
     foreach ($line in $parts | Select-Object -SkipLast 1) {
-        if ($line -cmatch "\[xrr_test\]\[$($r.Role)\] BEGIN (\S+) timeout=(\d+)") {
-            $r.OpenTest  = $Matches[1]
-            $r.OpenUntil = (Get-Date).AddSeconds([int]$Matches[2] + 60)
+        # A RESUME keeps its BEGIN's clock, so a test that reloads without end still stalls.
+        if ($line -cmatch "\[xrr_test\]\[$($r.Role)\] (BEGIN|RESUME) (\S+) timeout=(\d+)") {
+            if ($Matches[1] -eq 'BEGIN' -or $r.OpenTest -ne $Matches[2]) {
+                $r.OpenUntil = (Get-Date).AddSeconds([int]$Matches[3] + 60)
+            }
+            $r.OpenTest = $Matches[2]
+        } elseif ($line -cmatch "\[xrr_test\]\[$($r.Role)\] LOAD \S+ for (\S+)") {
+            # A world load and its peers' join, up to the next world's BEGIN.
+            $r.OpenTest  = "the world load before $($Matches[1])"
+            $r.OpenUntil = (Get-Date).AddSeconds(420)
+        } elseif ($line -cmatch "\[xrr_test\]\[$($r.Role)\] READY") {
+            $r.Ready = $true
         } elseif ($line -cmatch "\[xrr_test\]\[$($r.Role)\] END ") {
             $r.OpenTest = $null
         } elseif ($line -cmatch "\[xrr_test\]\[$($r.Role)\] DONE ") {
@@ -450,23 +496,20 @@ $deadline = (Get-Date).AddSeconds($TimeoutSec)
 $script:stalled = $null
 foreach ($r in $roles) { $r.Offset = 0; $r.Pending = '' }
 try {
-    # Each role starts on the previous one's READY, so the peers join one at a time.
-    for ($i = 0; $i -lt $roles.Count; $i++) {
-        if ($i) {
-            $prev = $roles[$i - 1]
-            Write-Host "[$($roles[$i].Role)] waiting for $($prev.Role) READY..." -ForegroundColor DarkGray
-            while ((Read-SharedText (Get-RoleLog $prev)) -notmatch "\[xrr_test\]\[$($prev.Role)\] READY") {
-                if (Test-RoleExited $prev) { throw "$($prev.Role) exited before READY." }
-                if ((Get-Date) -gt $deadline) { throw "Timed out waiting for $($prev.Role) READY." }
-                Start-Sleep -Seconds 2
-            }
-        }
-        Start-Role $roles[$i]
-    }
+    # Every role boots at once; a peer connects only once the role before it is READY
+    # (its `join` file), so the peers join one at a time.
+    foreach ($r in $roles) { Start-Role $r }
 
     while (@($roles | Where-Object { -not (Test-RoleExited $_) }).Count) {
         $now = Get-Date
         foreach ($r in $roles) { Update-RoleProgress $r }
+        for ($i = 1; $i -lt $roles.Count; $i++) {
+            if (-not $roles[$i].JoinWritten -and $roles[$i - 1].Ready) {
+                Write-Atomic (Join-Path $roles[$i].Repl 'join') ''
+                $roles[$i].JoinWritten = $true
+                Write-Host "[$($roles[$i].Role)] $($roles[$i - 1].Role) is READY - joining" -ForegroundColor DarkGray
+            }
+        }
         $stuck = @($roles | Where-Object { $_.OpenTest -and $now -gt $_.OpenUntil -and -not (Test-RoleExited $_) })
         if ($stuck.Count) {
             $script:stalled = $stuck[0].OpenTest
@@ -555,7 +598,7 @@ if ($suiteTests.Count) {
         $r.Verdicts = @{}
         $open = $null
         foreach ($line in $r.Lines) {
-            if ($line -cmatch "\[xrr_test\]\[$($r.Role)\] BEGIN (\S+)") { $open = $Matches[1] }
+            if ($line -cmatch "\[xrr_test\]\[$($r.Role)\] (?:BEGIN|RESUME) (\S+)") { $open = $Matches[1] }
             elseif ($line -cmatch "\[xrr_test\]\[$($r.Role)\] END (\S+) (\w+)") { $r.Verdicts[$Matches[1]] = $Matches[2]; $open = $null }
         }
         if ($open) {
@@ -564,25 +607,23 @@ if ($suiteTests.Count) {
     }
     Write-Host "`n== suite $Suite" -ForegroundColor Cyan
     Write-Host (('  {0,-36}' -f 'test') + (($roles | ForEach-Object { '{0,-10}' -f $_.Role }) -join ''))
-    $ended = $false
+    $lastRun = -1
     for ($i = 0; $i -lt $names.Count; $i++) {
         $row = @($roles | ForEach-Object { if ($_.Verdicts.ContainsKey($names[$i])) { $_.Verdicts[$names[$i]] } else { 'NOT RUN' } })
         $bad = @($row | Where-Object { $_ -notin 'ok', 'NOT RUN' }).Count
         $color = if ($bad) { 'Red' } elseif ($row -contains 'NOT RUN') { 'DarkGray' } else { 'Green' }
         Write-Host (('  {0,-36}' -f $names[$i]) + (($row | ForEach-Object { '{0,-10}' -f $_ }) -join '')) -ForegroundColor $color
-        # A launch that ended early is relaunched past the test that ended it, so it cannot loop.
-        if (-not $ended -and @($row | Where-Object { $_ -in 'aborted', 'STALLED', 'KILLED', 'CRASH' }).Count) {
-            $ended = $true
-            if ($i + 1 -lt $names.Count) { $relaunchFrom = $names[$i + 1] }
-        }
+        if (@($row | Where-Object { $_ -ne 'NOT RUN' }).Count) { $lastRun = $i }
         if ($bad) { $allOk = $false }
     }
+    # Relaunched past the last test any role reached, so a relaunch cannot loop.
+    if ($lastRun -ge 0 -and $lastRun + 1 -lt $names.Count) { $relaunchFrom = $names[$lastRun + 1] }
 }
 
 Write-Host "`nLogs: $outDir"
 if ($relaunchFrom) {
     if ($NoRelaunch) {
-        Write-Host "The launch ended early; the rest: .\test.ps1 -Suite $Suite -From $relaunchFrom" -ForegroundColor Yellow
+        Write-Host "The launch ended early; the rest: .\test.ps1 -Suite $Suite$(if ($Launch) { " -Launch $Launch" }) -From $relaunchFrom" -ForegroundColor Yellow
         $allOk = $false
     } else {
         Write-Host "`nThe launch ended early - relaunching from $relaunchFrom" -ForegroundColor Yellow

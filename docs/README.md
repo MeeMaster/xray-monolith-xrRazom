@@ -34,7 +34,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/features/xrr_map_navigation.md](designs/features/xrr_map_navigation.md) | partly implemented † | Fewer steps to a map arrow: follow existing map spots, debug teleport and Fair Fast Travel to a mark built; quick mark and mark list on hold |
 | [designs/ids/xrr_item_rows.md](designs/ids/xrr_item_rows.md) | proposed | Where each item field lives in the engine's serializers; why `ITEM_STATE`'s field mask stays and `net_Import` is not used; the two record fields step D3 needs; PeerDb as the last hand-rolled whole-item format |
-| [designs/tooling/xrr_test_suites.md](designs/tooling/xrr_test_suites.md) | in-progress (stage 1 built, run on base Anomaly and GAMMA) | Many scripted tests per game launch, so a GAMMA pass takes 10 launches instead of 48; an abort ends the launch and the rest is relaunched; three stages, four decisions open |
+| [designs/tooling/xrr_test_suites.md](designs/tooling/xrr_test_suites.md) | in-progress (stages 1–3 built) | A whole scripted-test pass in one game launch: worlds behind an in-game save load, a failed test ending only itself, roles booting together; stage 4 (helper library) only if needed |
 | [designs/world/xrr_host_authoritative_ph_logic.md](designs/world/xrr_host_authoritative_ph_logic.md) | proposed | Host-authoritative physics-object logic (ph_door / ph_idle / ph_button), the remainder of the restrictor work; Noah oscillator first |
 | [designs/world/xrr_squad_rows.md](designs/world/xrr_squad_rows.md) | proposed | Squads as host rows, scope B: every squad in the cut, the record replaces the beacon; plus the companion items open after scope A (built: guides/world_sync_creatures.md#squads) |
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
@@ -73,7 +73,7 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [xrr_test_suites.md](designs/tooling/xrr_test_suites.md) | in-progress (stage 1 built, run on base Anomaly and GAMMA) | Many scripted tests per game launch, built for the green pass: the 55 tests by slot, what breaks when they share a launch, the runner (suite file, go/end barrier, `t.peers_done`, aborts raised inside the test, restart marker, home reset, per-test clock and relaunch from the next test), the small test fixes, two merges and a split; GAMMA pass from 48 launches to 10 |
+| [xrr_test_suites.md](designs/tooling/xrr_test_suites.md) | in-progress (stages 1–3 built) | Many scripted tests per game launch: the 55 tests by slot, the runner (suite file, go/end barrier, `t.peers_done`, an abort ending only its test, `t.defer`, the cursor and `reloads` re-entry, `t.main` for engine calls, per-test clock), worlds behind an in-game save load with the peer following or rejoining, roles booting together, the test fixes, two merges and a split; a GAMMA pass from 48 launches to one |
 
 ## designs/world/
 

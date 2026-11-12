@@ -1,0 +1,51 @@
+# The base Anomaly regression pass: host + peer, without the GAMMA-only tests.
+#   .\test.ps1 -Suite base_pass -Peer
+# Each world keeps the save its tests were written against.
+save 29
+peer_emission_managers
+smoke
+deferred_deadlines
+peer_release_and_patch_guards
+despawn_request
+item_possession
+upstream_2026_10_11
+code_hygiene
+avatar_state_identity
+avatar_weapon_slot
+is_enemy_peer_identity
+activatables_wraps
+campfire_matches
+lua_cpp_batch1
+lua_cpp_batch2
+peer_save_load
+pstor_caps
+quest_reward_fixes
+world_actions_fixes
+session_rules
+net_dispatch_fixes
+peer_leaves
+---
+save test_place
+corpse_gates
+creature_mirror_fixes
+item_sync_gaps
+mirror_lifecycle
+squad_rows
+squad_task_giver
+task_shadow
+downed_player_targeting
+rescuer_downed_mid_hold
+gamma_gift_after_create
+corpse_join
+host_ends
+---
+# Right after host_ends: its "joined" tip needs the peer on a fresh connection.
+save test_place
+level_transition
+---
+save 29
+save_load_cut
+player_record
+---
+save 29
+refused_change_level

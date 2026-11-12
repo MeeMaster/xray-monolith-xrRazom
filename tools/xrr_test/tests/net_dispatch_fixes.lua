@@ -1,7 +1,6 @@
--- Host + peer. (1) The host walks a straight line while the peer's transport reorders
+-- Host + peer: the host walks a straight line while the peer's transport reorders
 -- what it receives; the host's avatar on the peer must never step back along it.
--- (2) When the peer leaves, the host's teardown sends nothing to the closed
--- connection and drains that disconnect once.
+-- The leaver's teardown is peer_leaves.lua.
 local PHASE = "xrr_t_net_phase"    -- host -> peer: "walk|<sx>|<sz>|<dx>|<dz>", "walked", "done"
 local ACK   = "xrr_t_net_ack"      -- peer -> host: "ready", "walked"
 local WALK_M      = 25             -- asked for; the navmesh may cut it short
@@ -9,29 +8,6 @@ local MIN_WALK_M  = 5
 local SPEED       = 4              -- m/s of real time: a 300 ms stale sample lands ~1.2 m back
 local BACKSTEP_M  = 0.5
 local REORDER     = "0 0 30 300"   -- lag, loss %, reorder %, reorder ms
-
-local function log_lines(t)
-    flush()
-    t.wait(1)
-    local path = getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log")
-    local f, err = io.open(path, "r")
-    if not f then
-        t.log("cannot read " .. tostring(path) .. ": " .. tostring(err))
-        return {}
-    end
-    local out = {}
-    for l in f:lines() do out[#out + 1] = l end
-    f:close()
-    return out
-end
-
-local function hits(lines, from, needle)
-    local n = 0
-    for i = from + 1, #lines do
-        if lines[i]:find(needle, 1, true) then n = n + 1 end
-    end
-    return n
-end
 
 local function guest_nick()
     local p = XrrPlayers()
@@ -92,22 +68,8 @@ return {
         p:SetPeerVarOf(nick, PHASE, "walked")
         t.wait_until(function() return p:GetPeerVarOf(nick, ACK) == "walked" end, 60, "the peer's samples")
 
-        local mark = #log_lines(t)
         p:SetPeerVarOf(nick, PHASE, "done")
-        t.wait_until(function() return p:GetPeerCount() == 0 end, 90, "the peer to leave")
-        t.wait(3)
-        local lines = log_lines(t)
-        t.check(hits(lines, mark, "[xrRazom] Peer disconnected: netid=") == 1, "the leaver's disconnect drained",
-                hits(lines, mark, "[xrRazom] Peer disconnected: netid=") .. " lines")
-        -- From the drain on: the transport closes the handle up to a frame before it.
-        local drained = mark
-        for i = mark + 1, #lines do
-            if lines[i]:find("[xrRazom] Peer disconnected: netid=", 1, true) then drained = i break end
-        end
-        t.check(hits(lines, drained, "RELIABLE SEND FAILED") == 0, "the teardown sends nothing to the leaver",
-                hits(lines, drained, "RELIABLE SEND FAILED") .. " failures")
-        t.check(hits(lines, mark, "(unregistered)") == 0, "the closed connection is not drained twice",
-                hits(lines, mark, "(unregistered)") .. " lines")
+        t.peers_done()
         p:SetPeerVarOf(nick, PHASE, "")
         p:SetPeerVarOf(nick, ACK, "")
     end,

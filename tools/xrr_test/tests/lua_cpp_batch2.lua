@@ -5,7 +5,7 @@
 --   box     a peer's Lua box:use(db.actor) asks the host for the contents (kind 0)
 --   corpse  a peer's use of a dead stalker mirror asks for the corpse contents (kind 1)
 --   talk    a peer's talk window, once open under its NPC lock, sends the quest list request
---   end     the peer's own session end collects both report blobs from C++
+-- The peer's own session end is peer_leaves.lua.
 local GO  = "xrr_t_lc2_go"    -- host -> peer: "<phase>|<payload>"
 local ACK = "xrr_t_lc2_ack"   -- peer -> host: "<phase>|ok" or "<phase>|<what failed>"
 local SOUND = "xrr_rescue\\xrr_rescue"
@@ -35,17 +35,31 @@ local function spawn_ahead(section, dist, angle)
     return se and se.id
 end
 
--- flush() only asks the logger thread; the wait lets it write before the read. The needle
--- must end the line, so "npc=12" never matches "npc=123".
-local function log_has(t, needle)
+local function log_path()
+    return getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log")
+end
+
+local function log_size()
+    local f = io.open(log_path(), "r")
+    if not f then return 0 end
+    local n = 0
+    for _ in f:lines() do n = n + 1 end
+    f:close()
+    return n
+end
+
+-- flush() only asks the logger thread; the wait lets it write before the read. Only lines
+-- after `from` count, so an earlier test's line never matches. The needle must end the
+-- line, so "npc=12" never matches "npc=123".
+local function log_has(t, needle, from)
     flush()
     t.wait(1)
-    local f = io.open(getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log"), "r")
+    local f = io.open(log_path(), "r")
     if not f then return false end
-    local found = false
+    local found, i = false, 0
     for l in f:lines() do
-        local s = l:gsub("%s+$", "")
-        if s:sub(-#needle) == needle then found = true break end
+        i = i + 1
+        if i > from and l:gsub("%s+$", ""):sub(-#needle) == needle then found = true break end
     end
     f:close()
     return found
@@ -120,6 +134,9 @@ return {
 
         obj(talker):force_set_goodwill(5000, db.actor)
         obj(talker):force_set_goodwill(5000, obj(avatar))
+        -- A fresh stalker is talkable only once its logic has set up; under load that
+        -- takes longer than the corpse phase, and the host refuses the peer's talk lock.
+        t.wait_until(function() return obj(talker):is_talk_enabled() end, 30, "the talker talkable")
         local orig_req = _G.OnQuestListRequest
         local asked
         _G.OnQuestListRequest = function(conn, npc)
@@ -132,8 +149,7 @@ return {
         _G.OnQuestListRequest = orig_req
         t.check(asked == talker, "quest list request names the talked-to NPC", tostring(asked))
 
-        say("end", "")
-        t.wait_until(function() return p:GetPeerCount() == 0 end, 60, "the peer to leave")
+        t.peers_done()
         p:SetPeerVarOf(nick, GO, "")
         p:SetPeerVarOf(nick, ACK, "")
         for _, id in ipairs({ corpse, talker }) do
@@ -143,6 +159,7 @@ return {
 
     peer = function(t)
         local p = XrrPlayers()
+        local from = log_size()
         local function wait_go(phase)
             local payload
             t.wait_until(function()
@@ -163,45 +180,26 @@ return {
 
         local box = tonumber(wait_go("box"))
         t.wait_until(function() return obj(box) ~= nil end, 30, "the box here")
-        obj(box):use(db.actor)
-        local ok = log_has(t, "object use -> container request id=" .. box .. " kind=0")
-        hide_hud_inventory()
+        t.main(function() obj(box):use(db.actor) end)
+        local ok = log_has(t, "object use -> container request id=" .. box .. " kind=0", from)
+        t.main(hide_hud_inventory)
         ack("box", ok, "no contents request for box " .. box)
 
         local corpse = tonumber(wait_go("corpse"))
         t.wait_until(function() return obj(corpse) ~= nil and not obj(corpse):alive() end, 30, "the corpse here")
-        obj(corpse):use(db.actor)
-        ok = log_has(t, "object use -> container request id=" .. corpse .. " kind=1")
-        hide_hud_inventory()
+        t.main(function() obj(corpse):use(db.actor) end)
+        ok = log_has(t, "object use -> container request id=" .. corpse .. " kind=1", from)
+        t.main(hide_hud_inventory)
         ack("corpse", ok, "no contents request for corpse " .. corpse)
 
         local talker = tonumber(wait_go("talk"))
         t.wait_until(function() return obj(talker) ~= nil and obj(talker):alive() end, 30, "the talker here")
-        db.actor:run_talk_dialog(obj(talker), false)
+        t.main(function() db.actor:run_talk_dialog(obj(talker), false) end)
         local line = "talk dialog opened -> quest list request npc=" .. talker
         local deadline = time_global() + 15000
         ok = false
-        while not ok and time_global() < deadline do ok = log_has(t, line) end
-        if db.actor:is_talking() then db.actor:stop_talk() end
+        while not ok and time_global() < deadline do ok = log_has(t, line, from) end
+        t.main(function() if db.actor:is_talking() then db.actor:stop_talk() end end)
         ack("talk", ok, "no quest list request line for npc " .. talker)
-
-        wait_go("end")
-        p:SetPeerVar(ACK, "")
-        t.wait(2)   -- the var must reach the host before the link closes
-
-        local ran = {}
-        for _, name in ipairs({ "xrr_collect_condition_blob", "xrr_collect_stats_blob" }) do
-            local orig = _G[name]
-            _G[name] = function()
-                local blob = orig()
-                ran[name] = blob
-                return blob
-            end
-        end
-        _G.XrrPeerWorldOrphaned = true
-        XrrNet():EndSession()
-        for _, name in ipairs({ "xrr_collect_condition_blob", "xrr_collect_stats_blob" }) do
-            t.check(type(ran[name]) == "string" and ran[name] ~= "", "session end collected " .. name, tostring(ran[name]))
-        end
     end,
 }

@@ -121,7 +121,7 @@ return {
             local action = st.ph_door and st.ph_door.door_action
             if action and level.object_by_id(id) and not door_done then
                 local before = section_of(id)
-                action:use_callback()
+                t.main(function() action:use_callback() end)
                 t.wait(1)
                 local after = section_of(id)
                 if after and after ~= before then
@@ -136,12 +136,12 @@ return {
         local list = check_buttons(t, "peer")
         if #list > 0 then
             local b = db.storage[list[1].id].ph_button.button_action
-            b:use_callback()
+            t.main(function() b:use_callback() end)
             phase("button|" .. list[1].id)
         end
 
         local before = #guitar_sends(t)
-        itms_manager.use_guitar({ section = function() return "guitar_a" end })
+        t.main(function() itms_manager.use_guitar({ section = function() return "guitar_a" end }) end)
         local sends = guitar_sends(t)
         local track = sends[#sends]
         t.check(#sends == before + 1, "use_guitar sent one loop", (#sends - before) .. " sends")

@@ -23,7 +23,8 @@ local function spawn_beside(section, target)
     return alife_create(section, level.vertex_position(lvid), lvid, target:game_vertex_id())
 end
 
-local function wait_online(t, se, what)
+local function wait_online(t, se, what, spawned)
+    spawned[#spawned + 1] = se.id
     t.wait_until(function() return level.object_by_id(se.id) ~= nil end, 60, what .. " online")
     return level.object_by_id(se.id)
 end
@@ -49,14 +50,28 @@ return {
 
     host = function(t)
         -- God mode skips the condition tick, so a downed player could never get up.
+        local god, rescue = get_console_cmd(1, "g_god"), get_console_cmd(1, "xrr_rescue")
         t.cmd("g_god off")
         t.cmd("xrr_rescue 1")
         local p = XrrPlayers()
         local nick, av, idx
+        local spawned = {}
+        t.defer(function()
+            for _, id in ipairs(spawned) do
+                if alife_object(id) then alife_release_id(id) end
+            end
+            if db.actor:alive() then db.actor:set_health_ex(1) end
+            if nick then
+                p:SetPeerVarOf(nick, PHASE, "")
+                p:SetPeerVarOf(nick, STATE, "")
+            end
+            t.cmd("g_god " .. (god and "on" or "off"))
+            t.cmd("xrr_rescue " .. (rescue and "on" or "off"))
+        end)
         t.wait_until(function()
             nick, av, idx = peer_entry()
-            return av and av:position():distance_to(db.actor:position()) < 30
-        end, 120, "the peer's avatar near the host")
+            return av and av:position():distance_to(db.actor:position()) < 5
+        end, 120, "the peer's avatar beside the host")
 
         p:SetPeerVarOf(nick, PHASE, "down")
         t.wait_until(function() return p:IsPeerWoundedAt(idx) end, 30, "the peer downed")
@@ -78,13 +93,13 @@ return {
 
         -- Mutant 3 m from the downed avatar; the host is further but hits it.
         local dog_se = spawn_beside("dog_weak", av)
-        local dog = wait_online(t, dog_se, "the dog")
+        local dog = wait_online(t, dog_se, "the dog", spawned)
         hit_from_host(dog)
         watch(dog, false, nil, av:id(), 10, "dog: takes another enemy over the nearer downed peer")
 
         -- Stalker hostile to both players, same check through best_enemy().
         local st_se = spawn_beside("sim_default_bandit_0", av)
-        local st = wait_online(t, st_se, "the stalker")
+        local st = wait_online(t, st_se, "the stalker", spawned)
         st:force_set_goodwill(-5000, db.actor)
         st:force_set_goodwill(-5000, av)
         hit_from_host(st)
@@ -102,7 +117,7 @@ return {
         phase("far")
         t.log(string.format("host now %.0f m from the peer", db.actor:position():distance_to(av:position())))
         local lone_se = spawn_beside("dog_weak", av)
-        local lone = wait_online(t, lone_se, "the second dog")
+        local lone = wait_online(t, lone_se, "the second dog", spawned)
         t.wait(2)
         phase("hit:" .. lone_se.id)
         p:SetPeerVarOf(nick, PHASE, "down")
@@ -112,13 +127,27 @@ return {
         p:SetPeerVarOf(nick, PHASE, "end")
         t.wait_until(function() return not p:IsPeerWoundedAt(idx) end, 30, "the peer back up")
         t.wait(3)
-        p:SetPeerVarOf(nick, PHASE, "")
-        p:SetPeerVarOf(nick, STATE, "")
     end,
 
     peer = function(t)
+        local god = get_console_cmd(1, "g_god")
         t.cmd("g_god off")
+        t.defer(function()
+            if db.actor:alive() then db.actor:set_health_ex(1) end
+            t.cmd("g_god " .. (god and "on" or "off"))
+        end)
         local p = XrrPlayers()
+        -- Stand beside the host as a join leaves the players: an earlier test's xrr_goto
+        -- may have left this actor on the AI graph, below a host on a raised spot.
+        local host
+        t.wait_until(function()
+            for i = 1, p:GetPeerCount() do
+                if p:IsPeerHostAt(i) then host = level.object_by_id(p:GetPeerLocalIdAt(i)) end
+            end
+            return host ~= nil
+        end, 30, "the host's avatar")
+        local at = host:position()
+        db.actor:set_actor_position(vector():set(at.x + 1, at.y, at.z))
         t.wait_until(function() return p:GetPeerVar(PHASE) == "down" end, 180, "the host's down phase")
         while true do
             local ph = p:GetPeerVar(PHASE)

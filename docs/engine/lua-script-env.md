@@ -534,6 +534,11 @@ the coroutine has finished the call runs safely †. xrRazom: the scripted-test 
 (`tools/xrr_test/modxml_xrr_test.script`, `run_test`) gives each test body a thread of its own for this
 reason.
 
+**Vanilla: `time_global()` stands still at the main menu.** `CMainMenu::Activate` (`MainMenu.cpp`)
+pauses the device with its timers (`Device.Pause(TRUE, TRUE, FALSE, "mm_activate2")`) in single
+play, so a menu-time wait measured with `time_global()` never ends. `time_continual()` keeps running.
+xrRazom: the scripted-test runner's menu reconnect (`menu_tick`) counts with `time_continual()`.
+
 ## Monkey-patching and capture timing
 
 A monkey-patch replaces another script's function or method at runtime with a wrapper that usually

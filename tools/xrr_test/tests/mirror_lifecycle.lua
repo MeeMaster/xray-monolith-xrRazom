@@ -53,7 +53,7 @@ return {
         t.wait_until(function()
             nick, avatar = peer_nick_and_avatar()
             local o = obj(avatar)
-            return o and o:position():distance_to(db.actor:position()) < 15
+            return o and t.flat_distance(o:position(), db.actor:position()) < 15
         end, 90, "the peer's avatar next to the host")
 
         local a = spawn_ahead("sim_default_stalker_0", 7, -30)

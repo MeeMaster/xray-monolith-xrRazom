@@ -36,31 +36,68 @@ passed but failed that last check is reported as `CRASH at exit`.
 .\test.ps1 -Suite base_sample -Peer -Isolated        # one launch per test, to bisect a leak
 ```
 
+The regression passes are suite files too, one command each:
+
+```powershell
+.\test.ps1 -Suite base_pass -Peer               # base Anomaly, 5 worlds in one launch
+.\test.ps1 -Suite gamma_pass -Peer -Gamma       # GAMMA, 5 worlds in one launch
+.\test.ps1 -Suite gamma_pass -Peer -Gamma -Launch 1    # only the first world
+```
+
+Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_session`),
+the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
+`devtools_profile`, `gamma_coop_profile`) or `repl`; run those with `-Test`.
+
 A suite file holds a `save <name>` line (`-Save` overrides it), then test names in
-run order; `#` starts a comment. The whole list runs in one launch:
+run order; `#` starts a comment. A `---` line starts another world, which may have
+its own `save` line: the host loads that save in the running game (`LOAD <save>` in
+its log), a connected peer follows it, and a peer whose session ended goes back to
+the menu and rejoins. A world boundary costs a save load, not a game start: on
+GAMMA about 35 s against about 4 minutes. `-Launch <n>` runs only the n-th world.
+The tests run like this:
 - Each test logs `BEGIN <test> timeout=<s>` and `END <test> ok|failed|aborted`;
   `test.ps1` prints one row per test with each role's verdict, `NOT RUN` for
   tests the launch never reached.
 - The host starts test *k* on every peer (`xrr_t_go = <run>|<k>`) and waits for
-  each peer's `xrr_t_end` before *k+1*. A test with no peer function leaves the
-  peer idle.
-- Between tests each role puts its own actor back where the first test started,
-  at full health. Nothing else is reset: a test leaves the world as it found it,
-  or runs late.
+  each peer's `xrr_t_end` (or its leaving) before *k+1*. A test with no peer
+  function leaves the peer idle.
+- All roles start at once. A peer waits at the menu until `test.ps1` sees the role
+  before it log `READY`, then connects, retrying every 5 s until the host takes it.
+- Nothing is reset between tests: a test leaves the world as it found it, or runs
+  late. A test that needs the players together moves them there itself
+  (`xrr_goto`), and checks the distance with `t.flat_distance`: `xrr_goto` snaps to
+  the AI graph, which may lie well below where the other player stands.
+- A call that makes the engine bind a script callback (an object's `use`, a door's
+  or button's `use_callback`, `run_talk_dialog`, an inventory UI) goes through
+  `t.main(fn)`, so the callback is bound to the main Lua thread and not to the
+  test's coroutine.
 - `timeout` counts from the test's `BEGIN`. `t.wait` / `t.wait_until` fail the
-  test when it runs out, when a peer leaves mid-suite (host), or when the host
-  ends the launch (peer). The failure is raised inside the test, so its own
-  `pcall` restores still run.
-- A `t.check` failure lets the launch go on. An abort, a crash, a stall (a test
-  past its timeout + 60 s by the wall clock, e.g. a dead actor that no longer
-  ticks) or a world restart mid-test ends the launch, and `test.ps1` relaunches
-  the rest from the next test. `-NoRelaunch` prints that `-From` line instead.
-- The last test is today's single test: when it returns, the peers quit and the
-  host waits for them to leave. A test that waits for the peer to leave
-  (`GetPeerCount() == 0`) must be last, or call `t.peers_done()` instead.
+  test when it runs out, when the other side's part of it aborted, or when the
+  host moved on (peer). The failure is raised inside the test, so its own `pcall`
+  restores still run, and then every `t.defer(fn)` the test registered.
+- A failed or aborted test ends only itself: the host tells the peers to drop
+  their part (`<run>|<k>|skip`) and goes on with *k+1*. A test that aborts skips
+  the rest of its own body, so anything a later test depends on (god mode, held
+  health, spawned NPCs) is put back in `t.defer`.
+- The launch ends early only when a peer leaves outside a world's last test or a
+  `reloads` test, on a crash, or on a stall (a test past its timeout + 60 s by the
+  wall clock, e.g. a dead actor that no longer ticks). `test.ps1` then relaunches
+  from the first test that never ran; `-NoRelaunch` prints that `-From` line instead.
+- Each test body runs in a Lua thread of its own: an engine-held callback stays
+  bound to the thread that set it, so one left by an earlier test must not fire
+  into a later test's suspended coroutine.
+- Each world load is a new Lua VM; a `cursor` file in the role's `-xrr_repl` folder
+  carries where the suite stands. A test that reloads its world itself (a level
+  change, a save load, a rejoin) declares `reloads = true` and is run again from
+  the top in the new VM, logging `RESUME <test>`; its own markers tell the entries
+  apart. Any other world restart mid-test fails that test and the suite goes on.
+- A test that ends with the peer leaving, the session ending or the peer dead
+  (`peer_leaves`, `host_ends`, `player_record`), or that leaves the world unusable
+  (`refused_change_level`, `level_transition`), is the last of its world.
+- After the suite's last test the peers quit and the host waits for them to leave.
 - Test files are copied into the run folder's `suite\` and loaded at their turn.
-  Only the first loads at the first actor update, so a test with file-scope code
-  goes first or runs alone.
+  Only a world's first loads at the first actor update, so a test with file-scope
+  code goes first in its world.
 
 ## Two peers
 
@@ -71,7 +108,10 @@ run order; `#` starts a comment. The whole list runs in one launch:
 
 `-Peer2 <name>` adds a role `peer2`: a `$XrrDeployTargets` row, or with `-Gamma` a
 `$XrrGammaEnvs` row. It runs the test's `peer` function and logs as `[xrr_test][peer2]`.
-- Each role is launched on the previous one's `READY`, so the peers join one at a time.
+- Every role starts at once, but each peer connects only on the previous role's first
+  `READY` (a `join` file in its `-xrr_repl` folder), so the first joins come one at a
+  time. Rejoins at a later world are not ordered. Two peers starting together, and a
+  remote role's `join` file over the share, have not been run †.
 - The host sets the peer var `xrr_t_go` on every peer once all are in and named; peers wait
   for it before `peer(t)`, so none runs and leaves before the last has joined.
 - A peer whose record the host's save lacks gets character creation; the runner presses
@@ -131,7 +171,8 @@ return {
     join_timeout = 600,                -- host waits for the peers (default 300 s each), peers for its go
     peer_grace = 120,                  -- host waits this long for peers to quit first
     keep_open = false,                 -- true: don't quit at the end (debugging)
-    solo = function(t) ... end,        -- optional: the host, before READY, so no peer is launched yet
+    reloads   = false,                 -- true: the test reloads its world and re-enters from the top
+    solo = function(t) ... end,        -- optional: the host, before READY, so no peer has joined (first world only)
     host = function(t) ... end,
     peer = function(t) ... end,        -- runs after the join settles
 }
@@ -147,7 +188,10 @@ Role functions run as coroutines from `actor_on_update`, so they can block:
 | `t.fail(msg)` | log `FAIL msg` and abort the role |
 | `t.cmd(c)` | run a console command |
 | `t.log(msg)` | log a `[xrr_test]` line |
-| `t.peers_done()` | host: wait until every peer has finished this test; on a launch's last test, until they have left |
+| `t.peers_done()` | host: wait until every peer has finished this test or left the session |
+| `t.defer(fn)` | run `fn` when the test ends, passed, failed or aborted |
+| `t.main(fn)` | run `fn` on the main Lua thread at the next tick, wait, return its results (errors re-raised) |
+| `t.flat_distance(a, b)` | horizontal distance between two positions |
 
 Every line is flushed immediately, so a crashed run still shows how far it got.
 Saves are per-machine; a test's `save` must exist in the host install.
@@ -158,7 +202,9 @@ A test that reads its own log mid-run (`pstor_caps.lua`, `save_load_cut.lua`) mu
 - call `flush()` and then `t.wait(1)` before reading: `flush()` only asks the logger thread.
 
 A host save load sends each peer through the main menu on a live link (the DETACH
-rebuild); the runner reconnects a peer only when `XrrNet():IsConnected()` is false.
+rebuild); the runner reconnects a peer only when `XrrNet():IsConnected()` is false,
+from the menu's own `Update`. A peer in a world whose session is gone (3 s with no
+link while waiting for the host's go) runs `disconnect` to get back there.
 
 ## Interactive session (REPL)
 

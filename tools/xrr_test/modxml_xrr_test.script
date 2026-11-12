@@ -19,16 +19,26 @@ local SAVE = cli_arg("xrr_save")   -- test.ps1 -Save, or the suite's fixture
 local CONNECT = cli_arg("xrr_connect")   -- the host's LAN ip:port when the roles run on two PCs
 local REPL = cli_arg("xrr_repl")
 
--- A suite list holds one test file name per line, beside the list itself.
+-- A suite list holds one test file name per line, beside the list itself. A
+-- "--- <save>" line starts a world: the host loads that save in the running game.
 local SUITE = cli_arg("xrr_suite")
 local TESTS = {}
+local WORLD_SAVE = {}   -- [i] = the save test i's world starts from, when it starts one
 if SUITE then
     local dir = SUITE:match("^(.*[/\\])") or ""
     local f = io.open(SUITE, "r")
     if f then
+        local save
         for line in f:lines() do
-            local name = line:match("^%s*(.-)%s*$")
-            if name ~= "" then TESTS[#TESTS + 1] = dir .. name end
+            local s = line:match("^%s*(.-)%s*$")
+            local next_save = s:match("^%-%-%-%s+(.+)$")
+            if next_save then
+                save = next_save
+            elseif s ~= "" then
+                TESTS[#TESTS + 1] = dir .. s
+                WORLD_SAVE[#TESTS] = save
+                save = nil
+            end
         end
         f:close()
     end
@@ -37,20 +47,22 @@ else
 end
 local ACTIVE = SUITE or TESTS[1]
 
--- host -> each peer: "<run>|<k>" starts test k, "<run>|<k>|abort" ends the launch.
--- peer -> host: "<run>|<k>|<status>" once its part of test k is done. Peer vars
--- persist in a save's sidecar, so values carry this run's stamp.
+-- host -> each peer: "<run>|<k>" starts test k, "<run>|<k>|skip" ends it early,
+-- "<run>|<k>|abort" ends the launch. peer -> host: "<run>|<k>|<status>" once its
+-- part of test k is done. Peer vars persist in a save's sidecar, so values carry
+-- this run's stamp.
 local GO = "xrr_t_go"
 local END = "xrr_t_end"
 local RUN = cli_arg("xrr_run") or "1"
 
-local spec, co, wake_at, deadline
+local spec, spec_k, co, wake_at, deadline
 local k, name = 0, nil
 local running = false   -- between a test's BEGIN and END
+local in_body = false   -- inside a test function, not the runner's wait around it
+local launch_over = false
 local failures, test_failures = 0, 0
 local finished = false
 local nicks = {}
-local home
 
 local function out(msg)
     log("[xrr_test][" .. ROLE .. "] " .. msg)
@@ -88,7 +100,12 @@ local function test_name(path)
     return path:match("([^/\\]+)%.lua$") or path
 end
 
--- A thrown table aborts the role as a test failure; anything else is a script error.
+-- The last test of a world: after it the host loads the next world's save, or the suite ends.
+local function world_last(i)
+    return i >= #TESTS or WORLD_SAVE[i + 1] ~= nil
+end
+
+-- A thrown table ends the test as a failure; anything else is a script error.
 local FAIL = {}
 
 local t = {}
@@ -99,15 +116,44 @@ local function abort(msg)
     error(FAIL, 0)
 end
 
+local function end_launch(msg)
+    launch_over = true
+    abort(msg)
+end
+
+local function starts_with(s, prefix)
+    return s:sub(1, #prefix) == prefix
+end
+
+local function peer_present(nick)
+    local p = XrrPlayers()
+    for i = 1, p:GetPeerCount() do
+        if p:GetPeerNicknameAt(i) == nick then return true end
+    end
+    return false
+end
+
 -- Raised inside the test's coroutine, so the test's own pcall restores still run.
 local function check_abort()
     if time_global() > deadline then abort("test timed out") end
     if not (SUITE and running) then return end
     local p = XrrPlayers()
     if ROLE == "host" then
-        if k < #TESTS and p:GetPeerCount() < PEERS then abort("a peer left mid-suite") end
-    elseif p:GetPeerVar(GO) ~= RUN .. "|" .. k then
-        abort("the host ended the launch")
+        -- A peer may leave in a world's last test or a test that reloads; elsewhere it is gone.
+        if not world_last(k) and not spec.reloads and p:GetPeerCount() < PEERS then
+            end_launch("a peer left mid-suite")
+        end
+        if in_body then
+            for _, nick in ipairs(nicks) do
+                if p:GetPeerVarOf(nick, END) == RUN .. "|" .. k .. "|aborted" then
+                    abort("peer " .. nick .. " aborted " .. name)
+                end
+            end
+        end
+    else
+        local v = p:GetPeerVar(GO)
+        if starts_with(v, RUN .. "|") and v:sub(-6) == "|abort" then end_launch("the host ended the launch") end
+        if v ~= RUN .. "|" .. k then abort("the host ended " .. name) end
     end
 end
 
@@ -127,6 +173,24 @@ end
 
 function t.fail(msg) abort(msg) end
 
+-- Horizontal metres: xrr_goto snaps to the AI graph, which may lie below a raised spot.
+function t.flat_distance(a, b)
+    return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2)
+end
+
+-- Runs fn from the runner's tick on the main Lua thread. A call that makes the engine
+-- bind a script callback (a door switching section, a dialog, an object use) must not
+-- run inside a test's coroutine: the callback would be bound to that coroutine's
+-- thread and kill it when fired while it is suspended.
+local main_calls = {}
+function t.main(fn)
+    local call = { fn = fn }
+    main_calls[#main_calls + 1] = call
+    t.wait_until(function() return call.result ~= nil end, 30, "a main-thread call")
+    if not call.result[1] then error(call.result[2], 0) end
+    return unpack(call.result, 2)
+end
+
 function t.wait(sec)
     wake_at = time_global() + sec * 1000
     coroutine.yield()
@@ -144,36 +208,31 @@ function t.wait_until(pred, sec, what)
     end
 end
 
-local function starts_with(s, prefix)
-    return s:sub(1, #prefix) == prefix
-end
-
 local function peers_ended()
     local p = XrrPlayers()
     for _, nick in ipairs(nicks) do
-        if not starts_with(p:GetPeerVarOf(nick, END), RUN .. "|" .. k .. "|") then return false end
+        if peer_present(nick) and not starts_with(p:GetPeerVarOf(nick, END), RUN .. "|" .. k .. "|") then
+            return false
+        end
     end
     return true
 end
 
--- Host: the peers are done with this test; on the launch's last test, they have left.
+-- Host: every peer has finished this test or left the session.
 function t.peers_done()
-    if k < #TESTS then
-        t.wait_until(peers_ended, 1e6, "the peers to finish " .. name)
-    else
-        t.wait_until(function() return XrrPlayers():GetPeerCount() == 0 end, 1e6, "the peers to leave")
-    end
+    t.wait_until(peers_ended, 1e6, "the peers to finish " .. name)
 end
 
+-- run|k|state|failures|test_failures: where this role stands, for the next Lua VM.
 local function cursor_path()
     return REPL and (REPL .. "\\cursor")
 end
 
-local function write_cursor()
+local function write_cursor(state, at)
     local path = cursor_path()
     local f = path and io.open(path, "w")
     if f then
-        f:write(RUN .. "|" .. k)
+        f:write(table.concat({ RUN, at or k, state, failures, test_failures }, "|"))
         f:close()
     end
 end
@@ -184,110 +243,167 @@ local function read_cursor()
     if not f then return nil end
     local s = f:read("*a")
     f:close()
-    return starts_with(s, RUN .. "|") and s:sub(#RUN + 2) or nil
+    if not starts_with(s, RUN .. "|") then return nil end
+    local at, state, fails, base = s:sub(#RUN + 2):match("^(%d+)|(%a+)|(%d+)|(%d+)$")
+    if not at then return nil end
+    return { k = tonumber(at), state = state, failures = tonumber(fails), base = tonumber(base) }
 end
 
-local function go_home()
-    if not home then
-        home = { pos = db.actor:position(), yaw = -db.actor:direction():getH() }
-        return
-    end
-    db.actor:set_actor_position(home.pos)
-    db.actor:set_actor_direction(home.yaw)
-    db.actor:set_health_ex(1)
+local function use_spec(i)
+    if spec_k == i then return end
+    spec = load_spec(TESTS[i])
+    if not spec then error("cannot load " .. TESTS[i]) end
+    spec_k = i
 end
 
-local function begin_test(i)
+local function begin_test(i, resumed)
     k = i
     name = test_name(TESTS[k])
-    if k > 1 then
-        spec = load_spec(TESTS[k])
-        if not spec then error("cannot load " .. TESTS[k]) end
-    end
-    if SUITE then write_cursor() end
-    go_home()
-    test_failures = failures
+    use_spec(k)
+    if not resumed then test_failures = failures end
+    if SUITE then write_cursor("run") end
     local timeout = spec.timeout or 300
-    out("BEGIN " .. name .. " timeout=" .. timeout)
+    out((resumed and "RESUME " or "BEGIN ") .. name .. " timeout=" .. timeout)
     deadline = time_global() + timeout * 1000
     running = true
 end
 
 local function end_test(status)
     running = false
+    deadline = math.huge
     out("END " .. name .. " " .. status .. " failures=" .. (failures - test_failures))
+    if SUITE then write_cursor("done") end
 end
 
-local function test_status()
+local function test_status(ran)
+    if ran ~= "ok" then return "aborted" end
     return failures == test_failures and "ok" or "failed"
+end
+
+local deferred = {}
+
+-- fn runs once the test ends, passed or not: restores a later test depends on.
+function t.defer(fn) deferred[#deferred + 1] = fn end
+
+local function run_deferred()
+    for i = #deferred, 1, -1 do
+        local ok, err = pcall(deferred[i])
+        if not ok then out("ERROR in a deferred restore: " .. tostring(err)) end
+    end
+    deferred = {}
+end
+
+local function run_body(tco)
+    while true do
+        local ok, err = coroutine.resume(tco, t)
+        if not ok then
+            if err ~= FAIL then
+                failures = failures + 1
+                out("ERROR " .. debug.traceback(tco, tostring(err)))
+            end
+            return "aborted"
+        end
+        if coroutine.status(tco) == "dead" then return "ok" end
+        coroutine.yield()
+    end
 end
 
 -- The engine binds a script callback to the Lua thread that set it, so each test
 -- body gets a thread of its own: a callback a test leaves behind then points at a
 -- finished thread, never at the one the next test is suspended in.
 local function run_test(fn)
-    if not fn then return end
-    local tco = coroutine.create(fn)
-    while true do
-        local ok, err = coroutine.resume(tco, t)
-        if not ok then
-            if err == FAIL then error(FAIL, 0) end
-            error(debug.traceback(tco, tostring(err)), 0)
-        end
-        if coroutine.status(tco) == "dead" then return end
-        coroutine.yield()
-    end
+    if not fn then return "ok" end
+    in_body = true
+    local ran = run_body(coroutine.create(fn))
+    in_body = false
+    run_deferred()
+    return ran
 end
 
-local function run_host()
+-- The host refuses a save load while a peer is joining, which a peer that just left
+-- and rejoined may be; it is asked again until this VM ends with the load.
+local function host_load_world(i)
+    write_cursor("load", i)
+    out("LOAD " .. WORLD_SAVE[i] .. " for " .. test_name(TESTS[i]))
+    for _ = 1, 40 do
+        exec_console_cmd("load " .. WORLD_SAVE[i])
+        t.wait(5)
+    end
+    abort("the load of " .. WORLD_SAVE[i] .. " never started")
+end
+
+local function run_host(first, resumed)
     local p = XrrPlayers()
-    for i = 1, #TESTS do
-        begin_test(i)
+    for i = first, #TESTS do
+        begin_test(i, resumed and i == first)
         for _, nick in ipairs(nicks) do p:SetPeerVarOf(nick, GO, RUN .. "|" .. k) end
-        run_test(spec.host)
-        if k < #TESTS and #nicks > 0 then
-            t.peers_done()
-            for _, nick in ipairs(nicks) do
-                local v = p:GetPeerVarOf(nick, END)
-                if not v:find("|ok$") and not v:find("|failed$") then
-                    end_test(test_status())
-                    out("ERROR peer " .. nick .. " ended " .. name .. ": " .. v)
-                    return "aborted"
-                end
+        local ran = run_test(spec.host)
+        if launch_over then
+            end_test("aborted")
+            return "aborted"
+        end
+        if ran ~= "ok" then
+            for _, nick in ipairs(nicks) do p:SetPeerVarOf(nick, GO, RUN .. "|" .. k .. "|skip") end
+            deadline = time_global() + 60000
+        end
+        t.peers_done()
+        for _, nick in ipairs(nicks) do
+            local v = p:GetPeerVarOf(nick, END)
+            if peer_present(nick) and not v:find("|ok$") and not v:find("|failed$") then
+                out("peer " .. nick .. " ended " .. name .. ": " .. v)
             end
         end
-        end_test(test_status())
+        end_test(test_status(ran))
+        if i < #TESTS and WORLD_SAVE[i + 1] then host_load_world(i + 1) end
     end
     -- The host outlives its peers, so their logs end on their own DONE, not a drop.
     t.wait_until(function() return p:GetPeerCount() == 0 end, spec.peer_grace or 120, "peers to leave")
 end
 
-local function run_peer()
-    local p = XrrPlayers()
-    for i = 1, #TESTS do
-        local go = RUN .. "|" .. i
-        local function heard()
-            local v = p:GetPeerVar(GO)
-            return v == go or (starts_with(v, RUN .. "|") and v:sub(-6) == "|abort")
-        end
-        t.wait_until(heard, i == 1 and (spec.join_timeout or 300 * PEERS) or 1e6, "the host's go")
-        if p:GetPeerVar(GO) ~= go then
-            out("the host ended the launch")
-            return "aborted"
-        end
-        begin_test(i)
-        run_test(spec.peer)
-        end_test(test_status())
-        if k < #TESTS then p:SetPeerVar(END, RUN .. "|" .. k .. "|" .. test_status()) end
+-- A peer whose session ended in a world's last test goes back to the menu, which reconnects.
+local lost_at
+local function rejoin_if_lost()
+    if XrrNet():IsConnected() then lost_at = nil return end
+    lost_at = lost_at or time_global()
+    if time_global() - lost_at > 3000 then
+        lost_at = math.huge
+        out("session gone - back to the menu to rejoin")
+        exec_console_cmd("disconnect")
     end
 end
 
-local function run_role()
+local function run_peer(first, resumed)
+    local p = XrrPlayers()
+    for i = first, #TESTS do
+        local go = RUN .. "|" .. i
+        local function heard()
+            rejoin_if_lost()
+            local v = p:GetPeerVar(GO)
+            return starts_with(v, go) and (v == go or v == go .. "|skip")
+                or (starts_with(v, RUN .. "|") and v:sub(-6) == "|abort")
+        end
+        t.wait_until(heard, i == first and (spec.join_timeout or 300 * PEERS) or 1e6, "the host's go")
+        local v = p:GetPeerVar(GO)
+        if v:sub(-6) == "|abort" then
+            out("the host ended the launch")
+            return "aborted"
+        end
+        begin_test(i, resumed and i == first)
+        local ran = "aborted"
+        if v == go then ran = run_test(spec.peer) end
+        if v ~= go then out("the host ended " .. name) end
+        end_test(test_status(ran))
+        if XrrNet():IsConnected() then p:SetPeerVar(END, RUN .. "|" .. k .. "|" .. test_status(ran)) end
+        if launch_over then return "aborted" end
+    end
+end
+
+local function run_role(first, resumed)
     if FN == "peer" then
         t.wait_until(function() return not XrrNet():JoinSettling() end, 180, "join to settle")
     end
-    -- test.ps1 starts the peers on the host's READY, so spec.solo runs with no peer launched yet.
-    if ROLE == "host" and spec.solo then spec.solo(t) end
+    -- test.ps1 lets the peers join on the host's READY, so spec.solo runs with no peer yet.
+    if ROLE == "host" and spec.solo and first == 1 and not resumed then spec.solo(t) end
     out("READY")
     local p = XrrPlayers()
     if ROLE == "host" and PEERS > 0 then
@@ -303,11 +419,12 @@ local function run_role()
         for i = 1, p:GetPeerCount() do nicks[#nicks + 1] = p:GetPeerNicknameAt(i) end
         out("peers joined")
     end
-    if ROLE == "host" then return run_host() end
-    return run_peer()
+    if ROLE == "host" then return run_host(first, resumed) end
+    return run_peer(first, resumed)
 end
 
 local function on_abort()
+    run_deferred()
     if not running then return end
     end_test("aborted")
     if not SUITE then return end
@@ -321,6 +438,11 @@ end
 
 local function tick()
     if not co or finished then return end
+    if #main_calls > 0 then
+        local calls = main_calls
+        main_calls = {}
+        for _, call in ipairs(calls) do call.result = { pcall(call.fn) } end
+    end
     if time_global() > deadline + 5000 then
         -- The coroutine yielded outside t.wait, so it never saw its deadline.
         failures = failures + 1
@@ -341,48 +463,83 @@ local function tick()
         return finish("aborted")
     end
     if coroutine.status(co) == "dead" then
-        -- run_role returns "aborted" when the other side ended the launch between tests.
+        -- run_role returns "aborted" when the launch ended.
         finish(err == "aborted" and "aborted" or failures > 0 and "failed" or "ok")
     end
 end
 
+-- Each world load starts a new Lua VM; the cursor says where the previous one stood.
 local function start_role()
+    local first, resumed = 1, false
     local at = SUITE and read_cursor()
     if at then
-        name = test_name(TESTS[tonumber(at)] or "?")
-        out("FAIL world restarted during " .. name)
-        failures = failures + 1
-        end_test("aborted")
-        return finish("aborted")
+        failures, test_failures = at.failures, at.base
+        first = at.state == "load" and at.k or at.k + 1
+        if at.state == "run" then
+            k, name = at.k, test_name(TESTS[at.k] or "?")
+            use_spec(k)
+            if spec.reloads then
+                first, resumed = k, true
+            else
+                failures = failures + 1
+                out("FAIL world restarted during " .. name)
+                end_test("aborted")
+                if FN == "peer" then XrrPlayers():SetPeerVar(END, RUN .. "|" .. k .. "|aborted") end
+            end
+        end
+        if first > #TESTS then return finish(failures > 0 and "failed" or "ok") end
     end
-    spec = load_spec(TESTS[1] or "")
-    if not spec then return finish("error") end
+    if not (SUITE and resumed) then
+        spec_k = nil
+        spec = load_spec(TESTS[first] or "")
+        if not spec then return finish("error") end
+        spec_k = first
+    end
     if not SUITE and type(spec[FN]) ~= "function" then
         out("ERROR test file has no " .. FN .. " function")
         return finish("error")
     end
     deadline = time_global() + (180 + (spec.join_timeout or 300 * PEERS) + (spec.timeout or 300)) * 1000
-    co = coroutine.create(run_role)
+    co = coroutine.create(function() return run_role(first, resumed) end)
+end
+
+-- test.ps1 writes this file once the role before this one is READY.
+local function join_allowed()
+    if not REPL then return true end
+    local f = io.open(REPL .. "\\join", "r")
+    if f then f:close() end
+    return f ~= nil
+end
+
+-- Retries 5 s after an attempt ends, not as it ends, when its teardown would close the
+-- new one. time_continual: time_global stands still at the menu.
+local next_connect = 0
+local function menu_tick()
+    if finished or level.present() then return end
+    local gm = XrrNet()
+    if gm:IsConnected() then
+        next_connect = time_continual() + 5000
+        return
+    end
+    if time_continual() < next_connect or not join_allowed() then return end
+    next_connect = time_continual() + 5000
+    local s = not SUITE and load_spec(TESTS[1])
+    gm:Connect(CONNECT or (s and s.connect) or "127.0.0.1:27015")
 end
 
 -- Fires again for the in-game ESC menu, hence the level check.
 local function on_menu()
     if level.present() then return end
     out("menu: test " .. ACTIVE)
+    if ROLE ~= "host" then return end
     -- A suite always gets its fixture on the command line, so no test file runs in the menu VM.
     local s = not SUITE and load_spec(TESTS[1])
-    if ROLE == "host" then
-        local save = SAVE or (s and s.save)
-        if not save then
-            out("ERROR test file has no save")
-            return finish("error")
-        end
-        exec_console_cmd("start server(" .. save .. "/single/alife/load) client(localhost)")
-    elseif not XrrNet():IsConnected() then
-        -- A same-level rebuild (a host save load's DETACH) passes through the menu on a
-        -- live link; reconnecting there would restart the join under the boot.
-        XrrNet():Connect(CONNECT or (s and s.connect) or "127.0.0.1:27015")
+    local save = SAVE or (s and s.save)
+    if not save then
+        out("ERROR test file has no save")
+        return finish("error")
     end
+    exec_console_cmd("start server(" .. save .. "/single/alife/load) client(localhost)")
 end
 
 -- A peer with no record in the host's save stops at character creation; take its defaults.
@@ -398,9 +555,23 @@ local function auto_start_character()
     end
 end
 
+-- A peer connects from the menu's own update: the host may not be up yet, and a peer
+-- whose session ended comes back here to rejoin.
+local function hook_menu_update()
+    local cls = ui_main_menu.main_menu
+    local update = cls.Update
+    cls.Update = function(self, ...)
+        update(self, ...)
+        menu_tick()
+    end
+end
+
 function on_xml_read()
     if not ACTIVE then return end
-    if FN == "peer" then auto_start_character() end
+    if FN == "peer" then
+        auto_start_character()
+        hook_menu_update()
+    end
     RegisterScriptCallback("main_menu_on_init", on_menu)
 end
 

@@ -149,11 +149,18 @@ return {
     timeout = 300,
 
     host = function(t)
+        local god, rescue = get_console_cmd(1, "g_god"), get_console_cmd(1, "xrr_rescue")
         t.cmd("g_god off")
         t.cmd("xrr_rescue 1")
         local p = XrrPlayers()
-        for _ = 1, 3 do alife_create_item("medkit", db.actor) end
         local nick, av, idx
+        t.defer(function()
+            if db.actor:alive() then db.actor:set_health_ex(1) end
+            if nick then p:SetPeerVarOf(nick, PHASE, "") end
+            t.cmd("g_god " .. (god and "on" or "off"))
+            t.cmd("xrr_rescue " .. (rescue and "on" or "off"))
+        end)
+        for _ = 1, 3 do alife_create_item("medkit", db.actor) end
         t.wait_until(function()
             nick, av, idx = peer_entry()
             return av and av:position():distance_to(db.actor:position()) < 30
@@ -178,11 +185,15 @@ return {
         p:SetPeerVarOf(nick, PHASE, "end")
         t.wait_until(function() return not p:IsPeerWoundedAt(idx) end, 30, "the peer back up")
         t.wait(3)
-        p:SetPeerVarOf(nick, PHASE, "")
     end,
 
     peer = function(t)
+        local god = get_console_cmd(1, "g_god")
         t.cmd("g_god off")
+        t.defer(function()
+            if db.actor:alive() then db.actor:set_health_ex(1) end
+            t.cmd("g_god " .. (god and "on" or "off"))
+        end)
         local p = XrrPlayers()
         t.wait_until(function() return p:GetPeerVar(PHASE) == "down" end, 180, "the host's down phase")
         while p:GetPeerVar(PHASE) ~= "end" do

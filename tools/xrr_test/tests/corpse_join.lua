@@ -32,6 +32,7 @@ return {
     save         = "test_place",
     timeout      = 600,
     join_timeout = 300,
+    reloads      = true,
 
     host = function(t)
         local p = XrrPlayers()
