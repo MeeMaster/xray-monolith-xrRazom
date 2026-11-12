@@ -83,24 +83,45 @@ namespace
         return "Unknown";
     }
 
-    // Steamworks resolves steam_appid.txt against the cwd, not the exe folder:
-    // a wrong "Start in", MO2 or a debugger launch silently breaks Steam mode.
+    // Writes the file's first line into `out`, or "MISSING" / "(empty)".
+    void read_steam_appid(pcstr dir, string64& out)
+    {
+        string_path path{};
+        xr_strconcat(path, dir, "\\steam_appid.txt");
+
+        FILE* f = fopen(path, "rb");
+        if (!f)
+        {
+            xr_strcpy(out, "MISSING");
+            return;
+        }
+        out[0] = 0;
+        fgets(out, sizeof(out), f);
+        fclose(f);
+        out[strcspn(out, " \t\r\n")] = 0;
+        if (!out[0]) xr_strcpy(out, "(empty)");
+    }
+
+    // A launcher, MO2 or a debugger can start the exe with a cwd other than bin\,
+    // so both candidate folders are reported with what each file actually holds.
     void log_steam_appid_context()
     {
         string_path cwd{};
         GetCurrentDirectoryA(sizeof(cwd), cwd);
 
-        string_path appid{};
-        xr_strcpy(appid, cwd);
-        xr_strcat(appid, "\\steam_appid.txt");
+        string_path exe_dir{};
+        GetModuleFileNameA(nullptr, exe_dir, sizeof(exe_dir));
+        if (char* slash = strrchr(exe_dir, '\\')) *slash = 0;
+
+        string64 cwd_appid, exe_appid;
+        read_steam_appid(cwd, cwd_appid);
+        read_steam_appid(exe_dir, exe_appid);
 
         char env[32]{};
         const DWORD env_len = GetEnvironmentVariableA("SteamAppId", env, sizeof(env));
 
-        Msg("[xrRazom] steam init context: cwd=\"%s\" steam_appid.txt=%s SteamAppId=%s",
-            cwd,
-            GetFileAttributesA(appid) != INVALID_FILE_ATTRIBUTES ? "found" : "MISSING",
-            env_len ? env : "(unset)");
+        Msg("[xrRazom] steam init context: exe_dir=\"%s\" cwd=\"%s\" steam_appid.txt: exe_dir=%s cwd=%s SteamAppId=%s",
+            exe_dir, cwd, exe_appid, cwd_appid, env_len ? env : "(unset)");
     }
 
     void pump_loop()
