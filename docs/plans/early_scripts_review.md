@@ -39,7 +39,7 @@ Lines are counted with `git blame -w -C -C`, leaving out blank and `--` comment 
 | B4 | `xrr_patch_radio` | `item_radio.clear_stash` is not wrapped. When the host loots an RF stash, peers keep beeping at it. When a peer loots one, the host's `RF_stashes` keeps it, and every later bulk sends it again. | V |
 | B5 | `xrr_patch_inventory` | Its gate is `XrrIsConnected() or XrrIsHost()`, and `XrrIsHost()` is true in solo. So the send-money button shows in single-player, and a Close-on-missing-partner check runs every frame. | V |
 | B6 | `xrr_net_client` `resolve_live_target` | Step 2 (`GetLocalItemIDByHostID`) is now only an existence check, so the section-checked step 3 never runs. A host target id that collides with a peer-allocated task shadow anchors on the wrong object, and nothing is logged. Fix: drop step 2. | V (mechanism) |
-| B7 | `xrr_patch_client` peer phantom spawner | It dropped vanilla's `fighting_with_actor_npcs` condition and `psy_antenna.global_state` condition. Result: flagged creatures that are not fighting spawn phantoms within 30 m every 5 s, and mutants without the flag never spawn them inside the antenna. A one-line port won't do, because mirrors never fill that table; the verdict has to come from the host. | traced |
+| B7 | `xrr_patch_client` peer phantom spawner | It dropped vanilla's `fighting_with_actor_npcs` condition and `psy_antenna.global_state` condition. Result: flagged creatures that are not fighting spawn phantoms within 30 m every 5 s, and mutants without the flag never spawn them inside the antenna. A one-line port won't do, because mirrors never fill that table; the mirror's `get_enemy()` carries the host's current enemy instead. | traced |
 | B8 | `xrr_patch_quest_story_dialogs` psi helmets | Vanilla's body is copied instead of wrapped. GAMMA Economy charges 20,000 for the bad helmet; ours charges 10,000, **in solo too**. The added "already owned" early return also skips the charge and the task. | traced |
 | B9 | `xrr_patch_quest_story_dialogs` `yan_ecolog_semenov_task_target_1` | It returns `tsk.current_target` on a peer, but only this same functor writes that field. The peer never gets the task marker. | traced |
 | B10 | `xrr_patch_effects` `add_pp_effector` hook | `_relayed_pp` / `_relayed_cam` are cleared only by `remove_*`, and nothing resets them at session end. A pp effector that vanilla re-adds every tick without removing it (Sabaoth `psi.ppe` 15000) therefore reaches peers only once. | traced |
@@ -117,7 +117,7 @@ The following had no findings: `xrr_ui_peer_faction` (strings complete in eng/ru
 
 ## Fix batch (uncommitted, nothing run in-game)
 
-**Fixed:** B1, B2, B3 (protocol 148), B4, B5, B6, B8, B9 (the override is deleted; the vanilla functor runs on the host), B10, B12, B14, B15.
+**Fixed:** B1, B2, B3 (protocol 148), B4, B5, B6, B7 (the peer spawner reads the mirror's current enemy and the peer's own antenna state; verified in-game), B8, B9 (the override is deleted; the vanilla functor runs on the host), B10, B12, B14, B15.
 - The meet evaluator, achievement rewards and psi helmets are now wraps or vanilla calls instead of copies.
 - `get_speaker` / `GetTalkingNpc` / `set_task_*` are wraps.
 - Both `tasks_*` overrides are deleted. The `check_task` peer cut was confirmed first.
@@ -135,8 +135,7 @@ The following had no findings: `xrr_ui_peer_faction` (strings complete in eng/ru
   - The `xrr_core` `alife_object` / `alife_create` copies are deleted, so vanilla `_g` and its GAMMA overrides ("Log spam remover", "No logs") apply. The `alife()` guard's caller, `OnLoadLevel`, no longer exists.
   - The hidden HUD `distance` field stays: `slot_width` measures it.
 - **Avatar wake radius for anomalies.** An avatar gets the player's verdict from `patch_anomaly_before_activate_proxy_bypass`, and `CCustomZone::shedule_Scale` ticks a zone near a peer at the camera rate ([world_sync_objects.md](../guides/world_sync_objects.md#anomaly-zones)). Not run in-game.
-- **Remaining:** `_G.xrr_quest_accept_conn` should become a netid (5 consumers). The phantom design (B7) is in `docs/designs/world/xrr_psy_phantoms.md`.
-
+- **Remaining:** `_G.xrr_quest_accept_conn` should become a netid (5 consumers).
 **Corrected:**
 - **B13.** Vanilla `arena_give_reward` *pays* the actor. The actual defect was `_capture` left stuck when the call errors, and that is fixed.
 - **`xrr_core` `SetGameLoaded(false)`.** It is *not* redundant: it closes the dispatch gate early on reset and on boot-lost.
@@ -152,5 +151,4 @@ The following had no findings: `xrr_ui_peer_faction` (strings complete in eng/ru
 
 **Not done:**
 - The quicksave copy.
-- B7: only the design exists so far.
 - The vanilla-crash cases above stay vanilla, by decision.

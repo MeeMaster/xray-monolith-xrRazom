@@ -356,6 +356,19 @@ id to fall back to.
 - **Crows** and **psy-dog phantoms** are records. A psy-dog phantom's destroy (`CPsyDogPhantom::destroy_me`
   while alive, and `destroy_from_parent`, `ai/monsters/pseudodog/psy_dog.cpp`) sends a real
   `ENTITY_RELEASED`.
+- **Psy-field phantoms** (`CPhantom`) are neither: each machine spawns its own, and nothing is sent. The
+  phantom targets `Level().CurrentEntity()`, so one spawned on a peer flies at that peer only. A psy
+  field never spawns phantoms itself (`PsyAntenna:generate_phantoms` is commented out in vanilla); it
+  sets `sr_psy_antenna.psy_antenna.global_state`, which lets every monster with a `spawn_phantom`
+  section spawn one while it fights the actor. The host runs vanilla's
+  `phantom_manager.monster_on_update`. Mirrors skip `shedule_Update`, so on a peer the time event
+  `xrr_peer_phantoms` (`xrr_patch_client.script`) runs the same test every 5 s over mirror monsters
+  within 30 m: the section has `spawn_phantom`; the peer's own `global_state == 1` or the section has
+  `can_spawn_phantom`; `get_enemy()` is the peer's own actor; two or fewer phantoms of that section are
+  live. It spawns one at the monster's position with `phantom_manager.spawn_dynamic_phantom`. A
+  mirror's `get_enemy()` is the host monster's current enemy: the NPC stream carries it in every
+  monster entry (`AI_AIM_TARGET`, `ai/xrr_ai_broadcast.cpp`), with the receiver's own avatar sent as
+  `XRR_AIM_TARGET_SELF`.
 - **The host actor** is sent as a record in the join bulk, so the peer can draw the host. Its id on the
   wire is never 0, which is every receiver's own actor (see Known gaps): `host_actor_wire_id` (`player/xrr_peer_proxy.cpp`)
   mints a stand-in from the host's reservation (`host_mint_possession_id`, so in no peer's lease) at the
@@ -604,10 +617,14 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
   monster's inventory item and calls `spawn_item`. Its callers are `CALifeSimulatorBase::spawn_item` and
   two of the `create` overloads; the row and record paths and the gated Lua creates never reach it, but
   `xrr_create_direct` and the chain window are untraced.
-- **The peer's psy phantoms are local and unverified in-game** †. Mirrors skip `shedule_Update`, so
-  `monster_on_update` never fires; a peer time event, `xrr_peer_phantoms` (`xrr_patch_client.script`),
-  spawns phantoms through `phantom_manager.spawn_dynamic_phantom` every 5 s around mirrors within 30 m
-  whose section has `can_spawn_phantom`, while two or fewer are live.
+- **A peer's psy phantoms differ from vanilla in three ways.** The fighting test is the monster's
+  current enemy, stricter than vanilla's `fighting_with_actor_npcs` (any monster that accepted the actor
+  as an enemy candidate). The pass spawns at most one phantom per 5 s, where vanilla throttles per
+  monster, because `phantom_registry` only counts a phantom once its binder exists. And each phantom
+  permanently uses one id of the peer's lease, which has no return path.
+- **A psy field's helmet variant on a peer may follow the host's helmet** †. The fields choose
+  `@no_helmet` / `@bad_helmet` / `@good_helmet` with `{=actor_has_item(...)}`, which a peer never
+  evaluates. Read, not run.
 - **A `mirror weapon arm timeout` burst after a load stall** is unexplained.
 - **One reliable lane carries everything.** On a slow link a large join bulk delays the messages behind
   it. Not measured.

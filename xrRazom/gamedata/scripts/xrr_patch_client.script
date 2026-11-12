@@ -673,12 +673,8 @@ function apply()
         local id = npc:id()
         local v = _phantom_sec_cache[id]
         if v ~= nil then return v end
-        local sec = npc:section()
-        if ini_sys:r_bool_ex(sec, "can_spawn_phantom", false) then
-            v = ini_sys:r_string_ex(sec, "spawn_phantom") or false
-        else
-            v = false
-        end
+        v = ini_sys:r_string_ex(npc:section(), "spawn_phantom")
+        if not v or v == "" then v = false end
         _phantom_sec_cache[id] = v
         return v
     end
@@ -691,23 +687,25 @@ function apply()
         local tg = time_global()
         if tg < _phantom_next then return false end
         _phantom_next = tg + 5000
+        local actor_id = db.actor:id()
+        local antenna = sr_psy_antenna.psy_antenna
+        local in_field = antenna and antenna.global_state == 1
         level.iterate_nearest(db.actor:position(), 30, function(obj)
-            local cls = obj:clsid()
-            if not (IsMonster(nil, cls) or IsStalker(nil, cls)) then return false end
-            -- IsStalker counts the actor class too.
-            if obj:id() == db.actor:id() then return false end
-            if not obj:alive() then return false end
+            if not IsMonster(obj) or not obj:alive() then return false end
             local sec = _phantom_section(obj)
-            if sec and phantom_manager.dynamic_phantom_count(sec) <= 2 then
-                local dir = vector_rotate_y(db.actor:direction(),
-                    math.random() * 90 - 45)
-                local r = 15 + math.random() * 15
-                local pos = vector():set(obj:position())
-                pos:add(dir:mul(r))
-                phantom_manager.spawn_dynamic_phantom(sec, pos)
-                return true
+            if not sec then return false end
+            if not (in_field or ini_sys:r_bool_ex(obj:section(), "can_spawn_phantom", false)) then
+                return false
             end
-            return false
+            -- The host's current enemy, from the NPC stream; the peer's own avatar reads as its actor.
+            local enemy = obj:get_enemy()
+            if not (enemy and enemy:id() == actor_id) then return false end
+            local count = phantom_manager.dynamic_phantom_count(sec)
+            if count > 2 then return false end
+            printf("[xrRazom][phantom] npc=%s sec=%s antenna=%s count=%s -> spawn",
+                obj:id(), sec, in_field and 1 or 0, count)
+            phantom_manager.spawn_dynamic_phantom(sec, obj:position())
+            return true
         end)
         return false
     end)

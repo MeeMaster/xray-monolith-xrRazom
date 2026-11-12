@@ -608,7 +608,7 @@ doc already covers.
 | [xrr_script_fingerprint.md](xrr_script_fingerprint.md) | the handshake, beside the table fingerprint | none |
 | [xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md) | C3 answers its "classify the three parks": one park, the row's. Its materialize and grenade rows stay as written | none |
 | NPC-player parity (built: [NPCs against players](../../engine/npcs-against-players.md#npcs-against-players)) | the *perceived player* use of the identity primitive (A5) | the two uses share `XrrPlayerIdentityCall`; A5 names them so a site picks the right one |
-| [xrr_host_authoritative_ph_logic.md](../world/xrr_host_authoritative_ph_logic.md), [xrr_psy_phantoms.md](../world/xrr_psy_phantoms.md) | A1 applied to physics-object logic and phantoms: a Lua-only simulation of host-owned state on the peer (A4 kind 1) replaced by a host fact | none |
+| [xrr_host_authoritative_ph_logic.md](../world/xrr_host_authoritative_ph_logic.md) | A1 applied to physics-object logic: a Lua-only simulation of host-owned state on the peer (A4 kind 1) replaced by a host fact. Psy phantoms were the same case and are built: the peer reads the host monster's current enemy ([world_sync_creatures.md](../../guides/world_sync_creatures.md#records-not-rows)) | none |
 
 ## 6. Migration
 
