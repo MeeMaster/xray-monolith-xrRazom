@@ -211,8 +211,10 @@ When a doc's state changes, update its row here. The document's own header is no
 |---|---|---|
 | [release_notes_v1.3.html](release/v1.3/release_notes_v1.3.html) | reference | ModDB article version of the v1.3 release notes |
 | [release_notes_v1.3.md](release/v1.3/release_notes_v1.3.md) | reference | Player-facing release notes for xrRazom v1.3 |
-| [release_notes_v1.4.html](release/v1.4/release_notes_v1.4.html) | in-progress | ModDB article version of the v1.4 release notes |
-| [release_notes_v1.4.md](release/v1.4/release_notes_v1.4.md) | in-progress | Player-facing release notes for the release after v1.3-mt-fixed (version number not yet set in the tree) |
+| [release_notes_v1.4.html](release/v1.4/release_notes_v1.4.html) | reference | ModDB article version of the v1.4 release notes |
+| [release_notes_v1.4.md](release/v1.4/release_notes_v1.4.md) | reference | Player-facing release notes for xrRazom v1.4 |
+| [release_notes_v1.5.html](release/v1.5/release_notes_v1.5.html) | in-progress | ModDB article version of the v1.5 release notes |
+| [release_notes_v1.5.md](release/v1.5/release_notes_v1.5.md) | in-progress | Player-facing release notes for xrRazom v1.5 |
 | [xrr_fomod_package.md](release/xrr_fomod_package.md) | implemented † | FOMOD installer in the release zip: what MO2 does with it, the options layer in the archive, the wizard pages |
 
 ## plans/
