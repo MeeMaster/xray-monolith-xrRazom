@@ -77,6 +77,7 @@ Slim addon sits on the Anomaly profile and gets no such block, so it needs one.
 
 It links the ModDB news articles. Add each new release above the previous one:
 
+- [v1.4 — Animations, stability and more mods](https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op/news/xrrazom-v14-animations-stability-and-more-mods)
 - [v1.3 — Mods support](https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op/news/xrrazom-v13-mods-support)
 - [v1.2 — Rescue, money transfer and fixes](https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op/news/xrrazom-v12-rescue-money-transfer-and-fixes)
 - [v1.1 — Major bug-fixing](https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op/news/xrrazom-version-11-major-bug-fixing)
