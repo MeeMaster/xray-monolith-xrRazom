@@ -11,10 +11,10 @@
       - a page names a section the language it uses does not define  (error)
       - a section is defined but no page ever uses it                (warning)
       - an output has unbalanced block tags                          (error)
-      - a placeholder token escaped its SLOT comment into live text  (error)
+      - an output contains an HTML comment                           (error)
 
-    Outputs carry a DO-NOT-EDIT banner and are gitignored; the sources are what
-    gets reviewed.
+    ModDB renders HTML comments as visible text, so outputs carry none - not even
+    a DO-NOT-EDIT banner. They are gitignored; the sources are what gets reviewed.
 
 .PARAMETER Page
     Build only these pages instead of every entry in pages.psd1.
@@ -40,9 +40,6 @@ $ErrorActionPreference = 'Stop'
 $root     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $outDir   = Join-Path $root 'out'
 $manifest = Import-PowerShellDataFile (Join-Path $root 'pages.psd1')
-
-# Placeholders that are fine inside a SLOT comment and wrong anywhere else.
-$placeholders = @('VIDEO_ID', 'MONO_BUTTON_URL', 'DONATELLO_BUTTON_URL', 'LINK_TO_FULL_BUNDLE')
 
 $errors   = [System.Collections.Generic.List[string]]::new()
 $warnings = [System.Collections.Generic.List[string]]::new()
@@ -117,26 +114,22 @@ function Test-TagBalance([string]$html, [string]$name) {
     }
 }
 
-# A '-->' nested inside a comment closes it early and dumps the rest of the
-# comment onto the page as visible text. Strip well-formed comments; anything
-# left holding a comment delimiter is malformed.
-function Test-Comments([string]$html, [string]$name) {
+# A '-->' nested inside a comment closes it early and leaks the rest. Only the
+# source preamble and section markers may hold comments, and neither is emitted.
+function Test-MalformedComments([string]$html, [string]$name) {
     $stripped = [regex]::Replace($html, '<!--.*?-->', '', 'Singleline')
     if ($stripped -match '<!--|-->') {
-        $errors.Add("$name : malformed HTML comment - a stray '<!--' or '-->' leaks comment text onto the page")
+        $errors.Add("$name : malformed HTML comment - a stray '<!--' or '-->'")
     }
 }
 
-function Test-Placeholders([string]$html, [string]$name) {
-    $live = [regex]::Replace($html, '<!--.*?-->', '', 'Singleline')
-    foreach ($token in $placeholders) {
-        if ($live -match [regex]::Escape($token)) {
-            $errors.Add("$name : placeholder '$token' outside a comment")
-        }
+function Test-NoComments([string]$html, [string]$name) {
+    if ($html -match '<!--|-->') {
+        $errors.Add("$name : HTML comment in output - ModDB shows it as text")
     }
 }
 
-foreach ($n in $sourceText.Keys) { Test-Comments $sourceText[$n] $n }
+foreach ($n in $sourceText.Keys) { Test-MalformedComments $sourceText[$n] $n }
 
 # ── Assemble ─────────────────────────────────────────────────────────────────
 if (-not $Check -and -not (Test-Path $outDir)) {
@@ -148,16 +141,6 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 foreach ($name in $pages) {
     $spec = $manifest[$name]
 
-    $banner = @(
-        '<!--'
-        "  GENERATED - do not edit. Built by Build-ModdbPages.ps1 from content.<lang>.html;"
-        "  edit the sections there and rebuild. Section list: pages.psd1 -> '$name'."
-        ''
-        "  $($spec.Note)"
-        "  Paste into the HTML/source view of: $($spec.Target)"
-        '-->'
-    ) -join "`n"
-
     $blocks = foreach ($lang in $spec.Langs) {
         $parts = foreach ($id in $spec.Sections) {
             if ($content.ContainsKey($lang) -and $content[$lang].Contains($id)) { $content[$lang][$id] }
@@ -166,16 +149,15 @@ foreach ($name in $pages) {
     }
 
     # Bilingual pages separate their language blocks with a double rule.
-    $html = $banner + "`n`n" + (($blocks) -join "`n`n<hr>`n<hr>`n`n") + "`n"
+    $html = (($blocks) -join "`n`n<hr>`n<hr>`n`n") + "`n"
 
-    Test-TagBalance   $html $name
-    Test-Comments     $html $name
-    Test-Placeholders $html $name
+    Test-TagBalance $html $name
+    Test-NoComments $html $name
 
     if (-not $Check) {
         $path = Join-Path $outDir "$name.html"
         [System.IO.File]::WriteAllText($path, $html, $utf8NoBom)
-        Write-Host ("  {0,-12} {1,6} bytes  [{2}]" -f "$name.html", $html.Length, ($spec.Langs -join '+')) -ForegroundColor Gray
+        Write-Host ("  {0,-12} {1,6} bytes  [{2}]  -> {3}" -f "$name.html", $html.Length, ($spec.Langs -join '+'), $spec.Target) -ForegroundColor Gray
     }
 }
 

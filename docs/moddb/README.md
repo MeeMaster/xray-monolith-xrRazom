@@ -53,14 +53,14 @@ works as a pre-commit gate. `-Page <name>` builds a subset.
 - a page names a section the language it uses doesn't define — **error**
 - a section is defined but no page uses it — **warning**
 - an output has unbalanced `blockquote`/`ul`/`ol`/`li`/`p`/`div` — **error**
-- a `SLOT:` placeholder (`VIDEO_ID`, `MONO_BUTTON_URL`, …) escaped its comment
-  into live text — **error**
+- an output contains an HTML comment — **error**. ModDB renders comments as
+  plain text, so only the source preamble and the section markers may hold one
 
 It cannot check translation *accuracy*, only that the structure matches.
 
 ## Slim vs Full Bundle
 
-Slim ships co-op, the two networking DLLs and the xrMPE animations. Full adds
+Slim ships co-op, the two networking DLLs and the xAGNA animations. Full adds
 MCM, FDDA and the UA translation + voices. Same binaries in both — Slim is a
 smaller download, not a different build.
 
@@ -94,11 +94,12 @@ guide sends players looking for a label that no longer exists.
 ## Image assets to make
 
 None are required — the pages read correctly without them. Ordered by how much
-each one buys. Slots are marked `SLOT:` in the content files.
+each one buys. Add the markup to the content files once the asset exists; never
+leave a placeholder comment for it.
 
 | Asset | Size | Where |
 | --- | --- | --- |
-| Trailer video | — | Top of page. Only needs a YouTube id pasted over `VIDEO_ID`. |
+| Trailer video | — | Top of `#header-mod` and `#header-slim`: `<iframe src="//www.youtube.com/embed/<id>" width="600" height="338" frameborder="0" allowfullscreen></iframe>`. |
 | Logo banner | ~600×200 | Top of page, above the tagline. |
 | Section header banners | 444×39 | One per `<h2>`. This is the Screen Space Shaders trick — baked text images instead of headings. Biggest visual jump, most work. |
 | Donate buttons | 285×72 | Monobank + Donatello, in Support the project. |
