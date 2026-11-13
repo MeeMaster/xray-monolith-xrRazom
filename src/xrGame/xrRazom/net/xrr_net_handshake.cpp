@@ -20,7 +20,7 @@
 static constexpr u8 XRR_PROTOCOL_VERSION = 153;
 
 // Display version only; nothing rejects on it.
-static constexpr pcstr XRR_MOD_VERSION = "1.4";
+static constexpr pcstr XRR_MOD_VERSION = "1.5";
 
 pcstr xrr_mod_version()
 {
