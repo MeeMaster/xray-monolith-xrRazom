@@ -113,6 +113,6 @@ Rules:
 
 ## Step 6 — Write the file
 
-Write the notes to `docs/release/<version>/release_notes_<version>.md`, with `<version>` as the heading uses it (`v1.5`). If that file already exists, the user may have edited it by hand: read it, and ask before replacing it. Add a row for a new file to the `docs/release/` block of the `docs/README.md` status index, in the shape of the rows above it (`in-progress` until the release ships). The ModDB `.html` version is not generated here.
+Write the notes to `docs/release/<version>/release_notes_<version>.md`, with `<version>` as the heading uses it (`v1.5`). If that file already exists, the user may have edited it by hand: read it, and ask before replacing it. Add a row for a new file to `docs/release/README.md`, in the shape of the rows there (`in-progress` until the release ships). The ModDB `.html` version is not generated here.
 
 In chat, give the file link, what Step 4 corrected, and the untested list. Do not commit or tag anything.

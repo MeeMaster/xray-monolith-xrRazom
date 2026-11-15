@@ -171,7 +171,7 @@ Upstream range: <prev MT target>..<MT target>  (<N> commits)
 
 ## 7. After each merge
 
-- Mark the release doc implemented and update this plan's row in `docs/README.md`.
-- Say "based on upstream release <release>" where a reader looks for the base (README "Repo
-  layout", `README-modded-exes.md` header).
+- Mark the release doc implemented and add its row to the release table in `docs/mt/README.md`.
+- Say "based on upstream release <release>" where a reader looks for the base (the root README's
+  opening section, `README-modded-exes.md` header).
 - Move the release doc's open defects into `known_defects.md`.

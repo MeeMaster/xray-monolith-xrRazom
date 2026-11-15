@@ -73,7 +73,7 @@ drops the registration. Before adding an engine injection point, check whether
 **Vanilla (modded exes): `dxml_core.script` loads every root `modxml_*.script` by file name** and calls
 its `on_xml_read`. The prefix is what makes xrRazom's four `modxml_xrr_*.script` files load
 ([config-loading.md](config-loading.md#dxml-and-xml-loading)). `modxml_xrr_options.script` builds the
-Options → xrRazom page with the companion `options_builder.script`
+Settings → xrRazom Co-op page with the companion `options_builder.script`
 ([options-store.md](options-store.md#the-options-store)).
 
 **Vanilla (modded exes): three companion scripts patch the environment for all Lua.**

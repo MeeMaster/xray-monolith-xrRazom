@@ -631,7 +631,7 @@ host's save holds no peer avatar; PeerDb is the player's record.
 
 **xrRazom's options are engine console variables.** `core/xrr_settings.h` owns them, and
 `console_commands.cpp` registers them. They persist in `user.ltx`, which `execUserScript` replays
-before the device, the menu or the Lua VM exist. The Options → xrRazom pages
+before the device, the menu or the Lua VM exist. The Settings → xrRazom Co-op pages
 (`modxml_xrr_options.script`) read them with `get_console_cmd` and write them with
 `exec_console_cmd` + `cfg_save`. Rules:
 - A bool option must be a mask command (`CCC_XrrMask` over `g_xrr_flags`). The options UI sends the

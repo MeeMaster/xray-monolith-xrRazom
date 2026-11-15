@@ -276,7 +276,7 @@ the socket once the level is ready, off the `xrr_host_session` / `xrr_host_steam
 ### Settings
 
 xrRazom's 21 player-facing options are **engine console variables**, not Lua
-values: Options → xrRazom edits 20 of them (`xrr_skip_mod_check` is
+values: Settings → xrRazom Co-op edits 20 of them (`xrr_skip_mod_check` is
 console-only) and `user.ltx` stores them. There is
 nothing to push from Lua, and no `Set*` binding for any of them.
 

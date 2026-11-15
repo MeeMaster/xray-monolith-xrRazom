@@ -9,8 +9,21 @@ rest of the engine knowledge, so each fact has one home.
 | --- | --- |
 | [decisions.md](decisions.md) | Standing decisions with their reasons and reopen criteria, plus the open unscheduled items |
 | [upstream/00_plan.md](upstream/00_plan.md) | The merge procedure: what to merge, prescribed conflict resolutions, the checks every batch runs, the batch-doc template |
-| `upstream/NN_<release>.md` | One record per merged release: what it brought, the conflicts, what touches xrRazom, the test gate |
 | [upstream/known_defects.md](upstream/known_defects.md) | Upstream and xrRazom defects found across the merges that still hold, are fixed, or were withdrawn |
+
+One record per merged release: what it brought, the conflicts, what touches xrRazom, the test
+gate. **†** = not confirmed in-game.
+
+| Release | Notable |
+| --- | --- |
+| [01_2026.7.6.md](upstream/01_2026.7.6.md) | overlap checks, defects noted |
+| [02_2026.7.13.md](upstream/02_2026.7.13.md) † | pseudogiant stomp-dodge conflict, car rework |
+| [03_2026.7.22.md](upstream/03_2026.7.22.md) | FS_Path publish-then-leak conflict, loading and reload callbacks |
+| [04_2026.7.31.md](upstream/04_2026.7.31.md) | dynamic PDA tabs, upgrade-driven scopes, texture reload defects |
+| [05_2026.8.9.md](upstream/05_2026.8.9.md) | `move_to_slot` activation byte, AI binds, Lua mouse hooks |
+| [06_2026.8.16-8.17.md](upstream/06_2026.8.16-8.17.md) | actor visibility move, DXML/font/frameline UI |
+| [07_2026.9.12.md](upstream/07_2026.9.12.md) | sound hooks, the destroy queue under the before-render lock, `jit.profile` |
+| [08_2026.10.11.md](upstream/08_2026.10.11.md) | the current base, merged `91ae14ff9`: spawn-overlay fingerprint, `axr_main` ordering |
 
 MT engine behaviour, by subject:
 - [threads-timing.md](../engine/threads-timing.md): the frame and its worker threads; which xrRazom

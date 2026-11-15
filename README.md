@@ -1,107 +1,211 @@
 # xrRazom
 
-Peer-to-peer co-op networking layer for STALKER Anomaly (xray-monolith engine).
-xrRazom adds a Steam SDK / standalone GameNetworkingSockets transport, peer
-mirror entities, and the sync subsystems needed to keep two players' worlds in
-agreement during co-op play.
+Peer-to-peer co-op for **S.T.A.L.K.E.R. Anomaly 1.5.3**. One player hosts the
+world. Other players join it as peers and play alongside the host in the same
+Zone: their avatars, the host's NPCs and monsters, items, stashes, quests,
+weather and vehicles are kept in sync. It runs on base Anomaly and on GAMMA.
 
-The engine is based on upstream Modded Exes MT release **2026.10.11**
-(`themrdemonized/xray-monolith`, branch `all-in-one-vs2022-wpo-mt`). Its README —
-vanilla Modded Exes documentation, patch list, full changelog — is preserved at
-[README-modded-exes.md](README-modded-exes.md).
+xrRazom is built on the **Modded Exes** engine (`themrdemonized/xray-monolith`,
+the multi-threaded line `all-in-one-vs2022-wpo-mt`, currently release
+**2026.10.11**). The co-op layer is a C++ subsystem inside `xrGame` plus a set of
+Lua scripts. Engine edits that matter only in co-op are gated, so a solo game
+runs the upstream path.
 
-## Repo layout
+Players connect through Steam (Friends, Steam Datagram Relay) or, without
+Steam, over LAN / direct IP through the standalone GameNetworkingSockets
+library.
 
-xrRazom lives in two trees:
+## Requirements
 
-- `src/xrGame/xrRazom/` — C++ (XrrNetManager, mirror/proxy registries, RPC handlers, sync modules).
-- `xrRazom/gamedata/scripts/` — Lua callbacks, MCM, RPC handler shims, UI overrides.
+### To play
 
-Engine files are edited directly too. Co-op hooks sit behind
-`xrr_engine_bridge.h` predicates, so solo play runs the upstream path; engine
-fixes and features that change solo play on purpose are listed in
-[docs/engine/upstream-divergence.md](docs/engine/upstream-divergence.md).
-See [CLAUDE.md](CLAUDE.md) for the full architecture and message protocol, and
-[CONTRIBUTING.md](CONTRIBUTING.md) for the contribution rules.
+Inherited from Modded Exes:
 
-## Getting the dependencies
+- Windows 10 version 1903 or later.
+- The latest Visual C++ Redistributables (x64). The exes are built with
+  Visual Studio 2022 and will not start without the current runtime.
+- A clean shader cache before the first launch with new exes (delete it
+  in the Anomaly launcher once).
 
-A fresh clone needs three things the repo does not carry:
+xrRazom's own:
 
-1. **Submodules** (the Optick profiler): `git submodule update --init --recursive`.
-2. **The Steamworks SDK.** It is Valve's and sits behind a Steamworks partner
-   login, so download it from
-   [partner.steamgames.com/downloads](https://partner.steamgames.com/downloads/list),
-   then install it into the checkout:
+- Anomaly 1.5.3, base or GAMMA. Every player in a session must run the
+  same xrRazom release with the same mods: the host turns away a peer whose
+  protocol, configuration or world files differ.
+- Steam running, for Steam connections. Without Steam, only LAN / direct-IP
+  connections work.
 
-   ```powershell
-   .\tools\setup_steamworks.ps1 -Sdk <steamworks_sdk zip or extracted folder>
-   ```
+How to install a release and host a session:
+[docs/guides/hosting_guide.md](docs/guides/hosting_guide.md).
 
-   The script copies the headers, `steam_api64.lib` and `steam_api64.dll` into
-   place and warns if the SDK's interface versions differ from the ones the code
-   is written against. `build.ps1` stops with a pointer to it while the SDK is
-   missing.
-3. **`GameNetworkingSockets.dll`** in `xrRazom\bin\`: build it as described
-   [below](#building-gamenetworkingsockets-from-source) (v1.5.1; the pinned
-   SHA256 is in `src/xrGame/xrRazom/core/xrr_gns_version.h`), or copy it from an
-   xrRazom release zip's `bin\`.
+### To build
 
-The upstream engine's own prerequisites are in
-[README-modded-exes.md](README-modded-exes.md).
+- **Windows** with PowerShell 5.1 (built in) and **Git**.
+- **Visual Studio 2022** or **VS 2022 Build Tools** with the C++ desktop
+  workload, including **MSVC v143** and the **Windows 11 SDK
+  (10.0.22621.0)**. The build is pinned to v143. Newer toolsets (v145 in VS 18)
+  are not supported: their STL removed headers the engine still uses.
+  `build.ps1` finds MSBuild through `vswhere`.
+- **The Steamworks SDK**. It is Valve's and is not redistributed here.
+  Downloading it needs a free Steamworks partner login.
+- **`GameNetworkingSockets.dll`** v1.5.1. Copy it from the `bin\` of an xrRazom
+  release zip, or
+  [build it from source](#building-gamenetworkingsockets-from-source).
 
-## Building the engine
+## Building from a fresh clone
 
-Toolchain: VS2022 + Windows SDK 10.0.22621.0 + v143 + `/std:c++17`.
-Solution `src/engine.sln`, project `src/xrGame/xrRazom/xrRazom.vcxproj`.
+All commands run from the repository root in PowerShell. If script execution
+is disabled on the machine, prefix each with
+`powershell -ExecutionPolicy Bypass -File`.
 
-The [build.ps1](build.ps1) script handles MSBuild + deploy to the
-install roots declared in the gitignored `build.local.ps1` (see
-`build.local.example.ps1`).
+**1. Clone with submodules** (the Optick profiler):
 
 ```powershell
-.\build.ps1                  # DX11-AVX + deploy
-.\build.ps1 -SkipBuild       # script-only redeploy
-.\build.ps1 -All             # all DX8..DX11-AVX
-.\build.ps1 -Zip             # also stage a release zip
+git clone --recursive https://github.com/Riabkov/xray-monolith-xrRazom.git
+cd xray-monolith-xrRazom
 ```
 
-Script edits always go in `xrRazom/gamedata/scripts/` — never edit an
-install's `gamedata` directly; `build.ps1 -SkipBuild` is the deploy path.
+In an existing clone, run `git submodule update --init --recursive` instead.
+
+**2. Install the Steamworks SDK.** Download it from
+[partner.steamgames.com/downloads](https://partner.steamgames.com/downloads/list),
+then:
+
+```powershell
+.\tools\setup_steamworks.ps1 -Sdk <path to the steamworks_sdk zip or extracted folder>
+```
+
+This copies the headers into `3rd party\gns\include\steam\`, `steam_api64.lib`
+into `3rd party\steamworks\lib\x64\`, and `steam_api64.dll` into `xrRazom\bin\`. It also
+warns if the SDK's interface versions differ from the ones the code is written
+against.
+
+**3. Put `GameNetworkingSockets.dll` into `xrRazom\bin\`.** The import library
+it links against is already in the repo (`3rd party\gns\lib\x64\`).
+
+**4. Build:**
+
+```powershell
+.\build.ps1 -NoDeploy
+```
+
+This compiles the default configuration (DX11-AVX) and assembles the
+installable tree in `_build\_stage\`:
+
+| Staged path | Goes to |
+| --- | --- |
+| `Anomaly\bin\` | the game's `bin\`: the exe, `steam_api64.dll`, `steam_appid.txt`, `GameNetworkingSockets.dll`, licenses |
+| `Anomaly\gamedata\` | the game's `gamedata\`: the Modded Exes companion scripts and configs |
+| `gamedata\` | the game's `gamedata\` (or an MO2 mod): xrRazom's scripts, configs and assets |
+| `db\mods\` | the game's `db\mods\`: packed `-Mod` archives, only when `-Mod` asks for one |
+
+Built exes also land in `_build\_game\bin_dbg\`. Without `-NoDeploy`,
+`build.ps1` stops before compiling when no deploy target is declared (step 5).
+
+**5. Optional: deploy straight into test installs.** Copy
+`build.local.example.ps1` to `build.local.ps1` (gitignored) and declare one
+`$XrrDeployTargets` row per Anomaly install. Then:
+
+```powershell
+.\build.ps1                 # build DX11-AVX, deploy to every Default target
+.\build.ps1 -SkipBuild      # script/config change only: restage and redeploy
+.\build.ps1 -To peer2       # deploy to named targets only
+.\build.ps1 -All            # all eight DX8..DX11 (+AVX) exes
+.\build.ps1 -Zip            # also zip the staged tree with an MO2 installer
+```
+
+Every switch is documented in the header of [build.ps1](build.ps1).
+
+**Third-party mods (optional).** `3rd party mods\` tracks each mod's README
+and xrRazom's own additions to it. The payloads are other authors' work and are
+gitignored: `.\tools\fetch_mods.ps1` downloads the
+GitHub-hosted ones and unpacks ModDB archives downloaded by hand (`-From`), and `build.ps1 -Mod xrmpe,fdda,ua -MCM` stages them. To join
+players who run a release build, include `-Mod xrmpe`. Release builds carry the
+xrMPE animations, and their config is part of the fingerprint the host checks.
+
+Related scripts:
+
+- [build_gamma.ps1](build_gamma.ps1) builds into a GAMMA / Mod Organizer 2
+  environment.
+- [release.ps1](release.ps1) cuts the public zips.
+- [test.ps1](test.ps1) runs scripted in-game host + peer tests; see
+  [tools/xrr_test/README.md](tools/xrr_test/README.md).
+- [check-cpp.ps1](check-cpp.ps1) parses and type-checks changed C++ without a
+  full build.
+
+## Repository layout
+
+| Path | What it is |
+| --- | --- |
+| `src/` | The engine. `src/engine.sln` is the solution. |
+| `src/xrGame/xrRazom/` | xrRazom's C++. Subfolders: `core/` (engine bridge, serialisation, Lua glue), `net/` (transport, RPC, handshake), `player/` (peer avatar), `mirror/` (peer-side copies of host NPCs), `sync/` (one module per replicated subsystem), `ai/` (NPC state stream) |
+| `xrRazom/gamedata/` | xrRazom's Lua scripts (`scripts/`; third-party mod patches in `scripts/mod_patches/`), configs, UI strings, animations |
+| `gamedata/` | The Modded Exes companion gamedata (`axr_main`, engine callbacks, DXML, options UI). Ships loose beside the exes. |
+| `3rd party/` | GameNetworkingSockets import lib, the installed Steamworks SDK, third-party license texts |
+| `3rd party mods/` | Optional mods the build can stage. Only their READMEs and xrRazom's additions are tracked. |
+| `lib/` | The build steps (compile, pack, stage, deploy, GAMMA, FOMOD) shared by the top-level scripts |
+| `tools/` | Setup scripts, the scripted-test harness, profiling helpers |
+| `docs/` | Documentation (below) |
+| `sdk/` | Upstream's bundled SDK headers, libraries and runtime DLLs (DirectX, nvapi, Ogg/Vorbis, …) |
+| `compressor/` | Upstream's `xrCompress` packer, used to pack optional mods into `.db0` archives |
+
+Engine files outside `src/xrGame/xrRazom/` are edited too, in three kinds:
+co-op hooks gated on the `xrr_engine_bridge.h` predicates, engine fixes, and engine features.
+Every ungated change is listed in
+[docs/engine/upstream-divergence.md](docs/engine/upstream-divergence.md).
+
+## Documentation
+
+- [docs/README.md](docs/README.md): the index of all docs, with each one's
+  status.
+- Players: [hosting guide](docs/guides/hosting_guide.md).
+- Mod authors: [modding guide](docs/guides/modding_guide.md),
+  [Lua API](docs/guides/lua_api.md). GAMMA per-mod support:
+  [docs/gamma/SUPPORT_STATUS.md](docs/gamma/SUPPORT_STATUS.md).
+- Contributors: [CONTRIBUTING.md](CONTRIBUTING.md) has the rules a change must
+  meet. [docs/guides/code_architecture.md](docs/guides/code_architecture.md)
+  explains how the C++ is cut. `docs/guides/` explains how each co-op subsystem
+  works, and `docs/engine/` covers engine and vanilla behaviour by subject.
+  [CLAUDE.md](CLAUDE.md) holds the full working rules: architecture, message
+  protocol, build, logs.
+
+### Modded Exes documentation
+
+The upstream engine's own docs are kept as upstream ships them:
+
+- [README-modded-exes.md](README-modded-exes.md): the feature and patch list,
+  install and troubleshooting, the full changelog.
+- [docs/axr_main.md](docs/axr_main.md): callback priorities and ordering.
+- [docs/DXML.md](docs/DXML.md): XML injection.
+- [docs/shader_bus.md](docs/shader_bus.md): the shader bus.
+- Upstream repository:
+  [themrdemonized/xray-monolith](https://github.com/themrdemonized/xray-monolith).
 
 ## Building GameNetworkingSockets from source
 
-The standalone (non-Steam) transport links against `GameNetworkingSockets.dll`,
-built from Valve's open-source [GameNetworkingSockets](https://github.com/ValveSoftware/GameNetworkingSockets)
-tree. The build statically links OpenSSL and protobuf into the DLL, so the only
-file we ship is `GameNetworkingSockets.dll` itself — no separate
-`libcrypto-*.dll` / `libprotobuf.dll` / `abseil_*.dll` runtime deps.
+Needed only to replace the pinned DLL. Its version and SHA256 are in
+[src/xrGame/xrRazom/core/xrr_gns_version.h](src/xrGame/xrRazom/core/xrr_gns_version.h).
+The build links OpenSSL and protobuf statically, so the DLL is the only file
+shipped.
 
-### Prerequisites
+Prerequisites: VS 2022 with MSVC v143 (CMake and ninja ship inside it), Git,
+and a clone of
+[ValveSoftware/GameNetworkingSockets](https://github.com/ValveSoftware/GameNetworkingSockets)
+outside this repo, e.g. `C:\dev\GameNetworkingSockets`.
 
-- VS2022 Build Tools (or any VS2022 edition) with the **MSVC v143 toolchain** —
-  same one the engine uses. CMake (≥3.10) and ninja both ship inside the VS
-  install; no separate install is needed.
-- Git on PATH.
-- A working tree of GameNetworkingSockets cloned anywhere *outside* this repo
-  (e.g. `C:\dev\GameNetworkingSockets`).
-
-### Build
-
-1. From the GNS workspace, clone and bootstrap vcpkg (the project's
-   `vcpkg.json` pins protobuf + OpenSSL via manifest mode):
+1. In the GNS clone, bootstrap vcpkg. The project's `vcpkg.json` pins protobuf
+   and OpenSSL.
 
    ```powershell
-   cd C:\dev\GameNetworkingSockets
    git clone https://github.com/microsoft/vcpkg
    .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
    ```
 
-   If you ever used `--depth 1` and CMake later complains about a missing
-   baseline commit, run `git -C vcpkg fetch --unshallow`.
+   If CMake later reports a missing baseline commit, run
+   `git -C vcpkg fetch --unshallow`.
 
-2. Configure + build through a `vcvars64.bat`-aware wrapper. vcpkg's MSVC
-   detection also needs `vswhere.exe` on PATH:
+2. Configure and build from a `.bat`. vcpkg also needs `vswhere.exe` on
+   `PATH`. Adjust the VS paths to the local install:
 
    ```bat
    @echo off
@@ -127,55 +231,34 @@ file we ship is `GameNetworkingSockets.dll` itself — no separate
    %NINJA% -C build GameNetworkingSockets
    ```
 
-   The vcpkg install of static OpenSSL + protobuf is the slow phase (~10–20
-   minutes the first time; subsequent rebuilds reuse the cached binaries).
+   The first run is slow: vcpkg builds OpenSSL and protobuf. Later
+   runs reuse them.
 
-3. Verify the DLL has no leaked deps — only system DLLs + the MSVC redist
-   should appear:
+3. Check the dependencies with `dumpbin /dependents build\bin\GameNetworkingSockets.dll`.
+   The output should list only system DLLs and the MSVC runtime. If
+   `libcrypto`, `libprotobuf` or `abseil_*` appear, the static flags or the
+   triplet did not take.
 
-   ```powershell
-   dumpbin /dependents build\bin\GameNetworkingSockets.dll
-   ```
+4. Copy the results into this repo:
 
-   If `libcrypto`, `libprotobuf`, or anything `abseil_*` shows up, the static
-   flags didn't take — re-check `OPENSSL_USE_STATIC_LIBS` / `Protobuf_USE_STATIC_LIBS`
-   and the `x64-windows-static-md` triplet.
+   | From the GNS build | To this repo |
+   | --- | --- |
+   | `build\bin\GameNetworkingSockets.dll` | `xrRazom\bin\` (gitignored) |
+   | `build\src\GameNetworkingSockets.lib` | `3rd party\gns\lib\x64\` (tracked) |
 
-### Drop into the engine repo
+   Then update the SHA256 in `xrr_gns_version.h`, rebuild, and check that a
+   peer without Steam connects.
 
-Two artifacts move into `xray-monolith-xrRazom`:
-
-| From (in the GNS build) | To (in this repo) |
-| --- | --- |
-| `build\bin\GameNetworkingSockets.dll` | `xrRazom\bin\GameNetworkingSockets.dll` *(gitignored; deployed by build.ps1)* |
-| `build\src\GameNetworkingSockets.lib` | `3rd party\gns\lib\x64\GameNetworkingSockets.lib` *(checked in; engine link target)* |
-
-Then bump [`src/xrGame/xrRazom/core/xrr_gns_version.h`](src/xrGame/xrRazom/core/xrr_gns_version.h)
-with the new DLL's SHA256, rebuild the engine (`build.ps1`), and verify the
-standalone-GNS path (a peer install running without Steam) connects cleanly. The
-relinked engine's PE import table now references `GameNetworkingSockets.dll`
-directly — no rename hack at deploy time.
-
-### Headers come from the Steamworks SDK
-
-`3rd party/gns/include/steam/` holds the **full Steamworks SDK headers** that
-`tools/setup_steamworks.ps1` installs, not the GNS-only subset that the
-open-source tree ships. They serve double duty: the Steam transport path needs
-`isteamuser.h` / `isteamfriends.h` / `steam_api.h`; the standalone GNS path
-needs the three networking interfaces (`Sockets012` / `Utils004` /
-`Messages002`). The relevant struct layouts and vtable order are stable across
-GNS releases at the same interface version, so the SDK headers continue to
-drive newer GNS DLLs correctly. **Do not overwrite this directory from the GNS
-source drop** — you would lose the Steam-side headers.
+**Leave `3rd party\gns\include\steam\` alone.** It holds the full Steamworks
+SDK headers from `setup_steamworks.ps1`, not the GNS-only subset. The Steam
+transport needs the extra headers, and the networking interfaces they declare
+(`Sockets012`, `Utils004`, `Messages002`) match the GNS DLL. Copying the GNS
+source tree's headers over them breaks the Steam path.
 
 ## License
 
 The engine is GSC Game World's, under the non-commercial terms in
-[License.txt](License.txt); xrRazom's own code is distributed under the same
-terms. [NOTICE.txt](NOTICE.txt) lists the third-party components in a build,
-and their license texts are in [`3rd party/licenses/`](3rd%20party/licenses/);
-release zips carry all of them in `bin\licenses\`.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+[License.txt](License.txt). xrRazom's own code is distributed under the same
+terms. [NOTICE.txt](NOTICE.txt) lists the third-party components in a build.
+Their license texts are in [`3rd party/licenses/`](3rd%20party/licenses/), and
+release zips carry them all in `bin\licenses\`.

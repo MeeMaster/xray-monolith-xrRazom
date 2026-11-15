@@ -41,7 +41,7 @@ column is moved left to make room (`PlaceCompanionList`); `axr_companions` itsel
   the host actor's avatar id (`xrr_proxy_host_avatar_host_id`), which is the minted wire id, not 0.
 - The nameplate uses a device-independent font (`GetFontSmall()`). The letterica fonts are
   atlas-scaled and drift across resolutions. A long name is cut with an ellipsis.
-- The nickname is the cvar `xrr_player_name`, edited as a text input on the Options → xrRazom page
+- The nickname is the cvar `xrr_player_name`, edited as a text input on the Settings → xrRazom Co-op page
   (`modxml_xrr_options.script`). The input has no length option, so the name is capped where it is
   read.
 - A wounded player's portrait and name are tinted red
@@ -248,7 +248,7 @@ Rules:
 ## Ping tags
 
 **A player marks an entity or a spot for everyone.** The key is the `xrr_tag` bind (`kXRR_TAG`,
-unbound by default, in the "xrRazom Co-op" group of Options → Controls). All logic is in
+unbound by default, in the "xrRazom Co-op" group of Settings → Control → Keybinds). All logic is in
 `sync/xrr_tag_sync.cpp`; the 3D icons are drawn by `ui/xrr_tag_render.cpp` from
 `CHUDManager::RenderUI`, because its quads need the UI render phase.
 
