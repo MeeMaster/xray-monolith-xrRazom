@@ -205,7 +205,7 @@ the host never learns. Out of scope until host→peer is correct.
 
 ## 6. Classification
 
-**General gap, not a mod patch.** Per `CLAUDE.md` triage:
+**General gap, not a mod patch.** Per the [triage in CONTRIBUTING.md](../../../CONTRIBUTING.md#mod-compatibility):
 
 - I3 (`se_object` on world entities) is a *class* of mod behaviour. Any mod hanging `se_save_var`
   state off a world object hits it. The generic carrier already exists for items and is documented
@@ -213,7 +213,7 @@ the host never learns. Out of scope until host→peer is correct.
   per-feature code".
 - I2 + I1-at-runtime is an *architectural* split: two channels model the same engine concept
   ("host created a persistent world entity"), one complete but join-only, one lossy but
-  runtime-capable. That is the "two sources of truth" smell CLAUDE.md names, and the reason the
+  runtime-capable. That is the "two sources of truth" smell [CONTRIBUTING.md names](../../../CONTRIBUTING.md#before-you-change-something), and the reason the
   same object behaves differently depending on whether the peer was connected when it was placed.
 
 No per-mod patch is proposed. Explicitly **rejected**: nil-guarding `bind_light_furniture` as a
