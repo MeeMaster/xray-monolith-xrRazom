@@ -1,0 +1,230 @@
+typed types: 160 untyped sites: 31
+  U send_reliable xrr_link.cpp 373 send_to_host m_client.connection(), type, payload
+  U send_unreliable xrr_link.cpp 375 send_to_host m_client.connection(), type, payload
+  U send_rpc_all xrr_net_manager.cpp 1148 send_up_or_fanout type, payload
+  U send_rpc_all_except xrr_net_manager.cpp 1105 send_rpc_all k_HSteamNetConnection_Invalid, type, payload
+  U send_rpc_all_except xrr_net_manager.cpp 1163 route_any_to_any originator, type, payload
+  U send_rpc_world_to_conn xrr_net_manager.cpp 1080 send_rpc_world conn, type, payload
+  U send_to_host_reliable xrr_net_manager.cpp 1150 send_up_or_fanout type, payload
+  U send_to_host_reliable xrr_net_manager.cpp 1158 route_any_to_any type, payload
+  U send_reliable xrr_net_manager.cpp 1088 send_rpc_world_to_conn conn, type, payload
+  U send_reliable xrr_net_manager.cpp 1127 send_rpc_to conn, type, payload
+  U send_reliable xrr_net_manager.cpp 1136 send_rpc_to_conn conn, type, payload
+  U send_unreliable xrr_net_manager.cpp 1142 send_rpc_to_conn_unreliable conn, type, payload, no_nagle
+  U broadcast_reliable xrr_net_manager.cpp 1112 send_rpc_all_incl_joining conns, type, payload
+  U broadcast_reliable xrr_net_manager.cpp 1168 route_any_to_any conns, type, payload
+  U broadcast_reliable xrr_net_manager.cpp 1213 send_rpc_all_except conns, type, payload
+  U broadcast_unreliable xrr_net_manager.cpp 1119 send_rpc_all_unreliable conns, type, payload
+  U relay_player_state_to_all_except xrr_rpc_player_sync.cpp 88 finish_player_state sender, raw
+  U relay_player_state_to_all_except xrr_rpc_player_sync.cpp 426 handle_player_died sender, raw
+  U relay_raw_reliable_except xrr_rpc_player_sync.cpp 45 relay_reliable_to_others sender, raw
+  U relay_raw_reliable_except xrr_rpc_player_sync.cpp 397 handle_player_grenade_throw k_HSteamNetConnection_Invalid, relay
+  U relay_raw_reliable_except xrr_rpc_world.cpp 1116 xrr_dispatch_world_msg sender, raw
+  U relay_raw_reliable_except xrr_rpc_world.cpp 1124 xrr_dispatch_world_msg sender, raw, XrrReach::World
+  U send_rpc_all_except xrr_item_facts_host.cpp 244 send_item_fact skip, type, buf
+  U send_rpc_world xrr_item_facts_host.cpp 242 send_item_fact type, buf, skip
+  U send_reliable xrr_join_chunk.h 50 flush m_conn, m_type, w.buf
+  U send_reliable xrr_lua_string_list.h 34 xrr_emit_lua_string_list conn, type, w.buf
+  U relay_player_state_to_all_except xrr_mounted_gun_sync.cpp 178 xrr_handle_mounted_gun_state sender, raw
+  U relay_player_state_to_all_except xrr_vehicle_sync.cpp 754 relay_state sender, s_relay
+  U relay_raw_reliable_except xrr_vehicle_sync.cpp 753 relay_state sender, s_relay
+  U relay_raw_reliable_except xrr_wounded.cpp 618 xrr_wounded_handle_msg sender_conn, raw
+  U relay_raw_reliable_except xrr_wounded.cpp 629 xrr_wounded_handle_msg sender_conn, raw
+
+ALIFE_ENTITY_ONLINE rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready sync/xrr_alife_send.cpp:60 send_entity_online
+     send_rpc_to_conn R One sync/xrr_alife_send.cpp:416 xrr_on_alife_npc_online
+     send_rpc_all R Ready sync/xrr_squad_rows.cpp:272 host_flush
+ALIFE_TELEPORT rel= R reach= ['Connected', 'Host']
+     send_rpc_all_incl_joining R Connected sync/xrr_alife_teleport.cpp:110 xrr_alife_teleport_send
+     send_to_host_reliable R Host sync/xrr_alife_teleport.cpp:111 xrr_alife_teleport_send
+ARTIFACT_REVEAL rel= RU reach= ['Host', 'Host|Ready', 'Ready']
+     send_rpc_all_unreliable U Ready sync/xrr_artifact_sync.cpp:269 xrr_reveal_keepalive
+     send_to_host_unreliable U Host sync/xrr_artifact_sync.cpp:271 xrr_reveal_keepalive
+     send_up_or_fanout R Host|Ready sync/xrr_artifact_sync.cpp:227 xrr_on_artifact_revealed
+COMMUNITY_RELATIONS rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready sync/xrr_relation_sync.cpp:595 xrr_on_community_relation_set
+     send_rpc_to R One sync/xrr_relation_sync.cpp:572 xrr_send_community_relations_snapshot
+DETECTOR_BEEP rel= U reach= ['Host', 'One', 'Ready']
+     send_rpc_all_unreliable U Ready sync/xrr_artifact_sync.cpp:290 xrr_on_detector_beep
+     send_to_host_unreliable U Host sync/xrr_artifact_sync.cpp:292 xrr_on_detector_beep
+     send_unreliable U One sync/xrr_artifact_sync.cpp:312 xrr_handle_detector_beep
+ITEM_INTENT rel= R reach= ['Host', 'Host|Ready', 'One']
+     send_rpc_to R One net/xrr_item_intent_send.cpp:851 xrr_item_intent_give
+     send_rpc_to R One net/xrr_item_intent_send.cpp:885 xrr_item_intent_gift_section
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:86 send_inv_item_add
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:96 send_inv_item_remove
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:104 send_inv_item_mutate_condition
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:112 send_inv_item_mutate_count
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:121 send_inv_item_mutate_ammo
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:129 send_inv_item_mutate_gl
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:141 send_inv_item_mutate_addon_state
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:150 send_inv_item_mutate_slot_place
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:158 send_inv_item_mutate_remaining_uses
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:170 send_inv_item_mutate_upgrades
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:178 send_inv_item_mutate_se
+     send_to_host_reliable R Host net/xrr_item_intent_send.cpp:856 xrr_item_intent_give
+     send_up_or_fanout R Host|Ready net/xrr_item_intent_send.cpp:45 send_item_drop
+     send_up_or_fanout R Host|Ready net/xrr_item_intent_send.cpp:56 xrr_item_intent_pickup
+     send_rpc_to R One net/xrr_net_rpc.cpp:690 handle_peer_give_item
+     send_up_or_fanout R Host|Ready sync/xrr_container_intent.cpp:85 send_container_put
+     send_up_or_fanout R Host|Ready sync/xrr_container_intent.cpp:231 xrr_tick_intent_takes
+     send_up_or_fanout R Host|Ready sync/xrr_container_intent.cpp:523 xrr_send_container_detach_addon
+     send_up_or_fanout R Host|Ready sync/xrr_container_intent.cpp:560 xrr_send_container_mutate
+     send_up_or_fanout R Host|Ready sync/xrr_container_intent.cpp:633 xrr_send_container_unload
+     send_up_or_fanout R Host|Ready sync/xrr_container_intent.cpp:652 send_ground_unload
+     send_up_or_fanout R Host|Ready sync/xrr_container_intent.cpp:813 xrr_send_container_disassemble
+     send_to_host_reliable R Host sync/xrr_trade_sync.cpp:403 xrr_send_trader_buy
+     send_to_host_reliable R Host sync/xrr_trade_sync.cpp:415 xrr_send_trader_sell
+LEVEL_MUSIC rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready sync/xrr_level_music_sync.cpp:33 xrr_level_music_host_tick
+     send_rpc_to_conn R One sync/xrr_level_music_sync.cpp:42 xrr_level_music_send_current
+LOGIC_SECTION rel= R reach= ['Host', 'World']
+     send_rpc_world R World net/xrr_rpc_world.cpp:320 xrr_world_send_logic_section
+     send_to_host_reliable R Host net/xrr_rpc_world.cpp:322 xrr_world_send_logic_section
+MAP_MARK rel= R reach= ['Host', 'One', 'Ready']
+     send_rpc_all R Ready sync/xrr_map_mark_sync.cpp:286 xrr_map_mark_send_upsert
+     send_rpc_all R Ready sync/xrr_map_mark_sync.cpp:293 xrr_map_mark_send_remove
+     send_rpc_all_except R Ready sync/xrr_map_mark_sync.cpp:136 send_focus
+     send_rpc_to_conn R One sync/xrr_map_mark_sync.cpp:134 send_focus
+     send_rpc_to_conn R One sync/xrr_map_mark_sync.cpp:304 xrr_map_mark_send_snapshot
+     send_to_host_reliable R Host sync/xrr_map_mark_sync.cpp:132 send_focus
+     send_to_host_reliable R Host sync/xrr_map_mark_sync.cpp:318 xrr_map_mark_send_request
+MAP_SPOT_DELTA rel= R reach= ['Host', 'Ready']
+     send_rpc_all R Ready sync/xrr_pda_sync.cpp:193 send_sterrain_add
+     send_rpc_all R Ready sync/xrr_pda_sync.cpp:205 send_sterrain_remove
+     send_rpc_all R Ready sync/xrr_pda_sync.cpp:217 send_role_add
+     send_rpc_all R Ready sync/xrr_pda_sync.cpp:229 send_role_remove
+     send_rpc_all R Ready sync/xrr_pda_sync.cpp:252 send_stash_add
+     send_rpc_all R Ready sync/xrr_pda_sync.cpp:266 send_stash_remove
+     send_rpc_all R Ready sync/xrr_pda_sync.cpp:278 send_spot_hint
+     send_to_host_reliable R Host sync/xrr_pda_sync.cpp:291 send_peer_stash_remove
+MCM_AUTHORITY rel= R reach= ['Connected', 'One']
+     send_rpc_all_incl_joining R Connected sync/xrr_mcm_sync.cpp:186 flush
+     send_rpc_all_incl_joining R Connected sync/xrr_mcm_sync.cpp:197 flush
+     send_reliable R One sync/xrr_mcm_sync.cpp:214 send_snapshot
+MONEY_TRANSFER rel= R reach= ['Host', 'One']
+     send_rpc_to_conn R One net/xrr_rpc_player_sync.cpp:1030 xrr_player_send_money_transfer
+     send_rpc_to_conn R One net/xrr_rpc_player_sync.cpp:1105 handle_money_transfer
+     send_rpc_to_conn R One net/xrr_rpc_player_sync.cpp:1119 handle_money_transfer
+     send_to_host_reliable R Host net/xrr_rpc_player_sync.cpp:1045 xrr_player_send_money_transfer
+MONSTER_ABILITY_EFFECT rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready net/xrr_rpc_monster_ability.cpp:103 xrr_broadcast_monster_ability_effect
+     send_rpc_to R One net/xrr_rpc_monster_ability.cpp:88 xrr_send_monster_ability_effect
+MOUNTED_GUN_STATE rel= U reach= ['Host', 'Ready']
+     send_rpc_all_unreliable U Ready sync/xrr_mounted_gun_sync.cpp:120 xrr_mounted_gun_host_tick
+     send_to_host_unreliable U Host sync/xrr_mounted_gun_sync.cpp:139 xrr_mounted_gun_peer_tick
+MUTANT_LOOT rel= R reach= ['Host', 'One', 'Ready']
+     send_rpc_all R Ready sync/xrr_mutant_loot_sync.cpp:62 xrr_mutant_loot_send_looted_edge
+     send_rpc_to_conn R One sync/xrr_mutant_loot_sync.cpp:98 xrr_handle_mutant_loot
+     send_to_host_reliable R Host sync/xrr_mutant_loot_sync.cpp:25 xrr_mutant_loot_send_request
+     send_to_host_reliable R Host sync/xrr_mutant_loot_sync.cpp:52 xrr_mutant_loot_send_close
+NPC_DIED rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready sync/xrr_alife_send.cpp:112 send_npc_died
+     send_rpc_to_conn R One sync/xrr_alife_send.cpp:122 send_npc_died
+NPC_LOCK rel= R reach= ['Host', 'Ready']
+     send_rpc_all_except R Ready net/xrr_rpc_npc_trade.cpp:428 handle_npc_lock
+     send_rpc_all R Ready sync/xrr_npc_lock.cpp:337 xrr_talk_host_lock
+     send_to_host_reliable R Host sync/xrr_npc_lock.cpp:239 xrr_request_npc_lock
+NPC_UNLOCK rel= R reach= ['Host', 'Ready']
+     send_rpc_all_except R Ready net/xrr_rpc_npc_trade.cpp:582 handle_npc_unlock
+     send_rpc_all R Ready sync/xrr_npc_lock.cpp:251 xrr_send_npc_unlock
+     send_to_host_reliable R Host sync/xrr_npc_lock.cpp:253 xrr_send_npc_unlock
+PEER_ACTOR_HIT rel= R reach= ['Host', 'One']
+     send_rpc_to R One net/xrr_rpc_npc_hit.cpp:234 xrr_handle_peer_actor_hit
+     send_to_host_reliable R Host net/xrr_rpc_npc_hit.cpp:457 xrr_send_peer_actor_hit
+PEER_CONDITION rel= R reach= ['Host', 'One']
+     send_rpc_to R One sync/xrr_peer_report.cpp:108 xrr_send_peer_condition_restore
+     send_to_host_reliable R Host sync/xrr_peer_report.cpp:101 send_peer_condition_report
+PEER_PROGRESS rel= R reach= ['Host', 'One']
+     send_rpc_to R One sync/xrr_peer_report.cpp:80 xrr_send_peer_progress_restore
+     send_to_host_reliable R Host sync/xrr_peer_report.cpp:70 send_peer_progress_report
+PEER_PSTOR rel= R reach= ['Host', 'One']
+     send_reliable R One sync/xrr_join_sync.cpp:634 xrr_send_actor_snapshot
+     send_to_host_reliable R Host sync/xrr_peer_pstor.cpp:454 xrr_pstor_send_delta_chunk
+     send_reliable R One sync/xrr_peer_pstor.cpp:253 flush_restore_chunk
+     send_reliable R One sync/xrr_peer_pstor.cpp:661 xrr_peer_pstor_send_restore
+PEER_PUSH rel= R reach= ['Host', 'One']
+     send_rpc_to R One net/xrr_rpc_player_sync.cpp:936 handle_peer_push
+     send_rpc_to R One player/xrr_player_sync.cpp:336 push_detection_tick
+     send_to_host_reliable R Host player/xrr_player_sync.cpp:338 push_detection_tick
+PEER_STATS rel= R reach= ['Host', 'One']
+     send_rpc_to R One sync/xrr_peer_report.cpp:94 xrr_send_peer_stats_restore
+     send_to_host_reliable R Host sync/xrr_peer_report.cpp:87 send_peer_stats_report
+PEER_VAR rel= R reach= ['Host', 'One']
+     send_rpc_to R One sync/xrr_peer_report.cpp:473 xrr_send_peer_var_push
+     send_to_host_reliable R Host sync/xrr_peer_report.cpp:465 xrr_send_peer_var_set
+PHYS_IMPULSE rel= R reach= ['Host', 'Ready']
+     send_rpc_all R Ready sync/xrr_physics_sync.cpp:919 xrr_on_phys_impulse
+     send_rpc_all_except R Ready sync/xrr_physics_sync.cpp:895 xrr_handle_phys_impulse
+     send_to_host_reliable R Host sync/xrr_physics_sync.cpp:921 xrr_on_phys_impulse
+PLAYER_GRENADE_THROW rel= R reach= ['Host', 'Ready']
+     send_rpc_all R Ready sync/xrr_grenade_send.cpp:30 xrr_send_player_grenade_throw
+     send_to_host_reliable R Host sync/xrr_grenade_send.cpp:38 xrr_send_player_grenade_throw
+PLAYER_NAME_CHANGE rel= R reach= ['Host', 'One', 'Ready']
+     send_rpc_all R Ready sync/xrr_rename_sync.cpp:125 send_notify
+     send_rpc_to_conn R One sync/xrr_rename_sync.cpp:136 send_reject
+     send_to_host_reliable R Host sync/xrr_rename_sync.cpp:111 send_request
+PLAYER_STATE rel= RU reach= ['Host', 'One', 'Ready']
+     send_rpc_all_unreliable U Ready player/xrr_player_sync.cpp:529 xrr_player_sync_tick
+     send_rpc_to R One player/xrr_player_sync.cpp:587 xrr_player_sync_send_full
+     send_to_host_reliable R Host player/xrr_player_sync.cpp:592 xrr_player_sync_send_full
+     send_to_host_unreliable U Host player/xrr_player_sync.cpp:533 xrr_player_sync_tick
+RESTRICTOR_EFFECT rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready net/xrr_rpc_world.cpp:363 xrr_world_send_restrictor_effect
+     send_rpc_to R One net/xrr_rpc_world.cpp:372 xrr_world_send_restrictor_effect_to
+SCRIPT_EVENT rel= R reach= ['Host', 'Host|Ready', 'One']
+     send_rpc_to_conn R One net/xrr_rpc_world.cpp:828 send_to_ready_peer
+     send_to_host_reliable R Host net/xrr_rpc_world.cpp:864 xrr_script_event_send
+     send_to_host_reliable R Host net/xrr_rpc_world.cpp:869 xrr_script_event_send
+     route_any_to_any R Host|Ready net/xrr_rpc_world.cpp:856 xrr_script_event_send
+     route_any_to_any R Host|Ready net/xrr_rpc_world.cpp:938 handle_script_event
+SESSION_RESET rel= R reach= ['One', 'list']
+     send_rpc_to R One net/xrr_net_level_change.cpp:781 xrr_level_on_host_save_load
+     send_rpc_to R One net/xrr_net_level_change.cpp:866 xrr_level_flush_save_load_notify
+     broadcast_reliable R list net/xrr_net_manager.cpp:1493 notify_and_close_peer_links
+SQUAD_REGISTRY rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready sync/xrr_squad_sync.cpp:385 send_delta_batch
+     send_reliable R One sync/xrr_squad_sync.cpp:387 send_delta_batch
+STAT_INCREMENT rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready net/xrr_rpc_pda.cpp:448 xrr_pda_send_stat_increment
+     send_rpc_to R One net/xrr_rpc_pda.cpp:450 xrr_pda_send_stat_increment
+TELEPORT_ALL rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready sync/xrr_teleport_sync.cpp:101 xrr_teleport_send_all
+     send_rpc_all R Ready sync/xrr_teleport_sync.cpp:141 xrr_teleport_handle_request
+     send_reliable R One sync/xrr_teleport_sync.cpp:130 xrr_teleport_handle_request
+TELE_GRAB rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready sync/xrr_telekinesis_sync.cpp:78 send_tele_grab_msg
+     send_reliable R One sync/xrr_telekinesis_sync.cpp:85 send_tele_grab_to
+TIME_SYNC rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready net/xrr_rpc_world.cpp:561 xrr_world_send_time_changed
+     send_reliable R One sync/xrr_join_sync.cpp:339 time_sync
+VEHICLE_DAMAGE rel= R reach= ['One', 'World']
+     send_rpc_world R World sync/xrr_vehicle_sync.cpp:819 xrr_vehicle_damage_send
+     send_reliable R One sync/xrr_vehicle_sync.cpp:821 xrr_vehicle_damage_send
+VEHICLE_SEAT rel= R reach= ['Host', 'One', 'Ready']
+     send_rpc_all R Ready sync/xrr_vehicle_sync.cpp:1152 xrr_vehicle_seat_send
+     send_to_host_reliable R Host sync/xrr_vehicle_sync.cpp:1150 xrr_vehicle_seat_send
+     send_reliable R One sync/xrr_vehicle_sync.cpp:1154 xrr_vehicle_seat_send
+VEHICLE_STATE rel= RU reach= ['Host', 'One', 'Ready']
+     send_rpc_all R Ready sync/xrr_vehicle_sync.cpp:670 send_state
+     send_rpc_all_unreliable U Ready sync/xrr_vehicle_sync.cpp:671 send_state
+     send_to_host_reliable R Host sync/xrr_vehicle_sync.cpp:667 send_state
+     send_to_host_unreliable U Host sync/xrr_vehicle_sync.cpp:668 send_state
+     send_reliable R One sync/xrr_vehicle_sync.cpp:1315 send_join_states
+WEATHER_SYNC rel= R reach= ['One', 'Ready']
+     send_rpc_all R Ready net/xrr_rpc_world.cpp:643 send_weather_sync
+     send_reliable R One sync/xrr_join_sync.cpp:367 weather_sync
+     send_reliable R One sync/xrr_join_sync.cpp:390 weather_sync
+WORLD_MDATA rel= R reach= ['Connected', 'One']
+     send_rpc_all_incl_joining R Connected sync/xrr_world_mdata.cpp:133 push_if_changed
+     send_reliable R One sync/xrr_world_mdata.cpp:199 xrr_world_mdata_send_join
+WORLD_OBJECT_REMOVE rel= R reach= ['Ready', 'World']
+     send_rpc_all R Ready sync/xrr_world_objects.cpp:154 broadcast_world_object_remove
+     send_rpc_world R World sync/xrr_world_objects.cpp:152 broadcast_world_object_remove
+WOUNDED_STATE rel= R reach= ['Host|Ready', 'One']
+     send_rpc_to R One sync/xrr_wounded.cpp:170 send_directed
+     send_rpc_to R One sync/xrr_wounded.cpp:647 xrr_wounded_handle_msg
+     send_rpc_to R One sync/xrr_wounded.cpp:669 xrr_wounded_handle_msg
+     send_up_or_fanout R Host|Ready sync/xrr_wounded.cpp:164 send_edge
+     send_up_or_fanout R Host|Ready sync/xrr_wounded.cpp:171 send_directed

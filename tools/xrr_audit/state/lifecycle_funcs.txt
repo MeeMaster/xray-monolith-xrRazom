@@ -1,0 +1,305 @@
+ai\xrr_ai_broadcast.cpp:299: XrrAiBroadcast::reset  <- (generic name; callers resolved by hand)
+ai\xrr_ai_broadcast.cpp:371: XrrAiBroadcast::flush_npc_shots  <- XrrNetManager::flush_host_npc_edges
+ai\xrr_ai_broadcast.cpp:405: XrrAiBroadcast::flush_edges  <- XrrAiBroadcast::queue_edge, XrrNetManager::flush_host_npc_edges
+ai\xrr_ai_broadcast.cpp:576: update_cache  <- XrrAiBroadcast::on_host_tick
+ai\xrr_ai_broadcast.cpp:704: XrrAiBroadcast::on_host_tick  <- XrrNetManager::run_host_broadcasts
+core\xrr_id_space.cpp:446: xrr::idspace::peer_drop_stashed_lease  <- XrrNetManager::reset_session_modules
+core\xrr_id_space.cpp:464: xrr::idspace::peer_clear_lease_pool  <- XrrNetManager::reset_session_modules, XrrNetManager::set_game_loaded
+core\xrr_id_space.cpp:528: xrr::idspace::peer_reset_world_ids_latch  <- XrrNetManager::reset_session_modules, handle_load_level, xrr_apply_world_create
+mirror\xrr_mirror_apply.cpp:35: xrr_clear_monster_ability_state  <- MirrorRegistry::clear, XrrNetManager::reset_session_flags
+mirror\xrr_mirror_apply.cpp:116: apply_net_update  <- xrr_apply_npc_state_bulk
+mirror\xrr_mirror_apply.cpp:832: xrr_send_monster_jump_end  <- CControlJump::stop
+mirror\xrr_mirror_apply.cpp:833: xrr_send_monster_rotation_jump_end  <- CControlRotationJump::notify_end
+mirror\xrr_mirror_apply.cpp:834: xrr_send_monster_psy_hit_end  <- CControllerPsyHit::deactivate
+mirror\xrr_mirror_apply.cpp:835: xrr_send_monster_threaten_end  <- CControlThreaten::notify_end
+mirror\xrr_mirror_apply.cpp:837: xrr_send_zombie_fake_death_end  <- CZombie::fake_death_stand_up, CZombie::shedule_Update
+mirror\xrr_mirror_registry.cpp:179: MirrorRegistry::forget_attachments  <- xrr_offline_mirror
+mirror\xrr_mirror_registry.cpp:215: MirrorRegistry::begin_level_teardown  <- MirrorRegistry::clear, XrrNetManager::reset_level_state
+mirror\xrr_mirror_registry.cpp:230: MirrorRegistry::clear  <- (generic name; callers resolved by hand)
+mirror\xrr_mirror_registry.cpp:287: xrr_peer_world_end  <- XrrNetManager::on_level_objects_removed
+mirror\xrr_mirror_registry.cpp:343: xrr_task_shadow_forget  <- xrr_on_alife_entity_release
+mirror\xrr_mirror_registry.cpp:426: xrr_on_level_objects_removed  <- CLevel::remove_objects
+mirror\xrr_mirror_registry.cpp:510: xrr_mirror_forget  <- CPsyDogPhantom::Hit
+mirror\xrr_mirror_registry.cpp:525: xrr_tick  <- CActor::UpdateCL, CXrrPeerAvatar::UpdateCL
+mirror\xrr_mirror_registry.cpp:531: xrr_menu_tick  <- CMainMenu::OnFrame
+mirror\xrr_mirror_registry.cpp:848: xrr_crow_set_clear  <- XrrNetManager::refresh_peer_view_caches
+mirror\xrr_mirror_spawn.cpp:147: MirrorRegistry::drop_pending_setup  <- MirrorRegistry::teardown_registered, xrr_offline_mirror
+net\xrr_host_clock.cpp:33: XrrHostClock::reset  <- (generic name; callers resolved by hand)
+net\xrr_item_intent_send.cpp:36: send_item_drop  <- xrr_on_actor_item_drop
+net\xrr_item_intent_send.cpp:184: xrr_on_actor_item_drop  <- CActor::OnItemDrop
+net\xrr_item_intent_send.cpp:478: xrr_on_weapon_fire_end  <- CWeapon::FireEnd
+net\xrr_item_intent_send.cpp:637: xrr_tick_pending_parts_resync  <- XrrNetManager::run_player_streams
+net\xrr_item_intent_send.cpp:684: xrr_item_sent_caps_clear  <- XrrNetManager::end_session
+net\xrr_link.cpp:131: XrrLink::poll_loop  <- (no caller found)
+net\xrr_link.cpp:340: XrrLink::clear_handoff  <- XrrNetManager::reset_owned_subsystems
+net\xrr_net_health.cpp:219: clear  <- (generic name; callers resolved by hand)
+net\xrr_net_level_change.cpp:53: xrr_host_transition_reset  <- XrrNetManager::reset_session_modules
+net\xrr_net_level_change.cpp:64: XrrHostTransition::on_level_live  <- XrrNetManager::set_game_loaded
+net\xrr_net_level_change.cpp:85: XrrHostTransition::drop_conn  <- XrrNetManager::drain_pending_disconnects
+net\xrr_net_level_change.cpp:105: XrrHostTransition::clear_redirects  <- XrrNetManager::drain_pending_disconnects, handle_client_ready
+net\xrr_net_level_change.cpp:122: XrrHostTransition::reset_for_level  <- (generic name; callers resolved by hand)
+net\xrr_net_level_change.cpp:128: XrrHostTransition::reset  <- (generic name; callers resolved by hand)
+net\xrr_net_level_change.cpp:141: XrrNetManager::clear_level_sync_state  <- XrrNetManager::reset_level_state
+net\xrr_net_level_change.cpp:448: XrrNetManager::reset_level_state  <- XrrNetManager::on_host_level_change, handle_load_level, handle_session_reset, xrr_level_on_host_save_load
+net\xrr_net_level_change.cpp:465: XrrNetManager::on_level_objects_removed  <- xrr_on_level_objects_removed
+net\xrr_net_level_change.cpp:852: xrr_level_flush_save_load_notify  <- xrr_on_alife_load
+net\xrr_net_manager.cpp:96: XrrNetManager::destroy  <- (generic name; callers resolved by hand)
+net\xrr_net_manager.cpp:219: xrr_clear_host_menu_block  <- CGamePersistent::game_loaded
+net\xrr_net_manager.cpp:498: XrrNetManager::update  <- (generic name; callers resolved by hand)
+net\xrr_net_manager.cpp:762: XrrNetManager::run_frame_polls  <- XrrNetManager::update
+net\xrr_net_manager.cpp:842: XrrNetManager::flush_host_npc_edges  <- XrrNetManager::update
+net\xrr_net_manager.cpp:867: XrrNetManager::tick_peer_world_entry  <- XrrNetManager::update
+net\xrr_net_manager.cpp:922: XrrNetManager::update_connection_health  <- XrrNetManager::update
+net\xrr_net_manager.cpp:975: XrrNetManager::tick  <- (generic name; callers resolved by hand)
+net\xrr_net_manager.cpp:987: XrrNetManager::poll_boot_message  <- xrr_await_world_cut
+net\xrr_net_manager.cpp:1217: XrrNetManager::flush_actor_shots  <- XrrNetManager::run_player_streams
+net\xrr_net_manager.cpp:1516: XrrNetManager::reset_session_flags  <- XrrNetManager::end_session
+net\xrr_net_manager.cpp:1537: XrrNetManager::reset_session_modules  <- XrrNetManager::end_session
+net\xrr_net_manager.cpp:1579: XrrNetManager::reset_owned_subsystems  <- XrrNetManager::end_session
+net\xrr_net_rpc.cpp:142: reset  <- (generic name; callers resolved by hand)
+net\xrr_net_rpc.cpp:150: log_and_reset  <- XrrRpcDispatcher::dispatch_pending
+net\xrr_net_rpc.cpp:262: xrr_msg_queue_drop_preceding  <- handle_load_level
+net\xrr_net_rpc.cpp:293: is_dropped_by_watermark  <- XrrRpcDispatcher::dispatch_pending, XrrRpcDispatcher::dispatch_pending_join, XrrRpcDispatcher::peek_boot_message, XrrRpcDispatcher::requeue_superseded_boot, XrrRpcDispatcher::take_boot_cut
+net\xrr_net_rpc.cpp:361: XrrRpcDispatcher::flush  <- (generic name; callers resolved by hand)
+net\xrr_net_script.cpp:166: lua_mcm_authority_flush  <- (no caller found)
+net\xrr_net_script.cpp:1117: lua_gated_force_destroy_object  <- (no caller found)
+net\xrr_perf_probe.cpp:89: window_reset  <- xrr_probe_frame
+net\xrr_perf_probe.cpp:154: xrr_probe_zone_end  <- XrrNetManager::drain_mirror_queues, XrrNetManager::flush_host_npc_edges, XrrNetManager::refresh_peer_view_caches, XrrNetManager::run_frame_polls, XrrNetManager::run_host_broadcasts, XrrNetManager::run_peer_physics, XrrNetManager::run_player_streams, XrrNetManager::update
+net\xrr_perf_probe.cpp:160: xrr_probe_frame  <- XrrNetManager::update
+net\xrr_rpc_join.cpp:50: xrr_world_entry_reset  <- XrrNetManager::reset_session_flags
+net\xrr_rpc_join.cpp:53: XrrWorldEntry::reset  <- (generic name; callers resolved by hand)
+net\xrr_rpc_join.cpp:99: XrrWorldEntry::drop_held_actor_state  <- boot_abort_superseded, handle_load_level
+net\xrr_rpc_monster_ability.cpp:216: cleanup_psy_hit  <- xrr_apply_monster_ability_effect, xrr_cleanup_monster_ability_effects
+net\xrr_rpc_monster_ability.cpp:236: cleanup_vampire  <- xrr_apply_monster_ability_effect, xrr_cleanup_monster_ability_effects
+net\xrr_rpc_monster_ability.cpp:607: xrr_tick_gravi_waves  <- XrrNetManager::run_frame_polls
+net\xrr_rpc_monster_ability.cpp:652: xrr_cleanup_monster_ability_effects  <- XrrNetManager::on_level_objects_removed
+net\xrr_rpc_monster_ability.cpp:674: xrr_on_vampire_end  <- (no caller found)
+net\xrr_rpc_pda.cpp:73: xrr_pda_send_task_update  <- lua_alife_send_get_task
+net\xrr_rpc_pda.cpp:94: handle_task_update  <- xrr_dispatch_pda_msg
+net\xrr_rpc_player_sync.cpp:431: raise_peer_item_drop  <- xrr_handle_player_item_drop
+net\xrr_rpc_player_sync.cpp:443: xrr_handle_player_item_drop  <- dispatch_typed
+net\xrr_rpc_world.cpp:80: xrr_tick_pending_news  <- XrrNetManager::run_frame_polls
+net\xrr_rpc_world.cpp:140: xrr_news_origins_clear  <- xrr_script_register
+net\xrr_rpc_world.cpp:1085: handle_session_reset  <- xrr_dispatch_world_msg
+net\xrr_time_authority.cpp:36: xrr_time_authority_reset  <- XrrNetManager::notify_and_close_peer_links
+player\xrr_avatar_detector.cpp:172: CXrrPeerAvatar::update_worn_light  <- CXrrPeerAvatar::UpdateCL, CXrrPeerAvatar::reconcile_worn_light
+player\xrr_peer_avatar.cpp:280: CXrrPeerAvatar::UpdateCL  <- CAI_Bloodsucker::UpdateCL, CAI_Boar::UpdateCL, CAI_Crow::UpdateCL, CAI_Dog::UpdateCL, CAI_Rat::UpdateCL, CAI_Stalker::UpdateCL, CAI_Trader::UpdateCL, CActor::UpdateCL, CActorCondition::UpdateCondition, CArtefact::UpdateCL, CBaseMonster::UpdateCL, CBreakableObject::UpdateCL, CBurer::UpdateCL, CCar::UpdateCL, CCat::UpdateCL, CChimera::UpdateCL, CClimableObject::UpdateCL, CController::UpdateCL, CCustomDevice::UpdateCL, CCustomMonster::UpdateCL, CCustomRocket::UpdateCL, CCustomZone::UpdateCL, CEatableItemObject::UpdateCL, CExplosiveItem::UpdateCL, CExplosiveRocket::UpdateCL, CFlare::UpdateCL, CFlashlight::UpdateCL, CGameObject::UpdateCL, CGamePersistent::OnFrame, CGrenade::UpdateCL, CGrenadeLauncher::UpdateCL, CHangingLamp::UpdateCL, CHelicopter::UpdateCL, CHolderEntityObject::UpdateCL, CHudItemObject::UpdateCL, CInfoDocument::UpdateCL, CInventoryBox::UpdateCL, CInventoryItemObject::UpdateCL, CMissile::UpdateCL, CObjectList::SingleUpdate, CPda::UpdateCL, CPhantom::UpdateCL, CPhysicItem::UpdateCL, CPhysicObject::UpdateCL, CPhysicsShellHolder::UpdateCL, CPhysicsSkeletonObject::UpdateCL, CPoltergeist::UpdateCL, CProjector::UpdateCL, CScriptGameObject::update_torch, CScriptObject::UpdateCL, CSilencer::UpdateCL, CSnork::UpdateCL, CSpectator::FirstEye_ToPlayer, CSpectator::UpdateCL, CTorch::UpdateCL, CWeapon::UpdateCL, CWeaponAmmo::UpdateCL, CWeaponBinoculars::UpdateCL, CWeaponKnife::UpdateCL, CWeaponMagazined::UpdateCL, CWeaponSSRS::UpdateCL, CWeaponStatMgun::UpdateCL, CXrrPeerAvatar::UpdateCL
+player\xrr_peer_avatar.cpp:322: CXrrPeerAvatar::net_Destroy  <- CAI_Crow::net_Destroy, CAI_Rat::net_Destroy, CAI_Stalker::net_Destroy, CAI_Trader::net_Destroy, CActor::net_Destroy, CArtefact::net_Destroy, CBaseGraviZone::net_Destroy, CBaseMonster::net_Destroy, CBastArtefact::net_Destroy, CBreakableObject::net_Destroy, CBurer::net_Destroy, CCar::net_Destroy, CClimableObject::net_Destroy, CController::net_Destroy, CCustomMonster::net_Destroy, CCustomRocket::net_Destroy, CCustomZone::net_Destroy, CDestroyablePhysicsObject::net_Destroy, CEatableItemObject::net_Destroy, CEntity::net_Destroy, CEntityAlive::net_Destroy, CExplosiveItem::net_Destroy, CExplosiveRocket::net_Destroy, CFlare::net_Destroy, CGameObject::net_Destroy, CGrenade::net_Destroy, CGrenadeLauncher::net_Destroy, CHangingLamp::net_Destroy, CHelicopter::net_Destroy, CHolderEntityObject::net_Destroy, CHudItemObject::net_Destroy, CInfoDocument::net_Destroy, CInventoryBox::net_Destroy, CInventoryItemObject::net_Destroy, CInventoryOwner::net_Destroy, CLevel::g_sv_Spawn, CLevelChanger::net_Destroy, CMincer::net_Destroy, CMissile::net_Destroy, CMovementManager::net_Destroy, CObjectList::ProcessDestroyQueueImpl, CObjectList::Unload, CPda::net_Destroy, CPhantom::net_Destroy, CPhysicItem::net_Destroy, CPhysicObject::net_Destroy, CPhysicsShellHolder::net_Destroy, CPhysicsSkeletonObject::net_Destroy, CPoltergeist::net_Destroy, CProjector::net_Destroy, CPsyDog::net_Destroy, CPsyDogPhantom::net_Destroy, CScriptBinder::net_Destroy, CScriptBinderObjectWrapper::net_Destroy_static, CScriptObject::net_Destroy, CScriptZone::net_Destroy, CSilencer::net_Destroy, CSpaceRestrictor::net_Destroy, CSpectator::net_Destroy, CTeamBaseZone::net_Destroy, CTorch::net_Destroy, CTorridZone::net_Destroy, CWeapon::net_Destroy, CWeaponAmmo::net_Destroy, CWeaponBinoculars::net_Destroy, CWeaponMagazined::net_Destroy, CWeaponMagazinedWGrenade::net_Destroy, CWeaponShotgun::net_Destroy, CWeaponStatMgun::net_Destroy, CXrrPeerAvatar::net_Destroy
+player\xrr_peer_avatar.cpp:549: CXrrPeerAvatar::OnItemDrop  <- CAI_Stalker::OnItemDrop, CActor::OnItemDrop, CInventory::DropItem, CObjectHandler::OnItemDrop, CUIDragDropReferenceList::OnItemDrop, CXrrPeerAvatar::OnItemDrop
+player\xrr_peer_avatar.cpp:834: CXrrPeerAvatar::update_strap_transition  <- CXrrPeerAvatar::UpdateCL
+player\xrr_peer_db.cpp:238: XrrPeerDb::clear  <- (generic name; callers resolved by hand)
+player\xrr_peer_proxy.cpp:68: xrr_proxy_drop_host_actor_wire_id  <- XrrNetManager::send_final_peer_reports, xrr_on_alife_load
+player\xrr_pending_restore.cpp:46: XrrPendingRestore::clear  <- (generic name; callers resolved by hand)
+player\xrr_pending_restore.cpp:70: XrrPendingRestore::tick  <- (generic name; callers resolved by hand)
+player\xrr_phased_gesture.cpp:14: XrrPhasedGesture::reset  <- (generic name; callers resolved by hand)
+player\xrr_player_dummy_registry.cpp:33: XrrPlayerDummyRegistry::clear  <- (generic name; callers resolved by hand)
+player\xrr_player_manager.cpp:149: XrrPlayerManager::clear_ready  <- XrrNetManager::on_host_level_change, XrrPlayerManager::remove_peer, handle_client_ready, xrr_level_on_host_save_load
+player\xrr_player_manager.cpp:184: XrrPlayerManager::clear_world  <- XrrNetManager::relay_raw_reliable_except, XrrNetManager::send_rpc_world_to_conn, XrrPlayerManager::remove_peer, xrr_level_on_host_save_load
+player\xrr_player_manager.cpp:224: XrrPlayerManager::drop_report  <- xrr_peer_data_for_conn
+player\xrr_player_manager.cpp:241: XrrPlayerManager::reset  <- (generic name; callers resolved by hand)
+player\xrr_player_roster.cpp:121: xrr_player_roster_reset  <- XrrNetManager::reset_session_modules
+player\xrr_player_sync.cpp:266: update_afk_counter  <- xrr_player_sync_tick
+player\xrr_player_sync.cpp:275: push_detection_tick  <- xrr_player_sync_tick
+player\xrr_player_sync.cpp:413: xrr_player_sync_tick  <- XrrNetManager::run_player_streams
+player\xrr_player_sync.cpp:611: xrr_player_sync_reset  <- XrrNetManager::end_session, XrrNetManager::on_host_level_change, XrrNetManager::set_game_loaded, xrr_level_on_host_save_load
+player\xrr_player_sync.cpp:777: xrr_player_sync_poll_equipped  <- XrrNetManager::run_frame_polls
+player\xrr_player_sync.cpp:942: xrr_player_inventory_tick  <- XrrNetManager::run_player_streams, xrr_player_inventory_send_now
+player\xrr_player_sync.cpp:964: xrr_player_quickslots_poll  <- XrrNetManager::run_frame_polls
+sync\xrr_alife_send.cpp:199: xrr_send_npc_script_anim_clear  <- CStalkerAnimationManager::clear_script_animations
+sync\xrr_alife_send.cpp:424: release_log_tick  <- xrr_broadcast_static_released, xrr_handle_static_released
+sync\xrr_alife_send.cpp:500: xrr_peer_build_end  <- CALifeSurgeManager::spawn_new_objects
+sync\xrr_alife_teleport.cpp:160: xrr_on_level_change_holder  <- CALifeUpdateManager::change_level
+sync\xrr_artifact_sync.cpp:86: xrr_artifact_pos_host_tick  <- XrrNetManager::run_host_broadcasts
+sync\xrr_artifact_sync.cpp:374: xrr_artifact_sync_clear  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_chat.cpp:117: xrr_chat_clear  <- XrrNetManager::reset_session_modules
+sync\xrr_container_intent.cpp:60: xrr_tick_container_suppression  <- XrrNetManager::run_frame_polls
+sync\xrr_container_intent.cpp:146: xrr_tick_window_creates  <- XrrNetManager::run_frame_polls
+sync\xrr_container_intent.cpp:211: xrr_tick_intent_takes  <- XrrNetManager::run_frame_polls
+sync\xrr_container_sync.cpp:46: xrr_tick_container_refresh  <- XrrNetManager::run_frame_polls
+sync\xrr_container_sync.cpp:108: xrr_tick_deferred_box_send  <- XrrNetManager::run_frame_polls
+sync\xrr_container_sync.cpp:218: xrr_tick_pending_item_props  <- XrrNetManager::run_frame_polls
+sync\xrr_container_sync.cpp:390: xrr_tick_deferred_trader_ready  <- XrrNetManager::run_frame_polls
+sync\xrr_container_sync.cpp:437: xrr_clear_synced_containers  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_corpse_sync.cpp:109: XrrCorpseBroadcast::reset  <- (generic name; callers resolved by hand)
+sync\xrr_corpse_sync.cpp:165: XrrCorpseBroadcast::on_host_tick  <- XrrNetManager::run_host_broadcasts
+sync\xrr_corpse_sync.cpp:380: XrrCorpseBroadcast::on_peer_tick  <- XrrNetManager::run_peer_physics
+sync\xrr_corpse_sync.cpp:471: xrr_corpse_sync_reset  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_creation_rows.cpp:127: flush  <- (generic name; callers resolved by hand)
+sync\xrr_creation_rows.cpp:180: xrr_creation_rows_forget  <- xrr_on_alife_entity_release
+sync\xrr_creation_rows.cpp:206: xrr_creation_rows_forget_subtree  <- xrr_on_alife_npc_online
+sync\xrr_creation_rows.cpp:218: xrr_creation_rows_host_tick  <- XrrNetManager::run_frame_polls, xrr_world_rows_send
+sync\xrr_creation_rows.cpp:287: xrr_creation_rows_clear  <- xrr_world_seed_clear
+sync\xrr_creation_rows.cpp:599: xrr::creationrows::peer_forget  <- xrr_handle_item_remove, xrr_handle_static_released, xrr_on_alife_entity_release, xrr_teardown_mirror
+sync\xrr_creation_rows.cpp:610: xrr::creationrows::peer_drop_pending  <- XrrNetManager::reset_session_modules, boot_abort_superseded, peer_begin, xrr::worldseed::peer_drop_pending
+sync\xrr_creation_rows.cpp:617: xrr::creationrows::peer_tick  <- XrrNetManager::run_frame_polls, xrr::creationrows::peer_handle, xrr::worldseed::tick
+sync\xrr_destroyable_sync.cpp:36: xrr_destroyed_add  <- xrr_handle_destroyable_destroy, xrr_handle_explosive_explode, xrr_handle_join_destroyed_objects, xrr_on_destroyable_destroyed, xrr_on_explosive_exploded
+sync\xrr_destroyable_sync.cpp:37: xrr_destroyed_prune  <- xrr_on_object_net_spawn
+sync\xrr_destroyable_sync.cpp:40: xrr_destroyed_clear  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_destroyable_sync.cpp:65: xrr_send_peer_destroyable_hit  <- CBreakableObject::Hit, CCar::Hit, CDestroyablePhysicsObject::Hit, CExplosiveItem::Hit, CHangingLamp::Hit
+sync\xrr_destroyable_sync.cpp:88: xrr_on_destroyable_destroyed  <- CBreakableObject::Break, CDestroyablePhysicsObject::Destroy, CHangingLamp::Hit
+sync\xrr_destroyable_sync.cpp:128: xrr_handle_peer_destroyable_hit  <- dispatch_typed
+sync\xrr_destroyable_sync.cpp:162: xrr_handle_destroyable_destroy  <- dispatch_typed
+sync\xrr_destroyable_sync.cpp:208: xrr_tick_pending_explosions  <- XrrNetManager::run_frame_polls
+sync\xrr_destroyable_sync.cpp:228: xrr_send_join_destroyed_objects  <- destroyed_objects
+sync\xrr_destroyable_sync.cpp:244: join_destroy_target_intact  <- xrr_handle_join_destroyed_objects
+sync\xrr_destroyable_sync.cpp:252: xrr_handle_join_destroyed_objects  <- xrr_dispatch_join_msg
+sync\xrr_disguise_sync.cpp:628: xrr_disguise_host_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_entity_release.cpp:68: xrr_client_slots_clear  <- MirrorRegistry::drain_pending_mirror_spawns, xrr_claim_host_id, xrr_peer_online_waits
+sync\xrr_entity_release.cpp:203: send_destroy_event  <- xrr_destroy_client_object, xrr_release_entity
+sync\xrr_entity_release.cpp:278: xrr_destroy_client_object  <- lua_gated_force_destroy_object, xrr_adopt_host_id, xrr_release_entity
+sync\xrr_grenade_send.cpp:66: xrr_on_missile_destroy  <- CMissile::net_Destroy
+sync\xrr_heli_sync.cpp:66: xrr_on_heli_destroy  <- CHelicopter::net_Destroy
+sync\xrr_heli_sync.cpp:152: xrr_heli_host_tick  <- XrrNetManager::run_host_broadcasts
+sync\xrr_heli_sync.cpp:283: xrr_heli_forget  <- xrr_handle_static_released, xrr_on_heli_destroy, xrr_on_heli_spawn
+sync\xrr_heli_sync.cpp:289: xrr_heli_sync_reset  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_item_facts.cpp:158: xrr_item_facts_clear  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_item_facts_host.cpp:500: xrr_on_world_item_reject  <- xrServer::Process_event_reject
+sync\xrr_item_facts_host.cpp:524: xrr_on_world_item_online  <- xrr_on_object_net_spawn
+sync\xrr_item_facts_host.cpp:540: xrr_on_world_item_taken  <- xrServer::Process_event_ownership
+sync\xrr_item_facts_host.cpp:564: xrr_on_world_item_offline  <- CALifeSwitchManager::remove_online
+sync\xrr_item_facts_host.cpp:583: xrr_on_world_item_destroy  <- xrServer::Process_event_destroy
+sync\xrr_item_facts_host.cpp:680: log_creation_drop  <- apply_pending_creation
+sync\xrr_item_facts_host.cpp:688: reset_creation_diag  <- xrr_item_facts_host_clear
+sync\xrr_item_facts_host.cpp:778: xrr_item_facts_host_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_item_facts_host.cpp:794: xrr_item_facts_host_clear  <- xrr_item_facts_clear
+sync\xrr_item_facts_peer.cpp:134: forget_spawn_fixed  <- apply_item_move, apply_item_pinned, apply_placement_to_copy
+sync\xrr_item_facts_peer.cpp:151: forget_fixup  <- apply_item_pinned
+sync\xrr_item_facts_peer.cpp:497: forget_parked_move  <- park_world_move, xrr_apply_host_move, xrr_handle_item_remove
+sync\xrr_item_facts_peer.cpp:535: drop_parked_spawn  <- xrr_handle_item_remove, xrr_handle_item_spawn
+sync\xrr_item_facts_peer.cpp:884: xrr_item_facts_peer_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_item_facts_peer.cpp:969: xrr_item_facts_peer_clear  <- xrr_item_facts_clear
+sync\xrr_item_se_data.cpp:215: clear_se_object_for_id  <- xrr_apply_se_blob_replace
+sync\xrr_item_se_data.cpp:309: xrr_item_mdata_hold_reset  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_join_sync.cpp:492: destroyed_objects  <- XrrPlayerManager::sync_join_all
+sync\xrr_level_music_sync.cpp:28: xrr_level_music_host_tick  <- XrrNetManager::run_host_broadcasts
+sync\xrr_map_mark_sync.cpp:189: update_markers  <- xrr_map_focus_update
+sync\xrr_map_mark_sync.cpp:388: xrr_map_focus_update  <- XrrNetManager::run_frame_polls
+sync\xrr_map_mark_sync.cpp:418: xrr_map_focus_on_peer_left  <- XrrNetManager::drain_pending_disconnects
+sync\xrr_map_mark_sync.cpp:427: xrr_map_focus_on_world_entry  <- XrrNetManager::clear_level_sync_state
+sync\xrr_map_mark_sync.cpp:435: xrr_map_focus_reset  <- XrrNetManager::reset_session_modules
+sync\xrr_mcm_sync.cpp:170: XrrMcmSync::flush  <- (generic name; callers resolved by hand)
+sync\xrr_mcm_sync.cpp:347: XrrMcmSync::reset  <- (generic name; callers resolved by hand)
+sync\xrr_mounted_gun_sync.cpp:61: xrr_on_car_weapon_destroy  <- CCar::net_Destroy
+sync\xrr_mounted_gun_sync.cpp:93: xrr_mounted_gun_host_tick  <- XrrNetManager::run_host_broadcasts
+sync\xrr_mounted_gun_sync.cpp:124: xrr_mounted_gun_peer_tick  <- XrrNetManager::run_peer_physics
+sync\xrr_mounted_gun_sync.cpp:184: xrr_mounted_gun_replay_tick  <- XrrNetManager::update
+sync\xrr_mounted_gun_sync.cpp:209: xrr_mounted_gun_sync_reset  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_npc_info_sync.cpp:191: XrrNpcInfoSync::forget  <- xrr_handle_static_released, xrr_teardown_mirror
+sync\xrr_npc_info_sync.cpp:196: XrrNpcInfoSync::reset  <- (generic name; callers resolved by hand)
+sync\xrr_npc_lock.cpp:69: xrr_npc_lock_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_npc_lock.cpp:152: xrr_npc_flags_forget  <- xrr_alife_send_entity_released
+sync\xrr_npc_lock.cpp:187: xrr_npc_lock_clear  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_npc_lock.cpp:201: xrr_host_forget_trade_lock  <- xrr_host_force_unlock_npc
+sync\xrr_npc_lock.cpp:206: xrr_peer_forget_lock  <- handle_npc_unlock
+sync\xrr_npc_lock.cpp:218: xrr_clear_pending_npc_lock  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules, handle_npc_lock_result, release_trade_lock, xrr_on_talk_dialog_closed, xrr_peer_forget_lock, xrr_talk_peer_request, xrr_talk_release_pending, xrr_trade_acquire_lock
+sync\xrr_npc_lock.cpp:441: xrr_trade_lock_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_online_bulk.cpp:208: OnlineBulkAccumulator::flush_if_full  <- OnlineBulkAccumulator::add_entity, OnlineBulkAccumulator::add_entry
+sync\xrr_online_bulk.cpp:257: OnlineBulkAccumulator::flush  <- (generic name; callers resolved by hand)
+sync\xrr_online_bulk.cpp:263: OnlineBulkAccumulator::reset  <- (generic name; callers resolved by hand)
+sync\xrr_pda_role.cpp:73: host_forget  <- role_host_removed, sterrain_host_removed, xrr_on_alife_entity_release
+sync\xrr_pda_role.cpp:271: role_clear  <- on_session_end, on_world_reload
+sync\xrr_pda_role.cpp:292: role_tick  <- update
+sync\xrr_pda_stash.cpp:127: drop_parked_add  <- apply_add, apply_remove
+sync\xrr_pda_stash.cpp:354: forget_stash_object  <- xrr_handle_item_remove, xrr_handle_static_released, xrr_on_alife_entity_release
+sync\xrr_pda_stash.cpp:407: stash_clear  <- on_session_end, on_world_reload
+sync\xrr_pda_stash.cpp:427: stash_tick  <- update
+sync\xrr_pda_sterrain.cpp:51: host_forget  <- role_host_removed, sterrain_host_removed, xrr_on_alife_entity_release
+sync\xrr_pda_sterrain.cpp:150: sterrain_clear  <- on_session_end, on_world_reload
+sync\xrr_pda_sync.cpp:61: on_session_start  <- XrrNetManager::enter_session
+sync\xrr_pda_sync.cpp:66: on_session_end  <- XrrNetManager::reset_session_modules
+sync\xrr_pda_sync.cpp:74: on_world_reload  <- xrr_level_on_host_save_load
+sync\xrr_pda_sync.cpp:82: update  <- (generic name; callers resolved by hand)
+sync\xrr_peer_mdata.cpp:356: xrr_peer_mdata_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_peer_mdata.cpp:404: xrr_peer_mdata_on_level_change  <- xrr_peer_pstor_on_level_change
+sync\xrr_peer_mdata.cpp:451: xrr_peer_mdata_reset  <- xrr_peer_pstor_reset
+sync\xrr_peer_pstor.cpp:250: flush_restore_chunk  <- xrr_peer_pstor_send_restore
+sync\xrr_peer_pstor.cpp:520: xrr_peer_pstor_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_peer_pstor.cpp:529: xrr_peer_pstor_flush  <- XrrNetManager::send_final_peer_reports, xrr_peer_pstor_on_level_change
+sync\xrr_peer_pstor.cpp:535: xrr_peer_pstor_on_level_change  <- xrr_dispatch_join_msg
+sync\xrr_peer_pstor.cpp:669: xrr_peer_pstor_reset  <- XrrNetManager::reset_session_modules
+sync\xrr_peer_report.cpp:140: xrr_peer_progress_poll  <- XrrNetManager::run_frame_polls
+sync\xrr_peer_report.cpp:148: xrr_peer_progress_flush  <- xrr_peer_reports_final_flush
+sync\xrr_peer_report.cpp:203: xrr_peer_reports_final_flush  <- XrrNetManager::send_final_peer_reports
+sync\xrr_peer_report.cpp:235: xrr_peer_report_session_reset  <- XrrNetManager::end_session
+sync\xrr_peer_report.cpp:275: xrr_peer_progress_delta_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_physics_sync.cpp:491: XrrPhysBroadcast::on_object_destroyed  <- release_local_object, xrr_handle_item_remove, xrr_on_entity_die, xrr_on_missile_destroy, xrr_on_world_item_destroy, xrr_on_world_item_offline, xrr_on_world_item_taken, xrr_on_world_object_destroy, xrr_on_world_object_offline, xrr_release_ground_item_copy
+sync\xrr_physics_sync.cpp:500: XrrPhysBroadcast::reset  <- (generic name; callers resolved by hand)
+sync\xrr_physics_sync.cpp:526: XrrPhysBroadcast::on_host_tick  <- XrrNetManager::run_host_broadcasts
+sync\xrr_physics_sync.cpp:798: XrrPhysBroadcast::on_peer_tick  <- XrrNetManager::run_peer_physics
+sync\xrr_physics_sync.cpp:932: xrr_physics_sync_reset  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_possession.cpp:288: xrr_intent_clear_inflight  <- xrr_handle_item_move, xrr_handle_item_remove
+sync\xrr_possession.cpp:293: xrr_intent_clear_all_inflight  <- xrr_item_facts_clear
+sync\xrr_possession.cpp:814: defer_avatar_drop  <- xrr_destroy_avatar_item
+sync\xrr_possession.cpp:822: drain_avatar_drops  <- xrr_tick_possession
+sync\xrr_possession.cpp:1105: xrr_drop_all_gear_reservations  <- XrrNetManager::reset_session_modules
+sync\xrr_possession.cpp:1117: xrr_forget_gear_reservations  <- xrr_on_alife_ids_restored
+sync\xrr_possession.cpp:1312: xrr_destroy_avatar_item  <- xrr_handle_inv_item_op
+sync\xrr_possession.cpp:1406: xrr_forget_avatar_item_by_avatar  <- state_held_item_removal
+sync\xrr_possession.cpp:1781: xrr_tick_possession  <- XrrNetManager::run_frame_polls
+sync\xrr_possession.cpp:1846: xrr_possession_drop_level_pending  <- XrrNetManager::on_level_objects_removed
+sync\xrr_possession.cpp:1853: xrr_possession_clear_pending  <- XrrNetManager::reset_session_modules
+sync\xrr_relation_sync.cpp:515: xrr_relation_sync_flush_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_squad_rows.cpp:90: drop_wanted  <- apply, set_wanted, xrr::squadrows::peer_forget
+sync\xrr_squad_rows.cpp:247: xrr::squadrows::host_flush  <- XrrNetManager::run_frame_polls
+sync\xrr_squad_rows.cpp:307: xrr::squadrows::host_forget  <- role_host_removed, sterrain_host_removed, xrr_on_alife_entity_release
+sync\xrr_squad_rows.cpp:340: xrr::squadrows::peer_tick  <- XrrNetManager::run_frame_polls, xrr::creationrows::peer_handle, xrr::worldseed::tick
+sync\xrr_squad_rows.cpp:365: xrr::squadrows::peer_forget  <- xrr_handle_item_remove, xrr_handle_static_released, xrr_on_alife_entity_release, xrr_teardown_mirror
+sync\xrr_squad_rows.cpp:375: xrr::squadrows::clear  <- (generic name; callers resolved by hand)
+sync\xrr_squad_sync.cpp:562: update_beacon_position  <- apply_move, apply_upsert
+sync\xrr_squad_sync.cpp:896: update  <- (generic name; callers resolved by hand)
+sync\xrr_squad_sync.cpp:929: clear  <- (generic name; callers resolved by hand)
+sync\xrr_squad_sync.cpp:950: on_peer_disconnected  <- XrrNetManager::drain_pending_disconnects
+sync\xrr_tag_sync.cpp:143: should_drop  <- xrr_tag_update
+sync\xrr_tag_sync.cpp:361: xrr_tag_update  <- XrrNetManager::run_frame_polls
+sync\xrr_tag_sync.cpp:394: xrr_tags_on_level_change  <- XrrNetManager::clear_level_sync_state
+sync\xrr_tag_sync.cpp:401: xrr_tags_clear  <- XrrNetManager::reset_session_modules
+sync\xrr_telekinesis_sync.cpp:146: xrr_tele_host_tick  <- XrrPhysBroadcast::on_host_tick
+sync\xrr_telekinesis_sync.cpp:350: xrr_tele_reset  <- xrr_physics_sync_reset
+sync\xrr_telekinesis_sync.cpp:356: xrr_tele_cleanup_peer_effects  <- xrr_cleanup_monster_ability_effects, xrr_tele_reset
+sync\xrr_teleport_sync.cpp:25: xrr_teleport_sync_reset  <- XrrNetManager::end_session
+sync\xrr_trade_sync.cpp:47: xrr_trade_clear_stock_pending  <- release_trade_lock, xrr_on_talk_dialog_closed, xrr_peer_forget_lock, xrr_trader_ready_arrived
+sync\xrr_trade_sync.cpp:70: xrr_tick_trade_open  <- XrrNetManager::run_frame_polls
+sync\xrr_trade_sync.cpp:421: xrr_trade_sync_clear  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_vehicle_sync.cpp:137: forget_wanted  <- host_on_seat, refuse_seat, xrr_on_vehicle_detached
+sync\xrr_vehicle_sync.cpp:143: forget_seat  <- peer_on_seat
+sync\xrr_vehicle_sync.cpp:152: forget_car  <- xrr_vehicle_on_car_destroyed
+sync\xrr_vehicle_sync.cpp:434: clear_replay  <- release
+sync\xrr_vehicle_sync.cpp:874: motion_tick  <- xrr_vehicle_tick
+sync\xrr_vehicle_sync.cpp:1091: xrr_vehicle_on_car_destroyed  <- CCar::net_Destroy
+sync\xrr_vehicle_sync.cpp:1270: seat_tick  <- xrr_vehicle_tick
+sync\xrr_vehicle_sync.cpp:1289: xrr_vehicle_tick  <- XrrNetManager::update
+sync\xrr_vehicle_sync.cpp:1341: xrr_vehicle_on_peer_departed  <- XrrNetManager::drain_pending_disconnects
+sync\xrr_vehicle_sync.cpp:1358: xrr_vehicle_sync_reset  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_world_mdata.cpp:145: xrr_world_mdata_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_world_mdata.cpp:234: xrr_world_mdata_reset  <- XrrNetManager::reset_session_modules
+sync\xrr_world_objects.cpp:268: xrr_on_world_object_online  <- xrr_on_object_net_spawn
+sync\xrr_world_objects.cpp:283: xrr_on_world_object_destroy  <- xrServer::Process_event_destroy
+sync\xrr_world_objects.cpp:306: xrr_on_world_object_offline  <- CALifeSwitchManager::remove_online
+sync\xrr_world_objects.cpp:365: xrr_world_objects_tick  <- XrrNetManager::run_frame_polls
+sync\xrr_world_objects.cpp:426: xrr_world_objects_clear  <- XrrNetManager::clear_level_sync_state, XrrNetManager::reset_session_modules
+sync\xrr_world_rows.cpp:682: xrr_world_rows_clear  <- XrrNetManager::reset_session_modules
+sync\xrr_world_rows.cpp:708: xrr_world_rows_forget  <- xrr_on_alife_entity_release
+sync\xrr_world_rows.cpp:714: xrr_world_rows_drop_kept_data  <- xrr_move_item
+sync\xrr_world_rows.cpp:835: peer_end  <- xrr::worldrows::peer_handle
+sync\xrr_world_rows.cpp:923: xrr::worldrows::peer_reset  <- XrrNetManager::reset_session_modules, boot_abort_superseded, handle_load_level
+sync\xrr_world_seed.cpp:91: xrr_world_seed_forget  <- xrr_on_alife_entity_release, xrr_on_world_object_destroy
+sync\xrr_world_seed.cpp:98: xrr_world_seed_clear  <- XrrNetManager::reset_session_modules, xrr_level_on_host_save_load
+sync\xrr_world_seed.cpp:163: flush_pending_blobs  <- xrr::worldseed::tick
+sync\xrr_world_seed.cpp:225: flush_se_mutations  <- xrr::worldseed::tick
+sync\xrr_world_seed.cpp:370: xrr::worldseed::peer_drop_pending  <- XrrNetManager::reset_session_modules, boot_abort_superseded, peer_begin, xrr::worldseed::peer_drop_pending
+sync\xrr_world_seed.cpp:389: xrr::worldseed::forget_pending_mutation  <- xrr_handle_static_released
+sync\xrr_world_seed.cpp:400: xrr::worldseed::tick  <- (generic name; callers resolved by hand)
+sync\xrr_wounded.cpp:436: forget_hold  <- xrr_wounded_on_local_actor_spawn
+sync\xrr_wounded.cpp:482: xrr_wounded_session_reset  <- XrrNetManager::reset_session_modules
+sync\xrr_wounded.cpp:518: xrr_wounded_on_peer_left  <- XrrNetManager::release_player_dummy
+sync\xrr_wounded.cpp:531: xrr_wounded_frame  <- XrrNetManager::run_frame_polls
+sync\xrr_wounded.cpp:744: xrr_wounded_on_condition_update  <- CActorCondition::UpdateCondition
+sync\xrr_wounded_view.cpp:201: xrr_wounded_view_forget  <- forget_hold
+sync\xrr_zone_state_sync.cpp:110: XrrZoneStateSync::forget  <- xrr_handle_static_released, xrr_teardown_mirror
+sync\xrr_zone_state_sync.cpp:115: XrrZoneStateSync::reset  <- (generic name; callers resolved by hand)
+ui\xrr_nameplates.cpp:144: xrr_nameplates_reset  <- XrrNetManager::reset_session_modules
+ui\xrr_tag_render.cpp:119: update_aim_fade  <- xrr_render_tags
+ui\xrr_tag_render.cpp:212: xrr_tag_render_destroy  <- xrr_tags_clear, xrr_tags_on_level_change
+ui\xrr_tick_wnd.cpp:26: Update  <- CAI_Bloodsucker::BoneCallback, CAI_Crow::UpdateCL, CAI_Stalker::UpdateCL, CAI_Stalker::UpdateCamera, CActor::UpdateCL, CActor::cam_Update, CAnimatorCamEffector::ProcessCam, CAnimatorCamLerpEffector::ProcessCam, CBinocularsVision::Update, CCameraManager::UpdateFromCamera, CCameraShotEffector::ProcessCam, CCar::PhDataUpdate, CCar::SExhaust::Play, CCar::UpdateExhausts, CCar::VisualUpdate, CCar::cam_UpdateSeat, CCar::shedule_Update, CCarLights::Update, CCharacterPhysicsSupport::in_UpdateCL, CComplexMapSpot::Update, CController::UpdateCL, CControllerDirection::bone_callback, CCustomMonster::UpdateCamera, CCustomRocket::activate_physic_shell, CCustomZone::UpdateWorkload, CDemoPlay::ProcessCam, CDialogHolder::OnFrame, CExplosiveItem::shedule_Update, CFireDispertionController::SetDispertion, CGameObject::UpdateCL, CGamePersistent::OnFrame, CHUDTarget::Render, CHangingLamp::shedule_Update, CHeightMap::Query, CHelicopter::UpdateCL, CHelicopter::shedule_Update, CHitMarker::Update_GrenadeView, CHolderEntityObject::cam_Update, CHudItem::UpdateCL, CIKLimbsController::LimbUpdate, CInventoryOwner::UpdateInventoryOwner, CLevel::Connect2Server, CLevel::OnFrame, CLevel::net_Update, CLevel::net_start_client2, CLevel::remove_objects, CLevel::synchronize_client, CLevelSoundManager::Update, CMapActionZoomControl::execute, CMapManager::Update, CMapSpot::Update, CObjectAnimator::Update, CPda::UpdateCL, CPhysicObject::PHObjectPositionUpdate, CPhysicObject::shedule_Update, CPhysicsSkeletonObject::shedule_Update, CPostprocessAnimator::Process, CProjector::shedule_Update, CRelationMapLocation::Update, CScriptParticlesCustom::shedule_Update, CServerList::Update, CSpectator::cam_Update, CTorch::UpdateCL, CTorridZone::UpdateWorkload, CUI3tButton::Update, CUIAchivementIndicator::Update, CUIActorMenu::Update, CUIArtefactDetectorElite::update, CUIButton::Update, CUIButtonHint::OnRender, CUICellItem::Update, CUICharacterInfo::Update, CUICheckButton::Update, CUIColorAnimConrollerContainer::Update, CUIComboBox::Update, CUICursor::OnRender, CUICustomEdit::Update, CUICustomMap::Update, CUICustomSpin::Update, CUIDemoPlayControl::Update, CUIDetectorWave::Update, CUIDialogWndEx::Update, CUIDosimeter::update, CUIDragDropListEx::Update, CUIDragItem::OnFrame, CUIGameCTA::OnFrame, CUIGameCustom::OnFrame, CUIGameDM::OnFrame, CUIGameLog::Update, CUIGameTDM::OnFrame, CUIGlobalMap::Update, CUIHudStatesWnd::Update, CUIInventoryCellItem::Update, CUIInventoryUpgradeWnd::Update, CUIKickPlayer::Update, CUILevelMap::Update, CUILogsWnd::Show, CUILogsWnd::Update, CUIMMShniaga::SelectBtn, CUIMMShniaga::Update, CUIMainIngameWnd::DrawMainIndicatorsForInventory, CUIMainIngameWnd::Update, CUIMainIngameWnd::UpdateFlashingIcons, CUIMainIngameWnd::UpdateZoneMap, CUIMapList::Update, CUIMapWnd::Show, CUIMapWnd::Update, CUIMiniMapWidget::Update, CUIMoneyIndicator::Update, CUIMotionIcon::Update, CUIMpTradeWnd::Update, CUIPdaWnd::Update, CUIPdaWnd::UpdateRankingWnd, CUIProgressBar::Update, CUIPropertiesBox::Update, CUIRankingWnd::update_info, CUIScrollArrowButton::Update, CUIScrollView::Update, CUISequenceSimpleItem::Update, CUISequenceVideoItem::Update, CUISequencer::OnFrame, CUISkinSelectorWnd::Update, CUIStatic::Update, CUIStatix::Update, CUIStatsPlayerList::Update, CUITabButton::Update, CUITabButtonMP::Update, CUITabControl::Update, CUITalkWnd::InitTalkDialog, CUITalkWnd::Update, CUITaskItem::Update, CUITaskWnd::Update, CUITextWnd::Update, CUITrackBar::Update, CUIVote::Update, CUIVotingCategory::Update, CUIWeaponCellItem::Update, CUIWindow::Update, CUIZoneMap::UpdateRadar, CWeapon::UpdateCL, CWeapon::render_item_ui, CWeaponBinoculars::UpdateCL, CWeaponStatMgun::UpdateSound, CWeaponStatMgun::cam_Update, CWeaponStatMgun::shedule_Update, CZombie::BoneCallback, CrosshairPair::Update, IGame_Level::OnFrame, IGame_Level::net_Stop, SCarLight::TurnOn, StaticDrawableWrapper::Update, TargetCrosshair::Update, UIHintWindow::Update, UITaskListWnd::Update, UITaskListWndItem::Update, UITeamHeader::Update, UITeamPanels::Update, UITeamState::Update, UITeamState::UpdatePlayer, UIUpgrade::Update, Update, XRay::Engine::GameThread, game_cl_GameState::shedule_Update, game_sv_ArtefactHunt::Update, game_sv_CaptureTheArtefact::Update, game_sv_Deathmatch::Update, game_sv_Single::Update, game_sv_TeamDeathmatch::Update, game_sv_mp::Update, handle_join_torrid_zones, player_hud::update, script_attachment::Update, xrGameSpyServer::Update, xrServer::Update
+ui\xrr_tick_wnd.cpp:40: xrr_tick_wnd_script_register  <- xrr_script_register
+ui\xrr_wounded_render.cpp:165: xrr_wounded_render_destroy  <- XrrNetManager::reset_session_modules

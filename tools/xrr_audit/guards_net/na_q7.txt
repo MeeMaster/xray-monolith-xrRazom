@@ -1,0 +1,72 @@
+57
+  16 net/xrr_rpc_player_sync.cpp
+  12 net/xrr_net_manager.cpp
+  5 mirror/xrr_mirror_registry.cpp
+  4 net/xrr_rpc_world.cpp
+  3 net/xrr_item_intent_send.cpp
+  3 net/xrr_rpc_join.cpp
+  3 net/xrr_rpc_npc_trade.cpp
+  3 player/xrr_player_sync.cpp
+  2 net/xrr_net_level_change.cpp
+  2 net/xrr_net_rpc.cpp
+  1 core/xrr_id_space.cpp
+  1 mirror/xrr_mirror_spawn.cpp
+  1 net/xrr_rpc_npc_hit.cpp
+  1 player/xrr_peer_avatar.cpp
+   core/xrr_id_space.cpp xrr::idspace::peer_prepare_world_ids branches=1 ternaries=0 ['nocaller']
+   mirror/xrr_mirror_registry.cpp xrr_send_entity_released branches=1 ternaries=0 ['bridge']
+   mirror/xrr_mirror_registry.cpp xrr_on_alife_save branches=0 ternaries=1 ['bridge']
+   mirror/xrr_mirror_registry.cpp xrr_on_alife_ids_restored branches=2 ternaries=0 ['bridge']
+   mirror/xrr_mirror_registry.cpp xrr_on_alife_load branches=3 ternaries=0 ['bridge']
+   mirror/xrr_mirror_registry.cpp xrr_broadcast_game_saved branches=1 ternaries=0 ['bridge']
+   mirror/xrr_mirror_spawn.cpp MirrorRegistry::drain_pending_grenades branches=2 ternaries=0 ['tick']
+   net/xrr_item_intent_send.cpp xrr_tick_pending_parts_resync branches=1 ternaries=0 ['tick']
+   net/xrr_item_intent_send.cpp xrr_on_item_condition_set branches=1 ternaries=0 ['bridge']
+   net/xrr_item_intent_send.cpp xrr_item_intent_give branches=1 ternaries=1 ['lua']
+   net/xrr_net_level_change.cpp xrr_intercept_level_change branches=1 ternaries=0 ['bridge']
+   net/xrr_net_level_change.cpp xrr_level_on_alife_load branches=1 ternaries=0 ['bridge']
+   net/xrr_net_manager.cpp XrrNetManager::set_game_loaded branches=3 ternaries=0 ['bridge', 'dispatch', 'lua']
+   net/xrr_net_manager.cpp XrrNetManager::shroud_reconcile branches=1 ternaries=0 ['tick']
+   net/xrr_net_manager.cpp XrrNetManager::update branches=1 ternaries=0 ['bridge', 'dispatch', 'enginevirt', 'fileref:sync/xrr_host_row.cpp', 'lua', 'nocaller', 'tick']
+   net/xrr_net_manager.cpp XrrNetManager::service_session_lifecycle branches=1 ternaries=0 ['tick']
+   net/xrr_net_manager.cpp XrrNetManager::run_frame_polls branches=4 ternaries=0 ['tick']
+   net/xrr_net_manager.cpp XrrNetManager::refresh_peer_view_caches branches=1 ternaries=0 ['tick']
+   net/xrr_net_manager.cpp XrrNetManager::tick_peer_world_entry branches=2 ternaries=0 ['tick']
+   net/xrr_net_manager.cpp XrrNetManager::run_player_streams branches=4 ternaries=1 ['tick']
+   net/xrr_net_manager.cpp XrrNetManager::update_connection_health branches=1 ternaries=0 ['tick']
+   net/xrr_net_manager.cpp XrrNetManager::send_up_or_fanout branches=1 ternaries=0 ['bridge', 'dispatch', 'lua', 'tick']
+   net/xrr_net_manager.cpp XrrNetManager::send_final_peer_reports branches=1 ternaries=0 ['lua', 'tick']
+   net/xrr_net_manager.cpp XrrNetManager::notify_and_close_peer_links branches=2 ternaries=0 ['lua', 'tick']
+   net/xrr_net_rpc.cpp handle_peer_give_item branches=1 ternaries=0 ['dispatch']
+   net/xrr_net_rpc.cpp dispatch_typed branches=2 ternaries=0 ['bridge', 'dispatch', 'lua', 'tick']
+   net/xrr_rpc_join.cpp handle_info_portion_payload branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_join.cpp handle_client_ready branches=0 ternaries=1 ['dispatch']
+   net/xrr_rpc_join.cpp xrr_dispatch_join_msg branches=2 ternaries=0 ['dispatch']
+   net/xrr_rpc_npc_hit.cpp xrr_handle_peer_actor_hit branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_npc_trade.cpp xrr_handle_container_intent branches=2 ternaries=0 ['dispatch']
+   net/xrr_rpc_npc_trade.cpp handle_npc_lock branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_npc_trade.cpp handle_npc_unlock branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp finish_player_state branches=2 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_player_equipped branches=2 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_player_grenade_throw branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_player_died branches=2 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_player_inventory branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_request_inventory branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_player_quickslots branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp send_peer_anim branches=0 ternaries=1 ['bridge', 'lua', 'tick']
+   net/xrr_rpc_player_sync.cpp handle_peer_anim branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_peer_push branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp xrr_player_send_money_transfer branches=1 ternaries=0 ['lua']
+   net/xrr_rpc_player_sync.cpp handle_money_transfer branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_actor_shots branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_weapon_state_edge branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_player_tag branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_player_sync.cpp handle_player_chat branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_world.cpp xrr_world_send_logic_section branches=1 ternaries=0 ['lua']
+   net/xrr_rpc_world.cpp handle_pulse_anomaly branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_world.cpp handle_session_reset branches=1 ternaries=0 ['dispatch']
+   net/xrr_rpc_world.cpp xrr_dispatch_world_msg branches=2 ternaries=0 ['dispatch']
+   player/xrr_peer_avatar.cpp CXrrPeerAvatar::mint_local_bolt branches=1 ternaries=0 ['tick']
+   player/xrr_player_sync.cpp push_detection_tick branches=1 ternaries=0 ['tick']
+   player/xrr_player_sync.cpp xrr_player_sync_tick branches=1 ternaries=0 ['tick']
+   player/xrr_player_sync.cpp xrr_player_sync_send_full branches=1 ternaries=0 ['dispatch']

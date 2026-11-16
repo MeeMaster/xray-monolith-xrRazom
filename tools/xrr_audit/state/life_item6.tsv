@@ -1,0 +1,160 @@
+core\xrr_id_space.cpp	s_peer_pool	W	needs explicit step (DE)
+core\xrr_id_space.cpp	s_pool_world_gen	W	no seam reset
+core\xrr_id_space.cpp	s_peer_lease_stash	W	C-only
+core\xrr_id_space.cpp	s_peer_pool_granted_total	W	needs explicit step (DE)
+core\xrr_id_space.cpp	s_peer_starved_mints	W	needs explicit step (DE)
+core\xrr_id_space.cpp	s_peer_refill_in_flight	W	needs explicit step (DE)
+core\xrr_id_space.cpp	s_world_ids_prepared	W	C-only
+core\xrr_id_space.cpp	s_lease_from_queue	W	C-only
+mirror\xrr_mirror_apply.cpp	s_last_ability	O	C-only
+mirror\xrr_mirror_apply.cpp	s_shield_particle_time	O	C-only
+mirror\xrr_mirror_apply.cpp	s_bulk_tl	O	C-only
+mirror\xrr_mirror_registry.cpp	s_peer_world	O	needs explicit step (K)
+mirror\xrr_mirror_registry.cpp	s_task_shadows	O	C-only
+mirror\xrr_mirror_registry.cpp	s_client_create_gate	S	needs explicit step (E)
+net\xrr_item_intent_send.cpp	s_fired_weapons	S	C-only
+net\xrr_item_intent_send.cpp	s_pending_parts_resync	L	no seam reset
+net\xrr_item_intent_send.cpp	s_item_condition_sent	S	C-only
+net\xrr_net_level_change.cpp	s_host_transition	S	needs explicit step (K)
+net\xrr_net_manager.cpp	s_xrr_always_active_forced	S	needs explicit step (E)
+net\xrr_net_manager.cpp	s_xrr_always_active_prev	S	no seam reset
+net\xrr_rpc_join.cpp	s_world_entry	S	needs explicit step (K)
+net\xrr_rpc_monster_ability.cpp	s_psy_hit_active	O	needs explicit step (E)
+net\xrr_rpc_monster_ability.cpp	s_vampire_active	O	needs explicit step (E)
+net\xrr_rpc_monster_ability.cpp	s_active_waves	O	needs explicit step (DE)
+net\xrr_rpc_monster_ability.cpp	s_timed_particles	O	needs explicit step (DE)
+net\xrr_time_authority.cpp	s_armed_reason	S	C-only
+player\xrr_peer_proxy.cpp	s_host_actor_wire_id	W	C-only
+player\xrr_player_roster.cpp	s_table	S	C-only
+player\xrr_player_sync.cpp	s_player_sync	L	C-only
+sync\xrr_artifact_sync.cpp	s_known_artifacts	L	needs explicit step (E)
+sync\xrr_artifact_sync.cpp	s_art_sent	L	needs explicit step (E)
+sync\xrr_artifact_sync.cpp	s_remote_reveals	L	needs explicit step (E)
+sync\xrr_chat.cpp	s_lines	S	C-only
+sync\xrr_chat.cpp	s_input_open	S	C-only
+sync\xrr_container_intent.cpp	s_window_creates	L	no seam reset
+sync\xrr_container_intent.cpp	s_pending_take_batches	L	no seam reset
+sync\xrr_container_sync.cpp	s_pending_refresh	L	C-only
+sync\xrr_container_sync.cpp	s_deferred_box_sends	L	C-only
+sync\xrr_container_sync.cpp	s_pending_props	L	C-only
+sync\xrr_container_sync.cpp	s_deferred_trader_ready	L	C-only
+sync\xrr_container_sync.cpp	s_synced_containers	L	C-only
+sync\xrr_container_sync.cpp	s_open_partner	L	C-only
+sync\xrr_creation_rows.cpp	s_pending	W	C-only
+sync\xrr_creation_rows.cpp	s_parked	W	C-only
+sync\xrr_destroyable_sync.cpp	s_destroyed_ids	L	C-only
+sync\xrr_destroyable_sync.cpp	s_pending_explosions	L	C-only
+sync\xrr_disguise_sync.cpp	g_peer_disguise_suspicion	S	no seam reset
+sync\xrr_disguise_sync.cpp	s_disguise_mem	L	no seam reset
+sync\xrr_heli_sync.cpp	s_helis	L	C-only
+sync\xrr_heli_sync.cpp	s_snaps	L	C-only
+sync\xrr_heli_sync.cpp	s_pending	L	C-only
+sync\xrr_heli_sync.cpp	s_last_state_ms	L	C-only
+sync\xrr_heli_sync.cpp	s_have_state_ms	L	C-only
+sync\xrr_item_facts_host.cpp	s_suppress	L	needs explicit step (E)
+sync\xrr_item_facts_host.cpp	s_pending_creations	L	needs explicit step (E)
+sync\xrr_item_facts_host.cpp	s_pending_rejects	L	needs explicit step (E)
+sync\xrr_item_facts_peer.cpp	s_client_flags	L	needs explicit step (E)
+sync\xrr_item_facts_peer.cpp	s_pending_fixups	L	needs explicit step (E)
+sync\xrr_item_facts_peer.cpp	s_pending_parented	L	needs explicit step (E)
+sync\xrr_item_facts_peer.cpp	s_pending_moves	L	needs explicit step (E)
+sync\xrr_item_se_data.cpp	s_mdata_hold_since	L	C-only
+sync\xrr_map_mark_sync.cpp	s_shown	S	needs explicit step (E)
+sync\xrr_map_mark_sync.cpp	s_arrows	S	needs explicit step (E)
+sync\xrr_map_mark_sync.cpp	s_sent	S	no seam reset
+sync\xrr_map_mark_sync.cpp	s_sent_valid	S	needs explicit step (EK)
+sync\xrr_mcm_sync.cpp	s_map	S	needs explicit step (K)
+sync\xrr_mcm_sync.cpp	s_pending_upsert	S	needs explicit step (K)
+sync\xrr_mcm_sync.cpp	s_pending_remove	S	needs explicit step (K)
+sync\xrr_mounted_gun_sync.cpp	s_guns	O	no seam reset
+sync\xrr_mounted_gun_sync.cpp	s_firing	L	needs explicit step (DE)
+sync\xrr_mounted_gun_sync.cpp	s_replayed	L	needs explicit step (DE)
+sync\xrr_npc_info_sync.cpp	s_peer_infos	S	C-only
+sync\xrr_npc_info_sync.cpp	s_roster	S	C-only
+sync\xrr_npc_lock.cpp	s_pending_lock_npc_id	L	C-only
+sync\xrr_npc_lock.cpp	s_pending_lock_purpose	L	C-only
+sync\xrr_npc_lock.cpp	s_host_trade_lock_npc	L	C-only
+sync\xrr_npc_lock.cpp	s_trade_ui_open	L	C-only
+sync\xrr_npc_lock.cpp	s_peer_trade_granted	L	C-only
+sync\xrr_npc_lock.cpp	s_trade_watchdog_deadline	L	C-only
+sync\xrr_npc_lock.cpp	s_busy_npcs	L	C-only
+sync\xrr_npc_lock.cpp	s_host_npc_flags	L	C-only
+sync\xrr_npc_lock.cpp	s_peer_npc_flags	L	C-only
+sync\xrr_pda_role.cpp	s_host_known	W	C-only
+sync\xrr_pda_role.cpp	s_tracked	S	C-only
+sync\xrr_pda_role.cpp	s_pending	S	C-only
+sync\xrr_pda_role.cpp	s_host_scanned	W	C-only
+sync\xrr_pda_stash.cpp	s_host_known	W	C-only
+sync\xrr_pda_stash.cpp	s_host_scanned	W	C-only
+sync\xrr_pda_stash.cpp	s_tracked	S	C-only
+sync\xrr_pda_stash.cpp	s_pending_removal	S	C-only
+sync\xrr_pda_stash.cpp	s_parked_adds	S	C-only
+sync\xrr_pda_sterrain.cpp	s_host_known	W	C-only
+sync\xrr_peer_mdata.cpp	s_applied	W	needs explicit step (K)
+sync\xrr_peer_mdata.cpp	s_armed	W	needs explicit step (K)
+sync\xrr_peer_mdata.cpp	s_keys	W	needs explicit step (K)
+sync\xrr_peer_mdata.cpp	s_subs	W	needs explicit step (K)
+sync\xrr_peer_mdata.cpp	s_cache	S	C-only
+sync\xrr_peer_mdata.cpp	s_timing_reported	W	needs explicit step (K)
+sync\xrr_peer_mdata.cpp	s_over_cap	W	needs explicit step (K)
+sync\xrr_peer_mdata.cpp	s_runs	W	needs explicit step (K)
+sync\xrr_peer_mdata.cpp	s_key_max_name	W	needs explicit step (K)
+sync\xrr_peer_pstor.cpp	s_armed	W	needs explicit step (EK)
+sync\xrr_peer_pstor.cpp	s_restore_applied	W	needs explicit step (EK)
+sync\xrr_peer_pstor.cpp	s_baseline	W	needs explicit step (EK)
+sync\xrr_peer_pstor.cpp	s_refused	W	needs explicit step (EK)
+sync\xrr_peer_pstor.cpp	s_count_refused	W	needs explicit step (EK)
+sync\xrr_peer_pstor.cpp	s_host_baseline	W	needs explicit step (EK)
+sync\xrr_peer_report.cpp	s_pr	S	C-only
+sync\xrr_peer_report.cpp	s_local_peer_vars	S	C-only
+sync\xrr_possession.cpp	s_intent_inflight	L	C-only
+sync\xrr_possession.cpp	s_gear_inflight	O	C-only
+sync\xrr_possession.cpp	s_pending_materialize	O	C-only
+sync\xrr_possession.cpp	s_pending_avatar_drops	O	C-only
+sync\xrr_possession.cpp	s_pending_settles	O	C-only
+sync\xrr_relation_sync.cpp	s_rel_sync_slots	L	no seam reset
+sync\xrr_squad_rows.cpp	s_dirty	W	C-only
+sync\xrr_squad_rows.cpp	s_sent_online	W	C-only
+sync\xrr_squad_rows.cpp	s_held	W	C-only
+sync\xrr_squad_rows.cpp	s_wanted	W	C-only
+sync\xrr_squad_rows.cpp	s_owner	W	C-only
+sync\xrr_squad_rows.cpp	s_parked	W	C-only
+sync\xrr_squad_sync.cpp	s_host	W	needs explicit step (DE)
+sync\xrr_squad_sync.cpp	s_removed	W	needs explicit step (DE)
+sync\xrr_squad_sync.cpp	s_tick	W	needs explicit step (DE)
+sync\xrr_squad_sync.cpp	s_reg	S	needs explicit step (DE)
+sync\xrr_squad_sync.cpp	s_comm_to_squad	S	needs explicit step (DE)
+sync\xrr_tag_sync.cpp	s_tags	L	needs explicit step (EK)
+sync\xrr_telekinesis_sync.cpp	s_host_grabs	L	needs explicit step (DE)
+sync\xrr_telekinesis_sync.cpp	s_peer_grabs	O	needs explicit step (DE)
+sync\xrr_teleport_sync.cpp	s_dedup	S	C-only
+sync\xrr_trade_sync.cpp	s_trade_open_pending	L	C-only
+sync\xrr_trade_sync.cpp	s_stock_pending_npc	L	C-only
+sync\xrr_trade_sync.cpp	s_synced_traders	L	C-only
+sync\xrr_trade_sync.cpp	s_stock_request_sent_ms	L	C-only
+sync\xrr_trade_sync.cpp	s_pending_trade_npc	L	C-only
+sync\xrr_vehicle_sync.cpp	s_any_seated	L	needs explicit step (DEK)
+sync\xrr_vehicle_sync.cpp	s_must_leave	L	needs explicit step (DEK)
+sync\xrr_vehicle_sync.cpp	s_cars	L	needs explicit step (DEK)
+sync\xrr_world_mdata.cpp	s_armed	S	C-only
+sync\xrr_world_mdata.cpp	s_arm_failed	S	C-only
+sync\xrr_world_mdata.cpp	s_rot	S	C-only
+sync\xrr_world_mdata.cpp	s_keys	S	C-only
+sync\xrr_world_mdata.cpp	s_cache	S	C-only
+sync\xrr_world_objects.cpp	s_pending_fixups	L	C-only
+sync\xrr_world_rows.cpp	s_row_owned	W	needs explicit step (E)
+sync\xrr_world_rows.cpp	s_row_data_kept	W	needs explicit step (E)
+sync\xrr_world_rows.cpp	s_peer	W	C-only
+sync\xrr_world_seed.cpp	s_se_dirty	W	C-only
+sync\xrr_world_seed.cpp	s_se_last_sent	W	C-only
+sync\xrr_world_seed.cpp	s_pending_blobs	W	C-only
+sync\xrr_world_seed.cpp	s_postload_frames	W	C-only
+sync\xrr_world_seed.cpp	s_pending_mutations	W	C-only
+sync\xrr_wounded.cpp	s_wounded_netids	S	needs explicit step (DEK)
+sync\xrr_wounded.cpp	s_request_pending	S	needs explicit step (DEK)
+sync\xrr_wounded.cpp	s_request_target	S	needs explicit step (DEK)
+sync\xrr_wounded.cpp	s_request_medkit	S	no seam reset
+sync\xrr_wounded.cpp	s_request_deadline_ms	S	no seam reset
+sync\xrr_zone_state_sync.cpp	s_pending	O	C-only
+ui\xrr_nameplates.cpp	s_head_bone_cache	O	C-only
+ui\xrr_tag_render.cpp	s_head_bone_cache	O	needs explicit step (E)

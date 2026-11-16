@@ -1,0 +1,400 @@
+# file|name|class|role|note   (role: host/peer/both/none; a trailing * on role = inferred from the module, not read at each writer)
+ai\xrr_ai_broadcast.cpp|s_tick_tx|F|host|tick scratch kept for capacity; XrrAiBroadcast::reset clears it
+ai\xrr_ai_broadcast.cpp|s_tick_eligible|F|host|tick scratch
+ai\xrr_ai_broadcast.cpp|s_tick_to_prune|F|host|tick scratch
+core\xrr_id_space.cpp|s_host_leases|R|host|per-peer lease rows: host_free_lease at DISC, host_free_all_leases at SE
+core\xrr_id_space.cpp|s_host_lease_owner|R|host|reverse index of s_host_leases, erased with it
+core\xrr_id_space.cpp|s_peer_pool|W|peer|ids reserved in this world's generator
+core\xrr_id_space.cpp|s_world_gen|P|peer|monotonic generation counter, never reset by design (compared against s_pool_world_gen)
+core\xrr_id_space.cpp|s_pool_world_gen|W|peer|stamped at grant; meaningful only while the pool is non-empty; never reset
+core\xrr_id_space.cpp|s_peer_lease_stash|W|peer|belongs to the NEXT world: deliberately not cleared by peer_clear_lease_pool (comment at declaration)
+core\xrr_id_space.cpp|s_peer_pool_granted_total|W|peer|"across the current world-entry"; logged then zeroed by peer_clear_lease_pool
+core\xrr_id_space.cpp|s_peer_starved_mints|W|peer|logged then zeroed by peer_clear_lease_pool
+core\xrr_id_space.cpp|s_peer_refill_in_flight|W|peer|
+core\xrr_id_space.cpp|s_peer_refill_asked_frame|F|peer|frame stamp, self-expiring
+core\xrr_id_space.cpp|s_world_ids_prepared|W|peer|boot latch
+core\xrr_id_space.cpp|s_lease_from_queue|W|peer|"this boot's lease came from the await step"
+core\xrr_script_rewrite.cpp|g_rewrites|P|none|config table, loaded once
+core\xrr_script_rewrite.cpp|g_loaded|P|none|
+core\xrr_settings.cpp|g_xrr_flags|P|none|cvar
+core\xrr_settings.cpp|g_xrr_host_lan_port|P|none|cvar
+core\xrr_settings.cpp|g_xrr_max_players|P|none|cvar
+core\xrr_settings.cpp|g_xrr_teleport_radius|P|none|cvar
+core\xrr_settings.cpp|g_xrr_gather_radius|P|none|cvar
+core\xrr_settings.cpp|g_xrr_tag_duration|P|none|cvar
+core\xrr_settings.cpp|g_xrr_player_name|P|none|cvar
+mirror\xrr_mirror_apply.cpp|s_last_ability|O|peer|keyed by mirror id
+mirror\xrr_mirror_apply.cpp|s_shield_particle_time|O|peer|keyed by mirror id
+mirror\xrr_mirror_apply.cpp|s_bulk_tl|O|peer|bulk-update timeline, reset with the ability state
+mirror\xrr_mirror_registry.cpp|s_peer_world|O|peer|set TRUE at ALD (start of lifetime), cleared at L2; must outlive L1 (comment in reset_level_state)
+mirror\xrr_mirror_registry.cpp|s_task_shadows|O|peer|task-shadow creature ids
+mirror\xrr_mirror_registry.cpp|s_shadow_create_armed|X|peer|armed for one spawn_item
+mirror\xrr_mirror_registry.cpp|s_host_death_id|X|peer|XrrHostDeathScope saves/restores
+mirror\xrr_mirror_registry.cpp|s_client_create_gate|S|peer|cleared by Lua cleanup SetClientCreateGate(false); "a VM restart doesn't reset this static"
+mirror\xrr_mirror_registry.cpp|s_create_blk_frame|P|peer|log budget
+mirror\xrr_mirror_registry.cpp|s_create_blk_count|P|peer|log budget
+mirror\xrr_mirror_registry.cpp|s_crow_set|F|both|rebuilt every frame
+mirror\xrr_mirror_spawn.cpp|s_row_drop_lines|P|peer|log budget
+net\xrr_item_intent_send.cpp|s_fired_weapons|S|peer|weapon ids mid-burst; FireEnd retires each entry
+net\xrr_item_intent_send.cpp|s_pending_parts_resync|L|both*|item ids queued for a resync; its in-tick session-end clear is unreachable (prior audit 3b.1)
+net\xrr_item_intent_send.cpp|s_item_condition_sent|S|peer|last-sent condition per item id; ids travel with the actor across a level change
+net\xrr_link.cpp|s_instance|P|none|
+net\xrr_link.cpp|s_overlay_join|P|none|Steam callback listener; disarm() must run before SteamAPI_Shutdown
+net\xrr_net_health.cpp|s_conns|R|both|per-connection; evaluate() prunes absent conns every window, clear() at SE
+net\xrr_net_health.cpp|s_entries|F|both|render rows rebuilt per evaluate()
+net\xrr_net_health.cpp|s_entry_count|F|both|
+net\xrr_net_health.cpp|s_show|P|none|UI toggle
+net\xrr_net_health.cpp|s_next_ms|P|both|throttle
+net\xrr_net_level_change.cpp|s_host_transition|S|host|object with mixed-lifetime members: reset() at SE, reset_for_level() at L1 (skips m_post_transition, m_in_flight, m_resume_at, m_peerdb_keep_live, redirects, save-load notify)
+net\xrr_net_manager.cpp|s_instance|P|none|
+net\xrr_net_manager.cpp|s_host_menu_block|F|host|30 s TTL; cleared by CGamePersistent::game_loaded, crosses HSL deliberately
+net\xrr_net_manager.cpp|s_host_menu_block_until|F|host|
+net\xrr_net_manager.cpp|s_peer_dialog_active|X|peer|set and cleared inside one Lua callback
+net\xrr_net_manager.cpp|s_xrr_always_active_forced|S|both|set at SB, restored at SE (restores a console var)
+net\xrr_net_manager.cpp|s_xrr_always_active_prev|S|both|
+net\xrr_net_rpc.cpp|g_xrr_rpc_stats|P|none|cvar
+net\xrr_net_rpc.cpp|s_rpc_stats|P|both|counters, never reset
+net\xrr_net_rpc.cpp|s_rpc_out_stats|P|both|counters, never reset
+net\xrr_net_rpc.cpp|s_cur_recv_ms|X|both|the message dispatch_one is running
+net\xrr_net_rpc.cpp|s_cur_seq|X|both|
+net\xrr_net_rpc.cpp|s_drop_all_seq|P|peer|monotonic watermark, "Never reset" (comment)
+net\xrr_net_rpc.cpp|s_drop_nonworld_seq|P|peer|monotonic watermark, "Never reset"
+net\xrr_net_script.cpp|s_players|P|none|stateless facade
+net\xrr_net_script.cpp|s_mirrors|P|none|stateless facade
+net\xrr_net_script.cpp|s_alife|P|none|stateless facade
+net\xrr_net_script.cpp|s_world|P|none|stateless facade
+net\xrr_net_script.cpp|s_mcm|P|none|stateless facade
+net\xrr_net_script.cpp|s_pda|P|none|stateless facade
+net\xrr_perf_probe.cpp|g_xrr_perf_probe|P|none|cvar
+net\xrr_perf_probe.cpp|g_xrr_perf_stutter_ms|P|none|cvar
+net\xrr_perf_probe.cpp|g_probe|P|none|probe accumulators
+net\xrr_rpc_join.cpp|s_world_entry|S|peer|object with mixed-lifetime members: reset() at SE keeps m_coop_boot_latch (conditionally), m_host_auto_attempted, m_shroud_on; reset_for_level() at L1 clears 3 fields only
+net\xrr_rpc_join.cpp|s_applying_remote_info_portion|X|both|
+net\xrr_rpc_monster_ability.cpp|s_psy_hit_active|O|peer|camera effector + input block on the local actor; cleanup undoes them
+net\xrr_rpc_monster_ability.cpp|s_vampire_active|O|peer|as above
+net\xrr_rpc_monster_ability.cpp|s_active_waves|O|peer|particles of the dying world
+net\xrr_rpc_monster_ability.cpp|s_timed_particles|O|peer|raw particle pointers; "Drop, never Destroy" at L2
+net\xrr_rpc_monster_ability.cpp|s_tube_start|P|peer|ref_sound, released at SHUT
+net\xrr_rpc_monster_ability.cpp|s_tube_pull|P|peer|ref_sound
+net\xrr_rpc_monster_ability.cpp|s_tube_hit_left|P|peer|ref_sound
+net\xrr_rpc_monster_ability.cpp|s_tube_hit_right|P|peer|ref_sound
+net\xrr_rpc_npc_hit.cpp|s_declared|X|peer|"current across raise_before_hit"
+net\xrr_rpc_player_sync.cpp|s_inv_remove_noop_lines|P|both|log budget
+net\xrr_rpc_world.cpp|s_pending_news_sound|F|both|handed to the next news tick
+net\xrr_rpc_world.cpp|s_pending_news|F|both|drained by its tick
+net\xrr_rpc_world.cpp|s_news_suppress_depth|X|both|depth count
+net\xrr_rpc_world.cpp|s_news_share_depth|X|both|depth count
+net\xrr_rpc_world.cpp|s_origin_scripts|?|none|Lua-VM lifetime: cleared by xrr_news_origins_clear from xrr_script_register; the VM is none of the five lifetimes
+net\xrr_rpc_world.cpp|s_origin_functions|?|none|Lua-VM lifetime, as above
+net\xrr_time_authority.cpp|s_time_sync_apply|X|peer|guard
+net\xrr_time_authority.cpp|s_armed_reason|S|peer|"DLL statics outlive the script VM" (bridge comment on xrr_time_authority_reset)
+net\xrr_time_authority.cpp|s_next_block_log_ms|P|peer|log throttle (reset at SE anyway)
+net\xrr_time_authority.cpp|s_next_tf_block_log_ms|P|peer|log throttle (reset at SE anyway)
+net\xrr_time_authority.cpp|s_last_advance|R|host|keyed by sender conn; no DISC prune, cleared at SE
+net\xrr_transport.cpp|g_mode|P|none|transport
+net\xrr_transport.cpp|g_lan_id|P|none|user-scoped id
+net\xrr_transport.cpp|g_lan_id_loaded|P|none|
+net\xrr_transport.cpp|g_pump|P|none|heap-held thread
+net\xrr_transport.cpp|g_pump_running|P|none|atomic
+player\xrr_avatar_prop.cpp|g_xrr_trace_prop_sync|P|none|cvar
+player\xrr_peer_proxy.cpp|s_host_actor_wire_id|W|host|"0 = not minted yet for this world entry"; dropped at SE and at host ALD
+player\xrr_player_roster.cpp|s_table|S|both|
+player\xrr_player_sync.cpp|g_xrr_player_sync_ms|P|none|cvar
+player\xrr_player_sync.cpp|s_player_sync|L|both|comment says process-lived with an explicit session reset; reset at SE, GL(false), HLC, HSL
+sync\xrr_achievement_sync.cpp|s_applying_remote_achievement|X|both|
+sync\xrr_alife_send.cpp|s_build_active|X|peer|between build_begin/end
+sync\xrr_alife_teleport.cpp|s_moving|X|host|
+sync\xrr_alife_teleport.cpp|s_in_change_hook|X|both|
+sync\xrr_alife_teleport.cpp|s_keep_holder|X|both|
+sync\xrr_artifact_sync.cpp|s_pos_accum|F|host|accumulator
+sync\xrr_artifact_sync.cpp|s_known_artifacts|L|both*|artifact ids
+sync\xrr_artifact_sync.cpp|s_art_sent|L|host|per-artifact last sent
+sync\xrr_artifact_sync.cpp|s_remote_reveals|L|peer*|
+sync\xrr_artifact_sync.cpp|s_last_beep_send|P|both|throttle
+sync\xrr_artifact_sync.cpp|s_beep_snd|P|both|ref_sound; released at SE, L1 and SHUT, reloaded lazily
+sync\xrr_artifact_sync.cpp|s_beep_loaded|P|both|
+sync\xrr_artifact_sync.cpp|s_last_reveal_ping|P|both|throttle
+sync\xrr_chat.cpp|s_lines|S|both|"chat survives level transitions" (xrr_chat.h)
+sync\xrr_chat.cpp|s_input_open|S|both|
+sync\xrr_chat.cpp|s_snd|P|both|ref_sound, released at SHUT
+sync\xrr_chat.cpp|s_snd_loaded|P|both|
+sync\xrr_chat.cpp|s_sound_on|P|none|cvar
+sync\xrr_chat.cpp|s_last_snd|P|both|throttle
+sync\xrr_container_intent.cpp|s_suppressed_items|F|peer*|2 s TTL by item id, erased on lookup only
+sync\xrr_container_intent.cpp|s_window_creates|L|peer|queue of item ops; self-clears in its tick when the guard fails, no seam reset
+sync\xrr_container_intent.cpp|s_pending_take_batches|L|peer|as above
+sync\xrr_container_sync.cpp|s_pending_refresh|L|both*|
+sync\xrr_container_sync.cpp|s_deferred_box_sends|L|both*|
+sync\xrr_container_sync.cpp|s_pending_props|L|both*|
+sync\xrr_container_sync.cpp|s_deferred_trader_ready|L|both*|
+sync\xrr_container_sync.cpp|s_synced_containers|L|peer*|wire id -> reply time
+sync\xrr_container_sync.cpp|s_open_partner|L|both*|
+sync\xrr_corpse_sync.cpp|s_tick_players|F|host|tick scratch kept for capacity
+sync\xrr_corpse_sync.cpp|s_tick_to_erase|F|host|
+sync\xrr_corpse_sync.cpp|s_tick_states|F|host|
+sync\xrr_corpse_sync.cpp|s_tick_writer|F|host|
+sync\xrr_creation_rows.cpp|s_pending|W|host|"outlive a transition but not a save load" (xrr_level_on_host_save_load); also pushed from the game thread
+sync\xrr_creation_rows.cpp|s_stats|P|both|log stats, zeroed by its own once-a-second log
+sync\xrr_creation_rows.cpp|s_parked|W|peer|
+sync\xrr_creation_rows.cpp|s_noop_lines|P|both|log budget (line also declares s_drop_lines)
+sync\xrr_creation_rows.cpp|s_lines_second|P|both|log budget
+sync\xrr_destroyable_sync.cpp|s_destroyed_ids|L|both*|
+sync\xrr_destroyable_sync.cpp|s_pending_explosions|L|peer*|
+sync\xrr_destroyable_sync.cpp|s_peer_explosion_in_progress|X|peer|
+sync\xrr_disguise_sync.cpp|g_peer_disguise_suspicion|S|peer|host-sent value read by Lua; never reset (prior audit 3b.3)
+sync\xrr_disguise_sync.cpp|s_dcfg|P|host|config
+sync\xrr_disguise_sync.cpp|s_disguise_mem|L|host|keyed by proxy id; cleared only by the host tick with no peers
+sync\xrr_disguise_sync.cpp|s_disguise_next_tg|P|host|throttle
+sync\xrr_entity_release.cpp|s_rel_frame|F|both|frame-keyed roll
+sync\xrr_entity_release.cpp|s_rel_now|F|both|ids released this frame
+sync\xrr_entity_release.cpp|s_rel_prev|F|both|ids released last frame
+sync\xrr_entity_release.cpp|s_blk_frame|P|both|log budget
+sync\xrr_entity_release.cpp|s_blk_count|P|both|log budget
+sync\xrr_heli_sync.cpp|s_helis|L|both|also erased by heli_forget at net_Destroy
+sync\xrr_heli_sync.cpp|s_snaps|L|peer*|
+sync\xrr_heli_sync.cpp|s_pending|L|host*|
+sync\xrr_heli_sync.cpp|s_emit_accum|F|host|accumulator
+sync\xrr_heli_sync.cpp|s_last_state_ms|L|peer|host stamp of newest HELI_STATE
+sync\xrr_heli_sync.cpp|s_have_state_ms|L|peer|
+sync\xrr_item_facts_host.cpp|s_suppress|L|host|
+sync\xrr_item_facts_host.cpp|s_consume_window_until|F|host|time window
+sync\xrr_item_facts_host.cpp|s_pending_creations|L|host|item-creation queue, written from GameThread too
+sync\xrr_item_facts_host.cpp|s_pending_rejects|L|host|
+sync\xrr_item_facts_host.cpp|s_taken_parented_lines|P|host|log budget (zeroed at SE/L1)
+sync\xrr_item_facts_host.cpp|s_create_emitted|P|host|"Creation census, per world entry": logged then zeroed by reset_creation_diag
+sync\xrr_item_facts_host.cpp|s_create_offline_parent|P|host|census
+sync\xrr_item_facts_host.cpp|s_create_non_holder|P|host|census
+sync\xrr_item_facts_host.cpp|s_create_gone|P|host|census
+sync\xrr_item_facts_host.cpp|s_create_drop_lines|P|host|log budget
+sync\xrr_item_facts_peer.cpp|s_client_flags|L|peer|
+sync\xrr_item_facts_peer.cpp|s_pending_fixups|L|peer|
+sync\xrr_item_facts_peer.cpp|s_link_calls|P|peer|census: logged then zeroed by print_link_census at SE/L1
+sync\xrr_item_facts_peer.cpp|s_link_no_entity|P|peer|census
+sync\xrr_item_facts_peer.cpp|s_link_free|P|peer|census
+sync\xrr_item_facts_peer.cpp|s_link_moved|P|peer|census
+sync\xrr_item_facts_peer.cpp|s_link_mismatch|P|peer|census
+sync\xrr_item_facts_peer.cpp|s_link_refused|P|peer|census
+sync\xrr_item_facts_peer.cpp|s_link_lines|P|peer|log budget
+sync\xrr_item_facts_peer.cpp|s_pending_parented|L|peer|
+sync\xrr_item_facts_peer.cpp|s_pending_moves|L|peer|
+sync\xrr_item_facts_peer.cpp|s_move_defer_lines|P|peer|log budget
+sync\xrr_item_facts_peer.cpp|s_move_unknown_lines|P|peer|log budget
+sync\xrr_item_facts_peer.cpp|s_state_applied|P|peer|census: print_state_census at SE/L1
+sync\xrr_item_facts_peer.cpp|s_state_refused|P|peer|census
+sync\xrr_item_facts_peer.cpp|s_state_parked|P|peer|census
+sync\xrr_item_facts_peer.cpp|s_state_unloaded|P|peer|census
+sync\xrr_item_facts_peer.cpp|s_state_lines|P|peer|log budget
+sync\xrr_item_facts_peer.cpp|s_unloaded_lines|P|peer|log budget
+sync\xrr_item_se_data.cpp|s_applying|X|both|ApplyingGuard
+sync\xrr_item_se_data.cpp|s_mdata_hold_since|L|host|join hold timer
+sync\xrr_join_sync.cpp|g_xrr_pstor_dump_dropped|P|none|cvar
+sync\xrr_level_music_sync.cpp|s_sent_serial|P|host|"Process-wide like the engine's serial, so a level change needs no reset"
+sync\xrr_map_mark_sync.cpp|s_focus|R|both|other players' focus by owner; on_peer_left blanks one entry; the peer also clears it at L1
+sync\xrr_map_mark_sync.cpp|s_shown|S|both|owners with a marker; map points removed at SE
+sync\xrr_map_mark_sync.cpp|s_arrows|S|both|
+sync\xrr_map_mark_sync.cpp|s_sent|S|both|validity carried by s_sent_valid
+sync\xrr_map_mark_sync.cpp|s_sent_valid|S|both|also cleared at L1 so the first frame resends
+sync\xrr_map_mark_sync.cpp|s_seen_task|F|both|change detector
+sync\xrr_map_mark_sync.cpp|s_seen_mark|F|both|change detector
+sync\xrr_map_mark_sync.cpp|s_seen_object|F|both|change detector
+sync\xrr_mcm_sync.cpp|s_map|S|both|ROLE-SPLIT lifetime: peer overlay = session, host = its own authored config (P); XrrMcmSync::reset runs on a peer only
+sync\xrr_mcm_sync.cpp|s_pending_upsert|S|host|
+sync\xrr_mcm_sync.cpp|s_pending_remove|S|host|
+sync\xrr_mounted_gun_sync.cpp|s_guns|O|both|registered/unregistered by the guns' own spawn/destroy; no seam reset needed
+sync\xrr_mounted_gun_sync.cpp|s_firing|L|host*|
+sync\xrr_mounted_gun_sync.cpp|s_replayed|L|host|reset calls car->Action on each entry first
+sync\xrr_mounted_gun_sync.cpp|s_emit_accum|F|host|
+sync\xrr_mounted_gun_sync.cpp|s_writer|F|host|scratch writer
+sync\xrr_news_i18n.cpp|s_journal|P|none|translation ring; written from any thread under s_journal_lock
+sync\xrr_news_i18n.cpp|s_journal_head|P|none|
+sync\xrr_news_i18n.cpp|s_journal_lock|P|none|xrCriticalSection
+sync\xrr_news_i18n.cpp|s_name_map|P|none|"Persistent, unlike the ring"
+sync\xrr_news_i18n.cpp|s_name_lock|P|none|xrCriticalSection
+sync\xrr_news_i18n.cpp|s_name_cache|P|none|main-thread cache, read without the lock
+sync\xrr_news_i18n.cpp|s_name_gen|P|none|written under s_name_lock, read unlocked by decompile()
+sync\xrr_news_i18n.cpp|s_name_gen_cached|P|none|
+sync\xrr_news_i18n.cpp|s_reverse|P|none|rebuilt when language/size change
+sync\xrr_news_i18n.cpp|s_reverse_lang|P|none|
+sync\xrr_news_i18n.cpp|s_reverse_size|P|none|
+sync\xrr_npc_info_sync.cpp|s_peer_infos|S|peer|"Kept across the mirror's offline spells, erased by the host's release of the id"
+sync\xrr_npc_info_sync.cpp|s_roster|S|peer|
+sync\xrr_npc_info_sync.cpp|s_applying|X|peer|
+sync\xrr_npc_lock.cpp|s_locks|R|host|per-holder rows: release_all(conn) at DISC; also cleared at SE and L1
+sync\xrr_npc_lock.cpp|s_pending_lock_npc_id|L|peer|
+sync\xrr_npc_lock.cpp|s_pending_lock_purpose|L|peer|
+sync\xrr_npc_lock.cpp|s_host_trade_lock_npc|L|host|
+sync\xrr_npc_lock.cpp|s_trade_ui_open|L|both|UI-open flag, cleared at L1 and SE
+sync\xrr_npc_lock.cpp|s_peer_trade_granted|L|peer|
+sync\xrr_npc_lock.cpp|s_trade_watchdog_deadline|L|peer*|watchdog deadline
+sync\xrr_npc_lock.cpp|s_busy_npcs|L|peer*|
+sync\xrr_npc_lock.cpp|s_host_npc_flags|L|host|
+sync\xrr_npc_lock.cpp|s_peer_npc_flags|L|peer|
+sync\xrr_pda_role.cpp|s_host_known|W|host|"Spots ... outlive a transition but not a save load"
+sync\xrr_pda_role.cpp|s_tracked|S|peer|peer's received spots persist across LOAD_LEVEL; no LL reset
+sync\xrr_pda_role.cpp|s_pending|S|peer|
+sync\xrr_pda_role.cpp|s_last_retry_tick_ms|F|peer|throttle
+sync\xrr_pda_role.cpp|s_host_scanned|W|host|
+sync\xrr_pda_stash.cpp|s_host_known|W|host|
+sync\xrr_pda_stash.cpp|s_host_scanned|W|host|
+sync\xrr_pda_stash.cpp|s_tracked|S|peer|partially pruned at LL (invalidate_stale_stash_anchors)
+sync\xrr_pda_stash.cpp|s_pending_removal|S|peer|
+sync\xrr_pda_stash.cpp|s_parked_adds|S|peer|
+sync\xrr_pda_sterrain.cpp|s_host_known|W|host|
+sync\xrr_pda_sync.cpp|tl_in_remote_apply|X|both|thread_local scope flag
+sync\xrr_pda_sync.cpp|s_registered|P|none|"Process-lifetime: every boot's scripts register the same types again"
+sync\xrr_peer_mdata.cpp|s_applied|W|peer|disarm() at LL and SE
+sync\xrr_peer_mdata.cpp|s_armed|W|peer|
+sync\xrr_peer_mdata.cpp|s_keys|W|peer|
+sync\xrr_peer_mdata.cpp|s_subs|W|peer|
+sync\xrr_peer_mdata.cpp|s_cache|S|peer|"Keeps s_cache: after a level change's flush it is the host's live record" (disarm comment): crosses LL
+sync\xrr_peer_mdata.cpp|s_scratch|F|peer|scratch writer
+sync\xrr_peer_mdata.cpp|s_delta|F|peer|scratch writer
+sync\xrr_peer_mdata.cpp|s_next_ms|F|peer|schedule
+sync\xrr_peer_mdata.cpp|s_timing|P|none|dump flag
+sync\xrr_peer_mdata.cpp|s_sends|P|none|dump flag
+sync\xrr_peer_mdata.cpp|s_timing_reported|W|peer|
+sync\xrr_peer_mdata.cpp|s_over_cap|W|peer|
+sync\xrr_peer_mdata.cpp|s_timing_next_ms|F|peer|
+sync\xrr_peer_mdata.cpp|s_runs|W|peer|timing counters (line also declares s_total_us, s_max_us, s_key_max_us)
+sync\xrr_peer_mdata.cpp|s_key_max_name|W|peer|
+sync\xrr_peer_pstor.cpp|s_armed|W|peer|reset at LL (xrr_peer_pstor_on_level_change) and SE
+sync\xrr_peer_pstor.cpp|s_next_report_ms|F|peer|schedule
+sync\xrr_peer_pstor.cpp|s_restore_applied|W|peer|
+sync\xrr_peer_pstor.cpp|s_baseline|W|peer|
+sync\xrr_peer_pstor.cpp|s_refused|W|peer|
+sync\xrr_peer_pstor.cpp|s_count_refused|W|peer|
+sync\xrr_peer_pstor.cpp|s_host_baseline|W|peer|
+sync\xrr_peer_report.cpp|s_pr|S|peer|
+sync\xrr_peer_report.cpp|s_local_peer_vars|S|peer|"next session re-seeds from the host's restore push"
+sync\xrr_physics_sync.cpp|s_tick_eligible|F|host|tick scratch
+sync\xrr_physics_sync.cpp|s_tick_to_erase|F|host|
+sync\xrr_physics_sync.cpp|s_tick_players|F|host|
+sync\xrr_physics_sync.cpp|s_tick_writer|F|host|
+sync\xrr_possession.cpp|s_verb_moved_own|F|both|3-frame TTL, erased on lookup only
+sync\xrr_possession.cpp|s_verb_applying|X|both|
+sync\xrr_possession.cpp|s_intent_inflight|L|peer*|"pending answers died with the world"
+sync\xrr_possession.cpp|s_contended|P|both|telemetry, dumped then cleared at SE
+sync\xrr_possession.cpp|s_contended_total|P|both|telemetry
+sync\xrr_possession.cpp|s_gear_taken_at_ready|P|host|census
+sync\xrr_possession.cpp|s_gear_taken_at_load|P|host|census
+sync\xrr_possession.cpp|s_gear_probed_at_load|P|host|census
+sync\xrr_possession.cpp|s_materialize_lost|P|host|census
+sync\xrr_possession.cpp|s_promote_made|P|host|census
+sync\xrr_possession.cpp|s_promote_elsewhere|P|host|census
+sync\xrr_possession.cpp|s_promote_bundle|P|host|census
+sync\xrr_possession.cpp|s_promote_id_taken|P|host|census
+sync\xrr_possession.cpp|s_promote_failed|P|host|census
+sync\xrr_possession.cpp|s_gear_inflight|O|host*|cleared at L2 (drop_level_pending) and SE
+sync\xrr_possession.cpp|s_pending_materialize|O|host*|
+sync\xrr_possession.cpp|s_pending_avatar_drops|O|host*|holds avatar ids; cleared at SE only
+sync\xrr_possession.cpp|s_untracked_lines|P|both|log budget
+sync\xrr_possession.cpp|s_pending_settles|O|host*|
+sync\xrr_pstor_essentials.cpp|s_task_ini|P|none|"never reset (the task ltx cannot change in-process)"
+sync\xrr_pstor_essentials.cpp|s_ready|P|none|
+sync\xrr_pstor_essentials.cpp|s_sections_crc|P|none|
+sync\xrr_relation_sync.cpp|s_change_depth|X|both|
+sync\xrr_relation_sync.cpp|s_own_depth|X|both|
+sync\xrr_relation_sync.cpp|s_apply_depth|X|both|
+sync\xrr_relation_sync.cpp|s_rel_sync_slots|L|host|proxy ids; idle slots erased in the tick only
+sync\xrr_send_to_peer.cpp|s_suppressed_items|F|both|2 s TTL, erased on lookup only
+sync\xrr_squad_rows.cpp|s_lock|P|none|std::mutex
+sync\xrr_squad_rows.cpp|s_dirty|W|host|under s_lock; written from GameThread
+sync\xrr_squad_rows.cpp|s_sent_online|W|host|under s_lock
+sync\xrr_squad_rows.cpp|s_held|W|host|under s_lock
+sync\xrr_squad_rows.cpp|s_wanted|W|peer|cleared at peer ALD (xrr_peer_world_begin)
+sync\xrr_squad_rows.cpp|s_owner|W|peer|
+sync\xrr_squad_rows.cpp|s_parked|W|peer|
+sync\xrr_squad_sync.cpp|s_host|W|host|squad_srv -> last-sent state; squad ids belong to the loaded world
+sync\xrr_squad_sync.cpp|s_removed|W|host|tombstones
+sync\xrr_squad_sync.cpp|s_peer_tick|R|host|netid -> registry tick; on_peer_disconnected erases
+sync\xrr_squad_sync.cpp|s_tick|W|host|
+sync\xrr_squad_sync.cpp|s_last_scan_ms|F|host|throttle
+sync\xrr_squad_sync.cpp|s_warfare_ids|F|host|re-read at each scan pass
+sync\xrr_squad_sync.cpp|s_partial|F|host|chunked scan cursor state
+sync\xrr_squad_sync.cpp|s_scan_cursor|F|host|
+sync\xrr_squad_sync.cpp|s_pass_active|F|host|
+sync\xrr_squad_sync.cpp|s_reg|S|peer|registry with map spots and beacons; LL only drops anchors (invalidate_local_anchors)
+sync\xrr_squad_sync.cpp|s_comm_to_squad|S|peer|
+sync\xrr_squad_sync.cpp|s_last_render_ms|F|peer|throttle
+sync\xrr_tag_sync.cpp|s_tags|L|both|ONLY kind-1 (object) tags erased at L1; point pings survive to SE
+sync\xrr_tag_sync.cpp|s_arrows_dirty|F|both|
+sync\xrr_telekinesis_sync.cpp|s_host_grabs|L|host|written from GameThread (monster ability sends)
+sync\xrr_telekinesis_sync.cpp|s_peer_grabs|O|peer|effects on mirrors; stopped then cleared
+sync\xrr_teleport_sync.cpp|s_dedup|S|both|
+sync\xrr_trade_sync.cpp|s_trade_open_pending|L|peer|
+sync\xrr_trade_sync.cpp|s_stock_pending_npc|L|peer|
+sync\xrr_trade_sync.cpp|s_synced_traders|L|peer|
+sync\xrr_trade_sync.cpp|s_stock_request_sent_ms|L|peer|
+sync\xrr_trade_sync.cpp|s_pending_trade_npc|L|peer|
+sync\xrr_trade_sync.cpp|s_trade_suppressed_items|F|both|2 s TTL, erased on lookup only
+sync\xrr_vehicle_sync.cpp|s_wanted|R|both|netid -> seat; erased at DISC
+sync\xrr_vehicle_sync.cpp|s_any_seated|L|both|
+sync\xrr_vehicle_sync.cpp|s_must_leave|L|peer|
+sync\xrr_vehicle_sync.cpp|s_saved_seat|?|both|save-to-next-load lifetime: "Outlives the transition's own reset: the reattach that reads it comes after"
+sync\xrr_vehicle_sync.cpp|s_cars|L|both|PARTIAL reset: rows with spawned=true are kept and re-defaulted ("A solo game may go on with these cars")
+sync\xrr_vehicle_sync.cpp|s_state_writer|F|both|scratch writer
+sync\xrr_vehicle_sync.cpp|s_damage_writer|F|both|scratch writer
+sync\xrr_vehicle_sync.cpp|s_damage_mismatch_logged|P|both|log latch
+sync\xrr_vehicle_sync.cpp|s_relay|F|both|scratch
+sync\xrr_vehicle_sync.cpp|s_housekeep_accum|F|both|accumulator
+sync\xrr_world_mdata.cpp|s_armed|S|host|
+sync\xrr_world_mdata.cpp|s_arm_failed|S|host|
+sync\xrr_world_mdata.cpp|s_next_ms|F|host|schedule
+sync\xrr_world_mdata.cpp|s_rot|S|host|rotation cursor over s_keys
+sync\xrr_world_mdata.cpp|s_keys|S|host|
+sync\xrr_world_mdata.cpp|s_cache|S|host|"bytes peers were last sent"
+sync\xrr_world_objects.cpp|s_pending_fixups|L|both*|
+sync\xrr_world_rows.cpp|g_xrr_rows_codec|P|none|cvar
+sync\xrr_world_rows.cpp|g_xrr_rows_drop_chunk|P|none|debug cvar, self-disarming
+sync\xrr_world_rows.cpp|s_cut|X|host|open cut of one batch (XrrWorldRowsBatch); also reset at SE
+sync\xrr_world_rows.cpp|s_batch_depth|X|host|batch depth count
+sync\xrr_world_rows.cpp|s_row_owned|W|peer|"a recycled id must not inherit host ownership"; rewritten by each rows build
+sync\xrr_world_rows.cpp|s_row_data_kept|W|peer|"until a boot or a move"
+sync\xrr_world_rows.cpp|s_peer|W|peer|rows receive state machine
+sync\xrr_world_seed.cpp|s_se_dirty|W|host|"outlive a transition but not a save load"
+sync\xrr_world_seed.cpp|s_se_last_sent|W|host|
+sync\xrr_world_seed.cpp|s_se_last_flush_ms|F|host|throttle
+sync\xrr_world_seed.cpp|s_pending_blobs|W|peer|
+sync\xrr_world_seed.cpp|s_postload_frames|W|peer|frames since this world loaded
+sync\xrr_world_seed.cpp|s_pending_mutations|W|peer|
+sync\xrr_wounded.cpp|s_wounded|A|both|the LOCAL player; ASP re-derives it, SE exits it
+sync\xrr_wounded.cpp|s_debug|P|none|console-armed
+sync\xrr_wounded.cpp|s_weapons_blocked|A|both|
+sync\xrr_wounded.cpp|s_thd_overridden|A|both|actor's two-hits-death values; NOT reset at ASP (only by the condition update)
+sync\xrr_wounded.cpp|s_pipeline_hp|A|both|reset to -1 at ASP
+sync\xrr_wounded.cpp|s_hit_credit|A|both|
+sync\xrr_wounded.cpp|s_wounded_netids|S|both|entries erased per peer at DISC (on_peer_left); cleared at SE and ASP
+sync\xrr_wounded.cpp|s_key_held|A|both|
+sync\xrr_wounded.cpp|s_hold_was_valid|A|both|forget_hold at ASP, end_hold at SE
+sync\xrr_wounded.cpp|s_hold_start_ms|A|both|validity carried by s_hold_was_valid
+sync\xrr_wounded.cpp|s_hold_target|A|both|
+sync\xrr_wounded.cpp|s_hold_medkit|A|both|
+sync\xrr_wounded.cpp|s_request_pending|S|both|rescue request to another player
+sync\xrr_wounded.cpp|s_request_target|S|both|
+sync\xrr_wounded.cpp|s_request_medkit|S|both|validity carried by s_request_pending
+sync\xrr_wounded.cpp|s_request_deadline_ms|S|both|validity carried by s_request_pending
+sync\xrr_wounded.cpp|s_pick_target|F|both|crosshair pick, grace window
+sync\xrr_wounded.cpp|s_pick_ok_ms|F|both|
+sync\xrr_wounded.cpp|s_pick_anchor|F|both|
+sync\xrr_wounded.cpp|s_entry_check_pending|A|both|reset to TRUE (not default) at ASP
+sync\xrr_wounded.cpp|s_hud|F|both|rebuilt per frame
+sync\xrr_wounded.cpp|s_rule_rescue|F|both|"Cached per frame"
+sync\xrr_wounded_view.cpp|s_active|A|both|zoom effector on the local actor
+sync\xrr_wounded_view.cpp|s_hid_detector|A|both|
+sync\xrr_wounded_view.cpp|s_zoom_alive|A|both|owned by the camera manager's effector lifetime
+sync\xrr_wounded_view.cpp|s_tune|A|both|
+sync\xrr_wounded_view.cpp|s_target_id|A|both|
+sync\xrr_wounded_view.cpp|s_anchor_local|A|both|
+sync\xrr_wounded_view.cpp|s_anchor_world|A|both|"the ease-out outlives the target"
+sync\xrr_wounded_view.cpp|s_phase|A|both|
+sync\xrr_wounded_view.cpp|s_hud_fov|A|both|
+sync\xrr_wounded_view.cpp|s_snd|P|both|ref_sound, released at SHUT
+sync\xrr_wounded_view.cpp|s_snd_loaded|P|both|
+sync\xrr_zone_state_sync.cpp|s_pending|O|peer|"the spawn, release or level change retires every entry"; reset at L2 deliberately ("so quit-to-menu and save-load clear it too")
+ui\xrr_nameplates.cpp|s_head_bone_cache|O|both|object id -> head bone; cleared at SE only
+ui\xrr_nameplates.cpp|s_show_names|P|none|std::atomic, read by the render
+ui\xrr_tag_render.cpp|s_aim_fade|F|both|
+ui\xrr_tag_render.cpp|s_icon_neutral|P|both|UI resource; xr_delete at SE and L1, recreated lazily
+ui\xrr_tag_render.cpp|s_icon_hostile|P|both|UI resource
+ui\xrr_tag_render.cpp|s_head_bone_cache|O|both|object id -> head bone; cleared at SE and L1
+ui\xrr_wounded_render.cpp|s_shader|P|both|ui_shader; xr_delete at SE, recreated lazily

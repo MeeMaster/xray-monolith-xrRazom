@@ -1,0 +1,400 @@
+file	line	name	type_bucket	class	role	reset_today	reset_by	partial	mismatch	note
+ai\xrr_ai_broadcast.cpp	54	s_tick_tx	container	F	host	SE(lua),GL,HLC,HSL,LL(GL)	XrrAiBroadcast::reset			tick scratch kept for capacity; XrrAiBroadcast::reset clears it
+ai\xrr_ai_broadcast.cpp	55	s_tick_eligible	container	F	host	SE(lua),GL,HLC,HSL,LL(GL)	XrrAiBroadcast::reset			tick scratch
+ai\xrr_ai_broadcast.cpp	56	s_tick_to_prune	container	F	host	SE(lua),GL,HLC,HSL,LL(GL)	XrrAiBroadcast::reset			tick scratch
+core\xrr_id_space.cpp	127	s_host_leases	container	R	host	SE,ALD,DISC	xrr::idspace::host_reserve_lease_records_after_load			per-peer lease rows: host_free_lease at DISC, host_free_all_leases at SE
+core\xrr_id_space.cpp	130	s_host_lease_owner	container	R	host	SE,ALD,DISC	xrr::idspace::host_reserve_lease_records_after_load			reverse index of s_host_leases, erased with it
+core\xrr_id_space.cpp	133	s_peer_pool	container	W	peer	SE,GL,LL(GL)	xrr::idspace::peer_apply_lease_grant,xrr::idspace::peer_clear_lease_pool			ids reserved in this world's generator
+core\xrr_id_space.cpp	136	s_world_gen	scalar	P	peer	-				monotonic generation counter, never reset by design (compared against s_pool_world_gen)
+core\xrr_id_space.cpp	137	s_pool_world_gen	scalar	W	peer	-	xrr::idspace::peer_apply_lease_grant		missing SE; missing LL (peer world end)	stamped at grant; meaningful only while the pool is non-empty; never reset
+core\xrr_id_space.cpp	140	s_peer_lease_stash	container	W	peer	SE	xrr::idspace::peer_drop_stashed_lease		missing LL (peer world end)	belongs to the NEXT world: deliberately not cleared by peer_clear_lease_pool (comment at declaration)
+core\xrr_id_space.cpp	141	s_peer_pool_granted_total	scalar	W	peer	SE,GL,LL(GL)	xrr::idspace::peer_clear_lease_pool			"across the current world-entry"; logged then zeroed by peer_clear_lease_pool
+core\xrr_id_space.cpp	142	s_peer_starved_mints	scalar	W	peer	SE,GL,LL(GL)	xrr::idspace::peer_clear_lease_pool			logged then zeroed by peer_clear_lease_pool
+core\xrr_id_space.cpp	143	s_peer_refill_in_flight	scalar	W	peer	SE,GL,LL(GL)	xrr::idspace::peer_apply_lease_grant,xrr::idspace::peer_clear_lease_pool,xrr_lease_draw			
+core\xrr_id_space.cpp	144	s_peer_refill_asked_frame	scalar	F	peer	-	xrr_lease_draw			frame stamp, self-expiring
+core\xrr_id_space.cpp	150	s_world_ids_prepared	scalar	W	peer	SE,LL	xrr::idspace::peer_prepare_world_ids,xrr::idspace::peer_reset_world_ids_latch			boot latch
+core\xrr_id_space.cpp	151	s_lease_from_queue	scalar	W	peer	SE,LL	xrr::idspace::peer_reset_world_ids_latch,xrr::idspace::peer_stash_queued_lease			"this boot's lease came from the await step"
+core\xrr_script_rewrite.cpp	21	g_rewrites	container	P	none	-				config table, loaded once
+core\xrr_script_rewrite.cpp	22	g_loaded	scalar	P	none	-	load_rewrites			
+core\xrr_settings.cpp	16	g_xrr_flags	scalar	P	none	-				cvar
+core\xrr_settings.cpp	17	g_xrr_host_lan_port	scalar	P	none	-				cvar
+core\xrr_settings.cpp	18	g_xrr_max_players	scalar	P	none	-				cvar
+core\xrr_settings.cpp	19	g_xrr_teleport_radius	scalar	P	none	-				cvar
+core\xrr_settings.cpp	20	g_xrr_gather_radius	scalar	P	none	-				cvar
+core\xrr_settings.cpp	21	g_xrr_tag_duration	scalar	P	none	-				cvar
+core\xrr_settings.cpp	22	g_xrr_player_name	container	P	none	-				cvar
+mirror\xrr_mirror_apply.cpp	15	s_last_ability	container	O	peer	SE,L2	xrr_clear_monster_ability_state			keyed by mirror id
+mirror\xrr_mirror_apply.cpp	16	s_shield_particle_time	container	O	peer	SE,L2	xrr_clear_monster_ability_state			keyed by mirror id
+mirror\xrr_mirror_apply.cpp	31	s_bulk_tl	struct/object	O	peer	SE,L2	xrr_clear_monster_ability_state			bulk-update timeline, reset with the ability state
+mirror\xrr_mirror_registry.cpp	274	s_peer_world	scalar	O	peer	L2,ALD	xrr_peer_world_begin,xrr_peer_world_end			set TRUE at ALD (start of lifetime), cleared at L2; must outlive L1 (comment in reset_level_state)
+mirror\xrr_mirror_registry.cpp	275	s_task_shadows	container	O	peer	L2	xrr_peer_world_end			task-shadow creature ids
+mirror\xrr_mirror_registry.cpp	277	s_shadow_create_armed	scalar	X	peer	-	Armed,xrr_create_task_shadow,xrr_task_shadow_on_added,~Armed			armed for one spawn_item
+mirror\xrr_mirror_registry.cpp	278	s_host_death_id	scalar	X	peer	-	XrrHostDeathScope::~XrrHostDeathScope,m_prev			XrrHostDeathScope saves/restores
+mirror\xrr_mirror_registry.cpp	451	s_client_create_gate	scalar	S	peer	SE	xrr_set_client_alife_create_gate			cleared by Lua cleanup SetClientCreateGate(false); "a VM restart doesn't reset this static"
+mirror\xrr_mirror_registry.cpp	461	s_create_blk_frame	scalar	P	peer	-	xrr_client_alife_create_blocked			log budget
+mirror\xrr_mirror_registry.cpp	462	s_create_blk_count	scalar	P	peer	-	xrr_client_alife_create_blocked			log budget
+mirror\xrr_mirror_registry.cpp	844	s_crow_set	container	F	both	-	xrr_crow_set_clear,xrr_crow_set_rebuild			rebuilt every frame
+mirror\xrr_mirror_spawn.cpp	534	s_row_drop_lines	scalar	P	peer	-				log budget
+net\xrr_item_intent_send.cpp	467	s_fired_weapons	container	S	peer	SE	xrr_item_sent_caps_clear			weapon ids mid-burst; FireEnd retires each entry
+net\xrr_item_intent_send.cpp	616	s_pending_parts_resync	container	L	both*	-	xrr_tick_pending_parts_resync		not in L1; missing SE	item ids queued for a resync; its in-tick session-end clear is unreachable (prior audit 3b.1)
+net\xrr_item_intent_send.cpp	681	s_item_condition_sent	container	S	peer	SE	xrr_item_sent_caps_clear			last-sent condition per item id; ids travel with the actor across a level change
+net\xrr_link.cpp	10	s_instance	struct/object	P	none	-	XrrLink::XrrLink,XrrLink::~XrrLink			
+net\xrr_link.cpp	88	s_overlay_join	struct/object	P	none	-				Steam callback listener; disarm() must run before SteamAPI_Shutdown
+net\xrr_net_health.cpp	42	s_conns	container	R	both	SE	clear			per-connection; evaluate() prunes absent conns every window, clear() at SE
+net\xrr_net_health.cpp	53	s_entries	struct/object	F	both	-				render rows rebuilt per evaluate()
+net\xrr_net_health.cpp	54	s_entry_count	scalar	F	both	SE	clear,evaluate			
+net\xrr_net_health.cpp	56	s_show	scalar	P	none	-	set_show			UI toggle
+net\xrr_net_health.cpp	59	s_next_ms	scalar	P	both	SE	clear,try_consume_window			throttle
+net\xrr_net_level_change.cpp	50	s_host_transition	struct/object	S	host	SE,L1,HLC,HSL,LL,DISC	xrr_host_transition_reset	L1 = reset_for_level (2 fields); DISC = drop_conn/clear_redirects	extra HLC/HSL/L1	object with mixed-lifetime members: reset() at SE, reset_for_level() at L1 (skips m_post_transition, m_in_flight, m_resume_at, m_peerdb_keep_live, redirects, save-load notify)
+net\xrr_net_manager.cpp	84	s_instance	struct/object	P	none	SHUT	XrrNetManager::destroy,XrrNetManager::instance			
+net\xrr_net_manager.cpp	209	s_host_menu_block	scalar	F	host	-	xrr_arm_host_menu_block,xrr_clear_host_menu_block,xrr_host_menu_blocked			30 s TTL; cleared by CGamePersistent::game_loaded, crosses HSL deliberately
+net\xrr_net_manager.cpp	210	s_host_menu_block_until	scalar	F	host	-	xrr_arm_host_menu_block			
+net\xrr_net_manager.cpp	236	s_peer_dialog_active	scalar	X	peer	-	xrr_set_peer_dialog_active			set and cleared inside one Lua callback
+net\xrr_net_manager.cpp	1298	s_xrr_always_active_forced	scalar	S	both	SE	xrr_force_always_active,xrr_restore_always_active			set at SB, restored at SE (restores a console var)
+net\xrr_net_manager.cpp	1299	s_xrr_always_active_prev	scalar	S	both	-	xrr_force_always_active		missing SE	
+net\xrr_net_rpc.cpp	67	g_xrr_rpc_stats	scalar	P	none	-				cvar
+net\xrr_net_rpc.cpp	183	s_rpc_stats	struct/object	P	both	-				counters, never reset
+net\xrr_net_rpc.cpp	230	s_rpc_out_stats	struct/object	P	both	-				counters, never reset
+net\xrr_net_rpc.cpp	246	s_cur_recv_ms	scalar	X	both	-	XrrRpcDispatcher::dispatch_one			the message dispatch_one is running
+net\xrr_net_rpc.cpp	247	s_cur_seq	scalar	X	both	-	XrrRpcDispatcher::dispatch_one			
+net\xrr_net_rpc.cpp	252	s_drop_all_seq	scalar	P	peer	-	XrrRpcDispatcher::requeue_superseded_boot			monotonic watermark, "Never reset" (comment)
+net\xrr_net_rpc.cpp	253	s_drop_nonworld_seq	scalar	P	peer	-				monotonic watermark, "Never reset"
+net\xrr_net_script.cpp	142	s_players	struct/object	P	none	-				stateless facade
+net\xrr_net_script.cpp	143	s_mirrors	struct/object	P	none	-				stateless facade
+net\xrr_net_script.cpp	144	s_alife	struct/object	P	none	-				stateless facade
+net\xrr_net_script.cpp	145	s_world	struct/object	P	none	-				stateless facade
+net\xrr_net_script.cpp	146	s_mcm	struct/object	P	none	-				stateless facade
+net\xrr_net_script.cpp	147	s_pda	struct/object	P	none	-				stateless facade
+net\xrr_perf_probe.cpp	8	g_xrr_perf_probe	scalar	P	none	-				cvar
+net\xrr_perf_probe.cpp	10	g_xrr_perf_stutter_ms	scalar	P	none	-				cvar
+net\xrr_perf_probe.cpp	73	g_probe	struct/object	P	none	-				probe accumulators
+net\xrr_rpc_join.cpp	47	s_world_entry	struct/object	S	peer	SE,L1,HLC,HSL,LL	xrr_world_entry_reset	L1 = reset_for_level (3 fields)	extra L1/LL	object with mixed-lifetime members: reset() at SE keeps m_coop_boot_latch (conditionally), m_host_auto_attempted, m_shroud_on; reset_for_level() at L1 clears 3 fields only
+net\xrr_rpc_join.cpp	107	s_applying_remote_info_portion	scalar	X	both	-	InfoPortionApplyScope,~InfoPortionApplyScope			
+net\xrr_rpc_monster_ability.cpp	138	s_psy_hit_active	scalar	O	peer	L2	cleanup_psy_hit,xrr_apply_monster_ability_effect			camera effector + input block on the local actor; cleanup undoes them
+net\xrr_rpc_monster_ability.cpp	139	s_vampire_active	scalar	O	peer	L2	cleanup_vampire,xrr_apply_monster_ability_effect			as above
+net\xrr_rpc_monster_ability.cpp	154	s_active_waves	container	O	peer	L2	xrr_cleanup_monster_ability_effects			particles of the dying world
+net\xrr_rpc_monster_ability.cpp	189	s_timed_particles	container	O	peer	L2	xrr_cleanup_monster_ability_effects			raw particle pointers; "Drop, never Destroy" at L2
+net\xrr_rpc_monster_ability.cpp	191	s_tube_start	engine/sync-object	P	peer	-				ref_sound, released at SHUT
+net\xrr_rpc_monster_ability.cpp	192	s_tube_pull	engine/sync-object	P	peer	-				ref_sound
+net\xrr_rpc_monster_ability.cpp	193	s_tube_hit_left	engine/sync-object	P	peer	-				ref_sound
+net\xrr_rpc_monster_ability.cpp	194	s_tube_hit_right	engine/sync-object	P	peer	-				ref_sound
+net\xrr_rpc_npc_hit.cpp	76	s_declared	pointer	X	peer	-	xrr_on_mirror_hit			"current across raise_before_hit"
+net\xrr_rpc_player_sync.cpp	662	s_inv_remove_noop_lines	scalar	P	both	-				log budget
+net\xrr_rpc_world.cpp	44	s_pending_news_sound	container	F	both	-	xrr_set_news_sound,xrr_tick_pending_news			handed to the next news tick
+net\xrr_rpc_world.cpp	58	s_pending_news	container	F	both	-	xrr_tick_pending_news			drained by its tick
+net\xrr_rpc_world.cpp	108	s_news_suppress_depth	scalar	X	both	-				depth count
+net\xrr_rpc_world.cpp	109	s_news_share_depth	scalar	X	both	-				depth count
+net\xrr_rpc_world.cpp	121	s_origin_scripts	container	?	none	-	xrr_news_origins_clear			Lua-VM lifetime: cleared by xrr_news_origins_clear from xrr_script_register; the VM is none of the five lifetimes
+net\xrr_rpc_world.cpp	122	s_origin_functions	container	?	none	-	xrr_news_origins_clear			Lua-VM lifetime, as above
+net\xrr_time_authority.cpp	21	s_time_sync_apply	scalar	X	peer	-	XrrTimeSyncApplyGuard::~XrrTimeSyncApplyGuard,m_prev			guard
+net\xrr_time_authority.cpp	22	s_armed_reason	scalar	S	peer	SE	xrr_time_advance_arm,xrr_time_advance_blocked,xrr_time_advance_disarm,xrr_time_authority_reset			"DLL statics outlive the script VM" (bridge comment on xrr_time_authority_reset)
+net\xrr_time_authority.cpp	24	s_next_block_log_ms	scalar	P	peer	SE	xrr_time_advance_blocked,xrr_time_authority_reset			log throttle (reset at SE anyway)
+net\xrr_time_authority.cpp	25	s_next_tf_block_log_ms	scalar	P	peer	SE	xrr_time_authority_reset,xrr_time_factor_blocked			log throttle (reset at SE anyway)
+net\xrr_time_authority.cpp	32	s_last_advance	container	R	host	SE	xrr_time_authority_reset			keyed by sender conn; no DISC prune, cleared at SE
+net\xrr_transport.cpp	25	g_mode	struct/object	P	none	-	init,shutdown			transport
+net\xrr_transport.cpp	26	g_lan_id	scalar	P	none	-	ensure_lan_id			user-scoped id
+net\xrr_transport.cpp	27	g_lan_id_loaded	scalar	P	none	-	ensure_lan_id			
+net\xrr_transport.cpp	31	g_pump	engine/sync-object	P	none	-	start_pump,stop_pump			heap-held thread
+net\xrr_transport.cpp	32	g_pump_running	engine/sync-object	P	none	-	start_pump,stop_pump			atomic
+player\xrr_avatar_prop.cpp	8	g_xrr_trace_prop_sync	scalar	P	none	-				cvar
+player\xrr_peer_proxy.cpp	43	s_host_actor_wire_id	scalar	W	host	SE,ALD	host_actor_wire_id,xrr_proxy_drop_host_actor_wire_id			"0 = not minted yet for this world entry"; dropped at SE and at host ALD
+player\xrr_player_roster.cpp	21	s_table	container	S	both	SE	send_table,xrr_player_roster_receive,xrr_player_roster_reset			
+player\xrr_player_sync.cpp	43	g_xrr_player_sync_ms	scalar	P	none	-				cvar
+player\xrr_player_sync.cpp	51	s_player_sync	struct/object	L	both	SE,GL,HLC,HSL,LL(GL)	xrr_player_sync_reset			comment says process-lived with an explicit session reset; reset at SE, GL(false), HLC, HSL
+sync\xrr_achievement_sync.cpp	11	s_applying_remote_achievement	scalar	X	both	-	AchievementApplyScope,~AchievementApplyScope			
+sync\xrr_alife_send.cpp	453	s_build_active	scalar	X	peer	-	xrr_peer_build_begin,xrr_peer_build_end			between build_begin/end
+sync\xrr_alife_teleport.cpp	24	s_moving	scalar	X	host	-	xrr_alife_teleport_host			
+sync\xrr_alife_teleport.cpp	25	s_in_change_hook	scalar	X	both	-	xrr_set_level_change_hook_active			
+sync\xrr_alife_teleport.cpp	26	s_keep_holder	scalar	X	both	-	xrr_alife_teleport_keep_holder,xrr_on_level_change_holder			
+sync\xrr_artifact_sync.cpp	21	s_pos_accum	scalar	F	host	SE,L1,HLC,HSL,LL	xrr_artifact_sync_clear			accumulator
+sync\xrr_artifact_sync.cpp	23	s_known_artifacts	container	L	both*	SE,L1,HLC,HSL,LL	xrr_artifact_sync_clear			artifact ids
+sync\xrr_artifact_sync.cpp	28	s_art_sent	container	L	host	SE,L1,HLC,HSL,LL	xrr_artifact_sync_clear			per-artifact last sent
+sync\xrr_artifact_sync.cpp	44	s_remote_reveals	container	L	peer*	SE,L1,HLC,HSL,LL	xrr_artifact_sync_clear			
+sync\xrr_artifact_sync.cpp	67	s_last_beep_send	scalar	P	both	SE,L1,HLC,HSL,LL	xrr_artifact_sync_clear,xrr_on_detector_beep			throttle
+sync\xrr_artifact_sync.cpp	70	s_beep_snd	engine/sync-object	P	both	SE,L1,HLC,HSL,LL,SHUT	xrr_artifact_release_sound			ref_sound; released at SE, L1 and SHUT, reloaded lazily
+sync\xrr_artifact_sync.cpp	71	s_beep_loaded	scalar	P	both	SE,L1,HLC,HSL,LL,SHUT	ensure_beep_sound,xrr_artifact_release_sound			
+sync\xrr_artifact_sync.cpp	253	s_last_reveal_ping	scalar	P	both	SE,L1,HLC,HSL,LL	xrr_artifact_sync_clear,xrr_reveal_keepalive			throttle
+sync\xrr_chat.cpp	23	s_lines	container	S	both	SE	xrr_chat_clear			"chat survives level transitions" (xrr_chat.h)
+sync\xrr_chat.cpp	24	s_input_open	scalar	S	both	SE	xrr_chat_clear,xrr_chat_set_input_open			
+sync\xrr_chat.cpp	29	s_snd	engine/sync-object	P	both	SHUT	xrr_chat_release_sound			ref_sound, released at SHUT
+sync\xrr_chat.cpp	30	s_snd_loaded	scalar	P	both	SHUT	play_recv_blip,xrr_chat_release_sound			
+sync\xrr_chat.cpp	31	s_sound_on	scalar	P	none	-	xrr_chat_set_sound			cvar
+sync\xrr_chat.cpp	32	s_last_snd	scalar	P	both	-	play_recv_blip			throttle
+sync\xrr_container_intent.cpp	30	s_suppressed_items	container	F	peer*	-				2 s TTL by item id, erased on lookup only
+sync\xrr_container_intent.cpp	126	s_window_creates	container	L	peer	-	xrr_tick_window_creates		not in L1; missing SE	queue of item ops; self-clears in its tick when the guard fails, no seam reset
+sync\xrr_container_intent.cpp	193	s_pending_take_batches	container	L	peer	-	xrr_tick_intent_takes		not in L1; missing SE	as above
+sync\xrr_container_sync.cpp	35	s_pending_refresh	container	L	both*	SE,L1,HLC,HSL,LL	xrr_clear_synced_containers			
+sync\xrr_container_sync.cpp	85	s_deferred_box_sends	container	L	both*	SE,L1,HLC,HSL,LL	xrr_clear_synced_containers			
+sync\xrr_container_sync.cpp	149	s_pending_props	container	L	both*	SE,L1,HLC,HSL,LL	xrr_clear_synced_containers			
+sync\xrr_container_sync.cpp	332	s_deferred_trader_ready	container	L	both*	SE,L1,HLC,HSL,LL	xrr_clear_synced_containers			
+sync\xrr_container_sync.cpp	424	s_synced_containers	container	L	peer*	SE,L1,HLC,HSL,LL	xrr_clear_synced_containers			wire id -> reply time
+sync\xrr_container_sync.cpp	425	s_open_partner	scalar	L	both*	SE,L1,HLC,HSL,LL	xrr_clear_synced_containers,xrr_note_open_partner			
+sync\xrr_corpse_sync.cpp	60	s_tick_players	container	F	host	SE,L1,GL,HLC,HSL,LL	XrrCorpseBroadcast::reset			tick scratch kept for capacity
+sync\xrr_corpse_sync.cpp	61	s_tick_to_erase	container	F	host	SE,L1,GL,HLC,HSL,LL	XrrCorpseBroadcast::reset			
+sync\xrr_corpse_sync.cpp	62	s_tick_states	container	F	host	SE,L1,GL,HLC,HSL,LL	XrrCorpseBroadcast::reset			
+sync\xrr_corpse_sync.cpp	63	s_tick_writer	container	F	host	-				
+sync\xrr_creation_rows.cpp	31	s_pending	container	W	host	SE,HSL	xrr_creation_rows_clear,xrr_creation_rows_host_tick			"outlive a transition but not a save load" (xrr_level_on_host_save_load); also pushed from the game thread
+sync\xrr_creation_rows.cpp	52	s_stats	struct/object	P	both	-	log_stats_once_a_second			log stats, zeroed by its own once-a-second log
+sync\xrr_creation_rows.cpp	303	s_parked	container	W	peer	SE,RB	xrr::creationrows::peer_drop_pending			
+sync\xrr_creation_rows.cpp	310	s_noop_lines	scalar	P	both	-	line_budget			log budget (line also declares s_drop_lines)
+sync\xrr_creation_rows.cpp	311	s_lines_second	scalar	P	both	-	line_budget			log budget
+sync\xrr_destroyable_sync.cpp	23	s_destroyed_ids	container	L	both*	SE,L1,HLC,HSL,LL	xrr_destroyed_clear			
+sync\xrr_destroyable_sync.cpp	33	s_pending_explosions	container	L	peer*	SE,L1,HLC,HSL,LL	xrr_destroyed_clear			
+sync\xrr_destroyable_sync.cpp	45	s_peer_explosion_in_progress	scalar	X	peer	-	replay_explosion			
+sync\xrr_disguise_sync.cpp	272	g_peer_disguise_suspicion	scalar	S	peer	-	xrr_handle_disguise_suspicion		missing SE	host-sent value read by Lua; never reset (prior audit 3b.3)
+sync\xrr_disguise_sync.cpp	316	s_dcfg	struct/object	P	host	-				config
+sync\xrr_disguise_sync.cpp	343	s_disguise_mem	container	L	host	-	xrr_disguise_host_tick		not in L1; missing SE	keyed by proxy id; cleared only by the host tick with no peers
+sync\xrr_disguise_sync.cpp	344	s_disguise_next_tg	scalar	P	host	-	xrr_disguise_host_tick			throttle
+sync\xrr_entity_release.cpp	36	s_rel_frame	scalar	F	both	-	rel_roll			frame-keyed roll
+sync\xrr_entity_release.cpp	37	s_rel_now	container	F	both	-	rel_roll			ids released this frame
+sync\xrr_entity_release.cpp	38	s_rel_prev	container	F	both	-	rel_roll			ids released last frame
+sync\xrr_entity_release.cpp	132	s_blk_frame	scalar	P	both	-	blk_roll			log budget
+sync\xrr_entity_release.cpp	133	s_blk_count	scalar	P	both	-	blk_roll			log budget
+sync\xrr_heli_sync.cpp	25	s_helis	container	L	both	SE,L1,HLC,HSL,LL	xrr_heli_sync_reset			also erased by heli_forget at net_Destroy
+sync\xrr_heli_sync.cpp	42	s_snaps	container	L	peer*	SE,L1,HLC,HSL,LL	xrr_heli_sync_reset			
+sync\xrr_heli_sync.cpp	45	s_pending	container	L	host*	SE,L1,HLC,HSL,LL	xrr_heli_sync_reset			
+sync\xrr_heli_sync.cpp	47	s_emit_accum	scalar	F	host	SE,L1,HLC,HSL,LL	xrr_heli_sync_reset			accumulator
+sync\xrr_heli_sync.cpp	50	s_last_state_ms	scalar	L	peer	SE,L1,HLC,HSL,LL	xrr_handle_heli_state,xrr_heli_sync_reset			host stamp of newest HELI_STATE
+sync\xrr_heli_sync.cpp	51	s_have_state_ms	scalar	L	peer	SE,L1,HLC,HSL,LL	xrr_handle_heli_state,xrr_heli_sync_reset			
+sync\xrr_item_facts_host.cpp	49	s_suppress	container	L	host	SE,L1,HLC,HSL,LL	xrr_item_facts_host_clear			
+sync\xrr_item_facts_host.cpp	98	s_consume_window_until	scalar	F	host	SE,L1,HLC,HSL,LL	xrr_arm_quest_consume_window,xrr_item_facts_host_clear			time window
+sync\xrr_item_facts_host.cpp	197	s_pending_creations	container	L	host	SE,L1,HLC,HSL,LL	xrr_item_facts_host_clear			item-creation queue, written from GameThread too
+sync\xrr_item_facts_host.cpp	205	s_pending_rejects	container	L	host	SE,L1,HLC,HSL,LL	xrr_item_facts_host_clear			
+sync\xrr_item_facts_host.cpp	537	s_taken_parented_lines	scalar	P	host	SE,L1,HLC,HSL,LL	xrr_item_facts_host_clear			log budget (zeroed at SE/L1)
+sync\xrr_item_facts_host.cpp	673	s_create_emitted	scalar	P	host	SE,L1,HLC,HSL,LL	reset_creation_diag			"Creation census, per world entry": logged then zeroed by reset_creation_diag
+sync\xrr_item_facts_host.cpp	674	s_create_offline_parent	scalar	P	host	SE,L1,HLC,HSL,LL	reset_creation_diag			census
+sync\xrr_item_facts_host.cpp	675	s_create_non_holder	scalar	P	host	SE,L1,HLC,HSL,LL	reset_creation_diag			census
+sync\xrr_item_facts_host.cpp	676	s_create_gone	scalar	P	host	SE,L1,HLC,HSL,LL	reset_creation_diag			census
+sync\xrr_item_facts_host.cpp	677	s_create_drop_lines	scalar	P	host	SE,L1,HLC,HSL,LL	reset_creation_diag			log budget
+sync\xrr_item_facts_peer.cpp	105	s_client_flags	container	L	peer	SE,L1,HLC,HSL,LL	xrr_item_facts_peer_clear			
+sync\xrr_item_facts_peer.cpp	115	s_pending_fixups	container	L	peer	SE,L1,HLC,HSL,LL	xrr_item_facts_peer_clear			
+sync\xrr_item_facts_peer.cpp	258	s_link_calls	scalar	P	peer	SE,L1,HLC,HSL,LL	print_link_census			census: logged then zeroed by print_link_census at SE/L1
+sync\xrr_item_facts_peer.cpp	259	s_link_no_entity	scalar	P	peer	SE,L1,HLC,HSL,LL	print_link_census			census
+sync\xrr_item_facts_peer.cpp	260	s_link_free	scalar	P	peer	SE,L1,HLC,HSL,LL	print_link_census			census
+sync\xrr_item_facts_peer.cpp	261	s_link_moved	scalar	P	peer	SE,L1,HLC,HSL,LL	print_link_census			census
+sync\xrr_item_facts_peer.cpp	262	s_link_mismatch	scalar	P	peer	SE,L1,HLC,HSL,LL	print_link_census			census
+sync\xrr_item_facts_peer.cpp	263	s_link_refused	scalar	P	peer	SE,L1,HLC,HSL,LL	print_link_census			census
+sync\xrr_item_facts_peer.cpp	264	s_link_lines	scalar	P	peer	SE,L1,HLC,HSL,LL	print_link_census			log budget
+sync\xrr_item_facts_peer.cpp	377	s_pending_parented	container	L	peer	SE,L1,HLC,HSL,LL	xrr_item_facts_peer_clear			
+sync\xrr_item_facts_peer.cpp	491	s_pending_moves	container	L	peer	SE,L1,HLC,HSL,LL	xrr_item_facts_peer_clear			
+sync\xrr_item_facts_peer.cpp	493	s_move_defer_lines	scalar	P	peer	SE,L1,HLC,HSL,LL	xrr_item_facts_peer_clear			log budget
+sync\xrr_item_facts_peer.cpp	494	s_move_unknown_lines	scalar	P	peer	SE,L1,HLC,HSL,LL	xrr_item_facts_peer_clear			log budget
+sync\xrr_item_facts_peer.cpp	628	s_state_applied	scalar	P	peer	SE,L1,HLC,HSL,LL	print_state_census			census: print_state_census at SE/L1
+sync\xrr_item_facts_peer.cpp	629	s_state_refused	scalar	P	peer	SE,L1,HLC,HSL,LL	print_state_census			census
+sync\xrr_item_facts_peer.cpp	630	s_state_parked	scalar	P	peer	SE,L1,HLC,HSL,LL	print_state_census			census
+sync\xrr_item_facts_peer.cpp	631	s_state_unloaded	scalar	P	peer	SE,L1,HLC,HSL,LL	print_state_census			census
+sync\xrr_item_facts_peer.cpp	632	s_state_lines	scalar	P	peer	SE,L1,HLC,HSL,LL	print_state_census			log budget
+sync\xrr_item_facts_peer.cpp	633	s_unloaded_lines	scalar	P	peer	SE,L1,HLC,HSL,LL	print_state_census			log budget
+sync\xrr_item_se_data.cpp	132	s_applying	scalar	X	both	-	prev,~ApplyingGuard			ApplyingGuard
+sync\xrr_item_se_data.cpp	280	s_mdata_hold_since	scalar	L	host	SE,L1,HLC,HSL,LL	xrr_item_mdata_hold_reset,xrr_item_mdata_ready			join hold timer
+sync\xrr_join_sync.cpp	46	g_xrr_pstor_dump_dropped	scalar	P	none	-				cvar
+sync\xrr_level_music_sync.cpp	10	s_sent_serial	scalar	P	host	-	xrr_level_music_host_tick			"Process-wide like the engine's serial, so a level change needs no reset"
+sync\xrr_map_mark_sync.cpp	94	s_focus	container	R	both	SE,L1,HLC,HSL,LL,DISC	xrr_map_focus_on_world_entry,xrr_map_focus_reset	L1 on a peer only (xrr_map_focus_on_world_entry)		other players' focus by owner; on_peer_left blanks one entry; the peer also clears it at L1
+sync\xrr_map_mark_sync.cpp	96	s_shown	container	S	both	SE	update_markers,xrr_map_focus_reset			owners with a marker; map points removed at SE
+sync\xrr_map_mark_sync.cpp	97	s_arrows	container	S	both	SE	update_markers,xrr_map_focus_reset			
+sync\xrr_map_mark_sync.cpp	98	s_sent	struct/object	S	both	-	xrr_map_focus_update		missing SE; GUARDED: validity carried by s_sent_valid	validity carried by s_sent_valid
+sync\xrr_map_mark_sync.cpp	99	s_sent_valid	scalar	S	both	SE,L1,HLC,HSL,LL	xrr_map_focus_on_world_entry,xrr_map_focus_reset,xrr_map_focus_update		extra HLC/HSL/L1/LL	also cleared at L1 so the first frame resends
+sync\xrr_map_mark_sync.cpp	100	s_seen_task	engine/sync-object	F	both	-	xrr_map_focus_update			change detector
+sync\xrr_map_mark_sync.cpp	101	s_seen_mark	scalar	F	both	-	xrr_map_focus_update			change detector
+sync\xrr_map_mark_sync.cpp	102	s_seen_object	scalar	F	both	-	xrr_map_focus_update			change detector
+sync\xrr_mcm_sync.cpp	23	s_map	container	S	both	SE	XrrMcmSync::handle,XrrMcmSync::reset	SE on a peer only		ROLE-SPLIT lifetime: peer overlay = session, host = its own authored config (P); XrrMcmSync::reset runs on a peer only
+sync\xrr_mcm_sync.cpp	26	s_pending_upsert	container	S	host	SE	XrrMcmSync::flush,XrrMcmSync::reset			
+sync\xrr_mcm_sync.cpp	27	s_pending_remove	container	S	host	SE	XrrMcmSync::flush,XrrMcmSync::reset			
+sync\xrr_mounted_gun_sync.cpp	18	s_guns	container	O	both	-			missing L2	registered/unregistered by the guns' own spawn/destroy; no seam reset needed
+sync\xrr_mounted_gun_sync.cpp	21	s_firing	container	L	host*	SE,L1,HLC,HSL,LL	xrr_mounted_gun_sync_reset			
+sync\xrr_mounted_gun_sync.cpp	24	s_replayed	container	L	host	SE,L1,HLC,HSL,LL	xrr_mounted_gun_sync_reset			reset calls car->Action on each entry first
+sync\xrr_mounted_gun_sync.cpp	26	s_emit_accum	scalar	F	host	SE,L1,HLC,HSL,LL	xrr_mounted_gun_sync_reset			
+sync\xrr_mounted_gun_sync.cpp	27	s_writer	container	F	host	-				scratch writer
+sync\xrr_news_i18n.cpp	32	s_journal	struct/object	P	none	-				translation ring; written from any thread under s_journal_lock
+sync\xrr_news_i18n.cpp	33	s_journal_head	scalar	P	none	-	xrr_note_translation			
+sync\xrr_news_i18n.cpp	34	s_journal_lock	engine/sync-object	P	none	-				xrCriticalSection
+sync\xrr_news_i18n.cpp	42	s_name_map	container	P	none	-				"Persistent, unlike the ring"
+sync\xrr_news_i18n.cpp	43	s_name_lock	engine/sync-object	P	none	-				xrCriticalSection
+sync\xrr_news_i18n.cpp	47	s_name_cache	container	P	none	-	decompile			main-thread cache, read without the lock
+sync\xrr_news_i18n.cpp	48	s_name_gen	scalar	P	none	-				written under s_name_lock, read unlocked by decompile()
+sync\xrr_news_i18n.cpp	49	s_name_gen_cached	scalar	P	none	-	decompile			
+sync\xrr_news_i18n.cpp	53	s_reverse	container	P	none	-	ensure_reverse_index			rebuilt when language/size change
+sync\xrr_news_i18n.cpp	54	s_reverse_lang	engine/sync-object	P	none	-	ensure_reverse_index			
+sync\xrr_news_i18n.cpp	55	s_reverse_size	scalar	P	none	-	ensure_reverse_index			
+sync\xrr_npc_info_sync.cpp	31	s_peer_infos	engine/sync-object	S	peer	SE	XrrNpcInfoSync::handle,XrrNpcInfoSync::reset			"Kept across the mirror's offline spells, erased by the host's release of the id"
+sync\xrr_npc_info_sync.cpp	32	s_roster	container	S	peer	SE	XrrNpcInfoSync::companion_count,XrrNpcInfoSync::reset			
+sync\xrr_npc_info_sync.cpp	33	s_applying	scalar	X	peer	-	apply			
+sync\xrr_npc_lock.cpp	21	s_locks	container	R	host	SE,L1,HLC,HSL,LL,DISC	xrr_npc_lock_clear			per-holder rows: release_all(conn) at DISC; also cleared at SE and L1
+sync\xrr_npc_lock.cpp	94	s_pending_lock_npc_id	scalar	L	peer	SE,L1,HLC,HSL,LL	xrr_clear_pending_npc_lock,xrr_npc_lock_clear,xrr_request_npc_lock			
+sync\xrr_npc_lock.cpp	95	s_pending_lock_purpose	struct/object	L	peer	SE,L1,HLC,HSL,LL	xrr_clear_pending_npc_lock,xrr_npc_lock_clear,xrr_request_npc_lock			
+sync\xrr_npc_lock.cpp	99	s_host_trade_lock_npc	scalar	L	host	SE,L1,HLC,HSL,LL	release_trade_lock,xrr_host_forget_trade_lock,xrr_npc_lock_clear,xrr_on_talk_dialog_closed,xrr_trade_acquire_lock			
+sync\xrr_npc_lock.cpp	103	s_trade_ui_open	scalar	L	both	SE,L1,HLC,HSL,LL	xrr_npc_lock_clear,xrr_on_trade_ui_closed,xrr_trade_ui_opened			UI-open flag, cleared at L1 and SE
+sync\xrr_npc_lock.cpp	107	s_peer_trade_granted	scalar	L	peer	SE,L1,HLC,HSL,LL	xrr_clear_pending_npc_lock,xrr_npc_lock_clear,xrr_trade_lock_granted			
+sync\xrr_npc_lock.cpp	110	s_trade_watchdog_deadline	scalar	L	peer*	SE,L1,HLC,HSL,LL	xrr_npc_lock_clear,xrr_trade_lock_tick			watchdog deadline
+sync\xrr_npc_lock.cpp	115	s_busy_npcs	container	L	peer*	SE,L1,HLC,HSL,LL	xrr_npc_lock_clear			
+sync\xrr_npc_lock.cpp	123	s_host_npc_flags	container	L	host	SE,L1,HLC,HSL,LL	xrr_npc_lock_clear			
+sync\xrr_npc_lock.cpp	126	s_peer_npc_flags	container	L	peer	SE,L1,HLC,HSL,LL	xrr_npc_lock_clear			
+sync\xrr_pda_role.cpp	41	s_host_known	container	W	host	SE,HSL	role_clear			"Spots ... outlive a transition but not a save load"
+sync\xrr_pda_role.cpp	42	s_tracked	container	S	peer	SE,HSL	role_clear			peer's received spots persist across LOAD_LEVEL; no LL reset
+sync\xrr_pda_role.cpp	45	s_pending	container	S	peer	SE,HSL	role_clear			
+sync\xrr_pda_role.cpp	46	s_last_retry_tick_ms	scalar	F	peer	SE,HSL	role_clear,role_tick			throttle
+sync\xrr_pda_role.cpp	47	s_host_scanned	scalar	W	host	SE,HSL	host_discovery_sweep,role_clear			
+sync\xrr_pda_stash.cpp	71	s_host_known	container	W	host	SE,HSL	stash_clear			
+sync\xrr_pda_stash.cpp	72	s_host_scanned	scalar	W	host	SE,HSL	host_discovery_sweep,stash_clear			
+sync\xrr_pda_stash.cpp	74	s_tracked	container	S	peer	SE,HSL	stash_clear	LL partial (invalidate_stale_stash_anchors)		partially pruned at LL (invalidate_stale_stash_anchors)
+sync\xrr_pda_stash.cpp	76	s_pending_removal	container	S	peer	SE,HSL	stash_clear			
+sync\xrr_pda_stash.cpp	81	s_parked_adds	container	S	peer	SE,HSL	stash_clear			
+sync\xrr_pda_sterrain.cpp	39	s_host_known	container	W	host	SE,HSL	sterrain_clear			
+sync\xrr_pda_sync.cpp	22	tl_in_remote_apply	engine/sync-object	X	both	-	RemoteApplyScope::RemoteApplyScope,RemoteApplyScope::~RemoteApplyScope			thread_local scope flag
+sync\xrr_pda_sync.cpp	25	s_registered	container	P	none	-				"Process-lifetime: every boot's scripts register the same types again"
+sync\xrr_peer_mdata.cpp	44	s_applied	scalar	W	peer	SE,LL	arm_channel,disarm,xrr_peer_mdata_apply			disarm() at LL and SE
+sync\xrr_peer_mdata.cpp	45	s_armed	scalar	W	peer	SE,LL	arm_channel,disarm			
+sync\xrr_peer_mdata.cpp	47	s_keys	container	W	peer	SE,LL	disarm			
+sync\xrr_peer_mdata.cpp	48	s_subs	container	W	peer	SE,LL	disarm			
+sync\xrr_peer_mdata.cpp	49	s_cache	container	S	peer	SE	xrr_peer_mdata_apply,xrr_peer_mdata_reset			"Keeps s_cache: after a level change's flush it is the host's live record" (disarm comment): crosses LL
+sync\xrr_peer_mdata.cpp	52	s_scratch	container	F	peer	-				scratch writer
+sync\xrr_peer_mdata.cpp	53	s_delta	container	F	peer	-				scratch writer
+sync\xrr_peer_mdata.cpp	55	s_next_ms	scalar	F	peer	SE,LL	arm_channel,disarm,xrr_peer_mdata_tick			schedule
+sync\xrr_peer_mdata.cpp	56	s_timing	scalar	P	none	-	read_flags			dump flag
+sync\xrr_peer_mdata.cpp	57	s_sends	scalar	P	none	-	read_flags			dump flag
+sync\xrr_peer_mdata.cpp	58	s_timing_reported	scalar	W	peer	SE,LL	disarm,xrr_peer_mdata_tick			
+sync\xrr_peer_mdata.cpp	59	s_over_cap	container	W	peer	SE,LL	disarm			
+sync\xrr_peer_mdata.cpp	60	s_timing_next_ms	scalar	F	peer	SE,LL	disarm,xrr_peer_mdata_tick			
+sync\xrr_peer_mdata.cpp	61	s_runs	scalar	W	peer	SE,LL	disarm,xrr_peer_mdata_tick			timing counters (line also declares s_total_us, s_max_us, s_key_max_us)
+sync\xrr_peer_mdata.cpp	62	s_key_max_name	container	W	peer	SE,LL	disarm,sweep,xrr_peer_mdata_tick			
+sync\xrr_peer_pstor.cpp	26	s_armed	scalar	W	peer	SE,LL	handle_restore,xrr_peer_pstor_on_level_change,xrr_peer_pstor_reset			reset at LL (xrr_peer_pstor_on_level_change) and SE
+sync\xrr_peer_pstor.cpp	27	s_next_report_ms	scalar	F	peer	SE	handle_restore,xrr_peer_pstor_reset,xrr_peer_pstor_tick			schedule
+sync\xrr_peer_pstor.cpp	28	s_restore_applied	scalar	W	peer	SE,LL	handle_restore,xrr_peer_pstor_on_level_change,xrr_peer_pstor_reset			
+sync\xrr_peer_pstor.cpp	29	s_baseline	container	W	peer	SE,LL	report,xrr_peer_pstor_on_level_change,xrr_peer_pstor_reset			
+sync\xrr_peer_pstor.cpp	30	s_refused	container	W	peer	SE,LL	xrr_peer_pstor_on_level_change,xrr_peer_pstor_reset			
+sync\xrr_peer_pstor.cpp	31	s_count_refused	scalar	W	peer	SE,LL	report,xrr_peer_pstor_on_level_change,xrr_peer_pstor_reset			
+sync\xrr_peer_pstor.cpp	35	s_host_baseline	container	W	peer	SE,LL	xrr_peer_pstor_on_level_change,xrr_peer_pstor_reset			
+sync\xrr_peer_report.cpp	62	s_pr	struct/object	S	peer	SE	xrr_peer_report_session_reset			
+sync\xrr_peer_report.cpp	209	s_local_peer_vars	container	S	peer	SE	xrr_peer_report_session_reset			"next session re-seeds from the host's restore push"
+sync\xrr_physics_sync.cpp	159	s_tick_eligible	container	F	host	SE,L1,GL,HLC,HSL,LL	XrrPhysBroadcast::reset			tick scratch
+sync\xrr_physics_sync.cpp	160	s_tick_to_erase	container	F	host	SE,L1,GL,HLC,HSL,LL	XrrPhysBroadcast::reset			
+sync\xrr_physics_sync.cpp	161	s_tick_players	container	F	host	SE,L1,GL,HLC,HSL,LL	XrrPhysBroadcast::reset			
+sync\xrr_physics_sync.cpp	162	s_tick_writer	container	F	host	-				
+sync\xrr_possession.cpp	248	s_verb_moved_own	container	F	both	-				3-frame TTL, erased on lookup only
+sync\xrr_possession.cpp	260	s_verb_applying	scalar	X	both	-	xrr_move_item			
+sync\xrr_possession.cpp	268	s_intent_inflight	container	L	peer*	SE,L1,HLC,HSL,LL	xrr_intent_clear_all_inflight			"pending answers died with the world"
+sync\xrr_possession.cpp	678	s_contended	container	P	both	SE	xrr_dump_possession_telemetry			telemetry, dumped then cleared at SE
+sync\xrr_possession.cpp	679	s_contended_total	scalar	P	both	SE	xrr_dump_possession_telemetry			telemetry
+sync\xrr_possession.cpp	681	s_gear_taken_at_ready	scalar	P	host	SE	xrr_dump_possession_telemetry			census
+sync\xrr_possession.cpp	682	s_gear_taken_at_load	scalar	P	host	SE	xrr_dump_possession_telemetry			census
+sync\xrr_possession.cpp	683	s_gear_probed_at_load	scalar	P	host	SE	xrr_dump_possession_telemetry			census
+sync\xrr_possession.cpp	684	s_materialize_lost	scalar	P	host	SE	xrr_dump_possession_telemetry			census
+sync\xrr_possession.cpp	686	s_promote_made	scalar	P	host	SE	xrr_dump_possession_telemetry			census
+sync\xrr_possession.cpp	687	s_promote_elsewhere	scalar	P	host	SE	xrr_dump_possession_telemetry			census
+sync\xrr_possession.cpp	688	s_promote_bundle	scalar	P	host	SE	xrr_dump_possession_telemetry			census
+sync\xrr_possession.cpp	689	s_promote_id_taken	scalar	P	host	SE	xrr_dump_possession_telemetry			census
+sync\xrr_possession.cpp	690	s_promote_failed	scalar	P	host	SE	xrr_dump_possession_telemetry			census
+sync\xrr_possession.cpp	753	s_gear_inflight	container	O	host*	SE,L2	xrr_possession_clear_pending,xrr_possession_drop_level_pending			cleared at L2 (drop_level_pending) and SE
+sync\xrr_possession.cpp	757	s_pending_materialize	container	O	host*	SE,L2	xrr_possession_clear_pending,xrr_possession_drop_level_pending			
+sync\xrr_possession.cpp	810	s_pending_avatar_drops	container	O	host*	SE	xrr_possession_clear_pending		missing L2	holds avatar ids; cleared at SE only
+sync\xrr_possession.cpp	1191	s_untracked_lines	scalar	P	both	-				log budget
+sync\xrr_possession.cpp	1753	s_pending_settles	container	O	host*	SE,L2	xrr_possession_clear_pending,xrr_possession_drop_level_pending			
+sync\xrr_pstor_essentials.cpp	9	s_task_ini	pointer	P	none	-	ensure_ready			"never reset (the task ltx cannot change in-process)"
+sync\xrr_pstor_essentials.cpp	12	s_ready	scalar	P	none	-	ensure_ready			
+sync\xrr_pstor_essentials.cpp	13	s_sections_crc	scalar	P	none	-	ensure_ready			
+sync\xrr_relation_sync.cpp	35	s_change_depth	scalar	X	both	-				
+sync\xrr_relation_sync.cpp	36	s_own_depth	scalar	X	both	-				
+sync\xrr_relation_sync.cpp	37	s_apply_depth	scalar	X	both	-				
+sync\xrr_relation_sync.cpp	491	s_rel_sync_slots	container	L	host	-			not in L1; missing SE	proxy ids; idle slots erased in the tick only
+sync\xrr_send_to_peer.cpp	17	s_suppressed_items	container	F	both	-				2 s TTL, erased on lookup only
+sync\xrr_squad_rows.cpp	38	s_lock	engine/sync-object	P	none	-				std::mutex
+sync\xrr_squad_rows.cpp	39	s_dirty	container	W	host	SE,HSL,ALD	xrr::squadrows::clear			under s_lock; written from GameThread
+sync\xrr_squad_rows.cpp	40	s_sent_online	container	W	host	SE,HSL,ALD	xrr::squadrows::clear			under s_lock
+sync\xrr_squad_rows.cpp	42	s_held	container	W	host	SE,HSL,ALD	xrr::squadrows::clear			under s_lock
+sync\xrr_squad_rows.cpp	62	s_wanted	container	W	peer	SE,HSL,ALD	xrr::squadrows::clear			cleared at peer ALD (xrr_peer_world_begin)
+sync\xrr_squad_rows.cpp	63	s_owner	container	W	peer	SE,HSL,ALD	xrr::squadrows::clear			
+sync\xrr_squad_rows.cpp	70	s_parked	container	W	peer	SE,HSL,ALD	xrr::squadrows::clear			
+sync\xrr_squad_sync.cpp	160	s_host	container	W	host	SE	clear		missing HSL (host world end)	squad_srv -> last-sent state; squad ids belong to the loaded world
+sync\xrr_squad_sync.cpp	162	s_removed	container	W	host	SE	clear		missing HSL (host world end)	tombstones
+sync\xrr_squad_sync.cpp	163	s_peer_tick	container	R	host	SE,DISC	clear			netid -> registry tick; on_peer_disconnected erases
+sync\xrr_squad_sync.cpp	164	s_tick	scalar	W	host	SE	clear		missing HSL (host world end)	
+sync\xrr_squad_sync.cpp	165	s_last_scan_ms	scalar	F	host	SE	clear,emit_join_bulk,update			throttle
+sync\xrr_squad_sync.cpp	206	s_warfare_ids	container	F	host	-				re-read at each scan pass
+sync\xrr_squad_sync.cpp	272	s_partial	container	F	host	SE	begin_pass,clear			chunked scan cursor state
+sync\xrr_squad_sync.cpp	273	s_scan_cursor	scalar	F	host	SE	begin_pass,clear,collect_chunk			
+sync\xrr_squad_sync.cpp	274	s_pass_active	scalar	F	host	SE	begin_pass,clear,collect_chunk,host_scan			
+sync\xrr_squad_sync.cpp	519	s_reg	container	S	peer	SE	clear	LL partial (invalidate_local_anchors)		registry with map spots and beacons; LL only drops anchors (invalidate_local_anchors)
+sync\xrr_squad_sync.cpp	520	s_comm_to_squad	container	S	peer	SE	clear			
+sync\xrr_squad_sync.cpp	521	s_last_render_ms	scalar	F	peer	SE	clear,update			throttle
+sync\xrr_tag_sync.cpp	37	s_tags	container	L	both	SE,L1,HLC,HSL,LL	xrr_tags_clear	L1 partial (kind-1 tags only)		ONLY kind-1 (object) tags erased at L1; point pings survive to SE
+sync\xrr_tag_sync.cpp	38	s_arrows_dirty	scalar	F	both	SE,L1,HLC,HSL,LL	apply_place,erase_tag,publish_arrows,xrr_tag_update			
+sync\xrr_telekinesis_sync.cpp	22	s_host_grabs	container	L	host	SE,L1,HLC,HSL,LL	xrr_tele_reset			written from GameThread (monster ability sends)
+sync\xrr_telekinesis_sync.cpp	23	s_peer_grabs	container	O	peer	SE,L1,L2,HLC,HSL,LL	xrr_tele_cleanup_peer_effects		extra L1 (cleared while objects live)	effects on mirrors; stopped then cleared
+sync\xrr_teleport_sync.cpp	22	s_dedup	struct/object	S	both	SE	xrr_teleport_sync_reset			
+sync\xrr_trade_sync.cpp	34	s_trade_open_pending	scalar	L	peer	SE,L1,HLC,HSL,LL	xrr_tick_trade_open,xrr_trade_sync_clear			
+sync\xrr_trade_sync.cpp	35	s_stock_pending_npc	scalar	L	peer	SE,L1,HLC,HSL,LL	xrr_trade_clear_stock_pending,xrr_trade_request_stock_if_needed,xrr_trade_sync_clear			
+sync\xrr_trade_sync.cpp	40	s_synced_traders	container	L	peer	SE,L1,HLC,HSL,LL	xrr_trade_sync_clear			
+sync\xrr_trade_sync.cpp	42	s_stock_request_sent_ms	scalar	L	peer	SE,L1,HLC,HSL,LL	xrr_trade_request_stock_if_needed,xrr_trade_sync_clear			
+sync\xrr_trade_sync.cpp	60	s_pending_trade_npc	scalar	L	peer	SE,L1,HLC,HSL,LL	xrr_schedule_trade_open,xrr_tick_trade_open,xrr_trade_sync_clear			
+sync\xrr_trade_sync.cpp	272	s_trade_suppressed_items	container	F	both	-				2 s TTL, erased on lookup only
+sync\xrr_vehicle_sync.cpp	64	s_wanted	container	R	both	SE,L1,HLC,HSL,LL,DISC	xrr_vehicle_sync_reset			netid -> seat; erased at DISC
+sync\xrr_vehicle_sync.cpp	76	s_any_seated	scalar	L	both	SE,L1,HLC,HSL,LL	seat_tick,xrr_vehicle_sync_reset			
+sync\xrr_vehicle_sync.cpp	79	s_must_leave	struct/object	L	peer	SE,L1,HLC,HSL,LL	peer_on_seat,xrr_vehicle_sync_reset			
+sync\xrr_vehicle_sync.cpp	83	s_saved_seat	struct/object	?	both	-	xrr_vehicle_note_saved_seat,xrr_vehicle_resume_saved_seat			save-to-next-load lifetime: "Outlives the transition's own reset: the reattach that reads it comes after"
+sync\xrr_vehicle_sync.cpp	129	s_cars	container	L	both	SE,L1,HLC,HSL,LL		partial (spawned rows kept)		PARTIAL reset: rows with spawned=true are kept and re-defaulted ("A solo game may go on with these cars")
+sync\xrr_vehicle_sync.cpp	130	s_state_writer	container	F	both	-				scratch writer
+sync\xrr_vehicle_sync.cpp	131	s_damage_writer	container	F	both	-				scratch writer
+sync\xrr_vehicle_sync.cpp	132	s_damage_mismatch_logged	scalar	P	both	SE,L1,HLC,HSL,LL	apply_damage,xrr_vehicle_sync_reset			log latch
+sync\xrr_vehicle_sync.cpp	133	s_relay	container	F	both	-				scratch
+sync\xrr_vehicle_sync.cpp	134	s_housekeep_accum	scalar	F	both	SE,L1,HLC,HSL,LL	xrr_vehicle_sync_reset			accumulator
+sync\xrr_world_mdata.cpp	23	s_armed	scalar	S	host	SE	arm,xrr_world_mdata_reset			
+sync\xrr_world_mdata.cpp	24	s_arm_failed	scalar	S	host	SE	arm,xrr_world_mdata_reset			
+sync\xrr_world_mdata.cpp	25	s_next_ms	scalar	F	host	SE	xrr_world_mdata_reset,xrr_world_mdata_tick			schedule
+sync\xrr_world_mdata.cpp	26	s_rot	scalar	S	host	SE	arm,xrr_world_mdata_reset,xrr_world_mdata_tick			rotation cursor over s_keys
+sync\xrr_world_mdata.cpp	27	s_keys	container	S	host	SE	arm,xrr_world_mdata_reset			
+sync\xrr_world_mdata.cpp	28	s_cache	container	S	host	SE	arm,xrr_world_mdata_reset			"bytes peers were last sent"
+sync\xrr_world_objects.cpp	58	s_pending_fixups	container	L	both*	SE,L1,HLC,HSL,LL	xrr_world_objects_clear			
+sync\xrr_world_rows.cpp	35	g_xrr_rows_codec	scalar	P	none	-				cvar
+sync\xrr_world_rows.cpp	36	g_xrr_rows_drop_chunk	scalar	P	none	-	xrr_world_rows_send			debug cvar, self-disarming
+sync\xrr_world_rows.cpp	395	s_cut	struct/object	X	host	SE	XrrWorldRowsBatch::~XrrWorldRowsBatch,xrr_world_rows_clear,xrr_world_rows_cut_done			open cut of one batch (XrrWorldRowsBatch); also reset at SE
+sync\xrr_world_rows.cpp	396	s_batch_depth	scalar	X	host	-				batch depth count
+sync\xrr_world_rows.cpp	675	s_row_owned	engine/sync-object	W	peer	SE,RB	xrr_peer_build_rows,xrr_world_rows_clear			"a recycled id must not inherit host ownership"; rewritten by each rows build
+sync\xrr_world_rows.cpp	678	s_row_data_kept	container	W	peer	SE,LL,RB	xrr::worldrows::peer_reset,xrr_peer_build_rows,xrr_world_rows_clear			"until a boot or a move"
+sync\xrr_world_rows.cpp	750	s_peer	struct/object	W	peer	SE,LL	xrr::worldrows::peer_reset			rows receive state machine
+sync\xrr_world_seed.cpp	79	s_se_dirty	container	W	host	SE,HSL	flush_se_mutations,xrr_world_seed_clear			"outlive a transition but not a save load"
+sync\xrr_world_seed.cpp	80	s_se_last_sent	container	W	host	SE,HSL	xrr_world_seed_clear			
+sync\xrr_world_seed.cpp	81	s_se_last_flush_ms	scalar	F	host	-	flush_se_mutations			throttle
+sync\xrr_world_seed.cpp	133	s_pending_blobs	container	W	peer	SE,RB	flush_pending_blobs,xrr::worldseed::peer_drop_pending			
+sync\xrr_world_seed.cpp	137	s_postload_frames	scalar	W	peer	SE,RB	xrr::worldseed::peer_drop_pending,xrr::worldseed::tick			frames since this world loaded
+sync\xrr_world_seed.cpp	143	s_pending_mutations	container	W	peer	SE,RB	xrr::worldseed::peer_drop_pending			
+sync\xrr_wounded.cpp	61	s_wounded	scalar	A	both	SE,ASP	enter_wounded,exit_wounded,xrr_wounded_on_local_actor_spawn			the LOCAL player; ASP re-derives it, SE exits it
+sync\xrr_wounded.cpp	62	s_debug	scalar	P	none	-	xrr_wounded_debug_cmd			console-armed
+sync\xrr_wounded.cpp	63	s_weapons_blocked	scalar	A	both	SE,ASP	enter_wounded,exit_wounded,xrr_wounded_on_local_actor_spawn			
+sync\xrr_wounded.cpp	64	s_thd_overridden	scalar	A	both	-	xrr_wounded_on_condition_update			actor's two-hits-death values; NOT reset at ASP (only by the condition update)
+sync\xrr_wounded.cpp	68	s_pipeline_hp	scalar	A	both	ASP	xrr_wounded_on_condition_update,xrr_wounded_on_external_health,xrr_wounded_on_local_actor_spawn			reset to -1 at ASP
+sync\xrr_wounded.cpp	72	s_hit_credit	scalar	A	both	ASP	xrr_wounded_note_hit,xrr_wounded_on_external_health,xrr_wounded_on_local_actor_spawn			
+sync\xrr_wounded.cpp	76	s_wounded_netids	container	S	both	SE,ASP,DISC	xrr_wounded_on_local_actor_spawn,xrr_wounded_session_reset			entries erased per peer at DISC (on_peer_left); cleared at SE and ASP
+sync\xrr_wounded.cpp	79	s_key_held	scalar	A	both	SE,ASP	xrr_wounded_frame,xrr_wounded_on_local_actor_spawn,xrr_wounded_rescue_key_down,xrr_wounded_rescue_key_up,xrr_wounded_session_reset			
+sync\xrr_wounded.cpp	80	s_hold_was_valid	scalar	A	both	SE,ASP	begin_hold,end_hold,forget_hold			forget_hold at ASP, end_hold at SE
+sync\xrr_wounded.cpp	81	s_hold_start_ms	scalar	A	both	-	begin_hold			validity carried by s_hold_was_valid
+sync\xrr_wounded.cpp	82	s_hold_target	scalar	A	both	-	begin_hold			
+sync\xrr_wounded.cpp	83	s_hold_medkit	scalar	A	both	-	begin_hold			
+sync\xrr_wounded.cpp	84	s_request_pending	scalar	S	both	SE,ASP	rescuer_handle_result,send_rescue_request,xrr_wounded_frame,xrr_wounded_on_local_actor_spawn,xrr_wounded_session_reset			rescue request to another player
+sync\xrr_wounded.cpp	85	s_request_target	scalar	S	both	SE,ASP	rescuer_handle_result,send_rescue_request,xrr_wounded_frame,xrr_wounded_on_local_actor_spawn,xrr_wounded_session_reset			
+sync\xrr_wounded.cpp	86	s_request_medkit	scalar	S	both	-	rescuer_handle_result,send_rescue_request		missing SE; GUARDED: validity carried by s_request_pending	validity carried by s_request_pending
+sync\xrr_wounded.cpp	87	s_request_deadline_ms	scalar	S	both	-	send_rescue_request		missing SE; GUARDED: validity carried by s_request_pending	validity carried by s_request_pending
+sync\xrr_wounded.cpp	88	s_pick_target	scalar	F	both	SE,ASP	xrr_wounded_frame,xrr_wounded_on_local_actor_spawn,xrr_wounded_session_reset			crosshair pick, grace window
+sync\xrr_wounded.cpp	89	s_pick_ok_ms	scalar	F	both	-	xrr_wounded_frame			
+sync\xrr_wounded.cpp	90	s_pick_anchor	scalar	F	both	-				
+sync\xrr_wounded.cpp	91	s_entry_check_pending	scalar	A	both	ASP	xrr_wounded_on_condition_update,xrr_wounded_on_local_actor_spawn			reset to TRUE (not default) at ASP
+sync\xrr_wounded.cpp	92	s_hud	struct/object	F	both	SE,ASP	xrr_wounded_frame,xrr_wounded_on_local_actor_spawn,xrr_wounded_session_reset			rebuilt per frame
+sync\xrr_wounded.cpp	96	s_rule_rescue	scalar	F	both	-	xrr_wounded_frame			"Cached per frame"
+sync\xrr_wounded_view.cpp	44	s_active	scalar	A	both	SE,ASP	xrr_wounded_view_forget,xrr_wounded_view_start,xrr_wounded_view_stop			zoom effector on the local actor
+sync\xrr_wounded_view.cpp	45	s_hid_detector	scalar	A	both	SE,ASP	xrr_wounded_view_forget,xrr_wounded_view_start,xrr_wounded_view_stop			
+sync\xrr_wounded_view.cpp	50	s_zoom_alive	scalar	A	both	ASP	CEffectorCam,xrr_wounded_view_forget,~CXrrRescueZoom			owned by the camera manager's effector lifetime
+sync\xrr_wounded_view.cpp	51	s_tune	struct/object	A	both	-	xrr_wounded_view_start			
+sync\xrr_wounded_view.cpp	52	s_target_id	scalar	A	both	ASP	xrr_wounded_view_forget,xrr_wounded_view_start			
+sync\xrr_wounded_view.cpp	53	s_anchor_local	scalar	A	both	-	xrr_wounded_view_start			
+sync\xrr_wounded_view.cpp	54	s_anchor_world	scalar	A	both	-				"the ease-out outlives the target"
+sync\xrr_wounded_view.cpp	55	s_phase	scalar	A	both	ASP	ProcessCam,xrr_wounded_view_forget,~CXrrRescueZoom			
+sync\xrr_wounded_view.cpp	56	s_hud_fov	scalar	A	both	-	xrr_wounded_view_start			
+sync\xrr_wounded_view.cpp	58	s_snd	engine/sync-object	P	both	SHUT	xrr_wounded_view_release_sound			ref_sound, released at SHUT
+sync\xrr_wounded_view.cpp	59	s_snd_loaded	scalar	P	both	SHUT	xrr_wounded_view_release_sound,xrr_wounded_view_start			
+sync\xrr_zone_state_sync.cpp	24	s_pending	container	O	peer	L2	XrrZoneStateSync::reset			"the spawn, release or level change retires every entry"; reset at L2 deliberately ("so quit-to-menu and save-load clear it too")
+ui\xrr_nameplates.cpp	32	s_head_bone_cache	container	O	both	SE	xrr_nameplates_reset		missing L2	object id -> head bone; cleared at SE only
+ui\xrr_nameplates.cpp	36	s_show_names	engine/sync-object	P	none	-				std::atomic, read by the render
+ui\xrr_tag_render.cpp	46	s_aim_fade	scalar	F	both	-	update_aim_fade,xrr_render_tags			
+ui\xrr_tag_render.cpp	48	s_icon_neutral	pointer	P	both	SE,L1,HLC,HSL,LL	xrr_tag_render_destroy			UI resource; xr_delete at SE and L1, recreated lazily
+ui\xrr_tag_render.cpp	49	s_icon_hostile	pointer	P	both	SE,L1,HLC,HSL,LL	xrr_tag_render_destroy			UI resource
+ui\xrr_tag_render.cpp	52	s_head_bone_cache	container	O	both	SE,L1,HLC,HSL,LL	xrr_tag_render_destroy		missing L2; extra L1 (cleared while objects live)	object id -> head bone; cleared at SE and L1
+ui\xrr_wounded_render.cpp	33	s_shader	pointer	P	both	SE	ring_shader,xrr_wounded_render_destroy			ui_shader; xr_delete at SE, recreated lazily

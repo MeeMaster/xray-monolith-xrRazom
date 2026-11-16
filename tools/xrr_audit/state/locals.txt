@@ -1,0 +1,58 @@
+mirror\xrr_mirror_registry.cpp:416: [xrr_script_health_write_refused] static u32 s_last_ms = 0
+net\xrr_host_clock.cpp:39: [xrr_host_clock] static XrrHostClock s_clock
+net\xrr_info_filter.cpp:79: [extras] static xr_vector<xr_string> s_extras
+net\xrr_item_intent_send.cpp:778: [xrr_on_alife_actor_item_release] static u32 s_release_lines = 0
+net\xrr_link.cpp:17: [s_on_sdr_status_changed] static int s_last_avail = -1
+net\xrr_net_handshake.cpp:70: [xrr_rewrite_files_manifest] static xr_vector<XrrCfgFileEntry> s_entries
+net\xrr_net_handshake.cpp:71: [xrr_rewrite_files_manifest] static bool s_done = false
+net\xrr_net_handshake.cpp:92: [xrr_local_config_fingerprint] static bool s_done = false
+net\xrr_net_handshake.cpp:93: [xrr_local_config_fingerprint] static u32 s_fp = 0
+net\xrr_net_handshake.cpp:118: [xrr_local_config_manifest] static xr_vector<XrrCfgFileEntry> s_manifest
+net\xrr_net_handshake.cpp:119: [xrr_local_config_manifest] static bool s_done = false
+net\xrr_net_handshake.cpp:349: [xrr_local_spawn_fingerprint] static bool s_done = false
+net\xrr_net_handshake.cpp:350: [xrr_local_spawn_fingerprint] static u32 s_fp = 0
+net\xrr_net_manager.cpp:1060: [XrrNetManager::ready_conns] static xr_vector<HSteamNetConnection> conns
+net\xrr_net_rpc.cpp:1128: [XrrRpcDispatcher::dispatch_pending] static u32 s_filtered_all = 0, s_filtered_nonworld = 0
+net\xrr_net_rpc.cpp:1175: [XrrRpcDispatcher::dispatch_pending] static u32 tally[256]
+net\xrr_net_rpc.cpp:1201: [XrrRpcDispatcher::dispatch_pending] static std::unordered_map<u64, size_t> last_ps
+net\xrr_net_rpc.cpp:1218: [XrrRpcDispatcher::dispatch_pending] static std::unordered_map<HSteamNetConnection, u32> ai_total, ai_seen
+net\xrr_net_script.cpp:77: [lua_net_pack_i18n_text] static xr_string out
+net\xrr_net_script.cpp:102: [lua_net_unpack_i18n_text] static xr_string out
+net\xrr_net_script.cpp:129: [lua_GetMySNETID] static char buf[32]
+net\xrr_net_script.cpp:237: [lua_players_dummy_peer_netid] static char buf[32]
+net\xrr_net_script.cpp:261: [lua_players_peer_nick_by_netid] static xr_string nick
+net\xrr_net_script.cpp:268: [lua_players_peer_nick_by_conn] static xr_string nick
+net\xrr_net_script.cpp:276: [lua_players_peer_netid_by_conn] static char buf[32]
+net\xrr_net_script.cpp:335: [lua_players_peer_netid_at] static char buf[32]
+net\xrr_net_script.cpp:483: [lua_players_nearest_in_range_xz] static char buf[32]
+net\xrr_net_script.cpp:559: [lua_players_get_peer_nickname_at] static char buf[64]
+net\xrr_net_script.cpp:593: [lua_players_get_peer_outfit_at] static char buf[64]
+net\xrr_net_script.cpp:609: [lua_players_get_peer_faction_at] static char buf[64]
+net\xrr_rpc_join.cpp:160: [xrr_infoportion_diag_event] static xr_map<shared_str, InfoPDiagRec> s_records
+net\xrr_rpc_player_sync.cpp:750: [xrr_handle_inv_item_op] static std::unordered_map<HSteamNetConnection, u32> s_last_recover_ms
+net\xrr_rpc_player_sync.cpp:751: [xrr_handle_inv_item_op] static std::unordered_map<HSteamNetConnection, u32> s_suppressed
+player\xrr_peer_avatar.cpp:248: [CXrrPeerAvatar::apply_player_state] static u32 s_logged_steps = u32(-1)
+player\xrr_phased_gesture.cpp:9: [phase_name] static pcstr names[] = { "", "", "", "" }
+sync\xrr_alife_send.cpp:444: [xrr_broadcast_static_released] static ReleaseLogBudget s_budget
+sync\xrr_alife_send.cpp:540: [xrr_handle_static_released] static ReleaseLogBudget s_budget
+sync\xrr_container_intent.cpp:267: [xrr_route_transfer_item] static u32 s_dup_lines = 0
+sync\xrr_container_intent.cpp:680: [xrr_route_weapon_unload] static u32 s_last_ms = 0
+sync\xrr_entity_release.cpp:84: [xrr_peer_online_waits] static xr_unordered_map<u16, u32> s_wait_since
+sync\xrr_entity_release.cpp:173: [xrr_script_ammo_write_refused] static u32 s_last_ms = 0
+sync\xrr_map_mark_sync.cpp:193: [update_markers] static xr_vector<std::pair<u8, u64>> order
+sync\xrr_map_mark_sync.cpp:194: [update_markers] static xr_vector<u64> shown
+sync\xrr_map_mark_sync.cpp:195: [update_markers] static xr_vector<std::pair<u64, u32>> arrows
+sync\xrr_mcm_sync.cpp:334: [XrrMcmSync::overlay_string] static xr_string out
+sync\xrr_peer_report.cpp:280: [xrr_peer_progress_delta_tick] static u32 s_next_tg = 0
+sync\xrr_possession.cpp:394: [xrr_move_item] static u32 s_noop_lines = 0
+sync\xrr_possession.cpp:417: [xrr_move_item] static u32 s_inflight_lines = 0
+sync\xrr_possession.cpp:453: [xrr_move_item] static u32 s_dest_inflight_lines = 0
+sync\xrr_possession.cpp:1354: [section_traits] static std::unordered_map<xr_string, SectionTraits> s_traits
+sync\xrr_relation_sync.cpp:136: [xrr_debug_log_npc_attitude] static xr_map<u32, u32> s_last
+sync\xrr_relation_sync.cpp:212: [write_saved_community_goodwill] static Ivector2 gw_limits = pSettings->r_ivector2(ACTIONS_POINTS_SECT, "")
+sync\xrr_squad_sync.cpp:412: [diff_and_broadcast] static std::unordered_map<u32, bool> seen
+sync\xrr_squad_sync.cpp:497: [host_scan] static xr_vector<CurSquad> cur
+sync\xrr_squad_sync.cpp:732: [lua_pda_rule_shows] static u32 s_last_error_log_ms = 0
+sync\xrr_squad_sync.cpp:819: [render] static xr_vector<ActorFactionCandidate> af_cand
+sync\xrr_tag_sync.cpp:211: [debounced] static u32 s_last_press = 0
+sync\xrr_vehicle_sync.cpp:845: [xrr_handle_vehicle_damage] static xr_vector<float> wheels, doors
