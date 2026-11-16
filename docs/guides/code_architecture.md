@@ -89,10 +89,20 @@ Every injection point is a free function declared in the bridge: predicates such
 header is the full list. A co-op branch in an engine file is a call and a few lines; anything longer goes
 behind a bridge function.
 
-**Detecting mirrors and avatars.** Never with `Local()` / `Remote()`: those flags gate vanilla's dormant
-MP paths. Inside a creature-class method, `xrr_peer_world()` is enough, because on a peer every
+**Detecting mirrors and avatars.** Never with `Local()` / `Remote()`, and never by clearing the bit.
+- Every object on every xrRazom machine is `Local()`, because each machine runs its own server, so the
+  test tells nothing apart.
+- The bit answers five engine questions at once (who thinks, who exports, who may die or destroy
+  itself, whose input and HUD, vanilla MP game modes), and a mirror answers them differently: remote
+  for the first, local for the third. The sites are in
+  [mirror-npcs.md](../engine/mirror-npcs.md#which-predicate-a-site-asks).
+
+Inside a creature-class method, `xrr_peer_world()` is enough, because on a peer every
 `CCustomMonster` and `CAI_Crow` is the host's; there is no mirror set to look up. In generic code use
 `xrr_is_npc_mirror(obj)` or `xrr_is_remote_authored(obj)`; avatars by class or `xrr_is_player_dummy(id)`.
+Where an upstream branch on `Local()` already does what a mirror needs, append the predicate to that
+branch, as `CCustomMonster::UpdateCL` does, and the mirror takes vanilla's path with no second one
+written beside it.
 
 ## Runtime at a glance
 

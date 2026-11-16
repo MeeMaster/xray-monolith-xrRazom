@@ -100,6 +100,35 @@ loot callback.
 
 ### Which predicate a site asks
 
+**Vanilla: `Local()` / `Remote()` is one bit, set on everything here, and five kinds of code read it.**
+`CObject::Local()` (`xrEngine/xr_object.h`) returns `net_Local`, and `Remote()` its negation.
+`CGameObject::net_Spawn` copies the bit from the spawn packet's `M_SPAWN_OBJECT_LOCAL`, and
+`CLevel::cl_Process_Spawn` (`Level_network_spawn.cpp`) forces that flag on every spawn in a process
+that is a server. Every xrRazom machine runs its own server, so every object on every machine is
+`Local()`, mirrors, avatars and items included, and reading the bit tells nothing apart.
+
+About a hundred engine sites test it, and they ask five different questions:
+
+| Question | Sites |
+|---|---|
+| Who thinks, and who plays back the `NET` queue | `CCustomMonster::UpdateCL` |
+| Who exports, and who imports | `net_Export` asserts `Local()` and `net_Import` asserts `Remote()` in `CCustomMonster`, `CAI_Stalker` and `CBaseMonster`; `CGameObject::net_Relevant` returns the bit, and `CLevel::ClientSend` exports the control entity only when it is relevant |
+| Who may die or destroy itself | `CEntity::Hit` and `CEntityAlive::shedule_Update` call `KillEntity` only when local; `CExplosive::OnAfterExplosion`, `CMissile::Destroy`, `CBreakableObject::SendDestroy`, `CPHDestroyable::SheduleUpdate`, `CPHSkeleton::Update` and `CEatableItem::OnH_A_Independent` call `DestroyObject()` only when local |
+| Whose input and HUD | `CActor::IR_OnKeyboardPress`, `IR_OnKeyboardRelease`, `IR_OnKeyboardHold` and `IR_OnMouseMove` return on `Remote()`; `CHudItem::OnStateSwitch`; `CActorCondition::UpdateCondition`; the zoom in `CWeapon::net_Import` |
+| Vanilla MP game modes | `CCustomZone::shedule_Update` (`!IsGameTypeSingle() && Local()`) |
+
+**xrRazom: the bit is never cleared, and each question gets its own predicate.** A mirror needs
+"remote" for the first question and "local" for the third: its death is applied on the peer by the
+`NPC_DIED` case of `xrr_dispatch_alife_msg` (`net/xrr_rpc_alife.cpp`) calling `Die()`, and the items it
+carries are registered in the peer's own a-life. One bit cannot say both, so clearing it would put a
+mirror on the import side of the asserts and stop it destroying what it owns †.
+
+Where an upstream branch on `Local()` already does what a mirror needs, the predicate is appended to
+that branch and the mirror takes vanilla's path: `CCustomMonster::UpdateCL` reads
+`Local() && !xrr_peer_world_live(this)` and `Local() && !xrr_peer_world() && g_Alive()`, so a live
+mirror interpolates the queue as a vanilla remote creature would. The `!obj->Local()` filters in
+`ai/xrr_ai_broadcast.cpp` (`XrrAiBroadcast::backfill_alive_npcs` and the host tick) filter nothing.
+
 **xrRazom.** The predicates themselves are defined in
 [world_sync_creatures.md](../guides/world_sync_creatures.md#mirrorregistry). The rule: inside a creature
 class, the peer-world flag; in generic code, the remote-authored family; liveness only where a corpse must
