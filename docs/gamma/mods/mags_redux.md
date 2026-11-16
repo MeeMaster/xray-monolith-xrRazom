@@ -1,7 +1,7 @@
 # Mod investigation — Anomaly Magazines Redux (Arti / RavenAscendant)
 
-Investigated 2026-09-02. Mod source read from the GAMMA MO2 root
-`D:\GAMMA\mods\Anomaly Magazines Redux (need to disable GAMMA unjam reload same key)`
+Mod source read from the GAMMA MO2 root's
+`mods\Anomaly Magazines Redux (need to disable GAMMA unjam reload same key)\`
 (byte-identical to `207- Mags Redux …` and `207- Anomaly Magazines …`; all three are
 **disabled** in our `G.A.M.M.A` profile — the reporting tester enables one of them, plus the
 third-party `MAGS BONE HIDER QAW` / `QAW MAGS AMMO DISPLAY` addons, which are not present here).
@@ -9,18 +9,16 @@ As of the current profile every magazine-overhaul folder (the three above, `GAMM
 `ATHI's Mags Redux Mod Madness`) is disabled here; the patch has run only on testers' machines
 (GAMMA Mags Reloaded 1.05, §7 `carried_mags`). Enable one on both machines before testing locally.
 
-Evidence: peer log `xray_wildj (2).log` (`C:\Anomaly`, `xrr_host_session off`), crash at line 8981.
-The tester's own earlier host session is `xray_wildj (1).log`; there is **no matching host log**
-for the crash run.
+Evidence: a tester's peer log (`xrr_host_session off`); there is **no host log** for the crash run.
 
 > ⚠ The three local folders are byte-identical **to each other**, but not to the crashing install:
-> the log names `magazines.script:510` and the unguarded `return se_mag.id` is at **:507** in the
-> copy read here. Line numbers below are this copy's; the tester runs a different build of the same
+> the unguarded `return se_mag.id` in `eject_magazine` sits three lines earlier in the copy read here
+> than the logged `magazines.script:510`. The tester runs a different build of the same
 > mod (they also have the third-party `MAGS BONE HIDER QAW` / `QAW MAGS AMMO DISPLAY` addons, which
 > wrap `delay_load_weapon` and were not reviewed).
 >
-> Resolved 2026-09-02: **GAMMA Mags Reloaded 1.05** has the site at exactly `:510` and bundles both
-> QAW addons — the tester runs that build. See `docs/gamma/mods/mags_reloaded.md`; the patch applies
+> Resolved: **GAMMA Mags Reloaded 1.05** has the site at exactly the logged line and bundles both
+> QAW addons — the tester runs that build. See [mags_reloaded.md](mags_reloaded.md); the patch applies
 > to it unchanged.
 
 ## 1. What the mod does
@@ -81,18 +79,18 @@ blocked too: a handloading mod sits on the same seam.
 Found by walking every `alife_create*` / `alife_release*` / `create_ammo` / `ammo_set_count` call
 in the mod's 22 scripts against the peer create gate and the peer release gate
 (`xrr_entity_release.cpp` `host_owns`). The table below lists the sites that misbehave; the rest
-are either parent-0 (gate-exempt: `refund_ammo:425`, the default-magazine and arena mints in
-`mags_patches`) or already guarded and inert on a peer (`magazines_loot:147`, `mags_patches:356`,
-`trader_autoinject:196`, `actor_stash_patch:33`). The drag-drop sites `magazines:304`, `:385/387`,
-`:721/724` and `:804/806` are all reached through `on_item_drag_dropped` and are covered as one by
+are either parent-0 (gate-exempt: `refund_ammo`, the default-magazine and arena mints in
+`mags_patches`) or already guarded and inert on a peer (`magazines_loot`, `mags_patches`,
+`trader_autoinject`, `actor_stash_patch`). The drag-drop sites in `magazines`
+are all reached through `on_item_drag_dropped` and are covered as one by
 the `mags:drop` verb in §5.1.
 
 | Site | Condition | Result on a peer |
 | --- | --- | --- |
-| `eject_magazine` (`:495`) | weapon inside a box/corpse | **fatal Lua error** (§2) |
-| `fast_unload_magazine` (`:828`) via `func_unload_ammo` | magazine inside an **inventory box** (`parent_is_box`) | `mag_data.loaded` is emptied first, then `create_ammo(…, box_id, n)` is refused — **the rounds are destroyed** |
-| `fast_load_magazine` (`:804`) | source ammo box inside a box/corpse | `alife_release_id(box)` is refused by the release gate — the magazine gains the rounds and **the box survives: duplication** |
-| `retool_mag_functor` (`:932`) | magazine inside a box/corpse | guarded (`if new_obj`) — silently does nothing, tool not consumed. Cosmetic; left alone |
+| `eject_magazine` | weapon inside a box/corpse | **fatal Lua error** (§2) |
+| `fast_unload_magazine` via `func_unload_ammo` | magazine inside an **inventory box** (`parent_is_box`) | `mag_data.loaded` is emptied first, then `create_ammo(…, box_id, n)` is refused — **the rounds are destroyed** |
+| `fast_load_magazine` | source ammo box inside a box/corpse | `alife_release_id(box)` is refused by the release gate — the magazine gains the rounds and **the box survives: duplication** |
+| `retool_mag_functor` | magazine inside a box/corpse | guarded (`if new_obj`) — silently does nothing, tool not consumed. Cosmetic; left alone |
 
 `unload_magazine` (the slow per-round path) hard-codes `mag_parent = db.actor`, so unloading a
 magazine out of a **corpse** already works — the rounds land in the peer's own pockets, which is
@@ -200,7 +198,7 @@ Two deliberate behaviour changes:
 Magazine contents (`mags_storage`) and the vest flag (`xrr_vested`) are declared keys on the
 per-item `m_data` carrier, in `install`: `mags_storage` applies through the mod's own
 `magazine_binder.set_data` (which re-aliases `carried_mags[id]`). The mod's `carried_mags` is never
-declared itself, because it means "in this machine's vest" (§7). `xrr_vested` is a boolean:
+declared itself, because it means "in this machine's vest" (§7). `xrr_vested` is a boolean.
 On a peer, `vested_get` sends the mod's `is_carried_mag` for its own magazines, the received flag
 while a target is still pending (so the change poll never voices a half-restored vest back), and
 the stored flag otherwise. On the host it returns the stored flag only while a peer avatar holds the
@@ -249,12 +247,12 @@ A peer never runs `new_game_equippment`, where the mod grants its default mags. 
 - **Id pressure from `refund_ammo`.** Every peer reload mints an ammo box from the peer's lease
   pool. Three adopt refusals in one join in the evidence log. This is an id-space sizing question
   (`xrr_id_space.h`, lease refill), not a Mags-Redux bug — the mod only makes it visible.
-- **`carried_mags` rider: the model is wrong — the key is per-owner, not per-item.** The rider is
+- **`carried_mags` is per-owner, not per-item: replaced by the owner-scoped `xrr_vested` key.** The rider is
   declared and a peer reconciles its vest from it (`reconcile_carried_targets`, every 500 ms, holding a
   target 10 s after it matches). But `carried_mags[id]` means "in **this machine's** actor's vest", so
   carrying it with the item puts each player's vest into the other's. Cases 1–4 below were read from
-  code first and are now seen in a tester run (GAMMA Mags Reloaded 1.05, host + 1 peer, build
-  2db542162; logs `xray_ianni (5).log` host, `xray_steamuser (6).log` peer). Tester report: *"Mags
+  code first and are now seen in a tester run (GAMMA Mags Reloaded 1.05, a tester's host + 1 peer
+  run). Tester report: *"Mags
   sometimes unequipping from Loadouts when reloading … not a full unequip, just some of them."*
 
   What the peer log shows. Every mag the reconcile fights over is the **host's**: `mag_svd` 31941 and
@@ -305,7 +303,7 @@ A peer never runs `new_game_equippment`, where the mod grants its default mags. 
   un-vested, since the host has no `xrr_vested` for it yet. Test: host + peer with the mod
   enabled on both, host reloads while the peer holds vested mags, toggle a host vest mag, rejoin the
   peer, check its vest; grep `[xrRazom][mags] carried target`. Cases 1–4 are rows in
-  `docs/plans/code_issues_to_revalidate.md`.
+  [code_issues_to_revalidate.md](../../plans/code_issues_to_revalidate.md).
 - **`actor_stash_patch.script`** (shipped inside this mod) replaces
   `item_backpack.UICreateStash:OnAccept` — which `xrr_patch_client.script` also replaces, at
   `on_game_start`, so ours wins and peer backpack stashes keep working, but the mod's own
@@ -369,7 +367,7 @@ Neither half needed a new mechanism, which is the answer to "is this a class or 
   bridge for a *declared key*, with change detection by content poll instead of setter aliases —
   so a mod that writes its table directly, with no setter at all (Mags Reloaded's `pouches` /
   `speed_loaders`), is covered by the same one-line declaration. Issue #42,
-  `docs/guides/item_sync.md#lua-item-data-se-data-and-m_data-riders`.
+  [item_sync.md](../../guides/item_sync.md#lua-item-data-se-data-and-m_data-riders).
 - One thing the next mod of this shape will hit the same way: "the host re-runs the mod's own
   dispatcher" imports that dispatcher's *local-click* semantics wholesale — its action lock, its
   key-cancellable loops, its sounds. That is a mechanism question, not a coverage one, and it is
@@ -378,14 +376,13 @@ Neither half needed a new mechanism, which is the answer to "is this a class or 
 `docs/guides/modding_guide.md` has no entry for any of this. Its §5.5 "Choosing, at a glance" table offers
 the per-player m_data manifest, the pstor, Peer Vars and the world manifest — nothing for *per-item*
 state — and `se_object` appears only in §6.4 as a host→peer "bridge key" for a use-intent resolve.
-A mod author following that table lands on the manifest and gets a third of this fix. Worth a §5.7.
-**Written**: §5.7 "Per-item state: it rides with the item", plus the §5.5 row and an explicit
-"not keyed by item id" rule in §5.2.
+A mod author following that table lands on the manifest and gets a third of this fix.
+[modding_guide.md §5.7](../../guides/modding_guide.md#57-per-item-state-it-rides-with-the-item) covers per-item state, with a §5.5 row and the "not keyed by item id" rule in §5.2.
 
 ## 9. Open review findings
 
 Deferred findings against `xrr_patch_mags_redux.script` and its C++ seams, most important first.
-Item 1 is fixed in code but not run; 2 and 5 are confirmed in the current code; 3, 4 and 6 are
+Items 1 and 5 are fixed in code but not run; 2 is confirmed in the current code; 3, 4 and 6 are
 unconfirmed or untested.
 
 1. **`s_mdata_hold_since` was not reset after the hold ceiling.** It now stays latched while the
@@ -399,10 +396,10 @@ unconfirmed or untested.
 4. `carried_mags` ships full round stacks (`carried_mags[id]` is the mod's magazine table, `loaded`
    stack included). No item-rider size bound was found; the 32 KB cap is `XRR_PEER_MDATA_VALUE_MAX`,
    which bounds peer m_data, not item riders.
-5. A failed host ground eject skips `MarkSeObjectDirty` (`host_ground_eject` returns before it).
+5. A failed host ground eject used to skip `MarkSeObjectDirty`; `host_ground_eject` now marks the weapon dirty either way †.
 6. World-item rider writes are voiced per call site only, not at one seam.
 
-Not yet tested in-game: the `xrr_use_intent.requester_avatar` helper and the WPO gate fix. The WPO
+Not yet tested in-game: the `xrr_use_intent.requester_avatar` helper and the WPO gate fix †. The WPO
 fix: `mag_support.is_mag_loaded` read the empty `no_mag`
 entry an eject leaves behind as loaded, so a field strip after a Dot Marks eject was refused.
 Test: a peer ejects a magazine from a weapon on the ground, then field-strips it.

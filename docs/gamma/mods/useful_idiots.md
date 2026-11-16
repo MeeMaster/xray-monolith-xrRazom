@@ -96,8 +96,7 @@ leaving at the stale-enemy test (`time_global() > npc:memory_time(enemy) + cfg.m
 avatar's non-zero id skipped.
 
 **Fix.** Section `[illish.patches.xr_combat_ignore]` of `xrr_useful_idiots.ltx` rewrites the four tests
-to `XrrIsPlayerId`. After it, 0 of 11 differ, and all four sites logged as rewritten on both machines. †
-in live combat.
+to `XrrIsPlayerId`. After it, 0 of 11 differ (`is_enemy_peer_identity.lua`, in the `gamma_pass` suite), and all four sites logged as rewritten on both machines. Not run in live combat †.
 
 ### Open
 

@@ -39,8 +39,8 @@ this one. If such shims pile up, a scoped `db.actor` swap is the general mechani
 
 - **Soulslike Gamemode** listens on the same callback and would leak news and a map spot to the
   host; transfer-populated boxes also miss the creation seam. It needs its own
-  `xrr_patch_soulslike`. The mod is unsupported and disabled:
-  [BLOCKER_PLAN.md](../BLOCKER_PLAN.md#deferred--soulslike-gamemode-out-of-mvp).
+  `xrr_patch_soulslike`. The mod is inert unless a new game picks its mode, and a co-op world must
+  not start in that mode ([SUPPORT_STATUS.md](../SUPPORT_STATUS.md)).
 - **Peer-side done-marks.** `smr_loot`'s `boxes` / `npcs` tables on the peer persist through the
   transition autosave. There is no seam to intercept them: they are file-locals reached through
   captured callbacks.

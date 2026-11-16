@@ -72,7 +72,7 @@ identity swap, so on the host a peer's kill (the avatar as killer) never counted
   so the peer's mirror-death copy is inert and nothing is charged to the host.
 
 Not covered, and why: a global identity swap around death callbacks would fix the class at once,
-but death listeners credit `db.actor` (stats, goodwill), and today the host deliberately does not
+but death listeners credit `db.actor` (stats, goodwill), and the host deliberately does not
 count a peer's kill twice.
 
 ## Skyfall: the shooter's cover

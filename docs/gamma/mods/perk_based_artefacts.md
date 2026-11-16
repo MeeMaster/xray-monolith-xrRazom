@@ -1,8 +1,8 @@
 # Mod investigation — Perk-Based Artefacts (Demonized) on GAMMA
 
-Investigation only: no code changed. Source read from the GAMMA MO2 root `D:\GAMMA\mods\`,
-resolved against the `G.A.M.M.A` profile's `modlist.txt` and confirmed against the flattened
-peer install.
+Source read from the GAMMA MO2 root's `mods\<name>\`, resolved against the `G.A.M.M.A` profile's
+`modlist.txt` and confirmed against the flattened peer install. The patch is
+`xrRazom/gamedata/scripts/mod_patches/xrr_patch_pba.script` (§4b, §4c, §8).
 
 Tester reports this answers:
 
@@ -106,8 +106,7 @@ Base psy regen is 0.0005 per game second (≈ 0.003/s real), and the Scar carrie
 `telepatic_immunity` in this config, so two of the 21 actions kill from full psy on their own. That
 is true in single player. **Yes, intended** — nothing in xrRazom produces it.
 
-Tester evidence (a tester's peer log from a long GAMMA session,
-peer, mod v1.3 proto 114):
+Tester evidence (a peer log from a long GAMMA session):
 
 ```
 03:48:54.607 [possess] move af_zhelch(...) -> 0 (self)
@@ -126,8 +125,8 @@ What co-op changes:
 - On rescue, `xrr_patch_arszi_psy` lifts psy only when it is still ≤ 0.001, and only to 0.3. The
   Scar stays on the belt: at hp 0.3 it drains psy for the ~22 s it takes to heal to 0.97, and at
   psy 0.3 the action roll is 2 % per cycle. A second down soon after a rescue is predicted.
-  **Not observed** — the log shows no re-ENTER before the 04:10 reload.
-- One thing in that log does not fit: no `[arszi_psy] revived` line at 03:50:55, so psy was above
+  **Not observed** — the log shows no second ENTER before the session's reload.
+- One thing in that log does not fit: no `[arszi_psy] revived` line at the REVIVE, so psy was above
   0.001 at the rescue. Neither `set_psy_health` clamps below zero, and with the Scar worn at
   hp 0.1 the net rate stays negative (−0.0125/s against +0.003/s), so after a 1.35 drain psy
   should have been well under the threshold 59 s later. Either the action was a shorter one and
@@ -141,7 +140,7 @@ Ask the reporting tester whether the peer went down repeatedly or once before ch
 
 ## 4. Dragon's Eye and Miser's Skull — two separate faults
 
-### 4a. The peer's own perks never land (known general gap)
+### 4a. The peer's own perks (general gap, both halves built)
 
 A peer's shot runs the before-hit chain twice: locally on a copy
 (`raise_before_hit`, `xrr_rpc_npc_hit.cpp`), and on the host for real.

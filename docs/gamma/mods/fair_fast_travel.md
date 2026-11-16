@@ -29,13 +29,16 @@ session only; solo, PAW's pins keep doing it.
   property, that pins mark only places the player has been.
 - **Every mark is a target**, a teammate's or one placed from the map. That is decided, not a gap:
   limiting travel to one's own marks would still allow anywhere marked from the map, and the
-  places-you-stood rule needs the quick mark (design piece 1, on hold).
+  places-you-stood rule needs the quick mark ([map navigation design](../../designs/features/xrr_map_navigation.md), piece 1, on hold).
 - FFT 2.7+ reads two undefined globals, `st_rubles` and `err_toopoor`. The patch uses the
   `st_fftd_toopoor` key directly; FFT's own token parser still reads `st_rubles`, as in FFT's own menu.
 
 ## Known gaps
 
-- On a peer, FFT's `spawned_travel_zones` stays empty (its first-run zone spawn is refused there), so
-  a travel type with a `zone_mode` may show as zone-blocked on a peer, for marks as for FFT's own
-  targets ([INVESTIGATION_RESULTS.md](../INVESTIGATION_RESULTS.md)).
-- **†** Nothing here has run in-game.
+- On a peer, FFT's `spawned_travel_zones` stays empty: its first-run zone spawn is a peer no-op
+  (`xrr_patch_peer_world_init.script`), and `xrr_patch_fasttravel` carries only the per-player
+  sub-keys of `fast_travel_system`, not the host's zone table
+  (`tools/xrr_test/tests/gamma_patch_fixes.lua`). With the host's `zone_mode ~= 0` (GAMMA default 0)
+  a travel type may show as zone-blocked on a peer, for marks as for FFT's own targets
+  ([code_issues_to_revalidate.md](../../plans/code_issues_to_revalidate.md)).
+- **†** The map-mark travel has not run in-game.

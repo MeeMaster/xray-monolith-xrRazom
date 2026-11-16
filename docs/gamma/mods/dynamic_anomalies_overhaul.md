@@ -37,10 +37,10 @@ dispatcher). Same lifecycle and save logic in all three. Patch:
   `save_state`; `on_before_level_changing` keeps the old level for the transition save. On the new
   level `drx_da_actor_on_update_callback` rebuilds only when the stamp differs from `level.name()`;
   equal takes "on the same level, only register behaviour". The ItemMData prime fires `save_state`
-  into a scratch table so it never stamps the level ([item_sync.md](../../guides/item_sync.md), timing
-  rule 1). On a peer the new-level branch's `drx_da_update_dynamic_anomalies` is a NOP, so level
-  entry registers no behaviour there. Test:
-  `tools\xrr_test\tests\gamma_dao_regen.lua` (`-Gamma`, host only). †
+  into a scratch table so it never stamps the level ([item_sync.md](../../guides/item_sync.md#lua-item-data-se-data-and-m_data-riders), timing
+  rule 1). Verified by `tools/xrr_test/tests/gamma_dao_regen.lua` (`-Gamma`, host), which fails with
+  the old prime. On a peer the new-level branch's `drx_da_update_dynamic_anomalies` is a NOP, so level
+  entry registers no behaviour there †.
 
 ## Our patch
 
@@ -89,13 +89,15 @@ draftsman's section at call time, and dispatches only with a draftsman.
 Without the patch a peer's own jump is refused by `xrr_time_advance_blocked`
 (`net/xrr_time_authority.cpp`); the patch makes it happen once, for everyone.
 
+Verified in-game.
+
 ### Host: a peer's artefact pickup
 
 DAO forgets an artefact id only in its own `actor_on_item_take` / `npc_on_item_take`, and
 `clean_artefacts_on_level` releases every remembered id without a parent check. `on_peer_item_take`,
 registered on `xrr_on_peer_item_take` ([takes](../../guides/item_sync.md#takes)), calls
 `drx_da_main.actor_on_item_take` and `drx_da_main_artefacts_movement.actor_on_item_take` for an
-artefact. DAO's `taken created artefact …` line (DAO `debug_mode`) proves it.
+artefact. DAO's `taken created artefact …` line (DAO `debug_mode`) proves it. Verified in-game with a DAO artefact.
 
 ### MCM
 
@@ -147,7 +149,8 @@ it.
 ## Decisions
 
 - **Ownership, not class, decides a peer-side release**, and the gate wraps the Lua-facing doors, not
-  the C++ release the host's applies use. Both are the general rule (world_sync_overview.md).
+  the C++ release the host's applies use. Both are the general rule
+  ([world_sync_overview.md](../../guides/world_sync_overview.md)).
 - **All nine NOPs stay under the gate.** They mutate existence, not zone state; `ZONE_STATE` owns
   none of it.
 - **No per-zone behaviour-property sync.** Per-machine clock schedules cannot stay aligned;
@@ -156,7 +159,8 @@ it.
   10 s is not worth keeping.
 - **The flash jump is its own use-intent verb.** It predates the general `ArmTimeForward` /
   `TIME_ADVANCE_REQUEST` path, so one concept has two mechanisms; the flash path also needs the
-  per-zone dedupe the general path lacks. Listed as a code issue.
+  per-zone dedupe the general path lacks. Listed in
+  [code_issues_to_revalidate.md](../../plans/code_issues_to_revalidate.md).
 - **Orphans after a peer's solo continue are accepted.** Zones a peer's save carries are unknown to
   its DAO tables, so its cleanup never removes them. A peer save is not a supported load.
 - **NPC-parented releases from a peer are refused.** A companion-inventory mod acting from the peer

@@ -28,8 +28,10 @@ credit Lua computed goes through Lua.
   `ChangeRank` / `ChangeReputation`.
 - **Lua-born amounts** go through Lua, so the mod's scaling applies as it does in solo:
   `STAT_INCREMENT` ends in `game_statistics.increment_statistic` (`OnStatIncrement`,
-  `xrRazom/gamedata/scripts/xrr_net_client.script`), and achievement sync calls
-  `game_statistics.increment_rank` (`xrRazom/gamedata/scripts/xrr_achievement_sync.script`).
+  `xrRazom/gamedata/scripts/xrr_net_client.script`), and achievement sync runs
+  the installed `game_achievements.<name>_rewards()` (`apply_earn`,
+  `xrRazom/gamedata/scripts/xrr_achievement_sync.script`), whose `actor_on_achievement_earned`
+  listener in `game_statistics` calls `increment_rank`.
 
 Routing engine credit through `increment_rank` on the peer gives a quarter of the host's number. The
 binding `change_character_rank(int)` truncates the quotient, so a trainee kill pays the peer 6 and a

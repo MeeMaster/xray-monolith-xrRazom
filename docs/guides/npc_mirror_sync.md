@@ -880,7 +880,7 @@ These ride `SendQuestAccept` pseudo-ids. The NPC comes from the peer's talk lock
     forwards `__paid_companion:<days>` once. The dialog takes the money on the peer.
   - The host's `host_register_contract` runs vanilla `register_paid_companion(db.actor, npc)`, then sets
     the squad contract's `guard_period` to that many days (in seconds).
-- **IRC †** (needs `individually_recruitable_companions` and `stalker_cloning_utility`).
+- **IRC** (needs `individually_recruitable_companions` and `stalker_cloning_utility`).
   - The peer forwards `__irc_recruit` or `__irc_recruit_paid:<days>`.
   - The host's `recruit_on_host` clones the NPC and `alife_release`s the original. A time event
     (`xrr_irc`) waits for the clone to come online, then calls `host_recruit` (and the contract). The
@@ -1212,4 +1212,4 @@ timeout.
   - The kill credit tests `who:id() == 0` or a companion.
 - **A `BUY` from a live non-companion NPC is not checked on the host.**
 - **Voiced Actor plays the voice line for a peer's order on the host.**
-- **Untested:** an undisguised peer of a hostile faction (see goodwill above) and the IRC recruit.
+- **Untested:** an undisguised peer of a hostile faction (see goodwill above).

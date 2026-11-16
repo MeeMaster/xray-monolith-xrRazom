@@ -40,7 +40,7 @@ Check the doc against the project's GAMMA mod-issue triage rules:
    - General gap → a structural change in xrRazom proper, planned as its own clean commit, not mixed with any mod-specific patch.
 4. **Protocol changes generalize.** If the doc proposes a new RPC or wire message for mod compat, check it isn't a narrow one-off: does it reuse an existing message (sentinel flag, sub-action byte) or otherwise cover the whole *class* of mod behavior rather than minting a slot that only this one mod will ever use? A new slot for a single mod's single quirk is a finding — name the general mechanism it should have extended instead.
 
-Cross-reference `docs/gamma/HOOK_SURFACE.md`, `docs/gamma/INVESTIGATION_RESULTS.md`, and `docs/gamma/BLOCKER_PLAN.md` if the doc's claims about prior investigation or verdicts can be checked against them.
+Cross-reference `docs/gamma/HOOK_SURFACE.md`, `docs/gamma/SUPPORT_STATUS.md`, and `docs/gamma/mods/` if the doc's claims about prior investigation or verdicts can be checked against them.
 
 ## Step 3 — Supporting correctness sweep
 

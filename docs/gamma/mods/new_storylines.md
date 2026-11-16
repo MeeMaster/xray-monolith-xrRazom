@@ -13,7 +13,7 @@ NPC with `alife(...):create(...):on_death()`.
 Two co-op problems follow:
 
 1. **Peer crash.** On a peer, `alife():create` is refused by the client create gate and returns
-   nil. The scanner then indexes nil at `operacia_monolith.script:71` and the peer dies with a
+   nil. The scanner then indexes that nil as it spawns the informer, and the peer dies with a
    FATAL.
 2. **Stalled story.** The host runs the scanner alone, and `db.actor:object(sec)` sees only the
    host's inventory. A trigger item carried by a peer never advances the stage.
@@ -50,4 +50,4 @@ Not yet confirmed in a hand-played session.
 
 If a second mod gates a host-side scanner on `db.actor:object()`, move `see_party_holdings` into
 a shared module instead of copying it. The class is described in
-[HOOK_SURFACE.md](../HOOK_SURFACE.md#tier-3--monkey-patched-questdialogtask-surface).
+[HOOK_SURFACE.md](../HOOK_SURFACE.md#quest-dialog-and-task-surface).

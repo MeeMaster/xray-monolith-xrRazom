@@ -911,7 +911,7 @@ nothing missing, and compiles cleanly — suppressing it is a content decision, 
 a crash fix.
 
 **Reject.** It ships a full-file override of a third-party mod's script —
-collision model #1 in `HOOK_SURFACE.md:15-16`, the highest-severity mode, for a
+collision model #1 in [HOOK_SURFACE.md](HOOK_SURFACE.md#collision-model), the highest-severity mode, for a
 mod we do not own, to fix a bug that is not ours. Split the advice instead:
 fix the MO2 profile; report the two syntax errors upstream to the 410- package,
 where a two-line fix helps every GAMMA player~~; and if a local workaround is wanted

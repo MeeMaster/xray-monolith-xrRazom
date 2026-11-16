@@ -27,8 +27,8 @@ value as its own max magnification. On a peer this hit the K98 kit (`marchf_s`, 
 and transition with the magnifier AUG active: its range became 42.86–40, so scrolling bounced back to
 max until an addon change rebuilt it. A host loading a save builds its inventory before Lua's first
 update, so it never saw it; single-player can hit it when a weapon comes online while a magnifier
-weapon is drawn. Fixed in the engine, not in the mod: the hud_adjust entry in
-`docs/engine/rendering.md`; verified on a GAMMA peer. Which peer call rebuilds the K98 after the AUG claims the mode
+weapon is drawn. Fixed in the engine, not in the mod: the `hud_adjust` entry in
+[rendering.md](../../engine/rendering.md#first-person-camera-and-hud); verified on a GAMMA peer. Which peer call rebuilds the K98 after the AUG claims the mode
 was not pinned; the engine fix does not depend on it.
 
 ## Shader swaps from NPC slot changes
@@ -47,7 +47,8 @@ subscribers from a worker thread during `Render()` (NPC `CInventory::Update` →
 - Peer CTD in the 3DSS reticle pass (`CRenderTarget::phase_3DSSReticle`, a freed `ShaderElement`);
   the trigger is not pinned. Candidate mechanisms (a shader swap freeing a `Shader` while
   `g_bRendering`, a shader-registry resurrection race) are in
-  `docs/plans/code_issues_to_revalidate.md`. Needs a repro.
+  [code_issues_to_revalidate.md](../../plans/code_issues_to_revalidate.md) (S1 rows) and
+  [known_defects.md](../../mt/upstream/known_defects.md) (U30, U31). Needs a repro.
 - Test the magnifier half: flip a magnifier, hand the weapon to the other player, and rejoin.
 - Left out on purpose:
   - `z_3dss_hide_bones`: a wrapper over six id tables, not one id-keyed value.

@@ -1,6 +1,6 @@
 # Mod notes — Fair Autocomplete Tasks Enhanced (Priler)
 
-`492- Fair Autocomplete Tasks Enhanced - Priler` is **enabled** in the `G.A.M.M.A` profile.
+`492- Fair Autocomplete Tasks Enhanced - Priler` ships in GAMMA.
 
 ## The capture-order exposure
 
@@ -15,7 +15,7 @@ This was the only real exposure a sweep of every `xrr_patch_*.script` capture fo
 
 ## Only the host judges a task
 
-`mod_patches/xrr_patch_fair_autocomplete.script` makes two changes. The peer half is verified in-game:
+`xrRazom/gamedata/scripts/mod_patches/xrr_patch_fair_autocomplete.script` makes two changes. The peer half is verified in-game:
 a join with off-level givers no longer cancels any task. The kill credit has not been run †.
 
 - **On a peer,** `fair_autocomplete_mcm.get_config` answers `false` for `enable`. That is the mod's own

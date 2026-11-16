@@ -36,6 +36,9 @@ Two limits:
 - The port relies on this mod's silent engine samples staying on top. Without them, an avatar would
   step twice: the engine step and the ported one.
 
+Verified in-game on the full GAMMA profile, where other mods also override step sounds and some ship
+no mono clips. This mod without that set is not run †.
+
 ## 3. Diagnosing a missing remote-player sound
 
 When a sound for a remote player is missing on GAMMA but present in base Anomaly, measure the winning

@@ -932,8 +932,8 @@ Example: community goodwill restored through `RELATION_SYNC` against a 0 `tb_rel
 as +250, "reputation earned", and spawns a reward package. `tb_relations` is deliberately not in the
 manifest; do not "fix" it by persisting it.
 
-[PEER_PERSISTENCE.md](../gamma/PEER_PERSISTENCE.md) predates this model; its per-mod classifications
-need re-checking.
+Which GAMMA mods keep per-player state, and how each key fares on a peer under this model:
+[PEER_PERSISTENCE.md](../gamma/PEER_PERSISTENCE.md).
 
 ## C++ and Lua
 

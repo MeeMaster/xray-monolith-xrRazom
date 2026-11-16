@@ -1,7 +1,7 @@
 # Mod investigation — Dynamic Reload Speeds (Verdatim)
 
-Investigated 2026-09-02, from `Dynamic.Reload.Speeds.7z`. Installed to
-`D:\GAMMA\mods\Dynamic Reload Speeds` for reading, **not enabled**. Four files:
+Read from `Dynamic.Reload.Speeds.7z`, installed under the GAMMA MO2 root's
+`mods\Dynamic Reload Speeds\`, **not enabled**. Four files:
 `ver_dynamic_reload_speeds.script`, its MCM, a motion-mark table
 (`plugins\custom_reload_speed_motion_marks.ltx`) and one text file.
 
@@ -23,18 +23,21 @@ Everything is gated to the local actor: the animation callback bails unless
 `obj:parent():id() == AC_ID`, the sound and camera work is HUD-local, and the ammo writes
 target the actor's own weapon and boxes — on a peer, parent 0 is exempt from the create
 gate and its own items pass the release gate. No alife spawn, no world write, no `m_data`.
-Nothing here runs for mirrors or avatars. **Verdict: no patch needed.**
+Nothing here runs for mirrors or avatars. **No patch needed.**
 
 Two effects on our channels, both pre-existing gaps the mod merely exercises:
 
-- **`SetAmmoElapsed` from script is not bridged** (`Weapon.cpp:3062` carries no xrRazom
-  call). The other machines learn the new count when the engine's own `ReloadMagazine` runs
+- **A script `set_ammo_elapsed` on the player's own weapon is not voiced.**
+  `CScriptGameObject::SetAmmoElapsed` calls `xrr_on_item_ammo_set`, which acts on the host only
+  and only for an item in a container, an NPC's ruck or the world. The other machines learn the new count when the engine's own `ReloadMagazine` runs
   at the end of the animation and fires `xrr_on_weapon_reload` with the final state — by
   then the magazine is already full, so the bridge reports the right number, just late by
   the fraction of the animation the mod skipped. Cosmetic latency on the avatar.
-- **`ammo_set_count` from script is not bridged** — recorded as a general gap in
-  `docs/gamma/mods/mags_reloaded.md` §3.2. With this mod every fast reload reduces a box the
-  host never hears about; the box's old count comes back at the next rejoin. Boxes the mod
+- **A script `ammo_set_count` on the player's own box is not voiced either**: `AmmoSetCount` →
+  `xrr_on_item_ammo_set` has the same scope
+  ([mags_reloaded.md §3.2](mags_reloaded.md#32-a-general-gap-this-mod-makes-visible-script-side-ammo-box-count-writes)).
+  Whether the player channel carries the reduced count to PeerDb is unchecked; if it does not, the
+  box's old count comes back at the next rejoin. Boxes the mod
   empties are released, and a release of an own item is voiced, so only the partially-used
   box is affected. Same fix as there; nothing mod-specific.
 
