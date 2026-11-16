@@ -247,7 +247,7 @@ enforcer, and the shrinking row count is its only measure.
 Closes: "peer-side world logic is muted by enumeration"
 ([code_architecture.md](../../guides/code_architecture.md#known-gaps)) as a *growth* problem: an
 unknown mod now fails at a gate with a log line naming the kind, which is the triage input
-CLAUDE.md asks for, instead of a divergence found a session later.
+[CONTRIBUTING.md asks for](../../../CONTRIBUTING.md#mod-compatibility), instead of a divergence found a session later.
 Does not close: a mod whose world write is Lua-only state (kind 1) still needs its row.
 
 **A5 — The host acts as the acting player, for the effects a request causes.** The acting player
@@ -257,7 +257,7 @@ run on the host only when the host is the target) means "this machine's player",
 `xrr_wounded.cpp`'s control-entity test; both keep `CurrentControlEntity` / `CurrentEntity`.
 
 Two halves, one per language, both set from the sender E2 resolved and neither asking the other
-(CLAUDE.md forbids the DLL → Lua → DLL round trip):
+([the DLL → Lua → DLL round trip is forbidden](../../guides/code_architecture.md#the-lua-side)):
 
 - **C++.** The dispatch context (A6) holds the sender's avatar id (`dummies().avatar_id(netid)`)
   for the message being handled. The bridge gains `CObject* xrr_acting_player()`: that avatar while
@@ -750,7 +750,7 @@ passes over the same domains (one commit per domain does both).
   engine's single-player object code (`net_Spawn` from a CSE the peer's own a-life holds, binders,
   physics shells, restrictor logic, the peer's own save) run over the copies unchanged, which is
   the align-with-vanilla rule; the vanilla-MP client path those objects would take instead is
-  dormant behind `Local()` / `Remote()`, which CLAUDE.md forbids; and the rows model is built and
+  dormant behind `Local()` / `Remote()`, which [is forbidden](../../guides/code_architecture.md#the-engine-boundary); and the rows model is built and
   verified, with no known gap a thinner peer would close. The model keeps the two regimes and
   gates the copies instead.
 - **One generic park type for facts that arrive before their object**, keyed by dependency with
@@ -792,7 +792,7 @@ passes over the same domains (one commit per domain does both).
 - **Clear-and-rebuild as the snapshot apply.** Correct at join, visible mid-session: a rebuild
   would blink every spot and task. A reconcile touches only what differs.
 - **The acting player as a Lua global the C++ context sets** (or the reverse). A DLL → Lua → DLL
-  round trip (CLAUDE.md).
+  round trip ([code_architecture.md, The Lua side](../../guides/code_architecture.md#the-lua-side)).
 - **One identity scope for both the acting and the perceived player.** They answer different
   questions at the same site.
 - **A registration map or a handler interface for the envelope; a runtime flag for any migration.**

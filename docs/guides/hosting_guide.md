@@ -21,7 +21,9 @@ allows three others. Sessions of more than three players in total are †.
 
 ## Install
 
-A release zip contains:
+Download the release zip from the
+[ModDB page](https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op), in the Slim or Full bundle. It
+contains:
 
 | Folder | What it is | Where it goes |
 | --- | --- | --- |

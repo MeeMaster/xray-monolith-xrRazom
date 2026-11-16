@@ -15,6 +15,12 @@ Players connect through Steam (Friends, Steam Datagram Relay) or, without
 Steam, over LAN / direct IP through the standalone GameNetworkingSockets
 library.
 
+**Download a release** from the
+[ModDB page](https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op), then follow the
+[hosting guide](docs/guides/hosting_guide.md) to install it and host or join a session. What each
+version changed is in the [release notes](docs/release/README.md). Building from source is only
+needed to work on xrRazom itself.
+
 ## Requirements
 
 ### To play
@@ -32,11 +38,10 @@ xrRazom's own:
 - Anomaly 1.5.3, base or GAMMA. Every player in a session must run the
   same xrRazom release with the same mods: the host turns away a peer whose
   protocol, configuration or world files differ.
-- Steam running, for Steam connections. Without Steam, only LAN / direct-IP
-  connections work.
-
-How to install a release and host a session:
-[docs/guides/hosting_guide.md](docs/guides/hosting_guide.md).
+- Steam running, for Steam connections. The game identifies itself to Steam as
+  S.T.A.L.K.E.R.: Call of Pripyat, so a Steam session needs that game on every
+  player's Steam account. Without Steam, only LAN / direct-IP connections
+  work, and they need no Steam game at all.
 
 ### To build
 
@@ -158,16 +163,20 @@ Every ungated change is listed in
 
 - [docs/README.md](docs/README.md): the index of all docs, with each one's
   status.
-- Players: [hosting guide](docs/guides/hosting_guide.md).
+- Players: [hosting guide](docs/guides/hosting_guide.md),
+  [release notes](docs/release/README.md).
+- New to the terms (host, peer, mirror, avatar, row, lease)? The
+  [glossary](docs/glossary.md) defines them.
 - Mod authors: [modding guide](docs/guides/modding_guide.md),
   [Lua API](docs/guides/lua_api.md). GAMMA per-mod support:
   [docs/gamma/SUPPORT_STATUS.md](docs/gamma/SUPPORT_STATUS.md).
 - Contributors: [CONTRIBUTING.md](CONTRIBUTING.md) has the rules a change must
   meet. [docs/guides/code_architecture.md](docs/guides/code_architecture.md)
-  explains how the C++ is cut. `docs/guides/` explains how each co-op subsystem
-  works, and `docs/engine/` covers engine and vanilla behaviour by subject.
-  [CLAUDE.md](CLAUDE.md) holds the full working rules: architecture, message
-  protocol, build, logs.
+  explains how the C++ is cut, the engine boundary and how to add a message.
+  [docs/guides/](docs/guides/README.md) explains how each co-op subsystem works,
+  and [docs/engine/](docs/engine/README.md) covers engine and vanilla behaviour
+  by subject. [CLAUDE.md](CLAUDE.md) is the instruction file for AI coding
+  agents; it points back to these docs.
 
 ### Modded Exes documentation
 

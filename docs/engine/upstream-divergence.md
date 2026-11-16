@@ -2,7 +2,7 @@
 
 Every engine change that runs without a co-op session, measured against upstream MT `871e24912`
 (release 2026.10.11). The kinds — co-op hook, engine fix, engine feature, and the stricter format
-rule — are defined in `CLAUDE.md` ("Engine edits: three kinds"). Gated co-op hooks are not listed;
+rule — are defined in [CONTRIBUTING.md, Engine edits](../../CONTRIBUTING.md#engine-edits). Gated co-op hooks are not listed;
 everything ungated is, so this page is both the record of what solo play does differently and the
 checklist for an upstream merge.
 

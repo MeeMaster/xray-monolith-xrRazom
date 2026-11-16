@@ -19,7 +19,6 @@ Open work outside this folder: [GAMMA support status](../gamma/SUPPORT_STATUS.md
 | [xrr_gns_lane_separation.md](architecture/xrr_gns_lane_separation.md) | proposed | Split the single reliable FIFO into GNS lanes for QoS, once a trigger condition is met |
 | [xrr_packed_reliable.md](architecture/xrr_packed_reliable.md) | proposed | One `PACKED` wrapper LZO-compresses any reliable payload over 4 KB |
 | [xrr_script_fingerprint.md](architecture/xrr_script_fingerprint.md) | proposed | A Lua script fingerprint in the join handshake, beside the config and spawn hashes |
-| [xrr_npc_stream_budget.md](architecture/xrr_npc_stream_budget.md) | built, verified on base Anomaly † | Byte-budgeted NPC sends ordered by lateness, so far mirrors stop stepping and snapping |
 | [xrr_equip_sampling.md](architecture/xrr_equip_sampling.md) | proposed | Sample `PLAYER_EQUIPPED` every frame instead of a 250 ms poll |
 
 ## features/

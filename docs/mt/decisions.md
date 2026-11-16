@@ -37,8 +37,8 @@ needed upstream prerequisites we did not carry (`92789218e` calls an accessor we
 
 **`develop-mt` is the only maintained line; the single-threaded `develop` is frozen.** No commits
 and no cherry-picks in either direction. MT-origin failures (races, tick ordering) are ordinary work
-in their own commits, never mixed with mod patches or gap fixes. Recorded: `CLAUDE.md`, "GAMMA
-mod-issue triage".
+in their own commits, never mixed with mod patches or gap fixes. Recorded: [CONTRIBUTING.md, Mod
+compatibility](../../CONTRIBUTING.md#mod-compatibility) and [Commits](../../CONTRIBUTING.md#commits).
 
 **An engine edit is a co-op hook, a recorded fix or feature, or it is restored to upstream.** Every
 engine-side change either sits behind an `xrr_engine_bridge.h` predicate or has a row in

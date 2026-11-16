@@ -53,7 +53,7 @@ persists `{condition = item:condition()}` on the same carrier.
 The class is **"a mod binder recomputes an analog scalar every update and persists it
 through `se_save_var`"**, and it is wide: any hideout fixture with fuel, charge, wear or a
 timer. A per-mod patch would need one per binder and would fight each mod's own
-persistence, so per CLAUDE.md's triage this is a gap fix in xrRazom proper.
+persistence, so per [the triage in CONTRIBUTING.md](../../CONTRIBUTING.md#mod-compatibility) this is a gap fix in xrRazom proper.
 
 The deciding observation is that such a scalar is **not host state at all in any useful
 sense**: both machines run the same binder off the same synced clock, so the receiver

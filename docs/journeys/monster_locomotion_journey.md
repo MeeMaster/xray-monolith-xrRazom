@@ -229,7 +229,7 @@ Stripped: the existing `MA_CONTROLLER_PSY_0..3` PlayCycle cases in `apply_monste
 
 The pivot iteration. User reported "boar/bloodsucker attack-while-chasing not replicating on peer." Spent the first ~30 minutes implementing the full vanilla-on-mirror playbook for `CControlRunAttack` (mirror_run_attack delegate, BEGIN/END wire messages, notify_end chokepoint, short-circuited activate). **Then the diagnostic logs revealed `CControlRunAttack::activate()` literally never fires** — its `check_start_conditions` are too strict (enemy faced within 30°, exact run-speed match, distance band, cooldown). The vanilla refactor was correct but pointed at dead code.
 
-The actual driver is `CStateMonsterAttackOnRun::update_attack()` ([monster_state_attack_on_run_inline.h:553](src/xrGame/ai/monsters/states/monster_state_attack_on_run_inline.h#L553)) firing `set_override_animation(eAnimAttackOnRun{L|R})`. Different engine path entirely (state machine → override animation, not com → captured slot).
+The actual driver is `CStateMonsterAttackOnRun::update_attack()` (`src/xrGame/ai/monsters/states/monster_state_attack_on_run_inline.h`) firing `set_override_animation(eAnimAttackOnRun{L|R})`. Different engine path entirely (state machine → override animation, not com → captured slot).
 
 Reverted the `CControlRunAttack` refactor in full (engine surgery, com_man wrapper, bridge + enum + dispatch + broadcast + peer handlers all gone). Replaced with the **override-poll sister pattern** — same shape as the long-standing `MA_THREATEN_ANIM` (`cur_anim == eAnimThreaten`) check:
 
@@ -257,8 +257,8 @@ Stripped: `MA_GIGANT_STOMP` PlayCycle case + ad-hoc sound playback in `apply_mon
 
 Task 4 was originally framed as "implement `CControlMeleeJump` vanilla-on-mirror sync for chimera/bloodsucker close-range pounce." Investigation showed the com is **doubly dead**:
 
-- `add_ability(eControlMeleeJump)` — only [dog.cpp:35](src/xrGame/ai/monsters/dog/dog.cpp#L35), **commented out**.
-- `add_melee_jump_data("...", "...")` — only [dog.cpp:219,221](src/xrGame/ai/monsters/dog/dog.cpp#L219), **also commented out** (so `m_data.anim_ls/anim_rs` would be invalid MotionIDs even if it fired).
+- `add_ability(eControlMeleeJump)` — only in `CAI_Dog::CAI_Dog` (`src/xrGame/ai/monsters/dog/dog.cpp`), **commented out**.
+- `add_melee_jump_data("...", "...")` — only in `CAI_Dog::reinit` (same file), twice, **also commented out** (so `m_data.anim_ls/anim_rs` would be invalid MotionIDs even if it fired).
 - No `eAnimMeleeJump` EMotionAnim exists in the engine.
 
 Visible close-range chimera/bloodsucker lunge animation is already covered by iteration 10's `MA_ATTACK_ON_RUN_L/R` (state machine `CStateMonsterAttackOnRun` is what fires when monster faces enemy at close range). Skipped Task 4 — added a `NOTE (xrRazom)` comment block to `control_melee_jump.h` documenting the dead state and how to revive it if a future content patch enables the dog config.

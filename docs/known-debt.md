@@ -149,7 +149,7 @@ the section's `kind` (`i_medical`, `i_food`, `i_drink`, `i_mutant_cooked`), then
 hard-coded section substrings and names (`drug_`, `cigar`, `bandage`, `medkit`, `antirad_kalium`,
 `yadylin`, …). A mod's item whose name matches none of them falls to the catch-all for its kind (any
 medical item plays the drug clip), and any other kind plays nothing; fixing either means editing C++.
-That runs against the mod-support goal in CLAUDE.md.
+That runs against the [mod-support goal](../CONTRIBUTING.md#mod-compatibility).
 
 **Direction:** take the clip from config (a key on the item section or a table keyed by kind) so a mod
 can add one without code. No design yet.

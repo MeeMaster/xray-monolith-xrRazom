@@ -7,7 +7,7 @@ machines, how often the host streams NPCs, and the wire and container traps. Eac
 and function it describes, so you can re-check it against the tree. **Vanilla** marks engine behaviour,
 including the upstream MT engine; **xrRazom** marks what this repo adds.
 
-The message table, wire format and handshake rules are in CLAUDE.md → *Message protocol*;
+[code_architecture.md](../guides/code_architecture.md) covers [adding a message](../guides/code_architecture.md#adding-a-message), [the message table](../guides/code_architecture.md#the-message-table) and [the handshake](../guides/code_architecture.md#the-handshake-and-the-protocol-version);
 [world_sync_overview.md](../guides/world_sync_overview.md) covers what a join sends.
 [threads-timing.md](threads-timing.md) covers the frame, the threads and frame time underneath;
 [alife-objects-ids.md](alife-objects-ids.md) covers the world and its entities, and

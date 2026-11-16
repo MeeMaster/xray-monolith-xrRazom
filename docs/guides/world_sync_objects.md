@@ -41,7 +41,7 @@ an object reached it.
 A mod seeder that runs on the peer (a `treasure_manager` registry scan, an `lc_*` `get_story_se_item`)
 finds the host's objects already registered at the host's ids, with the host's story ids.
 
-### The refresh
+### Live-state refresh
 
 An online object's CSE does not hold its live state. Connect spawn clears its `client_data`,
 `RestoreNetState` clears a physics shell's saved bones, and single-player `net_Export` never updates
@@ -56,7 +56,7 @@ an item's pose. A save fixes this with `ClientSave`. The cut does the same per o
 4. A parentless item also takes its pose from the live object.
 5. `Spawn_Write`, then restore the snapshot. **The host's own entity is never changed by a cut.**
 
-Saveability is decided after the refresh, as the save walk decides it after `ClientSave`. An object
+Saveability is decided after the live-state refresh, as the save walk decides it after `ClientSave`. An object
 whose refreshed flags fail `can_save()` is skipped with its subtree. That is an object just destroyed
 or exploded, which has turned `flNotSave` on.
 

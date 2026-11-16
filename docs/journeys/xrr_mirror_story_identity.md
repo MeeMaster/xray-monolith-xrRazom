@@ -184,7 +184,7 @@ be an `unregister` — plain assignment would leave
 wipe the mirror's binding. But it is strictly more machinery (new
 `xrr_patch_story_objects.script`, a base-function override, a role gate) to repair
 a state the recommended fix makes unreachable. Two mechanisms for one concept is
-the smell CLAUDE.md names; keep one.
+the smell [CONTRIBUTING.md names](../../CONTRIBUTING.md#before-you-change-something); keep one.
 
 Keep it in the back pocket if a *second* non-mirror claimant ever appears that we
 do not own — the only other peer-side `xrr_create_direct` callers are

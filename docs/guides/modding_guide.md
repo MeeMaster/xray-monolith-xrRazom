@@ -16,6 +16,21 @@ fight it alone.
 >
 > **†** marks behaviour that has not been run in-game yet.
 
+**First patch? Read §1–§3** (the model, which machine you are on, the golden
+rules), then only the section for your mod's problem:
+
+| Your mod… | Read |
+| --- | --- |
+| treats `db.actor` as the only player, or asks "is this a stalker?" | §4.1–§4.3 |
+| creates, releases or changes world objects | §4.4 and §6 |
+| saves its own data | §5 |
+| needs another player's machine to react | §7 |
+| reacts to hits, pickups or another player's body | §4.6–§4.8 |
+
+Then test it as §11 describes. §9 lists the patches xrRazom ships, a good
+source of worked examples. Unfamiliar terms are in the
+[glossary](../glossary.md).
+
 ---
 
 ## Contents

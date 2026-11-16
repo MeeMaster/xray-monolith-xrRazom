@@ -32,7 +32,7 @@ now its source for the diagnosis (§1–§2), the Stage 0 fixes (§3) and the en
 | Sources of the sender's identity | 2: the connection, or a netid the payload claims (`sent_by` checks 4 handlers) |
 | Relay code | hand-written in each handler |
 
-This is CLAUDE.md's "two sources of truth for one engine concept" applied to the envelope.
+This is the ["two sources of truth for one engine concept"](../../../CONTRIBUTING.md#before-you-change-something) rule applied to the envelope.
 
 **F2. The peer runs a full simulation that a denylist mutes.**
 - In Lua, about 120 rows in `xrr_patch_client.script` plus about 100 patch files each mute one known

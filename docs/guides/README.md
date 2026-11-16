@@ -2,7 +2,7 @@
 
 How xrRazom works, for players, mod authors and contributors. Each subsystem guide covers the
 mechanism, the decisions that stand, and the known gaps. **†** marks a guide with claims not
-confirmed in-game.
+confirmed in-game. The [glossary](../glossary.md) defines the terms they use.
 
 ## Playing
 

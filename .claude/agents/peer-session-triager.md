@@ -16,7 +16,7 @@ If the user doesn't specify which files, take the most recent from each install.
 
 1. **Extract lifecycle events from each log.** Use the same lens as the `log-events` skill: load → new game → connect → intro → join phases → level transitions → disconnect/crash. Keep file:line references from both sides.
 2. **Align on wall-clock timestamps.** Anomaly logs lead with `[hh:mm:ss.mmm]`. Build a merged timeline. If clocks skew >1s, note it.
-3. **Walk the expected protocol sequence** (CLAUDE.md "Runtime topology"):
+3. **Walk the expected protocol sequence** ([code_architecture.md, Runtime at a glance](../../docs/guides/code_architecture.md#runtime-at-a-glance)):
    - Host: listen socket up, accepts peer, HELLO exchange (protocol version + config fingerprint), sends Phase A bulk snapshots, closes Phase A with `JOIN_PRE_COMPLETE`, then streams Phase B deltas
    - Peer: connects, HELLO, loads level, receives Phase A bulk, `JOIN_PRE_COMPLETE` opens its first-update gate, processes Phase B
 4. **Flag divergence.** The first one of these signals is the finding:

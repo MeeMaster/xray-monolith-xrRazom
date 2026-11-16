@@ -82,8 +82,7 @@ Work through these in order. Every claim needs a line ref.
      Name it once and move on.
    - **xrRazom-involved**: an `xrr_*` frame in the stack, or an `[xrRazom]` line just before it.
      These are findings.
-   - **mod-specific**: name the mod and the mechanism, then follow CLAUDE.md "GAMMA mod-issue
-     triage". Don't patch from inside this skill.
+   - **mod-specific**: name the mod and the mechanism, then follow [CONTRIBUTING.md, Mod compatibility](../../../CONTRIBUTING.md#mod-compatibility). Don't patch from inside this skill.
 6. **`[xrRazom]` templates.** A spike in a sync domain (`[possess]`, `[PDA]`, `[sestore]`,
    `[rows]`, …) inside one segment points to a loop or retry storm. Read the burst and check
    whether it lines up with something the user did (a big container, a quest stage, a join).

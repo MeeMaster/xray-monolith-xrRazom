@@ -1,19 +1,18 @@
 # Code architecture: how xrRazom's C++ is organised
 
-How xrRazom's own C++ (`src/xrGame/xrRazom/`) is cut into pieces, and why. It covers what
-`XrrNetManager` still is and what moved off it, where message writers and readers live, how an inbound
-message reaches its handler, the parts of the message table that CLAUDE.md does not cover, and the
-item and container module map. The folder list, the engine-bridge rule, the four steps of adding a
-message and the Lua accessor table are in [CLAUDE.md](../../CLAUDE.md) ("xrRazom C++ layout", "Engine
-injection pattern", "Message protocol", "Lua scripts") and are not repeated here. Which hook runs on which
-thread is in [threads-timing.md](../engine/threads-timing.md); what the network threads do is in
-[networking.md](../engine/networking.md).
+How xrRazom's own C++ (`src/xrGame/xrRazom/`) is cut into pieces, and why: the folders, the engine
+boundary, what `XrrNetManager` holds and what lives outside it, how to add a message and where its writer
+and reader live, how an inbound message reaches its handler, the message table and handshake, the Lua
+side, and the item and container module map. The rules a change must meet are in
+[CONTRIBUTING.md](../../CONTRIBUTING.md); terms are defined in the [glossary](../glossary.md). Which hook
+runs on which thread is in [threads-timing.md](../engine/threads-timing.md); what the network threads do
+is in [networking.md](../engine/networking.md).
 
 Paths are relative to `src/xrGame/xrRazom/` unless stated otherwise.
 
 **In short:** the engine sees one flat header of free functions. Behind it, each replicated domain is a
-module of free functions that holds its own state, its reader and its writers. `XrrNetManager` is what
-is left over: a process-lifetime composition root that owns the shared sub-objects, the session
+module of free functions that holds its own state, its reader and its writers. `XrrNetManager` is only
+the glue: a process-lifetime composition root that owns the shared sub-objects, the session
 sequencer that runs `update()` and `end_session()`, and the routing primitives every writer sends
 through. State that lives through a lifecycle is split by role, not by layer: `XrrLink` for the socket
 thread, `XrrHostTransition` for the host's level change, and `XrrWorldEntry` for a peer's entry into a
@@ -21,25 +20,104 @@ world. The inbound path is a chain of plain switches, not a registry.
 
 ## Contents
 
+- [Folders](#folders)
+- [C++ conventions](#c-conventions)
 - [The engine boundary](#the-engine-boundary)
+- [Runtime at a glance](#runtime-at-a-glance)
 - [XrrNetManager](#xrrnetmanager)
-- [What moved off the manager](#what-moved-off-the-manager)
+- [Outside the manager](#outside-the-manager)
 - [Routing primitives](#routing-primitives)
+- [Adding a message](#adding-a-message)
 - [Writers beside readers](#writers-beside-readers)
 - [Inbound dispatch](#inbound-dispatch)
 - [The message table](#the-message-table)
+- [The handshake and the protocol version](#the-handshake-and-the-protocol-version)
+- [`u64` across the Lua boundary](#u64-across-the-lua-boundary)
 - [Reflexive-broadcast guards](#reflexive-broadcast-guards)
 - [Item and container modules](#item-and-container-modules)
+- [The Lua side](#the-lua-side)
 - [Decisions that stand](#decisions-that-stand)
 - [Known gaps](#known-gaps)
 
+## Folders
+
+One line per folder; `ls` it for the current files. The named files are the anchors worth knowing.
+
+- **core/**: engine bridge, serialisation, Lua glue. `xrr_engine_bridge.h` (the engine's only view of
+  xrRazom), `xrr_buf.h` (`XrrWriter` / `XrrReader`), `xrr_lua_call.h` (`u64`-safe Lua helpers),
+  `xrr_settings.h` (the co-op settings, which are engine console variables).
+- **net/**: transport and RPC. `xrr_msg_table.h` (one row per message), `xrr_net_rpc.h` (`XrrMsgType`,
+  `AiStateMask`, `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (the `dispatch_typed` chain and the residual
+  handlers), `xrr_net_manager.*` (`XrrNetManager`), `xrr_transport.*` (the Steam SDK or standalone GNS),
+  `xrr_net_handshake.*` (HELLO and the fingerprints). `xrr_rpc_*.cpp` are per-domain inbound handlers.
+- **player/**: the peer avatar. `xrr_peer_avatar.*` (`CXrrPeerAvatar`), `xrr_peer_proxy.cpp` (its spawn),
+  `xrr_player_manager.*` (netid ↔ avatar registry), `xrr_peer_db.*` (persistent per-player data and its
+  save sidecar).
+- **mirror/**: the peer's copies of the host's online creatures. `xrr_mirror_registry.*` (per-mirror
+  state, the spawn and setup queues, the peer-world flag, task shadows), `xrr_mirror_apply.*` (applying
+  incoming NPC state).
+- **sync/**: one `xrr_<domain>_sync.*` per replicated subsystem. `xrr_mirror_map.*` is host-id adoption
+  and id diagnostics (ids are shared host ids; the translation map it is named for no longer exists);
+  `xrr_pstor_*` serializes pstor.
+- **ai/**: `xrr_ai_broadcast.*`, the per-tick `ALIFE_NPC_STATE_BULK` delta encoder.
+
+## C++ conventions
+
+- **C++17, written like the file around it.** Every project builds `stdcpp17` on MSVC v143, so no C++20
+  (`<span>`, `<format>`, concepts). Use `std::optional` or structured bindings only where the file already
+  does.
+- **Engine types in signatures:** `u8`…`u64`, `f32`, `xr_vector`, `shared_str`, `LPCSTR`.
+- **No exceptions.** The projects build with `ExceptionHandling` off, so nothing throws and no destructor
+  runs on an unwinding error ([reflexive-broadcast guards](#reflexive-broadcast-guards) has the Lua case).
+- **`R_ASSERT` checks in every build; `VERIFY` only in debug.** A check that must hold in a release build
+  is an `R_ASSERT`.
+- **Engine files stay as they are.** A fix in `xrGame/` outside xrRazom is a hook or a fix, not a
+  restructuring ([the engine boundary](#the-engine-boundary)).
+
 ## The engine boundary
 
-Engine files include `core/xrr_engine_bridge.h` and nothing else of xrRazom ([CLAUDE.md](../../CLAUDE.md),
-"Engine injection pattern"). There is one deliberate exception. `xrEngine/x_ray.cpp` includes
-`net/xrr_net_init.h`, which only declares `xrr_net_global_init` / `xrr_net_global_shutdown`; the include
-is commented as a non-bridge include. No engine file includes `net/xrr_net_manager.h`, and inside
-xrRazom only `.cpp` files include it, never a header.
+Engine files include `core/xrr_engine_bridge.h` and nothing else of xrRazom. The deliberate exception is
+`xrEngine/x_ray.cpp`, which also includes two declaration-only boot headers, `net/xrr_net_init.h`
+(`xrr_net_global_init` / `xrr_net_global_shutdown`) and `net/xrr_steam.h`, each commented as a
+non-bridge include. No engine file includes `net/xrr_net_manager.h`, and inside xrRazom only `.cpp` files
+include it, never a header.
+
+Every injection point is a free function declared in the bridge: predicates such as `xrr_is_host()`,
+`xrr_peer_world()`, `xrr_peer_world_live(entity)`, `xrr_is_npc_mirror(obj)`, `xrr_is_host_creature_se(se)`,
+`xrr_is_remote_authored(obj)`, `xrr_is_player_dummy(id)`, and event hooks such as
+`xrr_on_object_net_spawn`, `xrr_on_entity_die`, `xrr_on_mirror_hit`, `xrr_relay_npc_hit_to_peer`. The
+header is the full list. A co-op branch in an engine file is a call and a few lines; anything longer goes
+behind a bridge function.
+
+**Detecting mirrors and avatars.** Never with `Local()` / `Remote()`: those flags gate vanilla's dormant
+MP paths. Inside a creature-class method, `xrr_peer_world()` is enough, because on a peer every
+`CCustomMonster` and `CAI_Crow` is the host's; there is no mirror set to look up. In generic code use
+`xrr_is_npc_mirror(obj)` or `xrr_is_remote_authored(obj)`; avatars by class or `xrr_is_player_dummy(id)`.
+
+## Runtime at a glance
+
+- **One manager.** `XrrNetManager::instance()` is a process singleton; Lua sees it as `XrrNet()`.
+  `XrrNetManager::is_host()` is true on the hosting process. `IsGameTypeSingle()` is always true in
+  Anomaly and says nothing about co-op.
+- **One dispatching thread.** Only the main thread reads the sockets and dispatches; the GNS poll thread
+  only runs callbacks. Which pump runs when, and what may dispatch before the world is live:
+  [networking.md](../engine/networking.md).
+- **A two-phase join.** In phase A the host sends bulk snapshots, closed by `JOIN_PRE_COMPLETE`. The peer
+  holds that message with the actor-state messages (`is_actor_state_msg`) and replays it at the actor
+  binder's first update, which marks the join complete. Phase B follows `JOIN_PRE_COMPLETE`: a fixed
+  list of join snapshots (difficulty, time, weather, emission, …; `XrrPlayerManager::sync_join_all`),
+  and then the live delta stream. What each phase sends:
+  [world_sync_overview.md](world_sync_overview.md#a-join-end-to-end).
+- **Peer avatars.** The host spawns a `CXrrPeerAvatar` per peer: `CActorMP` → `CActor`, section
+  `[xrr_avatar]`, clsid `XRRAVATR`. It is actor-derived, not a stalker, and rides the engine's own
+  remote-player machinery; the spawn strips `M_SPAWN_OBJECT_ASPLAYER`, so it is never *the* player. Its
+  script clsid differs from `clsid.actor`, so vanilla `IsStalker` / `character_community` do not
+  recognise it, and `xrr_patch_common.script` handles that per site. `register_player_dummy` /
+  `release_player_dummy` keep the netid ↔ avatar id mapping; the id is the same on host and peer.
+- **Mirror NPCs.** A peer spawns local copies of the host's online creatures. `MirrorRegistry` holds their
+  per-id state, and their live state arrives in `ALIFE_NPC_STATE_BULK` (unreliable, delta-encoded each
+  tick, with `AiStateMask` bits saying which fields are present; only set bits are serialised, and
+  `PLAYER_RADIATION`, `PLAYER_LEAN`, `PLAYER_VEL` and `PLAYER_PHYS` are used only for avatars).
 
 ## XrrNetManager
 
@@ -122,9 +200,12 @@ The peer-world flag stays set until the objects die, or un-gated vanilla `Update
 crashes. The host's own transition writes `m_game_loaded = false` directly in `on_host_level_change`,
 because the host never calls `set_game_loaded(false)` for its own change.
 
-## What moved off the manager
+## Outside the manager
 
-| What | Now | Shape |
+The connection, each lifecycle and each replicated domain keep their state in their own object or
+module, not on `XrrNetManager`. Before adding a member to the manager, find its home here.
+
+| What | Where | Shape |
 |---|---|---|
 | Sockets, poll thread, GNS / Steam callbacks, handoff queues | `net/xrr_link.{h,cpp}` `XrrLink` | A concrete class. Its header says everything the poll thread and the callbacks reach is a member there, so the thread boundary is enforced by the type, not by a comment. The main thread drains it: `drain_accepts`, `take_disconnects`, `take_session_lost`, `take_client_connected`, `take_steam_join`, `drain_lost_connection` |
 | One host level transition | `net/xrr_host_transition.h` `XrrHostTransition`, a file static in `net/xrr_net_level_change.cpp` behind `xrr_host_transition()` | `begin()` once `LOAD_LEVEL` is out, `on_level_live` arms the settle deadline (`XRR_TRANSITION_SETTLE_MS`), `abort()` for a change that never began (barrier refusal in `xrr_level_change_refused`, or no peer left), the deferred `CLIENT_READY`, redirect counts, the save-load notify queue; `reset()` / `reset_for_level()`. The manager keeps one wrapper with content, `host_broadcast_settling()` |
@@ -138,7 +219,7 @@ because the host never calls `set_game_loaded(false)` for its own change.
 | Level-transition writers and seams | `net/xrr_net_level_change.{h,cpp}`, `net/xrr_net_send_level.cpp` | `xrr_level_send_load_level`, `xrr_level_send_world_create`, `xrr_level_send_show_start`, `xrr_level_on_host_save_load`, `xrr_level_handle_peer_request`, … |
 | The reflexive-broadcast guards | the module that owns each message | [Reflexive-broadcast guards](#reflexive-broadcast-guards) |
 | The Lua bind table | `net/xrr_net_script.cpp` `xrr_script_register(lua_State*)` | one `module(L)[…]` for all seven accessors; not a class member |
-| MCM and the actor's PDA record in Lua | `XrrMcm()`, `XrrPda()`; teleport and the blobs on `XrrPlayers()` | [CLAUDE.md](../../CLAUDE.md) accessor table |
+| MCM and the actor's PDA record in Lua | `XrrMcm()`, `XrrPda()`; teleport and the blobs on `XrrPlayers()` | [the Lua side](#the-lua-side) |
 
 Every lifecycle latch here is host-only or peer-only, so each role gets one object with one `reset()`.
 Staggered lifetimes inside a role stay explicit. For example, `XrrWorldEntry` keeps the join faction apart
@@ -176,11 +257,46 @@ the packet was counted on its way in.
 `XrrRpcDispatcher::send_reliable` / `send_unreliable` are static, so a writer can send without the manager
 (`xrr_send_hello`, `net/xrr_net_handshake.cpp`, does).
 
+## Adding a message
+
+**Reuse before minting a slot.** Most new needs fit an existing message:
+
+- a *sentinel flag* when the wire shape and the domain match exactly: `ALIFE_NPC_SCRIPT_ANIM` uses
+  `flags = 0xFF` for "clear all";
+- a *leading sub-action byte* to group variants of one domain: `MAP_SPOT_DELTA` (role, faction,
+  smart-terrain and stash spots, add and remove), `MONSTER_ABILITY_EFFECT` (`effect_type`),
+  `MONSTER_CONTROL_EDGE` (jump, rotation, psy and threaten edges).
+
+A mod-compat fix that seems to need its own message almost always belongs to a class of mod behaviour;
+design the one message that covers the class, and state that design before adding the row.
+
+**A new message is four symmetric changes:**
+
+1. **The row.** One line in `net/xrr_msg_table.h`, filed in its section: the name, the join-flow flag, the
+   short log name, a comment. The enum, the RPC-stats name and the join-flow set are generated from it, so
+   this is the only place a slot is declared ([the message table](#the-message-table)).
+2. **The writer.** A free function in the message's owning domain module,
+   `void xrr_<domain>_<verb>(XrrNetManager* mgr, …)` (`xrr_send_<domain>_*` is equally established),
+   declared in that module's header and sending through `mgr->send_rpc_*()` / `mgr->send_to_host_*()`.
+   It must not share a name with a bridge entry point: a bridge function and an implementation of the
+   same name in one TU form an overload set, which is how `xrr_send_*` / `xrr_relay_*` / `xrr_on_*` names
+   go wrong. It goes on `XrrNetManager` only if it must touch manager-private state, and its declaration
+   comment names that state; adding a public accessor so it can leave does not count.
+3. **The reader.** A case in the `dispatch_typed` chain, in `net/xrr_net_rpc.cpp` or the domain's
+   `net/xrr_rpc_*.cpp` ([inbound dispatch](#inbound-dispatch)).
+4. **The Lua handler**, if Lua must see it: `xrr_net_client.script` (peer side) or
+   `xrr_net_server.script` (host side).
+
+**Payloads** are written and read with `XrrWriter` / `XrrReader` (`core/xrr_buf.h`).
+`XrrRpcDispatcher::send_reliable` / `send_unreliable` prepend the `XrrMsgType` byte, so the payload
+never contains it. The `netproto-reviewer` agent in `.claude/agents/` checks the four pieces against each
+other.
+
 ## Writers beside readers
 
-The filing rule is CLAUDE.md "Adding a message", step 2: a writer is a free function
-`xrr_<domain>_<verb>(XrrNetManager* mgr, …)` in its domain module, and it is a manager method only if it
-must touch manager-private state. Two things it does not spell out:
+The filing rule is step 2 of [adding a message](#adding-a-message): a writer is a free function in its
+domain module, and a manager method only if it must touch manager-private state. Two things it does not
+spell out:
 
 - **The destination is the domain module that parses the message**, so a protocol review finds writer and
   reader together (`netproto-reviewer` checks the pair). Usually that is one file:
@@ -219,13 +335,16 @@ malformed if the handler read past its end. `dispatch_typed` runs in four stages
    `xrr_dispatch_world_msg`, `xrr_dispatch_pda_msg`, `xrr_dispatch_npc_trade_msg` (in `net/xrr_rpc_*.cpp`).
 4. **A residual switch** for the rest.
 
-Sub-batches such as `NPC_EDGE_BATCH` dispatch their inner types through their own switch. CLAUDE.md's "the
-`dispatch_one` switch case" means "a case in this chain".
+Sub-batches such as `NPC_EDGE_BATCH` dispatch their inner types through their own switch. Older docs that
+say "the `dispatch_one` switch case" mean a case in this chain.
 
 ## The message table
 
-CLAUDE.md "Message protocol" covers the model: one row per slot in `net/xrr_msg_table.h`, no wire value,
-the order hashed into HELLO, HELLO pinned to row 0. The mechanics behind it:
+`net/xrr_msg_table.h` declares every `XrrMsgType` slot, one row each. **Rows carry no wire value:** the
+compiler numbers them in row order, so adding a message is one row with nothing to look up or bump, and
+deleting or moving a row is equally free. `xrr_msg_table_fingerprint()` hashes the row order into HELLO,
+and the host rejects a peer whose table differs. One row is pinned: HELLO itself is matched by its raw
+first byte before that check can run, so it stays row 0. The mechanics:
 
 - A row is `XRR_MSG(name, jf, short_name)`: the enum name, the join-flow flag, the RPC-stats name. The macro
   is fixed-arity, because the project does not set `/Zc:preprocessor` and MSVC's traditional preprocessor
@@ -236,12 +355,38 @@ the order hashed into HELLO, HELLO pinned to row 0. The mechanics behind it:
   keeps the standalone parse quiet.
 - `static_assert`s in `net/xrr_net_rpc.cpp`: the row count is at least 100 (an empty or partial expansion
   fails the build), short names are unique, and `HELLO` is 0.
-- The fingerprint (`xrr_msg_table_fingerprint`) is FNV-1a over the row **names** in order. `xrr_send_hello`
-  sends it after the config fingerprint; `xrr_on_hello_received` rejects a mismatch with
-  `ui_xrr_version_mismatch`, since to the player a table skew is a version skew. The `jf` flags and short
-  names are not hashed ([Known gaps](#known-gaps)).
+- The fingerprint (`xrr_msg_table_fingerprint`) is FNV-1a over the row names in order, each name suffixed
+  with `+` when its `jf` flag is set, so the join-flow flags are covered too; the short names are not.
+  `xrr_send_hello` sends it after the config fingerprint; `xrr_on_hello_received` rejects a mismatch with
+  `ui_xrr_version_mismatch`, since to the player a table skew is a version skew.
 - RPC stats are an array of 256 entries indexed by the raw type byte (`by_type`), so nothing needs the enum
   dense.
+
+## The handshake and the protocol version
+
+`net/xrr_net_handshake.cpp` owns the HELLO exchange. HELLO's first byte is `XRR_PROTOCOL_VERSION`,
+defined only in that file; read it there rather than quoting a number. Changing the message *set* needs no
+bump, since the table fingerprint covers it, but changing an existing message's payload, or HELLO's own
+shape, does, so a stale install is turned away instead of misreading.
+
+HELLO also carries a `u32` config fingerprint, computed once in `xrr_local_config_fingerprint()`: a CRC32
+over the merged `pSettings` without the per-install `[string_table]` section, plus the load-time rewrite
+files ([session_lifecycle.md](session_lifecycle.md#connect-the-hello-checks)). The host closes the connection of a peer whose fingerprint differs (a
+mod or add-on mismatch). The reason reaches the peer's main menu through `m_pending_error`, which
+`xrr_menu.script` polls with `PendingError()` in its `Update`.
+
+## `u64` across the Lua boundary
+
+luabind passes a `u64` through a `lua_Number`, a double, and a real Steam id (about 57 bits) loses its low
+bits past the 53-bit mantissa ([lua-script-env.md](../engine/lua-script-env.md), luabind binding rules).
+Netids therefore cross as decimal strings, with the helpers in `core/xrr_lua_call.h`:
+
+- `xrr_lua_push_u64_str(L, v)` pushes one from an RPC handler;
+- `xrr_str_to_u64(s)` parses one from a luabind `pcstr` parameter;
+- a luabind function that returns one formats it into a function-static `char buf[32]` with `snprintf`
+  and returns `const char*`; luabind copies it into a Lua string before returning.
+
+Never `lua_pushnumber(L, (lua_Number)netid)`, and never a `double netid` parameter.
 
 ## Reflexive-broadcast guards
 
@@ -312,6 +457,41 @@ Shape rules that keep this split from collapsing back into one file:
   That is why the id-taking teardown is `xrr_destroy_client_object`: the bridge already declares
   `xrr_force_destroy_object(CObject*, const Fvector&)`.
 
+## The Lua side
+
+xrRazom's scripts are in `xrRazom/gamedata/scripts/`; `ls` it for the set. The anchors:
+
+- `xrr_core.script`: init, module registration, the session helpers (`XrrIsHost`, `XrrIsConnected`, …)
+  and `bind_avatar`, the avatar's binder (wired through `[xrr_avatar] script_binding`).
+- `xrr_callbacks.script`: lifecycle callbacks such as `actor_on_first_update`.
+- `xrr_net_client.script` / `xrr_net_server.script`: peer-side and host-side RPC handlers.
+- `modxml_xrr_options.script`: the Settings → xrRazom Co-op pages and the keybind group. The settings are
+  engine console variables (`core/xrr_settings.h`, registered in `console_commands.cpp`), not Lua state:
+  read one with `get_console_cmd`, write one with `exec_console_cmd` and `cfg_save`.
+- `xrr_menu.script`: the main-menu host and join UI, patched onto vanilla's `ui_main_menu.script`.
+- `xrr_patch_*.script`: per-domain patches of vanilla scripts; patches of third-party mods are in
+  `mod_patches/`, which the build flattens into one `scripts\` folder.
+
+The accessors are registered in `net/xrr_net_script.cpp`. Their methods are in [lua_api.md](lua_api.md);
+what backs each one:
+
+| Accessor | Backed by |
+| --- | --- |
+| `XrrNet()` | `XrrNetManager` (session, connection, config only) |
+| `XrrPlayers()` | a facade over `XrrNetManager` |
+| `XrrMirrors()` | a facade over `XrrNpcInfoSync` (the companion roster) |
+| `XrrAlife()` | a facade over `XrrNetManager` |
+| `XrrWorld()` | a facade over the sync modules |
+| `XrrMcm()` | a facade over `XrrMcmSync` |
+| `XrrPda()` | a facade over the achievement, route, encyclopedia, info-filter and PDA syncs |
+
+There is no `_G.GameManager` global; scripts call the accessors directly.
+
+Two rules shape what goes where. **No DLL → Lua → DLL round-trips:** a Lua callback that C++ fires and
+whose only work is to call back into C++ is a loop, and the logic moves to C++. **Heavy sync logic is
+C++:** Lua keeps callbacks, MCM and thin wrappers, and a Lua prototype is promoted once it needs
+performance, stability or isolation from the scripting environment.
+
 ## Decisions that stand
 
 **No layered architecture.** No interfaces with one implementation, no DI container, no service or
@@ -335,7 +515,7 @@ architectural layer. Measure a split by whether its state and logic can be named
 defect class impossible, not by line or method count.
 
 **A filing rule, not a relocation, stops the class regrowing.** What grew on `XrrNetManager` was stateless
-senders, and no one-off move fixes a growth rate. The rule (CLAUDE.md, "Adding a message", step 2) did:
+senders, and no one-off move fixes a growth rate. The rule ([adding a message](#adding-a-message), step 2) did:
 writers live beside the reader TU. Adding a public accessor so a sender can leave does not count as a
 private-state reason.
 
@@ -382,7 +562,8 @@ silently runs a different function.
 of `set_game_loaded(false)`. Splitting `set_game_loaded`, the hinge between world entry, host transition and
 broadcasts, was refused as standalone work.
 
-**Slot numbers are not kept stable.** With no value column and the fingerprint in HELLO (CLAUDE.md), a
+**Slot numbers are not kept stable.** With no value column and the fingerprint in HELLO ([the message
+table](#the-message-table)), a
 stable-numbers policy and retired-slot placeholders buy nothing; don't reintroduce them.
 
 **Migrations are hard cut-overs.** A migration is one gated stage per commit, each deleting what it
@@ -418,15 +599,14 @@ with a second world entry, because a slip in reset code stays silent until re-en
   `xrr_send_peer_load_last_save_request`, `xrr_on_host_save_load`, `xrr_on_alife_save`.
 - **A few `XrrNet()` binds are not session or connection:** `PackI18nText` / `UnpackI18nText`,
   `ResyncDifficulty`, `SetClientCreateGate`, `PendingJoinFaction`, `HostEcoTier` (`net/xrr_net_script.cpp`).
-- **Units still on the class:**
+- **Units on the class that could be modules:**
   - the three broadcasters plus the actor-shot accumulator;
   - the scheduler peer-view cache (`PeerView`, `refresh_sched_peer_views`), read only by
     `mirror/xrr_mirror_registry.cpp`;
   - `set_pending_join_steam64` forwarded from `m_link`.
 - `OnlineBulkAccumulator` holds a back-reference to the manager (`m_online_bulk{ *this }`,
   `sync/xrr_online_bulk.h`).
-- `xrr_player_sync_state()` returns a mutable reference: the write surface moved off the class but was not
-  narrowed.
+- `xrr_player_sync_state()` returns a mutable reference: any caller can write player-sync state.
 
 **Lifecycle untidiness.** Nothing here is a live defect; each is a review hazard.
 - **Reset seams have no stated rule.** The seams: the `end_session` steps and tail,

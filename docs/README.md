@@ -1,13 +1,16 @@
 # xrRazom documentation
 
 xrRazom adds peer-to-peer co-op to S.T.A.L.K.E.R. Anomaly. Find your starting point below; each
-folder has its own index.
+folder has its own index. The [glossary](glossary.md) defines the terms the docs use (host, peer,
+mirror, avatar, row, lease, item fact, …).
 
 ## Playing
 
+- [Download](https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op) the latest release from ModDB.
 - [Hosting guide](guides/hosting_guide.md): install a release, host or join a session, settings,
   join errors.
-- [Release notes](release/README.md): what changed in each version.
+- [Release notes](release/README.md): what changed in each version. The ModDB page sources and
+  their generator are in [moddb/](moddb/README.md).
 
 ## Making a mod work in co-op
 

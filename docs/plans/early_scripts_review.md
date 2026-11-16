@@ -49,7 +49,7 @@ Lines are counted with `git blame -w -C -C`, leaving out blank and `--` comment 
 | B14 | `xrr_patch_encyclopedia` `apply_section` | A note apply runs unmuted, so the "notes" stat counts on every recipient. Articles are muted. | plausible |
 | B15 | `xrr_chat` | Chat open during a level change leaves the C++ `s_input_open` set, so the overlay stays in open mode. | plausible |
 
-## Approach: solo play is changed (CLAUDE.md: baseline must be unchanged)
+## Approach: solo play is changed ([CONTRIBUTING.md: baseline must be unchanged](../../CONTRIBUTING.md#engine-edits))
 
 - `xrr_patch_quests` `_G.get_speaker = mob_trade.GetTalkingNpc` replaces vanilla for every solo caller: `inventory_upgrades`, `give_reward`, `tasks_fetch`. Wrap it, and answer with the peer's NPC only while the host is serving a peer's dialog.
 - `xrr_patch_quests` `set_task_completed` / `_failed` / `_cancelled` replace vanilla without calling the original, so mod wraps are lost, in solo too. Inside `if XrrIsConnected()`, the `not XrrIsHost()` check is always true.

@@ -37,6 +37,19 @@ the engine destroys the mirrors itself.
 
 ## The NPC stream
 
+A far mirror moves smoothly only when three limits are lifted together, and each one alone keeps it
+stepping and snapping:
+- **the host must have new state:** the crow wedge reaches the 200 m send cone
+  ([the sim bubble](#the-sim-bubble-and-the-scope-tier));
+- **the tick must have room to send it:** sends are budgeted by bytes and ordered by lateness
+  ([host: one tick](#host-one-tick));
+- **the peer's buffer must outlast the send interval:** samples are stamped `J` deeper on the mirror's
+  timeline ([peer: applying a sample](#peer-applying-a-sample)).
+
+Run in the scripted pump-station test (`tools/xrr_test/tests/npc_stream_budget.lua`) and judged by eye
+on base Anomaly with one peer on the host's machine; GAMMA has run scripted with two peers under light
+load only.
+
 ### Host: one tick
 
 `XrrAiBroadcast::on_host_tick` (`ai/xrr_ai_broadcast.cpp`) runs on the host's main thread from
@@ -972,6 +985,10 @@ weapon (a corpse reconcile, an orphan destroy), `CEntityAlive::net_Relcase` stri
 
 The stream is quiet by design. What there is:
 - `[xrRazom][ai-bcast] backfill seeded N alive NPCs`: the host's first tick with a peer.
+- `[xrr-stats]`, every 10 s: on the host `bcast=`, `scan_us=`, `extract_us=`, `late=` and `bulk_max=`
+  ([networking.md](../engine/networking.md#the-hosts-npc-stream-rates)); on the peer `mir_j=` and
+  `underrun=` ([NPC refresh and interpolation](../engine/mirror-npcs.md#npc-refresh-and-interpolation)).
+  `late=` near 1.0 and `underrun=` near zero mean the stream keeps up.
 - `[xrRazom][RPC-out]`, every 5 s, counts outgoing messages by their short name from
   `net/xrr_msg_table.h` (`AI_STATE_B`, `NPC_EDGE_B`, `NPC_SHOTS`, `MONST_ABIL`, `HELI_ST`, `TELE_GRAB`,
   …), so a silent channel shows as a missing name.
@@ -998,6 +1015,20 @@ log: a reset `user.ltx` (for example `xrr_host_session off`) shows there before 
 timeout.
 
 ## Decisions that stand
+
+**The NPC stream.**
+- **Ordered by lateness, not by distance.** Near-first starves far mirrors, and a capped near share
+  needs a split constant and starves whatever shares the remainder. Lateness divides by each NPC's own
+  interval, so overload slows every tier alike and a new tier needs no rule of its own
+  ([networking.md](../engine/networking.md#the-hosts-npc-stream-rates)).
+- **One packet per peer per tick; the limits are its bytes and an extraction ceiling.** A second chunk
+  would have to survive the peer's receive thinning and doubles the fragment-loss surface.
+- **The bubble past 100 m is a wedge, not a sphere,** for crow and bones alike: a 200 m sphere is four
+  times the area in every direction.
+- **Buffer depth is set on the mirror's bulk timeline, never through `NET_Latency`** or the engine's
+  interpolation, which also serve the host's export and every avatar
+  ([NPC refresh and interpolation](../engine/mirror-npcs.md#npc-refresh-and-interpolation)).
+- **No looser teleport threshold and no longer hold.** They hide a sparse source instead of fixing it.
 
 **Hits.**
 - **The peer's `eHit` comes from the host's echo, not a local raise.** Vanilla never applies a bullet
@@ -1084,6 +1115,15 @@ timeout.
 - **Overload stretches every NPC's interval by the same factor** once a packet is full or
   `XRR_EXTRACT_CEIL` is reached ([host: one tick](#host-one-tick)); `late=` in `[xrr-stats]` shows it.
   With several peers only roughly: one order serves all of them, keyed on each NPC's latest peer.
+- **The stream budget is not checked on GAMMA under load or by eye** †, nor with more than one peer on
+  base Anomaly.
+- **The bones wedge's frame cost on GAMMA is not measured** †. The wedge admits every kinematics visual,
+  corpses and skeletal props included, so it can cost more than `crowpk=` suggests
+  ([bones on the host](../engine/mirror-npcs.md#bones-on-the-host)); base Anomaly showed no change in
+  host frame time.
+- **A slow uplink is not checked** †. A full stream is up to ~69 KB/s per peer, and what GNS does with
+  unreliable sends past the uplink has not been tried. A per-peer bytes-per-second budget is the next
+  dial if it matters.
 - **The scope tier is coarse.** The scoped bit is binary (no zoom factor), and the sightline is
   horizontal (pitch ignored). A peer scoping a crowded distant area force-crows a 30° × 600 m wedge on
   the host; watch host CPU there.

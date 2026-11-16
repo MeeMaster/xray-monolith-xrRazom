@@ -336,7 +336,7 @@ not only creatures.
   throws, deals shot or frag damage, takes a local npcx_ info or invulnerable write, or runs a creature's
   local AI path. Only what needs a live body asks liveness: the binder tick, the Lua item callbacks,
   condition and animation updates, and the companion roster.
-- **Avatars** are recognised by class (`CLSID_XRR_PEER_AVATAR`), not by `PlayerDummyRegistry`:
+- **Avatars** are recognised by class (`CLSID_XRR_PEER_AVATAR`), not by `XrrPlayerDummyRegistry`:
   `end_session` clears the registry while avatar objects live on, and the class needs no `g_actor` and
   holds between `release_player_dummy` and the `GE_DESTROY`. The engine sites an avatar reaches ask a
   remote-authored form, so an avatar's throw, shot or condition loss never acts twice.

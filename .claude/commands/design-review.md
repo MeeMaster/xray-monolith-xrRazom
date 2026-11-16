@@ -46,7 +46,7 @@ Cross-reference `docs/gamma/HOOK_SURFACE.md`, `docs/gamma/INVESTIGATION_RESULTS.
 
 Check whatever applies to the doc's content; skip what doesn't:
 
-- Engine-file edits sorted into CLAUDE.md's three kinds: co-op hooks gated by `xrr_engine_bridge.h` predicates (never `Local()`/`Remote()`); ungated engine fixes / features planned as their own commits with a `docs/engine/upstream-divergence.md` row; no format change that spends an upstream version number.
+- Engine-file edits sorted into the [three kinds](../../CONTRIBUTING.md#engine-edits): co-op hooks gated by `xrr_engine_bridge.h` predicates (never `Local()`/`Remote()`); ungated engine fixes / features planned as their own commits with a `docs/engine/upstream-divergence.md` row; no format change that spends an upstream version number.
 - New/changed net message: does the doc read the next-free slot and `XRR_PROTOCOL_VERSION` from source (`xrr_net_rpc.h` / `xrr_net_handshake.cpp`) rather than assuming a cached number? Does it plan the writer/reader/enum/Lua-handler symmetry, or hand-wave one side?
 - Save/load and join-replay: does new state survive a save-load round trip and reach a late-joining peer, or is that gap explicitly acknowledged as deferred?
 - Host/peer asymmetry: is each new branch assigned to the correct side?
