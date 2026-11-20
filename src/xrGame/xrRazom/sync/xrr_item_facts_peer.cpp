@@ -140,6 +140,27 @@ struct PeerItemFactsLevelState
 };
 static XrrPerLevel<PeerItemFactsLevelState> s_peer_level;
 
+static u32 s_link_calls     = 0;
+static u32 s_link_no_entity = 0;
+static u32 s_link_free      = 0;   // present + free-standing: the identity link
+static u32 s_link_moved     = 0;   // present + parented: re-parented to the ground
+static u32 s_link_mismatch  = 0;   // id collision
+static u32 s_link_refused   = 0;   // the verb refused the re-parent
+static u32 s_link_lines     = 0;
+
+// Parented facts
+static constexpr u32 PARENTED_WAIT_FRAMES = 3600;
+
+static constexpr u32 MOVE_WAIT_FRAMES = 120;
+
+// ITEM_STATE
+static u32 s_state_applied = 0;
+static u32 s_state_refused = 0;
+static u32 s_state_parked  = 0;   // merged into a not-yet-materialised spawn
+static u32 s_state_unloaded = 0;
+static u32 s_state_lines   = 0;
+static u32 s_unloaded_lines = 0;
+
 void xrr_queue_client_flags(u16 id, u8 set, u8 clear)
 {
     CSE_Abstract* se = fact_entity(id);
@@ -281,14 +302,6 @@ enum class LinkOutcome : u8
     Blocked,    // the copy at the id refused the verb
 };
 
-static u32 s_link_calls     = 0;
-static u32 s_link_no_entity = 0;
-static u32 s_link_free      = 0;   // present + free-standing: the identity link
-static u32 s_link_moved     = 0;   // present + parented: re-parented to the ground
-static u32 s_link_mismatch  = 0;   // id collision
-static u32 s_link_refused   = 0;   // the verb refused the re-parent
-static u32 s_link_lines     = 0;
-
 static void park_world_move(u16 id, const XrrItemPlacement& pl);
 
 static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItemPlacement& pl)
@@ -392,9 +405,6 @@ void xrr_release_ground_item_copy(u16 id)
 
     xrr_release_entity(id);
 }
-
-// Parented facts
-static constexpr u32 PARENTED_WAIT_FRAMES = 3600;
 
 void xrr_park_parented_spawn(u16 item_id, const XrrItemSnapshot& snap, u16 parent_wire)
 {
@@ -500,7 +510,6 @@ static shared_str fact_section(u16 item_id)
     const CSE_Abstract* se = fact_entity(item_id);
     return se ? se->s_name : shared_str();
 }
-static constexpr u32 MOVE_WAIT_FRAMES = 120;
 
 static void forget_parked_move(u16 id)
 {
@@ -636,14 +645,6 @@ static XrrMoveResult apply_item_move(const PendingMove& pending)
         refresh_if_container(moved->ID_Parent);   // the LOCAL parent the verb resolved
     return res;
 }
-
-// ITEM_STATE
-static u32 s_state_applied = 0;
-static u32 s_state_refused = 0;
-static u32 s_state_parked  = 0;   // merged into a not-yet-materialised spawn
-static u32 s_state_unloaded = 0;
-static u32 s_state_lines   = 0;
-static u32 s_unloaded_lines = 0;
 
 // Only the CSE takes the state then; client-only fields are lost.
 static bool online_without_client(u16 id, CSE_Abstract* se)

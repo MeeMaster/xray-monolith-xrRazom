@@ -50,6 +50,13 @@ struct ContainerSyncLevelState
 };
 static XrrPerLevel<ContainerSyncLevelState> s_level;
 
+// Deferred box / corpse reply (host-side)
+// Box listeners that defer their work (CreateTimeEvent with delay 0, e.g. Perk-Based
+// Artefacts' artefact cull) run a frame or two after the open, whatever the frame rate.
+static constexpr u32 BOX_SETTLE_FRAMES     = 3;
+static constexpr u32 CORPSE_SEND_DELAY_MS  = 250;
+static constexpr u32 BOX_SEND_DEADLINE_MS  = 1000;
+
 void xrr_schedule_container_refresh(u16 box_id, u32 delay_ms)
 {
     const u32 deadline = Device.dwTimeGlobal + delay_ms;
@@ -78,13 +85,6 @@ void xrr_tick_container_refresh()
     for (u16 box_id : due)
         fn(box_id);
 }
-
-// Deferred box / corpse reply (host-side)
-// Box listeners that defer their work (CreateTimeEvent with delay 0, e.g. Perk-Based
-// Artefacts' artefact cull) run a frame or two after the open, whatever the frame rate.
-static constexpr u32 BOX_SETTLE_FRAMES     = 3;
-static constexpr u32 CORPSE_SEND_DELAY_MS  = 250;
-static constexpr u32 BOX_SEND_DEADLINE_MS  = 1000;
 
 struct DeferredBoxSend
 {
@@ -294,6 +294,14 @@ static bool cse_child_of(u16 item_id, u16 cont_id)
 
 // CONTAINER_READY (peer-side)
 
+// Deferred trader reply (host-side)
+static constexpr u32 TRADER_READY_DEADLINE_MS = 3000;
+
+// Synced-container tracking (peer-side)
+// A TTL, not a latch: the open-time request is what runs the host's loot and
+// restock work again.
+static constexpr u32 CONTAINER_SYNC_TTL_MS = 5000;
+
 void xrr_receive_container_ready(XrrDown& down)
 {
     if (!g_pGameLevel) return;
@@ -342,9 +350,6 @@ void xrr_receive_container_ready(XrrDown& down)
         break;
     }
 }
-
-// Deferred trader reply (host-side)
-static constexpr u32 TRADER_READY_DEADLINE_MS = 3000;
 
 void xrr_schedule_trader_ready(u16 npc_id, HSteamNetConnection requester)
 {
@@ -431,11 +436,6 @@ void xrr_tick_deferred_trader_ready(XrrHost& host)
         it = pending.erase(it);
     }
 }
-
-// Synced-container tracking (peer-side)
-// A TTL, not a latch: the open-time request is what runs the host's loot and
-// restock work again.
-static constexpr u32 CONTAINER_SYNC_TTL_MS = 5000;
 
 struct PeerContainerSyncLevelState
 {

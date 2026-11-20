@@ -72,6 +72,10 @@ struct XrrMonsterAbilityWire
     }
 };
 
+// Not declared: the objects step reads them to undo the HUD, camera and input blocks.
+static bool s_psy_hit_active  = false;
+static bool s_vampire_active  = false;
+
 static void send_effect_to_avatar(XrrNetManager& net, u32 proxy_host_id, u32 source_host_id,
                                   u8 effect_type, float param1,
                                   float dir_x, float dir_y, float dir_z)
@@ -141,10 +145,6 @@ void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
     }
 }
 
-// Not declared: the objects step reads them to undo the HUD, camera and input blocks.
-static bool s_psy_hit_active  = false;
-static bool s_vampire_active  = false;
-
 struct GraviWaveState
 {
     Fvector  from;
@@ -173,6 +173,12 @@ struct PeerMonsterAbilityObjectsState
 };
 static XrrPerObjects<PeerMonsterAbilityObjectsState> s_peer_objects;
 
+// Freed by xrr_monster_ability_release_sounds, not declared: a default value leaks the sound.
+static ref_sound s_tube_start;
+static ref_sound s_tube_pull;
+static ref_sound s_tube_hit_left;
+static ref_sound s_tube_hit_right;
+
 // `to` is vanilla's target_pos, already lifted 0.5 m. The wave itself is
 // host-simulated; this draws only its particle trail.
 static void launch_gravi_wave(CBurer& burer, const Fvector& to)
@@ -199,12 +205,6 @@ static void launch_gravi_wave(CBurer& burer, const Fvector& to)
     ws.last_time          = Device.dwTimeGlobal;
     s_peer_objects->active_waves.push_back(ws);
 }
-
-// Freed by xrr_monster_ability_release_sounds, not declared: a default value leaks the sound.
-static ref_sound s_tube_start;
-static ref_sound s_tube_pull;
-static ref_sound s_tube_hit_left;
-static ref_sound s_tube_hit_right;
 
 static void ensure_tube_sounds()
 {

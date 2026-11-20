@@ -59,6 +59,13 @@ struct HostNewsSessionState
 };
 static XrrPerSession<HostNewsSessionState> s_host_session;
 
+// Depth counts, not bools: a scope wraps arbitrary Lua that may re-enter a
+// wrapped news_manager function.
+static int s_news_suppress_depth = 0;
+static int s_news_share_depth    = 0;
+
+static xr_vector<xr_string>          s_origin_scripts;
+
 void xrr_set_news_sound(LPCSTR sound)
 {
     if (!hosting_peers() || !news_is_shared()) return;
@@ -107,11 +114,6 @@ void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on)
     xrr_world_send_interact(&host->net, campfire_id, /*type=*/0, turned_on);
 }
 
-// Depth counts, not bools: a scope wraps arbitrary Lua that may re-enter a
-// wrapped news_manager function.
-static int s_news_suppress_depth = 0;
-static int s_news_share_depth    = 0;
-
 XrrNewsBroadcastSuppress::XrrNewsBroadcastSuppress()  { ++s_news_suppress_depth; }
 XrrNewsBroadcastSuppress::~XrrNewsBroadcastSuppress() { --s_news_suppress_depth; }
 XrrNewsBroadcastShare::XrrNewsBroadcastShare()        { ++s_news_share_depth; }
@@ -122,7 +124,6 @@ struct NewsOriginFunction
     xr_string source;
     int       linedefined;
 };
-static xr_vector<xr_string>          s_origin_scripts;
 static xr_vector<NewsOriginFunction> s_origin_functions;
 
 void xrr_news_share_script(pcstr name)
@@ -240,6 +241,11 @@ void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
 }
 
 // World / gameplay message handlers
+
+// SCRIPT_EVENT: xrRazom never reads name or args. An oversized event is refused,
+// never truncated.
+static const size_t XRR_EVT_NAME_MAX = 64;
+static const size_t XRR_EVT_ARGS_MAX = 4096;
 
 // type 0 = campfire, 2 = button.
 void xrr_world_send_interact(XrrNetManager* mgr, u16 obj_id, u8 type, bool state)
@@ -844,11 +850,6 @@ static void handle_peer_screen_msg(XrrDown& down)
     lua_pushlstring(L, arg.ptr, arg.len);
     xrr_lua_call_safe(L, "OnPeerScreenMsg", 2);
 }
-
-// SCRIPT_EVENT: xrRazom never reads name or args. An oversized event is refused,
-// never truncated.
-static const size_t XRR_EVT_NAME_MAX = 64;
-static const size_t XRR_EVT_ARGS_MAX = 4096;
 
 // Not send_rpc_to: a joining peer has no world to run a handler in.
 static bool send_to_ready_peer(XrrNetManager* mgr, u64 target, const xr_vector<u8>& buf)

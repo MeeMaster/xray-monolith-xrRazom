@@ -12,6 +12,15 @@ CInifile* s_task_ini      = nullptr;
 bool      s_ready         = false;
 u32       s_sections_crc  = 0;
 
+const char* const ESSENTIAL_LITERALS[] = {
+    "task_target_anomaly",
+    "task_target_anomaly_level",
+    "task_target_anomaly_analyzed",
+    "warfare_escort_task_smart",
+    "base_defense_level",
+    "zat_b30_days_cnt",
+};
+
 bool ends_with(const char* key, size_t len, const char* suf, size_t suf_n)
 {
     return len >= suf_n && std::memcmp(key + len - suf_n, suf, suf_n) == 0;
@@ -68,15 +77,6 @@ void ensure_ready()
     Msg("[xrRazom][PstorEssentials] classifier ready: task ltx %s (sections crc %08x)",
         s_task_ini ? "loaded" : "MISSING", s_sections_crc);
 }
-
-const char* const ESSENTIAL_LITERALS[] = {
-    "task_target_anomaly",
-    "task_target_anomaly_level",
-    "task_target_anomaly_analyzed",
-    "warfare_escort_task_smart",
-    "base_defense_level",
-    "zat_b30_days_cnt",
-};
 
 // Base Anomaly despite the prefix: drx_sl_* is axr_task_manager's storyline cursor,
 // drx_df_*_relations the faction matrix game_relations persists.

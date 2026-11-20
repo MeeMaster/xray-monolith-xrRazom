@@ -257,6 +257,10 @@ bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn)
 static xr_map<u16, u32> s_verb_moved_own;   // item id → mark frame
 static constexpr u32 VERB_MOVED_OWN_FRAMES = 3;
 
+static bool s_verb_applying = false;
+
+static constexpr u32 XRR_INTENT_INFLIGHT_TTL_MS = 5000;
+
 bool xrr_verb_is_moving_own_item(u16 item_id)
 {
     auto it = s_verb_moved_own.find(item_id);
@@ -266,14 +270,11 @@ bool xrr_verb_is_moving_own_item(u16 item_id)
     return false;
 }
 
-static bool s_verb_applying = false;
-
 bool xrr_verb_applying()
 {
     return s_verb_applying;
 }
 
-static constexpr u32 XRR_INTENT_INFLIGHT_TTL_MS = 5000;
 struct PeerPossessionLevelState
 {
     xr_map<u16, u32> intent_inflight;   // item id → send tick
@@ -921,6 +922,9 @@ namespace
     }
 }
 
+static u32 s_untracked_lines = 0;
+static constexpr u32 XRR_UNTRACKED_MAX_LINES = 8;
+
 u32 xrr_serve_peer_gear_ids(u64 netid, PeerPlayerData& pd)
 {
     XrrHost* host = xrr_host();
@@ -1206,9 +1210,6 @@ void xrr_reserve_gear_ids_at_disconnect(u64 netid)
         "%u already taken (%u still marked from its bundle)", pd->nickname.c_str(),
         retake.reserved, retake.taken, retake.held);
 }
-
-static u32 s_untracked_lines = 0;
-static constexpr u32 XRR_UNTRACKED_MAX_LINES = 8;
 
 static void note_untracked(pcstr seam, pcstr section, u16 id)
 {

@@ -26,6 +26,12 @@
 // mirror predicates built on them. Mirrors are gated by the peer-world flag and
 // their class, never by Local()/Remote(), which gate dormant vanilla MP paths.
 
+static bool s_peer_world = false;
+static std::unordered_set<u16> s_task_shadows;
+// Armed by xrr_create_task_shadow for the one creature its spawn_item registers.
+static bool s_shadow_create_armed = false;
+static u16  s_host_death_id = u16(-1);
+
 void PendingMirrorSpawn::write(XrrWriter& writer) const
 {
     writer.w_u32(host_id);
@@ -250,12 +256,6 @@ void MirrorRegistry::apply_actor_goodwill(u16 id)
     if (it != m_actor_goodwill.end())
         apply_mirror_goodwill_toward_actor(id, it->second);
 }
-
-static bool s_peer_world = false;
-static std::unordered_set<u16> s_task_shadows;
-// Armed by xrr_create_task_shadow for the one creature its spawn_item registers.
-static bool s_shadow_create_armed = false;
-static u16  s_host_death_id = u16(-1);
 
 void xrr_peer_world_begin()
 {

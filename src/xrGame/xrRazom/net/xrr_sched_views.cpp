@@ -13,6 +13,20 @@
 #include "../../xrEngine/vis_common.h"
 #include <algorithm>
 
+// The wedge (on the proxy's body facing) reaches XRR_TX_RADIUS_SQ: a sent NPC the host
+// moves only at schedule rate gives the peer nothing new. CalculateBonesThread's
+// XRR_PEER_BONES_WEDGE_* must cover it.
+static const float XRR_PEER_CROW_CORE_SQ   =  25.f *  25.f;
+static const float XRR_PEER_CROW_RADIUS_SQ = 200.f * 200.f;
+static const float XRR_PEER_CROW_COS2      = 0.117f;   // cos(70 deg)^2 → ~140 deg wedge (max FOV)
+// Unknown facing falls back to a sphere; at the wedge's reach it would crow every direction.
+static const float XRR_PEER_CROW_SPHERE_RADIUS_SQ = 100.f * 100.f;
+
+// Scope tier: a long thin sightline while a peer is scoped. Keep in sync with
+// XRR_SCOPE_TX_* in xrr_ai_broadcast.h.
+static const float XRR_PEER_SCOPE_CROW_RADIUS_SQ = 600.f * 600.f;
+static const float XRR_PEER_SCOPE_CROW_COS2      = 0.933f;   // cos(15 deg)^2 → ~30 deg wedge
+
 float xrr_nearest_peer_dist_sq(const Fvector& pos)
 {
     XrrHost* host = xrr_host();
@@ -55,20 +69,6 @@ float xrr_nearest_actor_distance(const Fvector& obj_pos, float host_actor_dist)
     const float peer_dist = _sqrt(peer_sq);
     return (peer_dist < host_actor_dist) ? peer_dist : host_actor_dist;
 }
-
-// The wedge (on the proxy's body facing) reaches XRR_TX_RADIUS_SQ: a sent NPC the host
-// moves only at schedule rate gives the peer nothing new. CalculateBonesThread's
-// XRR_PEER_BONES_WEDGE_* must cover it.
-static const float XRR_PEER_CROW_CORE_SQ   =  25.f *  25.f;
-static const float XRR_PEER_CROW_RADIUS_SQ = 200.f * 200.f;
-static const float XRR_PEER_CROW_COS2      = 0.117f;   // cos(70 deg)^2 → ~140 deg wedge (max FOV)
-// Unknown facing falls back to a sphere; at the wedge's reach it would crow every direction.
-static const float XRR_PEER_CROW_SPHERE_RADIUS_SQ = 100.f * 100.f;
-
-// Scope tier: a long thin sightline while a peer is scoped. Keep in sync with
-// XRR_SCOPE_TX_* in xrr_ai_broadcast.h.
-static const float XRR_PEER_SCOPE_CROW_RADIUS_SQ = 600.f * 600.f;
-static const float XRR_PEER_SCOPE_CROW_COS2      = 0.933f;   // cos(15 deg)^2 → ~30 deg wedge
 
 enum class CrowVerdict : u8 { None, Core, Wedge, Scope };
 

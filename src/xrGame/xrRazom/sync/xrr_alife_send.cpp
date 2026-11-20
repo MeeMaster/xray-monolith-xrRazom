@@ -177,6 +177,11 @@ void xrr_alife_send_npc_weapon_change(XrrHost& host, u32 host_id, pcstr section,
 
 // NPC script animation replication
 
+static constexpr u32 RELEASE_LOGS_PER_SECOND = 16;
+
+// Main thread only, between xrr_peer_build_begin and xrr_peer_build_end.
+static bool s_build_active = false;
+
 void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags)
 {
     XrrHost* host = xrr_host();
@@ -452,7 +457,6 @@ static u32 release_log_tick(ReleaseLogBudget& budget)
     if (second != budget.second) { budget.second = second; budget.logged = 0; }
     return ++budget.logged;
 }
-static constexpr u32 RELEASE_LOGS_PER_SECOND = 16;
 
 // The section rides along so a stale id can't kill an unrelated successor.
 static void xrr_broadcast_static_released(XrrHost& host, u16 id, pcstr section)
@@ -473,9 +477,6 @@ static void xrr_broadcast_static_released(XrrHost& host, u16 id, pcstr section)
     else if (count == RELEASE_LOGS_PER_SECOND + 1)
         Msg("[xrRazom][idspace] STATIC_RELEASED: more this second, not logged");
 }
-
-// Main thread only, between xrr_peer_build_begin and xrr_peer_build_end.
-static bool s_build_active = false;
 
 // Peer build (CALifeSurgeManager::spawn_new_objects)
 

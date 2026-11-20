@@ -48,6 +48,8 @@ namespace
     }
 }
 
+static constexpr pcstr CLAIM_WAITS = "the id is still being freed";
+
 bool xrr_host_row_read(XrrReader& rd, XrrHostRow& row)
 {
     row.id     = rd.r_u16();
@@ -101,8 +103,6 @@ void xrr_host_row_store_blob(u16 id, const xr_vector<u8>& blob)
     XrrReader br(blob.data(), blob.size());
     xrr_read_item_se_data(br, id);
 }
-
-static constexpr pcstr CLAIM_WAITS = "the id is still being freed";
 
 bool xrr_host_row_claim_waits(pcstr why)
 {

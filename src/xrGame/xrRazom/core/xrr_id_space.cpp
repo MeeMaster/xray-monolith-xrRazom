@@ -156,14 +156,14 @@ namespace
     };
     XrrPerWorld<PeerIdSpaceWorldState> s_peer_world_state;
 
+    // PerformIDgen R_ASSERTs on an exhausted generator; co-op mints leave vanilla's
+    // own mints a reserve.
+    constexpr u32 HOST_ID_RESERVE = 1024;
+
     xrServer* xrr_server()
     {
         return g_pGameLevel ? Level().Server : nullptr;
     }
-
-    // PerformIDgen R_ASSERTs on an exhausted generator; co-op mints leave vanilla's
-    // own mints a reserve.
-    constexpr u32 HOST_ID_RESERVE = 1024;
 
     u32 host_free_id_count(const xrServer& srv)
     {

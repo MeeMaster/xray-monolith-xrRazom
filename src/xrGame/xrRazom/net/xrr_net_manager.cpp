@@ -90,6 +90,15 @@ XrrNetManager* XrrNetManager::s_instance = nullptr;
 extern string_path g_last_saved_game;
 void xrr_tick_pending_news(XrrHost& host);
 
+// Host save-load menu block: a menu page created mid-load is freed by the VM reset
+// while the menu stays registered and flagged active.
+static bool s_host_menu_block       = false;
+static u32  s_host_menu_block_until = 0;   // Device.dwTimeGlobal ms
+
+// No deadline, unlike the menu block: armed and cleared inside one synchronous
+// (pcall-guarded) Lua callback.
+static bool s_peer_dialog_active = false;
+
 XrrNetManager* XrrNetManager::instance()
 {
     if (!s_instance) s_instance = new XrrNetManager();
@@ -270,11 +279,6 @@ void XrrNetManager::set_game_loaded(bool loaded)
     }
 }
 
-// Host save-load menu block: a menu page created mid-load is freed by the VM reset
-// while the menu stays registered and flagged active.
-static bool s_host_menu_block       = false;
-static u32  s_host_menu_block_until = 0;   // Device.dwTimeGlobal ms
-
 void xrr_arm_host_menu_block()
 {
     s_host_menu_block       = true;
@@ -296,10 +300,6 @@ bool xrr_host_menu_blocked()
     }
     return true;
 }
-
-// No deadline, unlike the menu block: armed and cleared inside one synchronous
-// (pcall-guarded) Lua callback.
-static bool s_peer_dialog_active = false;
 
 void xrr_set_peer_dialog_active(bool on) { s_peer_dialog_active = on; }
 bool xrr_peer_dialog_active()            { return s_peer_dialog_active; }

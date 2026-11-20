@@ -37,6 +37,12 @@ static constexpr u32   PLAYBACK_DELAY_MS = 70;
 // or its id recycled.
 static constexpr u32   STREAM_STALE_MS   = 1000;
 
+// File-scope so their capacity survives across ticks; reset() releases them.
+static xr_vector<Fvector>     s_tick_players;
+static xr_vector<u16>         s_tick_to_erase;
+static xr_vector<SPHNetState> s_tick_states;
+static XrrWriter              s_tick_writer;
+
 static bool pose_moved(const CorpseElemPose& last, const SPHNetState& st)
 {
     if (last.pos.distance_to_sqr(st.position) > POS_DELTA_SQ) return true;
@@ -57,12 +63,6 @@ static bool gather_players(XrrNetManager* mgr, xr_vector<Fvector>& out)
             out.push_back(avatar->Position());
     return true;
 }
-
-// File-scope so their capacity survives across ticks; reset() releases them.
-static xr_vector<Fvector>     s_tick_players;
-static xr_vector<u16>         s_tick_to_erase;
-static xr_vector<SPHNetState> s_tick_states;
-static XrrWriter              s_tick_writer;
 
 static float nearest_player_sq(const Fvector& pos, const xr_vector<Fvector>& players)
 {

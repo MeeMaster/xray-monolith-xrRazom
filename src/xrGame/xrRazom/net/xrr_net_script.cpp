@@ -61,6 +61,10 @@ void xrr_tick_wnd_script_register(lua_State* L);
 
 using namespace luabind;
 
+// Locale-portable text: the host packs while its translation journal is fresh,
+// the peer unpacks at display time. Unmarked input passes through.
+static const char* XRR_I18N_PFX = "XRRI18N1:";
+
 static XrrNetManager* manager() { return XrrNetManager::instance(); }
 
 // XrrNet
@@ -69,10 +73,6 @@ static XrrNetManager* lua_XrrNet() { return manager(); }
 static bool   lua_IsListening(XrrNetManager* mgr)  { return mgr->is_listening(); }
 static bool   lua_IsConnected(XrrNetManager* mgr)   { return mgr->is_connected_to_host(); }
 static bool   lua_WillHost(XrrNetManager* mgr)      { return mgr->will_host(); }
-
-// Locale-portable text: the host packs while its translation journal is fresh,
-// the peer unpacks at display time. Unmarked input passes through.
-static const char* XRR_I18N_PFX = "XRRI18N1:";
 
 static const char* lua_net_pack_i18n_text(XrrNetManager*, pcstr text)
 {
@@ -147,6 +147,12 @@ static XrrAlifeFacade   s_alife;
 static XrrWorldFacade   s_world;
 static XrrMcmFacade     s_mcm;
 static XrrPdaFacade     s_pda;
+
+// Out-of-range sentinel: host_id is a u16 widened to u32, never 0xFFFFFFFF.
+static constexpr u32 INVALID_HOST_ID = 0xFFFFFFFFu;
+
+// Heading sentinel for "no look direction"; keeps the luabind arity at 9.
+static constexpr float XRR_TP_NO_DIR = 9.0e9f;
 
 static XrrPlayersFacade* lua_XrrPlayers() { return &s_players; }
 static XrrMirrorsFacade* lua_XrrMirrors() { return &s_mirrors; }
@@ -303,9 +309,6 @@ static u32 lua_players_peer_count(XrrPlayersFacade*)
 {
     return static_cast<u32>(manager()->dummies().ids().size());
 }
-
-// Out-of-range sentinel: host_id is a u16 widened to u32, never 0xFFFFFFFF.
-static constexpr u32 INVALID_HOST_ID = 0xFFFFFFFFu;
 
 static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
 {
@@ -1087,9 +1090,6 @@ static void lua_players_set_local_stats_blob(XrrPlayersFacade*, pcstr blob)
 
 static void lua_players_set_local_condition_blob(XrrPlayersFacade*, pcstr blob)
 { xrr_peer_condition_set(blob); }
-
-// Heading sentinel for "no look direction"; keeps the luabind arity at 9.
-static constexpr float XRR_TP_NO_DIR = 9.0e9f;
 
 static void lua_players_send_teleport_all(XrrPlayersFacade*,
     float dx, float dy, float dz, float heading,

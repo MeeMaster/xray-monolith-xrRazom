@@ -174,6 +174,16 @@ namespace
     }
 }
 
+// Client-side alife-spawn gate. A VM restart doesn't reset this static, so the
+// gate also checks for a live peer session.
+static bool s_client_create_gate = false;
+
+// A mod's new-game initializer creates by the hundred in one frame: name the
+// first few, count the rest.
+static constexpr u32 CREATE_BLK_NAMED = 3;
+static u32 s_create_blk_frame = 0;
+static u32 s_create_blk_count = 0;
+
 bool xrr_is_host_owned_entity(u16 id)
 {
     if (!xrr_is_peer_session()) return false;
@@ -228,20 +238,10 @@ bool xrr_peer_release_blocked(u16 id, const char* what)
     return xrr_peer_release_blocked_se(xrr_server_entity(id), what);
 }
 
-// Client-side alife-spawn gate. A VM restart doesn't reset this static, so the
-// gate also checks for a live peer session.
-static bool s_client_create_gate = false;
-
 void xrr_set_client_alife_create_gate(bool armed)
 {
     s_client_create_gate = armed;
 }
-
-// A mod's new-game initializer creates by the hundred in one frame: name the
-// first few, count the rest.
-static constexpr u32 CREATE_BLK_NAMED = 3;
-static u32 s_create_blk_frame = 0;
-static u32 s_create_blk_count = 0;
 
 bool xrr_client_alife_create_blocked(const char* what)
 {

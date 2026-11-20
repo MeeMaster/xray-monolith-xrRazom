@@ -16,6 +16,13 @@
 #include "xrServer_Objects_ALife_Items.h"
 #include <cstring>
 
+// Reserved, like the stripped "name": an se_object key spelled this would route
+// into the m_data apply instead of se_save_var.
+static const char  MDATA_KEY[]  = "m_data";
+static const size_t MDATA_KEYLEN = sizeof(MDATA_KEY) - 1;
+
+static bool s_applying = false;
+
 // "name" is se_save_var's per-id metadata, which the receiver re-derives.
 static bool item_se_strip_key(const char* key, size_t length)
 {
@@ -57,11 +64,6 @@ static bool push_se_object_for_id(lua_State* L, u16 id)
     lua_settop(L, base + 1);                            // [se_object[id]]
     return true;
 }
-
-// Reserved, like the stripped "name": an se_object key spelled this would route
-// into the m_data apply instead of se_save_var.
-static const char  MDATA_KEY[]  = "m_data";
-static const size_t MDATA_KEYLEN = sizeof(MDATA_KEY) - 1;
 
 // Items only: the seed captures fixtures through this same writer.
 static u16 write_item_mdata_pair(XrrWriter& writer, lua_State* L, u16 item_id, bool for_cut)
@@ -129,8 +131,6 @@ static void xrr_write_item_se_data(XrrWriter& writer, u16 item_id, bool for_cut)
 
     pstor_patch_u16(writer.buf, count_off, count);
 }
-
-static bool s_applying = false;
 
 bool xrr_se_apply_in_progress() { return s_applying; }
 

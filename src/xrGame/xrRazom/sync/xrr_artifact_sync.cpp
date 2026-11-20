@@ -43,6 +43,12 @@ struct ArtifactLevelState
 };
 static XrrPerLevel<ArtifactLevelState> s_level;
 
+static constexpr u32 BEEP_MIN_INTERVAL_MS = 100;
+
+// Freed by xrr_artifact_end_level and at shutdown, not declared: a default value leaks the sound.
+static ref_sound s_beep_snd;
+static bool      s_beep_loaded = false;
+
 void xrr_artifact_register(u16 id)
 {
     s_level->known_artifacts.insert(id);
@@ -75,12 +81,6 @@ static void mark_remote_reveal(u16 id)
     }
     s_level->remote_reveals.push_back({ id, Device.dwTimeGlobal + 6000 });
 }
-
-static constexpr u32 BEEP_MIN_INTERVAL_MS = 100;
-
-// Freed by xrr_artifact_end_level and at shutdown, not declared: a default value leaks the sound.
-static ref_sound s_beep_snd;
-static bool      s_beep_loaded = false;
 
 static void ensure_beep_sound()
 {
@@ -227,6 +227,8 @@ void xrr_handle_artifact_pos(XrrReader& rd)
 
 // Artifact reveal sync
 
+static constexpr u32 REVEAL_PING_MS = 500;
+
 void xrr_on_artifact_revealed(u16 id)
 {
     XrrHost* host = xrr_host();
@@ -286,8 +288,6 @@ void xrr_handle_artifact_reveal_down(XrrDown& down)
 
     reveal_local_artifact(id);
 }
-
-static constexpr u32 REVEAL_PING_MS = 500;
 
 void xrr_reveal_keepalive(u16 id)
 {

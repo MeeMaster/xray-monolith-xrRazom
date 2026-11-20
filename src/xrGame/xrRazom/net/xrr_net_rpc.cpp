@@ -1117,6 +1117,9 @@ static constexpr XrrJoinFlowTable xrr_make_join_flow_table()
 
 static constexpr XrrJoinFlowTable k_join_flow = xrr_make_join_flow_table();
 
+// Breaks the loop of slow processing → lower FPS → bigger backlog per frame.
+static const u32 DISPATCH_BUDGET_MS = 4;
+
 static bool is_join_flow_candidate(u8 type_byte)
 {
     return k_join_flow.by_type[type_byte];
@@ -1206,9 +1209,6 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
         std::swap(m_queue, keep);
     }
 }
-
-// Breaks the loop of slow processing → lower FPS → bigger backlog per frame.
-static const u32 DISPATCH_BUDGET_MS = 4;
 
 // write_player_state's leading fields.
 struct PsHead

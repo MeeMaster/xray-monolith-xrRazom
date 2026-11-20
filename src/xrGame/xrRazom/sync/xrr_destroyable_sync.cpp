@@ -44,10 +44,10 @@ struct PeerDestroyableLevelState
 static XrrPerLevel<PeerDestroyableLevelState> s_peer_level;
 static constexpr u32 EXPLOSION_WAIT_FRAMES = 600;
 
+static bool s_peer_explosion_in_progress = false;
+
 void xrr_destroyed_add(u16 object_id)   { s_level->destroyed_ids.insert(object_id); }
 void xrr_destroyed_prune(u16 object_id) { s_level->destroyed_ids.erase(object_id); }
-
-static bool s_peer_explosion_in_progress = false;
 
 bool xrr_is_peer_explosion() { return s_peer_explosion_in_progress; }
 

@@ -71,6 +71,8 @@ static XrrPerLevel<HostItemFactsLevelState> s_host_level;
 
 static constexpr u32 SUPPRESS_TTL_MS = 2000;
 
+static constexpr u32 CONSUME_WINDOW_MS = 2000;
+
 void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero, bool spawn_only)
 {
     s_host_level->suppress.push_back({ item_id, sender_conn_or_zero,
@@ -116,8 +118,6 @@ static u32 pop_world_item_exclude(u16 item_id)
     s_host_level->suppress.erase(it);
     return result;
 }
-
-static constexpr u32 CONSUME_WINDOW_MS = 2000;
 
 void xrr_arm_quest_consume_window()
 {

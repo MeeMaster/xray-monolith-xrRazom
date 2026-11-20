@@ -271,15 +271,15 @@ void pstor_read_value(XrrReader& rd, lua_State* L)
 
 // Reader: wire → shape
 
+// A loose bound above any depth our writers emit: a stream this side did not
+// write must not recurse unbounded.
+static constexpr int PSTOR_SHAPE_MAX_DEPTH = 16;
+
 static void shape_put_u16(xr_vector<u8>& out, u16 value)
 {
     out.push_back(u8(value));
     out.push_back(u8(value >> 8));
 }
-
-// A loose bound above any depth our writers emit: a stream this side did not
-// write must not recurse unbounded.
-static constexpr int PSTOR_SHAPE_MAX_DEPTH = 16;
 
 // Spends depth_left as the writer does: a level per table, keys at the parent's.
 static bool copy_value_shape(XrrReader& rd, xr_vector<u8>& out, bool is_key, int depth_left)

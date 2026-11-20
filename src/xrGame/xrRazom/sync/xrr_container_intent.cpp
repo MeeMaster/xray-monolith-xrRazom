@@ -79,6 +79,8 @@ void xrr_tick_container_suppression()
 
 // Peer PUT intent
 
+static constexpr u32 WINDOW_CREATE_WAIT_FRAMES = 120;
+
 static void send_container_put(XrrPeer& peer, XrrIntentContKind kind, u32 container_id,
                                CInventoryItem* itm)
 {
@@ -126,7 +128,6 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
 // channel reports; PUT's no-entity arm promotes it on the host. Sent once the client
 // object exists, so the snapshot carries what the creating script set.
 struct WindowCreate { u16 id; shared_str section; u32 until_frame; };
-static constexpr u32 WINDOW_CREATE_WAIT_FRAMES = 120;
 
 // A Take-All loops Action_Move over every item in one frame; batching makes it
 // one message per container.
