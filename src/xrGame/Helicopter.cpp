@@ -252,7 +252,7 @@ BOOL CHelicopter::net_Spawn(CSE_Abstract* DC)
 
 	// xrRazom: a mirror's suppressed ph_heli scheme never turns the engine sound on.
 	xrr_on_heli_spawn(this);
-	if (xrr_is_mirror_heli(ID()))
+	if (xrr_is_peer_session())
 		TurnEngineSound(true);
 
 	return TRUE;
@@ -403,49 +403,9 @@ void CHelicopter::UpdateCL()
 	CExplosive::UpdateCL();
 
 	// xrRazom: a mirror shows the host's heli and runs no simulation of its own.
-	if (xrr_is_mirror_heli(ID()))
+	if (xrr_is_peer_session())
 	{
-		const u8 evt = xrr_heli_consume_lifecycle(ID());
-		if (evt == 2 /*explode*/)
-		{
-			m_mirror_explode = true;
-			ExplodeHelicopter();
-			m_mirror_explode = false;
-			return;   // object is transitioning to wreckage — stop touching it
-		}
-		if (evt == 1 /*death*/)
-			MirrorVisualDeath();
-
-		Fmatrix m;
-		bool has_enemy = false, flaming = false;
-		Fvector enemy_pos;
-		if (xrr_heli_get_mirror_state(ID(), m, has_enemy, enemy_pos, flaming))
-			XFORM().set(m);
-		if (PPhysicsShell())
-			PPhysicsShell()->SetTransform(XFORM(), mh_unspecified);
-
-		// Combat: run the heli's real weapons at the host's target for the visuals;
-		// like an NPC mirror's, they deal no damage. UpdateWeapons also turns the
-		// barrel toward the target.
-		if (state() != CHelicopter::eDead)
-		{
-			if (has_enemy) { m_enemy.type = eEnemyPoint; m_enemy.destEnemyPos = enemy_pos; }
-			else           { m_enemy.type = eEnemyNone; }
-			UpdateWeapons();
-		}
-
-		// Damage smoke/flame: host streams m_flame_started (health < flame_start_health);
-		// the mirror has no brain to trigger it, so start it here once.
-		if (flaming && !m_flame_started)
-			StartFlame();
-
-		if (m_engineSound._feedback())
-			m_engineSound.set_position(XFORM().c);
-		if (m_brokenSound._feedback())
-			m_brokenSound.set_position(XFORM().c);
-		UpdateHeliParticles();
-		if (IKinematics* K = smart_cast<IKinematics*>(Visual()))
-			K->CalculateBones();
+		xrr_heli_mirror_update_cl(this);
 		return;
 	}
 
@@ -523,20 +483,20 @@ void CHelicopter::shedule_Update(u32 time_delta)
 // integrator; goByRoundPath would still allocate a CPatrolPath per re-issue.
 void CHelicopter::goPatrolByPatrolPath(LPCSTR path_name, int start_idx)
 {
-	if (xrr_is_mirror_heli(ID())) return;
+	if (xrr_is_peer_session()) return;
 	m_movement.goPatrolByPatrolPath(path_name, start_idx);
 }
 
 
 void CHelicopter::goByRoundPath(Fvector center, float radius, bool clockwise)
 {
-	if (xrr_is_mirror_heli(ID())) return;
+	if (xrr_is_peer_session()) return;
 	m_movement.goByRoundPath(center, radius, clockwise);
 }
 
 void CHelicopter::LookAtPoint(Fvector point, bool do_it)
 {
-	if (xrr_is_mirror_heli(ID())) return;
+	if (xrr_is_peer_session()) return;
 	m_body.LookAtPoint(point, do_it);
 }
 

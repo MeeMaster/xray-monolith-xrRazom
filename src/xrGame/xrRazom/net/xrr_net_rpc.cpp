@@ -51,24 +51,27 @@
 #include "string_table.h"
 #include "../../../xrEngine/xr_ioconsole.h"
 #include "xrr_transport.h"
+#include "xrr_dispatch_ctx.h"
 #include <unordered_map>
 
-bool xrr_dispatch_alife_msg       (lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender);
-void xrr_handle_inv_item_op       (u8 op, XrrReader& rd, HSteamNetConnection sender);
-void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender);
-void xrr_handle_player_item_drop  (XrrReader& rd, HSteamNetConnection sender);
-void xrr_handle_npc_hit_peer      (lua_State* L, XrrReader& rd);
+void xrr_handle_npc_weapon_change (XrrDown& down);
+bool xrr_dispatch_alife_up        (XrrMsgType type, XrrUp& up);
+bool xrr_dispatch_alife_down      (XrrMsgType type, XrrDown& down);
+void xrr_handle_inv_item_op       (u8 op, XrrUp& up);
+void xrr_handle_player_item_pickup(XrrUp& up);
+void xrr_handle_player_item_drop  (XrrUp& up);
+void xrr_handle_npc_hit_peer      (XrrDown& down);
 void xrr_handle_peer_npc_hit_echo (XrrReader& rd);
-void xrr_apply_monster_ability_effect(XrrReader& rd);
-void xrr_handle_monster_control_edge(XrrReader& rd);
-void xrr_handle_stalker_planner_edge(XrrReader& rd);
+void xrr_apply_monster_ability_effect(XrrDown& down);
+void xrr_handle_monster_control_edge(XrrDown& down);
+void xrr_handle_stalker_planner_edge(XrrDown& down);
 
 // Console cvar: per-type inbound + outbound volume, dumped every 5 s.
 int g_xrr_rpc_stats = 0;
 
 // Slot-table self-checks
 
-#define XRR_MSG(name, jf, s) s,
+#define XRR_MSG(name, jf, dir, short_name) short_name,
 static constexpr const char* k_all_shorts[] = {
 #include "xrr_msg_table.h"
 };
@@ -76,17 +79,17 @@ static constexpr const char* k_all_shorts[] = {
 
 static constexpr size_t k_msg_row_count = sizeof(k_all_shorts) / sizeof(k_all_shorts[0]);
 
-static constexpr bool xrr_msg_str_eq(const char* a, const char* b)
+static constexpr bool xrr_msg_str_eq(const char* first, const char* second)
 {
-    while (*a && *a == *b) { ++a; ++b; }
-    return *a == *b;
+    while (*first && *first == *second) { ++first; ++second; }
+    return *first == *second;
 }
 
 static constexpr bool xrr_msg_shorts_unique()
 {
     for (size_t i = 0; i < k_msg_row_count; ++i)
-        for (size_t j = i + 1; j < k_msg_row_count; ++j)
-            if (xrr_msg_str_eq(k_all_shorts[i], k_all_shorts[j])) return false;
+        for (size_t other = i + 1; other < k_msg_row_count; ++other)
+            if (xrr_msg_str_eq(k_all_shorts[i], k_all_shorts[other])) return false;
     return true;
 }
 
@@ -98,37 +101,52 @@ static_assert(xrr_msg_shorts_unique(), "xrr_msg_table.h: two rows claim the same
 static_assert(static_cast<u8>(XrrMsgType::HELLO) == 0,
               "HELLO is matched by raw byte before the fingerprint check can run - row 0 is its wire value, forever");
 
-static constexpr u32 xrr_msg_fnv1a(const char* s, u32 h)
+static constexpr u32 xrr_msg_fnv1a(const char* text, u32 hash)
 {
-    while (*s) { h = (h ^ static_cast<u32>(static_cast<unsigned char>(*s++))) * 16777619u; }
-    return h;
+    while (*text) { hash = (hash ^ static_cast<u32>(static_cast<unsigned char>(*text++))) * 16777619u; }
+    return hash;
 }
 
 // jf too: builds differing only in it would drain a message on opposite sides of
-// the peer's first-update gate.
+// the peer's first-update gate. dir too: the dispatcher judges arrivals by it.
 static constexpr u32 xrr_msg_table_hash()
 {
-    u32 h = 2166136261u;
-#define XRR_MSG(name, jf, s) h = xrr_msg_fnv1a((jf) ? #name "+" : #name, h);
+    u32 hash = 2166136261u;
+#define XRR_MSG(name, jf, dir, short_name) hash = xrr_msg_fnv1a((jf) ? #name "+" : #name, hash); hash = xrr_msg_fnv1a(#dir, hash);
 #include "xrr_msg_table.h"
 #undef XRR_MSG
-    return h;
+    return hash;
 }
 
 static constexpr u32 k_msg_table_hash = xrr_msg_table_hash();
 
 u32 xrr_msg_table_fingerprint() { return k_msg_table_hash; }
 
-static const char* xrr_msg_type_name(u8 t)
+static const char* xrr_msg_type_name(u8 type_byte)
 {
-    switch (static_cast<XrrMsgType>(t))
+    switch (static_cast<XrrMsgType>(type_byte))
     {
-#define XRR_MSG(name, jf, s) case XrrMsgType::name: return s;
+#define XRR_MSG(name, jf, dir, short_name) case XrrMsgType::name: return short_name;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     default: return "UNKNOWN";
     }
 }
+
+// A byte past the last row reads as ANY, so it is never judged against a direction.
+struct XrrDirTable { XrrDir by_type[256]; };
+
+static constexpr XrrDirTable xrr_make_dir_table()
+{
+    XrrDirTable table = {};
+    for (XrrDir& entry : table.by_type) entry = XrrDir::ANY;
+#define XRR_MSG(name, jf, dir, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = XrrDir::dir;
+#include "xrr_msg_table.h"
+#undef XRR_MSG
+    return table;
+}
+
+static constexpr XrrDirTable k_msg_dir = xrr_make_dir_table();
 
 struct XrrRpcStats
 {
@@ -154,21 +172,21 @@ struct XrrRpcStats
                           "[xrRazom][RPC-stats] %u frames (%u deferred) | ",
                           total_frames, frames_with_deferrals);
 
-        for (int t = 0; t < 256; ++t)
+        for (int type_index = 0; type_index < 256; ++type_index)
         {
-            const Entry& e = by_type[t];
-            if (e.count == 0) continue;
+            const Entry& entry = by_type[type_index];
+            if (entry.count == 0) continue;
             int wrote = xr_sprintf(buf + pos, sizeof(buf) - pos,
-                                   "%s:%u(%uB", xrr_msg_type_name((u8)t), e.count, e.bytes);
+                                   "%s:%u(%uB", xrr_msg_type_name((u8)type_index), entry.count, entry.bytes);
             pos += wrote;
-            if (e.coalesced > 0)
+            if (entry.coalesced > 0)
             {
-                wrote = xr_sprintf(buf + pos, sizeof(buf) - pos, ",-%u", e.coalesced);
+                wrote = xr_sprintf(buf + pos, sizeof(buf) - pos, ",-%u", entry.coalesced);
                 pos += wrote;
             }
-            if (e.deferred > 0)
+            if (entry.deferred > 0)
             {
-                wrote = xr_sprintf(buf + pos, sizeof(buf) - pos, ",d%u", e.deferred);
+                wrote = xr_sprintf(buf + pos, sizeof(buf) - pos, ",d%u", entry.deferred);
                 pos += wrote;
             }
             wrote = xr_sprintf(buf + pos, sizeof(buf) - pos, ") ");
@@ -196,9 +214,9 @@ struct XrrRpcOutStats
 
     void record(XrrMsgType type, u32 payload_bytes, u32 peer_count)
     {
-        u8 t = static_cast<u8>(type);
-        by_type[t].count += peer_count;
-        by_type[t].bytes += (1 + payload_bytes) * peer_count;
+        u8 type_byte = static_cast<u8>(type);
+        by_type[type_byte].count += peer_count;
+        by_type[type_byte].bytes += (1 + payload_bytes) * peer_count;
     }
 
     void maybe_log()
@@ -211,13 +229,13 @@ struct XrrRpcOutStats
         pos += xr_sprintf(buf + pos, sizeof(buf) - pos, "[xrRazom][RPC-out] ");
 
         bool any = false;
-        for (int t = 0; t < 256; ++t)
+        for (int type_index = 0; type_index < 256; ++type_index)
         {
-            const Entry& e = by_type[t];
-            if (e.count == 0) continue;
+            const Entry& entry = by_type[type_index];
+            if (entry.count == 0) continue;
             any = true;
             int wrote = xr_sprintf(buf + pos, sizeof(buf) - pos,
-                                   "%s:%u(%uB) ", xrr_msg_type_name((u8)t), e.count, e.bytes);
+                                   "%s:%u(%uB) ", xrr_msg_type_name((u8)type_index), entry.count, entry.bytes);
             pos += wrote;
             if (pos >= (int)sizeof(buf) - 64) break;
         }
@@ -289,11 +307,11 @@ static bool is_world_family(u8 type_byte)
     }
 }
 
-static bool is_dropped_by_watermark(const XrrRawMessage& m)
+static bool is_dropped_by_watermark(const XrrRawMessage& msg)
 {
-    if (m.seq == 0) return false;
-    if (m.seq <= s_drop_all_seq) return true;
-    return m.seq <= s_drop_nonworld_seq && !(!m.data.empty() && is_world_family(m.data[0]));
+    if (msg.seq == 0) return false;
+    if (msg.seq <= s_drop_all_seq) return true;
+    return msg.seq <= s_drop_nonworld_seq && !(!msg.data.empty() && is_world_family(msg.data[0]));
 }
 
 void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32 size, u32 recv_ms)
@@ -314,21 +332,21 @@ bool XrrRpcDispatcher::peek_boot_message(XrrMsgType& type, xr_vector<u8>& payloa
 {
     std::lock_guard<std::mutex> lk(m_mutex);
     // m_deferred is the older backlog, so it is walked first.
-    auto match = [&](const XrrRawMessage& m) -> bool
+    auto match = [&](const XrrRawMessage& msg) -> bool
     {
-        if (m.data.empty() || is_dropped_by_watermark(m)) return false;
-        const XrrMsgType t = static_cast<XrrMsgType>(m.data[0]);
-        if (t != XrrMsgType::WORLD_CREATE && t != XrrMsgType::LOAD_LEVEL
-            && t != XrrMsgType::SESSION_RESET)
+        if (msg.data.empty() || is_dropped_by_watermark(msg)) return false;
+        const XrrMsgType msg_type = static_cast<XrrMsgType>(msg.data[0]);
+        if (msg_type != XrrMsgType::WORLD_CREATE && msg_type != XrrMsgType::LOAD_LEVEL
+            && msg_type != XrrMsgType::SESSION_RESET)
             return false;
-        type = t;
-        payload.assign(m.data.begin() + 1, m.data.end());
+        type = msg_type;
+        payload.assign(msg.data.begin() + 1, msg.data.end());
         return true;
     };
-    for (const auto& m : m_deferred)
-        if (match(m)) return true;
-    for (const auto& m : m_queue)
-        if (match(m)) return true;
+    for (const auto& msg : m_deferred)
+        if (match(msg)) return true;
+    for (const auto& msg : m_queue)
+        if (match(msg)) return true;
     return false;
 }
 
@@ -341,14 +359,14 @@ void XrrRpcDispatcher::take_boot_cut(xr_vector<XrrRawMessage>& out)
         for (auto it = from.begin(); it != from.end(); )
         {
             if (it->data.empty() || is_dropped_by_watermark(*it)) { ++it; continue; }
-            const XrrMsgType t = static_cast<XrrMsgType>(it->data[0]);
-            if (t == XrrMsgType::WORLD_CREATE || t == XrrMsgType::LOAD_LEVEL
-                || t == XrrMsgType::SESSION_RESET)
+            const XrrMsgType msg_type = static_cast<XrrMsgType>(it->data[0]);
+            if (msg_type == XrrMsgType::WORLD_CREATE || msg_type == XrrMsgType::LOAD_LEVEL
+                || msg_type == XrrMsgType::SESSION_RESET)
             {
                 boundary = true;
                 return;
             }
-            if (t != XrrMsgType::WORLD_ROWS) { ++it; continue; }
+            if (msg_type != XrrMsgType::WORLD_ROWS) { ++it; continue; }
             out.push_back(std::move(*it));
             it = from.erase(it);
         }
@@ -374,13 +392,13 @@ void XrrRpcDispatcher::requeue_superseded_boot(xr_vector<XrrRawMessage>& front)
     front.clear();
 
     // What preceded the newer LOAD_LEVEL belongs to the abandoned world.
-    for (const XrrRawMessage& m : m_queue)
+    for (const XrrRawMessage& msg : m_queue)
     {
-        if (m.data.empty() || static_cast<XrrMsgType>(m.data[0]) != XrrMsgType::LOAD_LEVEL
-            || is_dropped_by_watermark(m))
+        if (msg.data.empty() || static_cast<XrrMsgType>(msg.data[0]) != XrrMsgType::LOAD_LEVEL
+            || is_dropped_by_watermark(msg))
             continue;
-        if (m.seq > 1)
-            s_drop_all_seq = std::max(s_drop_all_seq, m.seq - 1);
+        if (msg.seq > 1)
+            s_drop_all_seq = std::max(s_drop_all_seq, msg.seq - 1);
         break;
     }
     m_join_flow_pending = true;
@@ -395,9 +413,9 @@ void XrrRpcDispatcher::purge_type(XrrMsgType type)
     std::deque<XrrRawMessage> kept;
     while (!m_queue.empty())
     {
-        XrrRawMessage& m = m_queue.front();
-        if (!m.data.empty() && m.data[0] == want) ++dropped;
-        else kept.push_back(std::move(m));
+        XrrRawMessage& msg = m_queue.front();
+        if (!msg.data.empty() && msg.data[0] == want) ++dropped;
+        else kept.push_back(std::move(msg));
         m_queue.pop_front();
     }
     std::swap(m_queue, kept);
@@ -490,16 +508,14 @@ void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>
 
 // Peer-delegated save/load
 
-static bool check_peer_save_load_allowed(XrrNetManager* mgr, const char* tag)
+static bool check_peer_save_load_allowed(XrrHost& host, const char* tag)
 {
-    if (!mgr || !mgr->is_host()) return false;
-
     if (!xrr_setting(XRR_SET_ALLOW_PEER_SAVE_LOAD)) {
         Msg("[xrRazom] %s denied by the host's settings", tag);
         return false;
     }
 
-    if (!mgr->check_peer_save_load_cooldown()) {
+    if (!host.net.check_peer_save_load_cooldown()) {
         Msg("[xrRazom] %s throttled (cooldown)", tag);
         return false;
     }
@@ -507,17 +523,12 @@ static bool check_peer_save_load_allowed(XrrNetManager* mgr, const char* tag)
     return true;
 }
 
-static void handle_peer_quicksave_request(lua_State* L, HSteamNetConnection sender)
+static void handle_peer_quicksave_request(XrrUp& up)
 {
-    auto* mgr = XrrNetManager::get();
-    if (!check_peer_save_load_allowed(mgr, "PEER_QUICKSAVE_REQUEST")) return;
-    const u64 requester = mgr->get_player_manager()->netid_by_conn(sender);
-    if (requester == 0)
-    {
-        Msg("[xrRazom] PEER_QUICKSAVE_REQUEST dropped: unregistered sender");
-        return;
-    }
+    if (!check_peer_save_load_allowed(up.host, "PEER_QUICKSAVE_REQUEST")) return;
+    const u64 requester = up.sender;
 
+    lua_State* L = up.L;
     lua_getglobal(L, "OnPeerQuicksaveRequest");
     if (!lua_isfunction(L, -1))
     {
@@ -530,14 +541,13 @@ static void handle_peer_quicksave_request(lua_State* L, HSteamNetConnection send
     if (!xrr_lua_pcall(L, 1, 1, "OnPeerQuicksaveRequest")) return;
     const bool saved = lua_toboolean(L, -1) != 0;
     lua_pop(L, 1);
-    if (saved) mgr->stamp_peer_save_load_cooldown();
+    if (saved) up.host.net.stamp_peer_save_load_cooldown();
 }
 
-static void handle_peer_load_last_save_request()
+static void handle_peer_load_last_save_request(XrrUp& up)
 {
-    auto* mgr = XrrNetManager::get();
-    if (!check_peer_save_load_allowed(mgr, "PEER_LOAD_LAST_SAVE_REQUEST")) return;
-    mgr->stamp_peer_save_load_cooldown();
+    if (!check_peer_save_load_allowed(up.host, "PEER_LOAD_LAST_SAVE_REQUEST")) return;
+    up.host.net.stamp_peer_save_load_cooldown();
     Msg("[xrRazom] PEER_LOAD_LAST_SAVE_REQUEST accepted — executing load_last_save");
     // A menu opened mid-load (a dead host pressing Space) has its scripted page freed by
     // the Lua-VM reset under a live input-stack pointer. Close any open one now, while valid.
@@ -546,68 +556,45 @@ static void handle_peer_load_last_save_request()
     Console->Execute("load_last_save");
 }
 
-static void handle_peer_sleep_request(lua_State* L, XrrReader& rd)
+static void handle_peer_sleep_request(XrrUp& up)
 {
-    const u8 hours = rd.r_u8();
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host())
-    {
-        Msg("![xrRazom] SLEEP_REQUEST: ignored on non-host");
-        return;
-    }
-    lua_pushinteger(L, hours);
-    if (!xrr_lua_call_safe(L, "OnPeerSleepRequest", 1))
+    const u8 hours = up.rd.r_u8();
+    lua_pushinteger(up.L, hours);
+    if (!xrr_lua_call_safe(up.L, "OnPeerSleepRequest", 1))
         Msg("![xrRazom] SLEEP_REQUEST: Lua call failed (function missing or error)");
 }
 
-static void handle_sleep_begin(lua_State* L, XrrReader& rd)
+static void handle_sleep_begin(XrrDown& down)
 {
-    const u8 hours = rd.r_u8();
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host())
-    {
-        Msg("![xrRazom] SLEEP_BEGIN: ignored on host");
-        return;
-    }
-    lua_pushinteger(L, hours);
-    if (!xrr_lua_call_safe(L, "OnSleepBegin", 1))
+    const u8 hours = down.rd.r_u8();
+    lua_pushinteger(down.L, hours);
+    if (!xrr_lua_call_safe(down.L, "OnSleepBegin", 1))
         Msg("![xrRazom] SLEEP_BEGIN: Lua call failed (function missing or error)");
 }
 
 // Teleport
 
-static void handle_peer_teleport_request(XrrReader& rd, HSteamNetConnection sender)
-{
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host())
-    {
-        Msg("![xrRazom][tp] PEER_TELEPORT_REQUEST: ignored on non-host");
-        return;
-    }
-    xrr_teleport_handle_request(mgr, rd, sender);
-}
-
-static void handle_teleport_all(XrrReader& rd)
+static void handle_teleport_all(XrrDown& down)
 {
     XrrTeleportWire tp;
-    if (tp.read(rd))
+    if (tp.read(down.rd))
         xrr_teleport_apply_filtered(tp);
 }
 
-static void handle_host_game_saved(XrrReader& rd)
+static void handle_host_game_saved(XrrDown& down)
 {
-    XrrStrView name = rd.r_str();
+    XrrStrView name = down.rd.r_str();
     xr_string s_name(name.ptr, name.len);
 
     if (CurrentGameUI())
     {
-        StaticDrawableWrapper* s = CurrentGameUI()->AddCustomStatic("game_saved", true);
-        if (s && s->wnd())
+        StaticDrawableWrapper* saved_static = CurrentGameUI()->AddCustomStatic("game_saved", true);
+        if (saved_static && saved_static->wnd())
         {
             xr_string text = CStringTable().translate("st_game_saved").c_str();
             text += ": ";
             text += s_name;
-            s->wnd()->TextItemControl()->SetText(text.c_str());
+            saved_static->wnd()->TextItemControl()->SetText(text.c_str());
         }
     }
     Msg("[xrRazom] HOST_GAME_SAVED: %s", s_name.c_str());
@@ -622,83 +609,99 @@ static void notify_gift_received(lua_State* L, const xr_string& sender_nick)
         Msg("![xrRazom][send-to] OnPeerGiftReceived Lua call failed (handler missing?)");
 }
 
-static void handle_peer_give_item(lua_State* L, XrrReader& rd)
+struct GiftMsg
 {
-    const u64 sender_netid = rd.r_u64();
-    const u64 target_netid = rd.r_u64();
-    const XrrStrView nick_sv = rd.r_str();
-    const xr_string sender_nick(nick_sv.ptr, nick_sv.len);
+    u64             sender_netid = 0;
+    u64             target_netid = 0;
+    xr_string       sender_nick;
     XrrItemSnapshot snap;
-    if (!snap.read(rd)) return;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
-
-    if (mgr->is_host())
+    bool read(XrrReader& rd)
     {
-        // The real entity moves so its id survives. A peer giver touches nothing
-        // locally, so its avatar still holds the item here.
-        const u16 giver_avatar = sender_netid ? mgr->dummies().avatar_id(sender_netid) : u16(-1);
-        const bool host_is_recipient =
-            (target_netid == 0 || target_netid == mgr->get_my_snetid());
+        sender_netid = rd.r_u64();
+        target_netid = rd.r_u64();
+        const XrrStrView nick_sv = rd.r_str();
+        sender_nick.assign(nick_sv.ptr, nick_sv.len);
+        return snap.read(rd);
+    }
+};
 
-        u16 dst = u16(-1);
-        if (host_is_recipient)
-        {
-            CObject* actor = g_pGameLevel ? Level().CurrentEntity() : nullptr;
-            if (actor && smart_cast<CActor*>(actor))
-                dst = static_cast<u16>(actor->ID());
-        }
-        else
-        {
-            dst = mgr->dummies().avatar_id(target_netid);
-        }
+static void host_give_item(XrrUp& up)
+{
+    GiftMsg gift;
+    if (!gift.read(up.rd)) return;
+    const u64 sender_netid = gift.sender_netid;
+    const u64 target_netid = gift.target_netid;
+    const xr_string& sender_nick = gift.sender_nick;
+    XrrItemSnapshot& snap = gift.snap;
+    XrrNetManager& net = up.host.net;
 
-        bool moved = false;
-        if (giver_avatar != u16(-1) && dst != u16(-1) && snap.item_id != u16(-1)
-            && xrr_avatar_holds_item(giver_avatar, snap.item_id,
-                                     snap.section.c_str()))
-        {
-            // Refresh on every transfer OUT of an avatar.
-            moved = xrr_transfer_item(snap.item_id, dst, nullptr, &snap);
-        }
-        if (!moved)
-        {
-            // Refuse rather than relay: completing only on transfer success is
-            // what stops duplication.
-            Msg("![xrRazom][send-to] gift %s(%u) from %llu REFUSED: no avatar-held entity to "
-                "transfer (giver avatar %u, dst %u) — the giver keeps it, nothing relayed",
-                snap.section.c_str(), snap.item_id, sender_netid, giver_avatar, dst);
-            return;
-        }
+    // The real entity moves so its id survives. A peer giver touches nothing
+    // locally, so its avatar still holds the item here.
+    const u16 giver_avatar = sender_netid ? net.dummies().avatar_id(sender_netid) : u16(-1);
+    const bool host_is_recipient =
+        (target_netid == 0 || target_netid == net.get_my_snetid());
 
-        if (host_is_recipient)
-        {
-            Msg("[xrRazom][send-to] received target=host from=%llu sec=%s id=%u (transferred)",
-                sender_netid, snap.section.c_str(), snap.item_id);
-            notify_gift_received(L, sender_nick);
-            return;
-        }
+    u16 dst = u16(-1);
+    if (host_is_recipient)
+    {
+        CObject* actor = g_pGameLevel ? Level().CurrentEntity() : nullptr;
+        if (actor && smart_cast<CActor*>(actor))
+            dst = static_cast<u16>(actor->ID());
+    }
+    else
+    {
+        dst = net.dummies().avatar_id(target_netid);
+    }
 
-        // The snapshot's shared id rides along, so the recipient adopts the id just transferred.
-        XrrWriter w;
-        w.w_u8(XRR_INTENT_GIVE);
-        w.w_u64(sender_netid);
-        w.w_u64(target_netid);
-        w.w_str(sender_nick.c_str());
-        snap.write(w);
-        mgr->send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, w.buf);
-        Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s id=%u (transferred)",
-            sender_netid, target_netid, snap.section.c_str(), snap.item_id);
+    bool moved = false;
+    if (giver_avatar != u16(-1) && dst != u16(-1) && snap.item_id != u16(-1)
+        && xrr_avatar_holds_item(giver_avatar, snap.item_id,
+                                 snap.section.c_str()))
+    {
+        // Refresh on every transfer OUT of an avatar.
+        moved = xrr_transfer_item(snap.item_id, dst, nullptr, &snap);
+    }
+    if (!moved)
+    {
+        // Refuse rather than relay: completing only on transfer success is
+        // what stops duplication.
+        Msg("![xrRazom][send-to] gift %s(%u) from %llu REFUSED: no avatar-held entity to "
+            "transfer (giver avatar %u, dst %u) — the giver keeps it, nothing relayed",
+            snap.section.c_str(), snap.item_id, sender_netid, giver_avatar, dst);
         return;
     }
 
-    // Peer side: the host already validated and routed.
-    if (xrr_spawn_gift_into_actor(snap))
+    if (host_is_recipient)
+    {
+        Msg("[xrRazom][send-to] received target=host from=%llu sec=%s id=%u (transferred)",
+            sender_netid, snap.section.c_str(), snap.item_id);
+        notify_gift_received(up.L, sender_nick);
+        return;
+    }
+
+    // The snapshot's shared id rides along, so the recipient adopts the id just transferred.
+    XrrWriter writer;
+    writer.w_u8(XRR_INTENT_GIVE);
+    writer.w_u64(sender_netid);
+    writer.w_u64(target_netid);
+    writer.w_str(sender_nick.c_str());
+    snap.write(writer);
+    net.send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, writer.buf);
+    Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s id=%u (transferred)",
+        sender_netid, target_netid, snap.section.c_str(), snap.item_id);
+}
+
+// The host already validated and routed.
+static void peer_receive_gift(XrrDown& down)
+{
+    GiftMsg gift;
+    if (!gift.read(down.rd)) return;
+    if (xrr_spawn_gift_into_actor(gift.snap))
     {
         Msg("[xrRazom][send-to] received from=%llu sec=%s",
-            sender_netid, snap.section.c_str());
-        notify_gift_received(L, sender_nick);
+            gift.sender_netid, gift.snap.section.c_str());
+        notify_gift_received(down.L, gift.sender_nick);
     }
 }
 
@@ -706,8 +709,9 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
 
 // Only these three inner types: nested dispatch of an arbitrary type would bypass
 // dispatch_typed's join-flow gating.
-static void xrr_handle_npc_edge_batch(lua_State* L, XrrReader& rd)
+static void xrr_handle_npc_edge_batch(XrrDown& down)
 {
+    XrrReader& rd = down.rd;
     const u16 count = rd.r_u16();
     for (u16 i = 0; i < count && rd.good(); ++i)
     {
@@ -729,15 +733,14 @@ static void xrr_handle_npc_edge_batch(lua_State* L, XrrReader& rd)
         }
 
         // A view over the parent buffer: no alloc + copy per entry.
-        XrrReader sub(rd.p, len);
-        rd.p += len;
+        XrrReader sub(rd.cursor, len);
+        rd.cursor += len;
+        XrrDown entry{ down.peer, k_HSteamNetConnection_Invalid, sub, down.raw, down.L };
         switch (static_cast<XrrMsgType>(inner))
         {
-        case XrrMsgType::MONSTER_CONTROL_EDGE:    xrr_handle_monster_control_edge(sub); break;
-        case XrrMsgType::STALKER_PLANNER_EDGE:    xrr_handle_stalker_planner_edge(sub); break;
-        case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE:
-            xrr_dispatch_alife_msg(L, XrrMsgType::ALIFE_NPC_WEAPON_CHANGE, sub, k_HSteamNetConnection_Invalid);
-            break;
+        case XrrMsgType::MONSTER_CONTROL_EDGE:    xrr_handle_monster_control_edge(entry); break;
+        case XrrMsgType::STALKER_PLANNER_EDGE:    xrr_handle_stalker_planner_edge(entry); break;
+        case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE: xrr_handle_npc_weapon_change(entry); break;
         default:
             Msg("![xrRazom][RPC] NPC_EDGE_BATCH: unknown inner type 0x%02X — skipped", inner);
             break;
@@ -764,15 +767,13 @@ static bool is_actor_state_msg(XrrMsgType type)
     }
 }
 
-// Host, before the settle deferral, so the peer's reports behind it are kept: a
-// detached peer's CLIENT_READY for the loaded world ends the report discard. One for
-// another level is stale; its redirect would be held behind the DETACH and replace it.
-static bool client_ready_passes_discard(XrrReader rd, HSteamNetConnection sender)
+// Before the settle deferral, so the peer's reports behind it are kept: a detached
+// peer's CLIENT_READY for the loaded world ends the report discard. One for another
+// level is stale; its redirect would be held behind the DETACH and replace it.
+static bool host_client_ready_passes_discard(XrrHost& host, u64 netid, XrrReader rd)
 {
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !g_pGameLevel) return true;
-    XrrPlayerManager* players = mgr->get_player_manager();
-    const u64 netid = players->netid_by_conn(sender);
+    if (!g_pGameLevel) return true;
+    XrrPlayerManager* players = host.net.get_player_manager();
     if (!players->discards_reports(netid)) return true;
 
     rd.r_u64();                                 // snetid
@@ -803,206 +804,331 @@ static bool client_ready_passes_discard(XrrReader rd, HSteamNetConnection sender
     return false;
 }
 
+// The actor snapshot lands before db.actor exists. Held in arrival order; the binder's
+// first update replays it. g_pGameLevel too: a late first update can leave
+// m_game_loaded raised at the menu.
+static bool peer_holds_actor_state(XrrNetManager& net, XrrMsgType type, HSteamNetConnection sender,
+                                   const xr_vector<u8>& raw)
+{
+    if ((net.is_game_loaded() && g_pGameLevel) || !is_actor_state_msg(type))
+        return false;
+
+    // Behind a held LOAD_LEVEL it belongs to that next world, not the one being finished.
+    if (xrr_world_entry().has_deferred_load_level())
+    {
+        xrr_world_entry().defer_load_level(sender, raw, s_cur_seq);
+        return true;
+    }
+    xrr_world_entry().hold_actor_state(sender, raw);
+    // Every boot hold waits for this terminator.
+    if (type == XrrMsgType::PEER_PSTOR && raw.size() >= 2 && raw[1] == XRR_PSTOR_SNAPSHOT_END)
+    {
+        xrr_world_entry().clear_await_group();
+        Msg("[xrRazom] SNAPSHOT_END held — actor snapshot complete");
+    }
+    return true;
+}
+
+// handle_load_level assumes a settled state, so mid-build it is held until world-ready.
+// WORLD_CREATE runs inline (the boot hold waits for it) unless a LOAD_LEVEL is held ahead.
+// The held boot's world cut goes with it: its BEGIN would reset this boot's.
+static bool peer_defers_boot_msg(XrrMsgType type, HSteamNetConnection sender, const xr_vector<u8>& raw)
+{
+    const bool cut_msg = type == XrrMsgType::WORLD_ROWS;
+    if (type != XrrMsgType::LOAD_LEVEL && type != XrrMsgType::WORLD_CREATE && !cut_msg)
+        return false;
+    if (!xrr_world_entry().booting()
+        || (type != XrrMsgType::LOAD_LEVEL && !xrr_world_entry().has_deferred_load_level()))
+        return false;
+
+    xrr_world_entry().defer_load_level(sender, raw, s_cur_seq);
+    if (!cut_msg)
+        Msg("[xrRazom] deferring %s (boot in flight)",
+            type == XrrMsgType::LOAD_LEVEL ? "LOAD_LEVEL" : "WORLD_CREATE");
+    return true;
+}
+
+// The join snapshot must not be built while the loaded level is still placing entities,
+// nor before the per-item m_data prime. A held one is replayed from update().
+static bool host_holds_client_ready(XrrHost& host, u64 netid, XrrReader& rd, HSteamNetConnection sender,
+                                    const xr_vector<u8>& raw)
+{
+    if (!host_client_ready_passes_discard(host, netid, rd)) return true;
+
+    const char* held = nullptr;
+    if (host.net.host_broadcast_settling())
+        held = "post-transition settle";
+    else if (!xrr_item_mdata_ready())
+        held = "m_data prime pending";
+    if (!held) return false;
+
+    xrr_host_transition().defer_client_ready(sender, raw);
+    Msg("[xrRazom] HOST: CLIENT_READY deferred (%s)", held);
+    return true;
+}
+
+static void dispatch_up(XrrMsgType type, XrrUp& up);
+static void dispatch_down(XrrMsgType type, XrrDown& down);
+
+// A peer whose link fell drains what was queued before the teardown. Once per type.
+static void note_no_session(XrrMsgType type)
+{
+    const u8 type_byte = static_cast<u8>(type);
+    static bool s_logged[256] = {};
+    if (s_logged[type_byte]) return;
+    s_logged[type_byte] = true;
+    Msg("![xrRazom][RPC] %s (0x%02X) dropped: no session", xrr_msg_type_name(type_byte), type_byte);
+}
+
+// A peer that left: its record goes before the queue it sent is drained. Once per type.
+static void note_unknown_sender(XrrMsgType type)
+{
+    const u8 type_byte = static_cast<u8>(type);
+    static bool s_logged[256] = {};
+    if (s_logged[type_byte]) return;
+    s_logged[type_byte] = true;
+    Msg("![xrRazom][RPC] %s (0x%02X) dropped: sender has no player record", xrr_msg_type_name(type_byte), type_byte);
+}
+
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
 {
     if (type == XrrMsgType::HELLO) return;
 
-    // Peer: the actor snapshot lands before db.actor exists. Hold it in arrival order;
-    // the binder's first update replays it. The host applies these types at once.
-    // g_pGameLevel too: a late first update can leave m_game_loaded raised at the menu.
+    if (XrrHost* host = xrr_host())
     {
-        auto* mgr = XrrNetManager::get();
-        if (mgr && !mgr->is_host() && !(mgr->is_game_loaded() && g_pGameLevel)
-            && is_actor_state_msg(type))
+        const u64 netid = host->net.get_player_manager()->netid_by_conn(sender);
+        if (netid == 0)
         {
-            // Behind a held LOAD_LEVEL it belongs to that next world, not the one
-            // being finished.
-            if (xrr_world_entry().has_deferred_load_level())
-            {
-                xrr_world_entry().defer_load_level(sender, raw, s_cur_seq);
-                return;
-            }
-            xrr_world_entry().hold_actor_state(sender, raw);
-            // Every boot hold waits for this terminator.
-            if (type == XrrMsgType::PEER_PSTOR && raw.size() >= 2
-                && raw[1] == XRR_PSTOR_SNAPSHOT_END)
-            {
-                xrr_world_entry().clear_await_group();
-                Msg("[xrRazom] SNAPSHOT_END held — actor snapshot complete");
-            }
+            note_unknown_sender(type);
             return;
         }
-    }
-
-    // handle_load_level assumes a settled state, so mid-build it is held until world-ready.
-    // WORLD_CREATE runs inline (the boot hold waits for it) unless a LOAD_LEVEL is held ahead.
-    // The held boot's world cut goes with it: its BEGIN would reset this boot's.
-    const bool cut_msg = type == XrrMsgType::WORLD_ROWS;
-    if (type == XrrMsgType::LOAD_LEVEL || type == XrrMsgType::WORLD_CREATE || cut_msg)
-    {
-        auto* mgr = XrrNetManager::get();
-        if (mgr && !mgr->is_host() && xrr_world_entry().boot_in_flight()
-            && (type == XrrMsgType::LOAD_LEVEL || xrr_world_entry().has_deferred_load_level()))
-        {
-            xrr_world_entry().defer_load_level(sender, raw, s_cur_seq);
-            if (!cut_msg)
-                Msg("[xrRazom] deferring %s (boot in flight)",
-                    type == XrrMsgType::LOAD_LEVEL ? "LOAD_LEVEL" : "WORLD_CREATE");
+        if (type == XrrMsgType::CLIENT_READY && host_holds_client_ready(*host, netid, rd, sender, raw))
             return;
-        }
+        XrrUp up{ *host, netid, sender, rd, raw, L };
+        dispatch_up(type, up);
+        return;
     }
 
-    // Host: the join snapshot must not be built while the loaded level is still placing
-    // entities, nor before the per-item m_data prime. Replayed from update().
-    if (type == XrrMsgType::CLIENT_READY)
+    if (XrrPeer* peer = xrr_peer())
     {
-        if (!client_ready_passes_discard(rd, sender)) return;
-        auto* mgr = XrrNetManager::get();
-        const char* held = nullptr;
-        if (mgr && mgr->host_broadcast_settling())   // already includes is_host
-            held = "post-transition settle";
-        else if (mgr && mgr->is_host() && !xrr_item_mdata_ready())
-            held = "m_data prime pending";
-        if (held)
-        {
-            xrr_host_transition().defer_client_ready(sender, raw);
-            Msg("[xrRazom] HOST: CLIENT_READY deferred (%s)", held);
+        if (peer_holds_actor_state(peer->net, type, sender, raw) || peer_defers_boot_msg(type, sender, raw))
             return;
-        }
+        XrrDown down{ *peer, sender, rd, raw, L };
+        dispatch_down(type, down);
+        return;
     }
 
-    // The op byte is consumed here; each handler parses only its own body.
-    if (type == XrrMsgType::ITEM_INTENT)
-    {
-        const u8 op = rd.r_u8();
-        if (!rd.good()) return;
-        switch (op)
-        {
-        case XRR_INTENT_ADD:
-        case XRR_INTENT_REMOVE:
-        case XRR_INTENT_MUTATE:        xrr_handle_inv_item_op(op, rd, sender); return;
-        case XRR_INTENT_TAKE_GROUND:   xrr_handle_player_item_pickup(L, rd, sender); return;
-        case XRR_INTENT_DROP:          xrr_handle_player_item_drop(rd, sender); return;
-        case XRR_INTENT_TAKE:
-        case XRR_INTENT_PUT:
-        case XRR_INTENT_DETACH_ADDON:
-        case XRR_INTENT_UNLOAD:
-        case XRR_INTENT_DISASSEMBLE:
-        case XRR_INTENT_CONTAINER_MUTATE: xrr_handle_container_intent(L, op, rd, sender); return;
-        case XRR_INTENT_BUY:
-        case XRR_INTENT_SELL:          xrr_handle_trader_intent(op, rd, sender); return;
-        case XRR_INTENT_GIVE:          handle_peer_give_item(L, rd); return;
-        default:
-            Msg("![xrRazom][RPC] ITEM_INTENT unknown op %u", op);
-            return;
-        }
-    }
+    note_no_session(type);
+}
 
-    if (xrr_dispatch_join_msg(L, type, rd, sender)) return;
-    if (xrr_dispatch_alife_msg(L, type, rd, sender)) return;
-    if (xrr_dispatch_player_sync_msg(L, type, rd, sender, raw)) return;
-    if (xrr_dispatch_world_msg(L, type, rd, sender, raw)) return;
-    if (xrr_dispatch_pda_msg(L, type, rd, sender)) return;
-    if (xrr_dispatch_npc_trade_msg(L, type, rd, sender)) return;
+// A message this role has no handler for: sent against its row's direction, or a
+// type byte outside the table. Once per type and role, so a stream cannot flood the log.
+// An ANY row landing here is a missing case, not a wrong sender.
+static void note_no_case(XrrMsgType type, bool hosting)
+{
+    const u8 type_byte = static_cast<u8>(type);
+    static bool s_logged[256][2] = {};
+    if (s_logged[type_byte][hosting]) return;
+    s_logged[type_byte][hosting] = true;
+    const XrrDir dir = k_msg_dir.by_type[type_byte];
+    Msg("![xrRazom][RPC] %s (0x%02X, declared %s) has no case on the %s — dropped",
+        xrr_msg_type_name(type_byte), type_byte,
+        dir == XrrDir::UP ? "UP" : dir == XrrDir::DOWN ? "DOWN" : "ANY",
+        hosting ? "host" : "peer");
+}
 
+static void dispatch_residual_up(XrrMsgType type, XrrUp& up)
+{
     switch (type)
     {
-    case XrrMsgType::NPC_HIT_PEER:           xrr_handle_npc_hit_peer(L, rd); break;
-    case XrrMsgType::PEER_NPC_HIT_ECHO:      xrr_handle_peer_npc_hit_echo(rd); break;
-    case XrrMsgType::MONSTER_ABILITY_EFFECT:  xrr_apply_monster_ability_effect(rd); break;
-    case XrrMsgType::PEER_DESTROYABLE_HIT:   xrr_handle_peer_destroyable_hit(rd); break;
-    case XrrMsgType::DESTROYABLE_DESTROY:    xrr_handle_destroyable_destroy(rd); break;
-    case XrrMsgType::ID_LEASE_GRANT:         xrr_handle_id_lease_grant(rd); break;
-    case XrrMsgType::ID_LEASE_REFILL:        xrr_handle_id_lease_refill(rd, sender); break;
-    case XrrMsgType::STATIC_RELEASED:        xrr_handle_static_released(rd); break;
-    case XrrMsgType::WORLD_FIXTURE:          xrr::worldseed::peer_handle_fixture(rd); break;
-    case XrrMsgType::EXPLOSIVE_EXPLODE:      xrr_handle_explosive_explode(rd); break;
-    case XrrMsgType::PHYS_STATE_BULK:        xrr_handle_phys_state_bulk(rd); break;
-    case XrrMsgType::PHYS_IMPULSE:           xrr_handle_phys_impulse(rd, sender); break;
-    case XrrMsgType::CORPSE_POSE:            xrr_handle_corpse_pose(rd); break;
-    case XrrMsgType::CORPSE_DRAG:            xrr_handle_corpse_drag(rd); break;
-    case XrrMsgType::PEER_NPC_USE:           xrr_handle_peer_npc_use(rd, sender); break;
-    case XrrMsgType::TELE_GRAB:              xrr_handle_tele_grab(rd); break;
-    case XrrMsgType::TELE_RELEASE:           xrr_handle_tele_release(rd); break;
-    case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L, sender); break;
-    case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(); break;
-    case XrrMsgType::HOST_GAME_SAVED:             handle_host_game_saved(rd); break;
-    case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;
-    case XrrMsgType::PEER_GOODWILL:               xrr_handle_peer_goodwill(rd, sender); break;
-    case XrrMsgType::COMMUNITY_RELATIONS:         xrr_handle_community_relations(rd); break;
-    case XrrMsgType::NPC_COMMUNITY_CHANGE:        xrr_handle_npc_community_change(rd); break;
-    case XrrMsgType::PEER_PROGRESS:               xrr_handle_peer_progress(rd, sender, L); break;
-    case XrrMsgType::PEER_STATS:                  xrr_handle_peer_stats(rd, sender, L); break;
-    case XrrMsgType::PEER_CONDITION:              xrr_handle_peer_condition(rd, sender, L); break;
-    case XrrMsgType::PEER_VAR:                    xrr_handle_peer_var(rd, sender); break;
-    case XrrMsgType::PEER_PSTOR:                  xrr_peer_pstor_handle(rd, sender, L); break;
-    case XrrMsgType::PEER_DISGUISE:               xrr_handle_peer_disguise(rd, sender); break;
-    case XrrMsgType::PEER_FACTION_CHANGE:         xrr_handle_peer_faction_change(rd, sender); break;
-    case XrrMsgType::PLAYER_NAME_CHANGE:          xrr_handle_player_name_change(L, rd, sender); break;
-    case XrrMsgType::PLAYER_ROSTER:               xrr_player_roster_receive(rd); break;
-    case XrrMsgType::HOST_FACTION_SET:            xrr_handle_host_faction_set(rd, L); break;
-    case XrrMsgType::PEER_DISGUISE_INPUT:         xrr_handle_peer_disguise_input(rd, sender); break;
-    case XrrMsgType::DISGUISE_EXPOSE:             xrr_handle_disguise_expose(rd, L); break;
-    case XrrMsgType::DISGUISE_SUSPICION:          xrr_handle_disguise_suspicion(rd); break;
-    case XrrMsgType::DISGUISE_MIRROR:             xrr_handle_disguise_mirror(rd); break;
-    case XrrMsgType::DISGUISE_RESTORE:            xrr_handle_disguise_restore(rd, L); break;
-    case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
-    case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
-    case XrrMsgType::PEER_TELEPORT_REQUEST:       handle_peer_teleport_request(rd, sender); break;
-    case XrrMsgType::TELEPORT_ALL:                handle_teleport_all(rd); break;
-    case XrrMsgType::ALIFE_TELEPORT:              xrr_handle_alife_teleport(rd); break;
-    case XrrMsgType::MUTANT_LOOT:                 xrr_handle_mutant_loot(L, rd, sender); break;
-    case XrrMsgType::ACHIEVEMENT_EARNED:          XrrAchievementSync::handle_earned(rd, L, sender); break;
-    case XrrMsgType::ROUTE_OPENED:                XrrRouteSync::handle_opened(rd, L, sender); break;
-    case XrrMsgType::ENCYCLOPEDIA_UNLOCKED:       XrrEncyclopediaSync::handle_unlocked(rd, L, sender); break;
-    case XrrMsgType::MONSTER_CONTROL_EDGE:        xrr_handle_monster_control_edge(rd); break;
-    case XrrMsgType::STALKER_PLANNER_EDGE:        xrr_handle_stalker_planner_edge(rd); break;
-    case XrrMsgType::HELI_STATE:                  xrr_handle_heli_state(rd); break;
-    case XrrMsgType::HELI_LIFECYCLE:              xrr_handle_heli_lifecycle(rd); break;
-    case XrrMsgType::PEER_HELI_HIT:               xrr_handle_peer_heli_hit(rd); break;
-    case XrrMsgType::MOUNTED_GUN_STATE:           xrr_handle_mounted_gun_state(rd, sender, raw); break;
-    case XrrMsgType::VEHICLE_SEAT:                xrr_handle_vehicle_seat(rd, sender); break;
-    case XrrMsgType::VEHICLE_STATE:               xrr_handle_vehicle_state(rd, sender, raw); break;
-    case XrrMsgType::VEHICLE_DAMAGE:              xrr_handle_vehicle_damage(rd); break;
-    case XrrMsgType::WOUNDED_STATE:               xrr_wounded_handle_msg(rd, sender, raw); break;
-    case XrrMsgType::NPC_EDGE_BATCH:              xrr_handle_npc_edge_batch(L, rd); break;
-    case XrrMsgType::PEER_PROGRESS_DELTA:         xrr_handle_peer_progress_delta(rd, L); break;
-    case XrrMsgType::WORLD_MDATA:                 xrr_world_mdata_handle(rd, L); break;
-    default:
-        Msg("[xrRazom][RPC] Unhandled message type %s (0x%02X)",
-            xrr_msg_type_name(static_cast<u8>(type)), static_cast<u8>(type));
-        break;
+    case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(up); return;
+    case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(up); return;
+    case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(up); return;
+    case XrrMsgType::PEER_TELEPORT_REQUEST:       xrr_teleport_handle_request(up); return;
+    case XrrMsgType::PEER_GOODWILL:               xrr_handle_peer_goodwill(up); return;
+    case XrrMsgType::PEER_PROGRESS:               xrr_handle_peer_progress(up); return;
+    case XrrMsgType::PEER_STATS:                  xrr_handle_peer_stats(up); return;
+    case XrrMsgType::PEER_CONDITION:              xrr_handle_peer_condition(up); return;
+    case XrrMsgType::PEER_VAR:                    xrr_handle_peer_var(up); return;
+    case XrrMsgType::PEER_PSTOR:                  xrr_peer_pstor_handle(up); return;
+    case XrrMsgType::PEER_DISGUISE:               xrr_handle_peer_disguise(up); return;
+    case XrrMsgType::PEER_FACTION_CHANGE:         xrr_handle_peer_faction_change(up); return;
+    case XrrMsgType::PEER_DISGUISE_INPUT:         xrr_handle_peer_disguise_input(up); return;
+    case XrrMsgType::PLAYER_NAME_CHANGE:          xrr_handle_player_name_change(up); return;
+    case XrrMsgType::ACHIEVEMENT_EARNED:          XrrAchievementSync::handle_earned(up); return;
+    case XrrMsgType::ROUTE_OPENED:                XrrRouteSync::handle_opened(up); return;
+    case XrrMsgType::ENCYCLOPEDIA_UNLOCKED:       XrrEncyclopediaSync::handle_unlocked(up); return;
+    case XrrMsgType::ID_LEASE_REFILL:             xrr_handle_id_lease_refill(up); return;
+    case XrrMsgType::PEER_DESTROYABLE_HIT:        xrr_handle_peer_destroyable_hit(up); return;
+    case XrrMsgType::PHYS_IMPULSE:                xrr_handle_phys_impulse(up); return;
+    case XrrMsgType::CORPSE_DRAG:                 xrr_handle_corpse_drag(up); return;
+    case XrrMsgType::PEER_NPC_USE:                xrr_handle_peer_npc_use(up); return;
+    case XrrMsgType::ALIFE_TELEPORT:              xrr_handle_alife_teleport(up); return;
+    case XrrMsgType::MUTANT_LOOT:                 xrr_handle_mutant_loot(up); return;
+    case XrrMsgType::PEER_HELI_HIT:               xrr_handle_peer_heli_hit(up); return;
+    case XrrMsgType::MOUNTED_GUN_STATE:           xrr_handle_mounted_gun_state(up); return;
+    case XrrMsgType::VEHICLE_SEAT:                xrr_handle_vehicle_seat(up); return;
+    case XrrMsgType::VEHICLE_STATE:               xrr_handle_vehicle_state(up); return;
+    case XrrMsgType::WOUNDED_STATE:               xrr_wounded_handle_msg(up); return;
+    default: note_no_case(type, true); return;
     }
+}
+
+static void dispatch_residual_down(XrrMsgType type, XrrDown& down)
+{
+    switch (type)
+    {
+    case XrrMsgType::HOST_GAME_SAVED:      handle_host_game_saved(down); return;
+    case XrrMsgType::SLEEP_BEGIN:          handle_sleep_begin(down); return;
+    case XrrMsgType::TELEPORT_ALL:         handle_teleport_all(down); return;
+    case XrrMsgType::RELATION_SYNC:        xrr_handle_relation_sync(down); return;
+    case XrrMsgType::COMMUNITY_RELATIONS:  xrr_handle_community_relations(down.rd); return;
+    case XrrMsgType::NPC_COMMUNITY_CHANGE: xrr_handle_npc_community_change(down.rd); return;
+    case XrrMsgType::PEER_PROGRESS:        xrr_handle_peer_progress(down); return;
+    case XrrMsgType::PEER_STATS:           xrr_handle_peer_stats(down); return;
+    case XrrMsgType::PEER_CONDITION:       xrr_handle_peer_condition(down); return;
+    case XrrMsgType::PEER_VAR:             xrr_handle_peer_var(down); return;
+    case XrrMsgType::PEER_PSTOR:           xrr_peer_pstor_handle(down); return;
+    case XrrMsgType::PEER_PROGRESS_DELTA:  xrr_handle_peer_progress_delta(down.rd, down.L); return;
+    case XrrMsgType::HOST_FACTION_SET:     xrr_handle_host_faction_set(down.rd, down.L); return;
+    case XrrMsgType::DISGUISE_EXPOSE:      xrr_handle_disguise_expose(down.rd, down.L); return;
+    case XrrMsgType::DISGUISE_SUSPICION:   xrr_handle_disguise_suspicion(down.rd); return;
+    case XrrMsgType::DISGUISE_MIRROR:      xrr_handle_disguise_mirror(down); return;
+    case XrrMsgType::DISGUISE_RESTORE:     xrr_handle_disguise_restore(down.rd, down.L); return;
+    case XrrMsgType::PLAYER_NAME_CHANGE:   xrr_handle_player_name_change(down); return;
+    case XrrMsgType::PLAYER_ROSTER:        xrr_player_roster_receive(down); return;
+    case XrrMsgType::ACHIEVEMENT_EARNED:   XrrAchievementSync::handle_earned(down); return;
+    case XrrMsgType::ROUTE_OPENED:         XrrRouteSync::handle_opened(down); return;
+    case XrrMsgType::ENCYCLOPEDIA_UNLOCKED: XrrEncyclopediaSync::handle_unlocked(down); return;
+    case XrrMsgType::WORLD_MDATA:          xrr_world_mdata_handle(down.rd, down.L); return;
+    case XrrMsgType::ID_LEASE_GRANT:       xrr_handle_id_lease_grant(down.rd); return;
+    case XrrMsgType::STATIC_RELEASED:      xrr_handle_static_released(down.rd); return;
+    case XrrMsgType::WORLD_FIXTURE:        xrr::worldseed::peer_handle_fixture(down.rd); return;
+    case XrrMsgType::NPC_HIT_PEER:         xrr_handle_npc_hit_peer(down); return;
+    case XrrMsgType::PEER_NPC_HIT_ECHO:    xrr_handle_peer_npc_hit_echo(down.rd); return;
+    case XrrMsgType::MONSTER_ABILITY_EFFECT: xrr_apply_monster_ability_effect(down); return;
+    case XrrMsgType::DESTROYABLE_DESTROY:  xrr_handle_destroyable_destroy(down.rd); return;
+    case XrrMsgType::EXPLOSIVE_EXPLODE:    xrr_handle_explosive_explode(down.rd); return;
+    case XrrMsgType::PHYS_STATE_BULK:      xrr_handle_phys_state_bulk(down); return;
+    case XrrMsgType::PHYS_IMPULSE:         xrr_handle_phys_impulse(down); return;
+    case XrrMsgType::CORPSE_POSE:          xrr_handle_corpse_pose(down); return;
+    case XrrMsgType::TELE_GRAB:            xrr_handle_tele_grab(down.rd); return;
+    case XrrMsgType::TELE_RELEASE:         xrr_handle_tele_release(down.rd); return;
+    case XrrMsgType::ALIFE_TELEPORT:       xrr_handle_alife_teleport(down); return;
+    case XrrMsgType::MUTANT_LOOT:          xrr_handle_mutant_loot(down); return;
+    case XrrMsgType::MONSTER_CONTROL_EDGE: xrr_handle_monster_control_edge(down); return;
+    case XrrMsgType::STALKER_PLANNER_EDGE: xrr_handle_stalker_planner_edge(down); return;
+    case XrrMsgType::HELI_STATE:           xrr_handle_heli_state(down.rd); return;
+    case XrrMsgType::HELI_LIFECYCLE:       xrr_handle_heli_lifecycle(down.rd); return;
+    case XrrMsgType::MOUNTED_GUN_STATE:    xrr_handle_mounted_gun_state(down); return;
+    case XrrMsgType::VEHICLE_SEAT:         xrr_handle_vehicle_seat(down); return;
+    case XrrMsgType::VEHICLE_STATE:        xrr_handle_vehicle_state(down); return;
+    case XrrMsgType::VEHICLE_DAMAGE:       xrr_handle_vehicle_damage(down.rd); return;
+    case XrrMsgType::WOUNDED_STATE:        xrr_wounded_handle_msg(down); return;
+    case XrrMsgType::NPC_EDGE_BATCH:       xrr_handle_npc_edge_batch(down); return;
+    default: note_no_case(type, false); return;
+    }
+}
+
+// The op byte is consumed here; each handler parses only its own body.
+static void dispatch_item_intent_up(XrrUp& up)
+{
+    const u8 op = up.rd.r_u8();
+    if (!up.rd.good()) return;
+    switch (op)
+    {
+    case XRR_INTENT_ADD:
+    case XRR_INTENT_REMOVE:
+    case XRR_INTENT_MUTATE:        xrr_handle_inv_item_op(op, up); return;
+    case XRR_INTENT_TAKE_GROUND:   xrr_handle_player_item_pickup(up); return;
+    case XRR_INTENT_DROP:          xrr_handle_player_item_drop(up); return;
+    case XRR_INTENT_TAKE:
+    case XRR_INTENT_PUT:
+    case XRR_INTENT_DETACH_ADDON:
+    case XRR_INTENT_UNLOAD:
+    case XRR_INTENT_DISASSEMBLE:
+    case XRR_INTENT_CONTAINER_MUTATE: xrr_handle_container_intent(op, up); return;
+    case XRR_INTENT_BUY:
+    case XRR_INTENT_SELL:          xrr_handle_trader_intent(op, up); return;
+    case XRR_INTENT_GIVE:          host_give_item(up); return;
+    default:
+        Msg("![xrRazom][RPC] ITEM_INTENT unknown op %u", op);
+        return;
+    }
+}
+
+static void dispatch_item_intent_down(XrrDown& down)
+{
+    const u8 op = down.rd.r_u8();
+    if (!down.rd.good()) return;
+    if (op == XRR_INTENT_GIVE)
+    {
+        peer_receive_gift(down);
+        return;
+    }
+    Msg("![xrRazom][RPC] %s sub %u has no case on the %s — dropped", "ITEM_INTENT", op, "peer");
+}
+
+static void dispatch_up(XrrMsgType type, XrrUp& up)
+{
+    if (type == XrrMsgType::ITEM_INTENT)
+    {
+        dispatch_item_intent_up(up);
+        return;
+    }
+    if (xrr_dispatch_join_up(type, up)) return;
+    if (xrr_dispatch_alife_up(type, up)) return;
+    if (xrr_dispatch_player_sync_up(type, up)) return;
+    if (xrr_dispatch_world_up(type, up)) return;
+    if (xrr_dispatch_pda_up(type, up)) return;
+    if (xrr_dispatch_npc_trade_up(type, up)) return;
+    dispatch_residual_up(type, up);
+}
+
+static void dispatch_down(XrrMsgType type, XrrDown& down)
+{
+    if (type == XrrMsgType::ITEM_INTENT)
+    {
+        dispatch_item_intent_down(down);
+        return;
+    }
+    if (xrr_dispatch_join_down(type, down)) return;
+    if (xrr_dispatch_alife_down(type, down)) return;
+    if (xrr_dispatch_player_sync_down(type, down)) return;
+    if (xrr_dispatch_world_down(type, down)) return;
+    if (xrr_dispatch_pda_down(type, down)) return;
+    if (xrr_dispatch_npc_trade_down(type, down)) return;
+    dispatch_residual_down(type, down);
 }
 
 // Queue drain (main-thread only)
 
 // Built at compile time, so the per-message lookup needs no static-init guard.
-struct XrrJoinFlowTable { bool v[256]; };
+struct XrrJoinFlowTable { bool by_type[256]; };
 
 static constexpr XrrJoinFlowTable xrr_make_join_flow_table()
 {
-    XrrJoinFlowTable t = {};
-#define XRR_MSG(name, jf, s) t.v[static_cast<u8>(XrrMsgType::name)] = (jf) != 0;
+    XrrJoinFlowTable table = {};
+#define XRR_MSG(name, jf, dir, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = (jf) != 0;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
-    return t;
+    return table;
 }
 
 static constexpr XrrJoinFlowTable k_join_flow = xrr_make_join_flow_table();
 
 static bool is_join_flow_candidate(u8 type_byte)
 {
-    return k_join_flow.v[type_byte];
+    return k_join_flow.by_type[type_byte];
 }
 
 // Host: a discarding peer's reports (PEER_PSTOR) keep their wire order behind the
 // CLIENT_READY that ends the discard, which this pump does not dispatch.
 static bool keeps_wire_order(HSteamNetConnection sender)
 {
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return false;
-    XrrPlayerManager* players = mgr->get_player_manager();
+    XrrHost* host = xrr_host();
+    if (!host) return false;
+    XrrPlayerManager* players = host->net.get_player_manager();
     return players->discards_reports(players->netid_by_conn(sender));
 }
 
@@ -1012,10 +1138,10 @@ struct WatermarkDrops
     u32 by_type[256] = {};
     u32 total = 0;
 
-    void add(const XrrRawMessage& m)
+    void add(const XrrRawMessage& msg)
     {
         ++total;
-        if (!m.data.empty()) ++by_type[m.data[0]];
+        if (!msg.data.empty()) ++by_type[msg.data[0]];
     }
 
     void log() const
@@ -1023,9 +1149,9 @@ struct WatermarkDrops
         if (!total) return;
         char desc[160] = {0};
         int  pos = 0;
-        for (int t = 0; t < 256 && pos < (int)sizeof(desc) - 32; ++t)
-            if (by_type[t])
-                pos += xr_sprintf(desc + pos, sizeof(desc) - pos, " %s:%u", xrr_msg_type_name((u8)t), by_type[t]);
+        for (int type_index = 0; type_index < 256 && pos < (int)sizeof(desc) - 32; ++type_index)
+            if (by_type[type_index])
+                pos += xr_sprintf(desc + pos, sizeof(desc) - pos, " %s:%u", xrr_msg_type_name((u8)type_index), by_type[type_index]);
         Msg("[xrRazom] inbound queue: dropped %u messages that preceded LOAD_LEVEL on the wire:%s", total, desc);
     }
 };
@@ -1055,10 +1181,10 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
             if ((s_drop_all_seq == msg.seq || s_drop_nonworld_seq == msg.seq) && !keep.empty())
             {
                 std::deque<XrrRawMessage> survivors;
-                for (XrrRawMessage& k : keep)
+                for (XrrRawMessage& kept : keep)
                 {
-                    if (is_dropped_by_watermark(k)) dropped.add(k);
-                    else survivors.push_back(std::move(k));
+                    if (is_dropped_by_watermark(kept)) dropped.add(kept);
+                    else survivors.push_back(std::move(kept));
                 }
                 keep.swap(survivors);
             }
@@ -1095,11 +1221,11 @@ struct PsHead
 static PsHead ps_head(const xr_vector<u8>& framed)
 {
     XrrReader rd(framed.data() + 1, framed.size() - 1);
-    PsHead h;
-    h.netid = rd.r_u64();
-    h.seq   = rd.r_u16();
-    h.mask  = rd.r_u16();
-    return h;
+    PsHead head;
+    head.netid = rd.r_u64();
+    head.seq   = rd.r_u16();
+    head.mask  = rd.r_u16();
+    return head;
 }
 
 void XrrRpcDispatcher::dispatch_pending(lua_State* L)
@@ -1132,9 +1258,9 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
             s_filtered_all      = s_drop_all_seq;
             s_filtered_nonworld = s_drop_nonworld_seq;
             const auto it = std::remove_if(m_deferred.begin(), m_deferred.end(),
-                                           [&dropped](const XrrRawMessage& m) {
-                                               if (!is_dropped_by_watermark(m)) return false;
-                                               dropped.add(m);
+                                           [&dropped](const XrrRawMessage& queued) {
+                                               if (!is_dropped_by_watermark(queued)) return false;
+                                               dropped.add(queued);
                                                return true;
                                            });
             m_deferred.erase(it, m_deferred.end());
@@ -1153,17 +1279,17 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     if (g_xrr_rpc_stats)
     {
         // The backlog is re-counted each frame it survives.
-        for (const auto& m : m_deferred)
-            if (!m.data.empty())
+        for (const auto& queued : m_deferred)
+            if (!queued.data.empty())
             {
-                s_rpc_stats.by_type[m.data[0]].count++;
-                s_rpc_stats.by_type[m.data[0]].bytes += (u32)m.data.size();
+                s_rpc_stats.by_type[queued.data[0]].count++;
+                s_rpc_stats.by_type[queued.data[0]].bytes += (u32)queued.data.size();
             }
-        for (const auto& m : msgs)
-            if (!m.data.empty())
+        for (const auto& queued : msgs)
+            if (!queued.data.empty())
             {
-                s_rpc_stats.by_type[m.data[0]].count++;
-                s_rpc_stats.by_type[m.data[0]].bytes += (u32)m.data.size();
+                s_rpc_stats.by_type[queued.data[0]].count++;
+                s_rpc_stats.by_type[queued.data[0]].bytes += (u32)queued.data.size();
             }
     }
 
@@ -1174,22 +1300,22 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     {
         static u32 tally[256];   // main-thread only; re-zeroed each use
         memset(tally, 0, sizeof(tally));
-        for (const auto& m : m_deferred)
-            if (!m.data.empty()) ++tally[m.data[0]];
-        for (const auto& m : msgs)
-            if (!m.data.empty()) ++tally[m.data[0]];
-        int a = -1, b = -1;      // indices of the two busiest types
-        for (int t = 0; t < 256; ++t)
+        for (const auto& queued : m_deferred)
+            if (!queued.data.empty()) ++tally[queued.data[0]];
+        for (const auto& queued : msgs)
+            if (!queued.data.empty()) ++tally[queued.data[0]];
+        int busiest = -1, runner_up = -1;      // indices of the two busiest types
+        for (int type_index = 0; type_index < 256; ++type_index)
         {
-            if (!tally[t]) continue;
-            if (a < 0 || tally[t] > tally[a]) { b = a; a = t; }
-            else if (b < 0 || tally[t] > tally[b]) { b = t; }
+            if (!tally[type_index]) continue;
+            if (busiest < 0 || tally[type_index] > tally[busiest]) { runner_up = busiest; busiest = type_index; }
+            else if (runner_up < 0 || tally[type_index] > tally[runner_up]) { runner_up = type_index; }
         }
         int pos = 0;
-        if (a >= 0) pos += xr_sprintf(probe_inb_desc + pos, sizeof(probe_inb_desc) - pos,
-                                      "%s:%u", xrr_msg_type_name((u8)a), tally[a]);
-        if (b >= 0)        xr_sprintf(probe_inb_desc + pos, sizeof(probe_inb_desc) - pos,
-                                      " %s:%u", xrr_msg_type_name((u8)b), tally[b]);
+        if (busiest >= 0) pos += xr_sprintf(probe_inb_desc + pos, sizeof(probe_inb_desc) - pos,
+                                      "%s:%u", xrr_msg_type_name((u8)busiest), tally[busiest]);
+        if (runner_up >= 0)        xr_sprintf(probe_inb_desc + pos, sizeof(probe_inb_desc) - pos,
+                                      " %s:%u", xrr_msg_type_name((u8)runner_up), tally[runner_up]);
     }
 
     static const u8 PS_TYPE = static_cast<u8>(XrrMsgType::PLAYER_STATE);
@@ -1203,11 +1329,11 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     for (size_t i = 0; i < msgs.size(); ++i)
     {
         if (msgs[i].data.empty() || msgs[i].data[0] != PS_TYPE) continue;
-        const PsHead h = ps_head(msgs[i].data);
-        auto it = last_ps.find(h.netid);
+        const PsHead head = ps_head(msgs[i].data);
+        auto it = last_ps.find(head.netid);
         if (it == last_ps.end())
-            last_ps.emplace(h.netid, i);
-        else if (static_cast<s16>(static_cast<u16>(h.seq - ps_head(msgs[it->second].data).seq)) > 0)
+            last_ps.emplace(head.netid, i);
+        else if (static_cast<s16>(static_cast<u16>(head.seq - ps_head(msgs[it->second].data).seq)) > 0)
             it->second = i;
     }
 
@@ -1219,27 +1345,27 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         ai_total.clear();
         ai_seen.clear();
         // Backlog bulks share the window; being oldest, the cap drops them first.
-        for (const auto& m : m_deferred)
-            if (!m.data.empty() && m.data[0] == AI_BULK)
-                ++ai_total[m.sender];
-        for (const auto& m : msgs)
-            if (!m.data.empty() && m.data[0] == AI_BULK)
-                ++ai_total[m.sender];
+        for (const auto& queued : m_deferred)
+            if (!queued.data.empty() && queued.data[0] == AI_BULK)
+                ++ai_total[queued.sender];
+        for (const auto& queued : msgs)
+            if (!queued.data.empty() && queued.data[0] == AI_BULK)
+                ++ai_total[queued.sender];
         if (!ai_total.empty())
         {
-            auto thin_one = [](XrrRawMessage& m,
+            auto thin_one = [](XrrRawMessage& queued,
                                std::unordered_map<HSteamNetConnection, u32>& total,
                                std::unordered_map<HSteamNetConnection, u32>& seen) {
-                if (m.data.empty() || m.data[0] != AI_BULK) return;
-                const u32 idx = seen[m.sender]++;
-                if (total[m.sender] - idx > XRR_AI_BULK_KEEP)
+                if (queued.data.empty() || queued.data[0] != AI_BULK) return;
+                const u32 idx = seen[queued.sender]++;
+                if (total[queued.sender] - idx > XRR_AI_BULK_KEEP)
                 {
                     if (g_xrr_rpc_stats) s_rpc_stats.by_type[AI_BULK].coalesced++;
-                    m.data.clear();
+                    queued.data.clear();
                 }
             };
-            for (auto& m : m_deferred) thin_one(m, ai_total, ai_seen);
-            for (auto& m : msgs)       thin_one(m, ai_total, ai_seen);
+            for (auto& queued : m_deferred) thin_one(queued, ai_total, ai_seen);
+            for (auto& queued : msgs)       thin_one(queued, ai_total, ai_seen);
         }
     }
 
@@ -1250,8 +1376,8 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     {
         auto& msg = msgs[i];
         if (msg.data.empty() || msg.data[0] != PS_TYPE) continue;
-        const PsHead h = ps_head(msg.data);
-        if (last_ps[h.netid] == i || (h.mask & AI_WEAPON_STATE))
+        const PsHead head = ps_head(msg.data);
+        if (last_ps[head.netid] == i || (head.mask & AI_WEAPON_STATE))
             dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
         else if (g_xrr_rpc_stats)
             s_rpc_stats.by_type[PS_TYPE].coalesced++;
@@ -1302,13 +1428,13 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 
             if (GetTickCount() - t0 >= DISPATCH_BUDGET_MS)
             {
-                for (size_t j = i; j < msgs.size(); ++j)
+                for (size_t rest = i; rest < msgs.size(); ++rest)
                 {
-                    if (!msgs[j].data.empty())
+                    if (!msgs[rest].data.empty())
                     {
-                        if (g_xrr_rpc_stats) s_rpc_stats.by_type[msgs[j].data[0]].deferred++;
+                        if (g_xrr_rpc_stats) s_rpc_stats.by_type[msgs[rest].data[0]].deferred++;
                         ++xrr_stats().dispatch_deferred;
-                        m_deferred.push_back(std::move(msgs[j]));
+                        m_deferred.push_back(std::move(msgs[rest]));
                     }
                 }
                 did_defer = true;
@@ -1323,19 +1449,19 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         // Budget died inside the backlog: compact it and append the arrivals behind.
         xr_vector<XrrRawMessage> keep;
         keep.reserve((m_deferred.size() - def_done) + msgs.size());
-        for (size_t j = def_done; j < m_deferred.size(); ++j)
-            if (!m_deferred[j].data.empty())
+        for (size_t rest = def_done; rest < m_deferred.size(); ++rest)
+            if (!m_deferred[rest].data.empty())
             {
-                if (g_xrr_rpc_stats) s_rpc_stats.by_type[m_deferred[j].data[0]].deferred++;
+                if (g_xrr_rpc_stats) s_rpc_stats.by_type[m_deferred[rest].data[0]].deferred++;
                 ++xrr_stats().dispatch_deferred;
-                keep.push_back(std::move(m_deferred[j]));
+                keep.push_back(std::move(m_deferred[rest]));
             }
-        for (auto& m : msgs)
-            if (!m.data.empty())
+        for (auto& queued : msgs)
+            if (!queued.data.empty())
             {
-                if (g_xrr_rpc_stats) s_rpc_stats.by_type[m.data[0]].deferred++;
+                if (g_xrr_rpc_stats) s_rpc_stats.by_type[queued.data[0]].deferred++;
                 ++xrr_stats().dispatch_deferred;
-                keep.push_back(std::move(m));
+                keep.push_back(std::move(queued));
             }
         m_deferred.swap(keep);
     }

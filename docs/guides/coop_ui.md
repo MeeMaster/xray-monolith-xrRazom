@@ -220,16 +220,17 @@ travel and guide items where `allow_pin_travel` is on (`mod_patches/xrr_patch_fa
 
 **In co-op the host owns the board.** One message, `MAP_MARK` (join-flow 0), carries a leading
 sub-action byte `XrrMapMarkOp`: `UPSERT`, `REMOVE`, `SNAPSHOT`, `FOCUS` (`sync/xrr_map_mark_sync.*`).
-The reader is `xrr_dispatch_pda_msg` (`net/xrr_rpc_pda.cpp`) → `xrr_map_mark_receive`. There is no Lua
+The readers are `xrr_dispatch_pda_up` / `_down` (`net/xrr_rpc_pda.cpp`) → `xrr_map_mark_receive`, one
+overload per direction; SNAPSHOT has a case only on the peer. There is no Lua
 handler.
 1. **Peer:** `CMapMarkManager::add`, `change` and `remove` call `xrr_map_mark_forward`. Once the
-   peer's join is complete, that sends a request (`xrr_map_mark_send_request`, owner 0, new mark id 0)
+   peer's join is complete, that sends a request (`peer_send_request`, owner 0, new mark id 0)
    and changes nothing locally. Before the join completes, the edit applies to the peer's own board,
    which the snapshot then overwrites.
 2. **Host:** `host_handle_request` stamps a new mark's owner from the connection (`netid_by_conn`; an
    unknown connection is dropped). `change` keeps the original owner. The host's own owner is 0.
 3. **Host:** every applied edit, its own or a peer's, goes to every ready peer
-   (`xrr_on_map_mark_applied` → `xrr_map_mark_send_upsert` / `xrr_map_mark_send_remove`).
+   (`xrr_on_map_mark_applied` → `host_send_upsert` / `host_send_remove`).
 4. **Peer:** `apply_upsert`, `apply_remove` and `apply_snapshot` validate as `load` does.
 
 Rules:
@@ -300,7 +301,7 @@ Rules:
 **Lifetime runs on the main thread, not in the render pass.** Expiry, the death-drop and the arrow
 timeout run in `xrr_tag_update`, from the net manager's per-frame tick. `xrr_render_tags` only reads
 `xrr_tags()`. A tag goes through `erase_tag` (remove, replace, expiry, death),
-`xrr_tags_on_level_change` (entity tags) or `xrr_tags_clear` (session end).
+`xrr_tags_end_level` (entity tags) or `xrr_tags_end_session` (session end).
 
 The icons `ui_xrr_tag_neutral.dds` and `ui_xrr_tag_hostile.dds` are placeholders; real art is a straight
 file swap.
@@ -310,12 +311,12 @@ file swap.
 **Each player sees what the others are heading for.** A player's focus is their selected mark or
 followed object, or else their active task. Everyone else sees it on the map in that player's colour (`sync/xrr_map_mark_sync.cpp`).
 
-1. **Every machine:** `xrr_map_focus_update` runs each frame, from the net manager's tick, once the
+1. **Every machine:** `xrr_map_focus_host_update` / `xrr_map_focus_peer_update` runs each frame, from the net manager's tick, once the
    join is complete. It reads `g_active_task_id`, `MapMarks().selected()` and `selected_object()`
    directly, and sends `MAP_MARK` `FOCUS` when the result (`my_focus()`) changes. A FOCUS is
    `u64 owner, u8 kind` (0 none, 1 task, 2 mark, 3 object) and the target id as text. A sender writes owner 0 for its own focus; the host's
    relays and join set carry the owner's netid.
-2. **Host:** `receive_focus` stamps the owner from the connection, stores it and relays it to everyone
+2. **Host:** `host_relay_focus` stamps the owner from the connection, stores it and relays it to everyone
    else. A peer stores every owner but itself.
 3. **Every machine:** `update_markers` draws one `eFocus` point spot of type `xrr_focus_location` per
    other player, in palette order, at the target's current position (`focus_target`: the mark's
@@ -328,11 +329,12 @@ Rules:
 - No marker when the target is the viewer's own (their selected mark, or their active task while no
   mark has the arrow), when it does not resolve here, or when a player with a lower palette index
   already marks it.
-- A world entry re-announces: `xrr_map_focus_on_world_entry` clears the "last sent" value, and a peer
-  also clears its focus table, which the host's join set refills. A joiner's active task is the last
+- A world entry re-announces: the "last sent" value is level state (`MapFocusLevelState`), and a peer
+  also clears its focus table in `xrr_map_focus_end_level`, which the host's join set refills. A joiner's active task is the last
   one in the task bulk, not the host's, so both sides see each other's markers from the start.
 - A leaving peer's focus is cleared and broadcast as none (`xrr_map_focus_on_peer_left`).
-  `xrr_map_focus_reset` runs at session end.
+  `xrr_map_focus_end_session` runs at session end: it clears the table, removes the markers and
+  publishes no arrows; the shown-marker and arrow lists are session state.
 - Giving a task makes it the active task on every machine (vanilla `GiveGameTaskToActor` →
   `SetActiveTask`), so after a give the markers converge until someone picks another target.
 

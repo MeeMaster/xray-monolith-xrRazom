@@ -13,6 +13,7 @@ struct PeerPlayerData;
 struct PeerInventoryItem;
 struct XrrReader;
 struct XrrWriter;
+struct XrrHost;
 
 // Owns flCanSave: FALSE into an avatar, TRUE anywhere else. `fact_exclude_conn`
 // is a sender that already predicted the move; 0 tells everyone.
@@ -52,7 +53,6 @@ bool xrr_verb_applying();
 void xrr_intent_mark_inflight(u16 item_id);
 bool xrr_intent_inflight(u16 item_id);
 void xrr_intent_clear_inflight(u16 item_id);
-void xrr_intent_clear_all_inflight();
 
 // nullptr for a taken id, never a fresh mint; the caller runs xrr_defer_item_props.
 CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
@@ -84,9 +84,6 @@ u32 xrr_serve_peer_gear_ids(u64 netid, PeerPlayerData& pd);
 // Before the CLIENT_READY lease grant, so the grant cannot mint a recorded id.
 u32 xrr_reserve_recorded_gear_ids(u64 netid);
 
-// Needs the avatar online; an id the loaded world owns stays PeerDb-only.
-u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& pd);
-
 // A bolt ADD never promotes, and one re-minted from the peer's own save after a
 // cross-level transition reaches the host only in the inventory report.
 u32 xrr_promote_reported_lease_bolts(u64 netid, u16 avatar_id, const PeerPlayerData& pd,
@@ -96,7 +93,7 @@ u32 xrr_promote_reported_lease_bolts(u64 netid, u16 avatar_id, const PeerPlayerD
 void xrr_drop_all_gear_reservations();
 
 // Session end: pending entries hold session ids that the next session recycles.
-void xrr_possession_clear_pending();
+void xrr_possession_end_session();
 
 // At every alife load, before the re-take: forget the marks, never free them —
 // they belong to the replaced generator, and vfFreeID does not bounds-check in Release.
@@ -162,7 +159,7 @@ void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
 
 // InvFieldMask wire codec, shared by ITEM_INTENT MUTATE and ITEM_STATE.
 bool xrr_read_inv_fields(XrrReader& rd, u16 field_mask, PeerInventoryItem& out);
-void xrr_write_inv_fields(XrrWriter& w, u16 field_mask, const XrrItemSnapshot& src);
+void xrr_write_inv_fields(XrrWriter& writer, u16 field_mask, const XrrItemSnapshot& src);
 
 void xrr_merge_inv_fields(u16 field_mask, const PeerInventoryItem& diff,
                           XrrItemSnapshot& snap);
@@ -181,8 +178,8 @@ bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& 
 // goes — decided a frame later, since every destroy (rejoin, level teardown)
 // raises the same reject.
 void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id);
-void xrr_tick_possession();
+void xrr_tick_possession(XrrHost& host);
 
-// World teardown: settles, materializes and gear marks hold avatar and item ids
+// World teardown: avatar drops, settles, materializes and gear marks hold avatar and item ids
 // that may name other objects in the next world.
-void xrr_possession_drop_level_pending();
+void xrr_possession_end_objects();

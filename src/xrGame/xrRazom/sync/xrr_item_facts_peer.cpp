@@ -7,8 +7,10 @@
 #include "xrr_mirror_map.h"
 #include "xrr_possession.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_lifetime.h"
 #include "../player/xrr_peer_proxy.h"
 #include "Level.h"
 #include "GameObject.h"
@@ -50,14 +52,14 @@ bool xrr_client_spawn_queued(u16 id)
 struct FactHolder
 {
     u16       id { u16(-1) };
-    XrrHolder h;
-    bool      ok() const { return h.cls != XrrHolderClass::None; }
+    XrrHolder holder;
+    bool      ok() const { return holder.cls != XrrHolderClass::None; }
 };
 
 static FactHolder resolve_fact_holder(u16 parent_wire)
 {
-    FactHolder f;
-    if (!g_pGameLevel) return f;
+    FactHolder fact;
+    if (!g_pGameLevel) return fact;
 
     // Decoded here, not at the wire read: the retry drain re-runs this while the
     // host actor's mirror is still missing.
@@ -65,25 +67,25 @@ static FactHolder resolve_fact_holder(u16 parent_wire)
     {
         XrrNetManager* mgr = XrrNetManager::get();
         const u32 avatar = mgr ? xrr_proxy_host_avatar_host_id(mgr) : 0;
-        if (!avatar) return f;
+        if (!avatar) return fact;
         parent_wire = static_cast<u16>(avatar);
     }
 
     CObject* me = Level().CurrentEntity();
     if (parent_wire == XRR_PARENT_OWN_ACTOR)
     {
-        if (!me) return f;
-        f.id = static_cast<u16>(me->ID());
-        f.h  = xrr_classify_holder(f.id);
-        return f;
+        if (!me) return fact;
+        fact.id = static_cast<u16>(me->ID());
+        fact.holder  = xrr_classify_holder(fact.id);
+        return fact;
     }
-    if (me && me->ID() == parent_wire) return f;
+    if (me && me->ID() == parent_wire) return fact;
 
-    const XrrHolder h = xrr_classify_holder(parent_wire);
-    if (h.cls == XrrHolderClass::None) return f;
-    f.id = parent_wire;
-    f.h  = h;
-    return f;
+    const XrrHolder holder = xrr_classify_holder(parent_wire);
+    if (holder.cls == XrrHolderClass::None) return fact;
+    fact.id = parent_wire;
+    fact.holder  = holder;
+    return fact;
 }
 
 // An open container panel keeps drawing the list it built at open time. A live
@@ -91,8 +93,8 @@ static FactHolder resolve_fact_holder(u16 parent_wire)
 static void refresh_if_container(u16 id)
 {
     if (id == u16(-1) || !g_pGameLevel) return;
-    const XrrHolder h = xrr_classify_holder(id);
-    if (h.is_container() || (h.live && smart_cast<CInventoryOwner*>(h.live)))
+    const XrrHolder holder = xrr_classify_holder(id);
+    if (holder.is_container() || (holder.live && smart_cast<CInventoryOwner*>(holder.live)))
         xrr_schedule_container_refresh(id);
 }
 
@@ -102,7 +104,6 @@ static void refresh_if_container(u16 id)
 // and a mirror NPC's prop attach (XRR_ROW_ATTACHED). An offline copy waits as long as
 // it lives; the deadline counts online frames only. Section-fingerprinted: ids recycle.
 struct PendingClientFlags { u16 id; shared_str section; u8 flags; u32 online_frames; };
-static xr_vector<PendingClientFlags> s_client_flags;
 static constexpr u32 CLIENT_FLAGS_WAIT_FRAMES = 600;
 
 // The object comes from a queued spawn packet, so its shell cannot be posed at
@@ -112,22 +113,46 @@ struct PendingFixup : XrrDeferred
     Fvector pos;
     Fvector angle;   // o_Angle — the same euler net_Spawn orients from
 };
-static xr_vector<PendingFixup> s_pending_fixups;
 static constexpr u32 FIXUP_WAIT_FRAMES = 60;
+
+// An avatar-inventory fact can outrun its mirror by seconds.
+struct PendingParentedSpawn : XrrDeferred
+{
+    XrrItemSnapshot snap;
+    u16             parent_wire;   // undecoded: the drain re-runs the sentinel decode
+};
+
+struct PendingMove : XrrDeferred
+{
+    u16              dest;   // 0xFFFF = the world; the host-actor sentinel is decoded at read time
+    XrrItemPlacement pl;
+    shared_str       section;   // the item's when queued, or when its entity first shows
+};
+
+struct PeerItemFactsLevelState
+{
+    xr_vector<PendingClientFlags>   client_flags;
+    xr_vector<PendingFixup>         pending_fixups;
+    xr_vector<PendingParentedSpawn> pending_parented;
+    xr_vector<PendingMove>          pending_moves;
+    u32 move_defer_lines   = 0;
+    u32 move_unknown_lines = 0;
+};
+static XrrPerLevel<PeerItemFactsLevelState> s_peer_level;
 
 void xrr_queue_client_flags(u16 id, u8 set, u8 clear)
 {
     CSE_Abstract* se = fact_entity(id);
     if (!se) return;
-    for (PendingClientFlags& e : s_client_flags)
+    for (PendingClientFlags& entry : s_peer_level->client_flags)
     {
-        if (e.id != id) continue;
-        e.flags   = u8((e.flags & ~clear) | set);
-        e.section = se->s_name;
+        if (entry.id != id) continue;
+        entry.flags   = u8((entry.flags & ~clear) | set);
+        entry.section = se->s_name;
         return;
     }
     if (set)
-        s_client_flags.push_back({ id, se->s_name, set, 0 });
+        s_peer_level->client_flags.push_back({ id, se->s_name, set, 0 });
 }
 
 static void note_spawn_fixed(u16 id)  { xrr_queue_client_flags(id, XRR_ROW_FIXED, 0); }
@@ -136,21 +161,22 @@ static void forget_spawn_fixed(u16 id) { xrr_queue_client_flags(id, 0, XRR_ROW_F
 void xrr_queue_world_item_fixup(u16 id, const Fvector& pos, const Fvector& angle)
 {
     // Placed ON the resting spot, not sunk into it.
-    s_pending_fixups.push_back({ { id, Device.dwFrame, Device.dwFrame + FIXUP_WAIT_FRAMES },
-                                 { pos.x, pos.y + 0.15f, pos.z }, angle });
+    s_peer_level->pending_fixups.push_back({ { id, Device.dwFrame, Device.dwFrame + FIXUP_WAIT_FRAMES },
+                                             { pos.x, pos.y + 0.15f, pos.z }, angle });
 }
 
 // The host's exact pose, no lift: a pin sits where the host's shell rests.
 static void queue_exact_fixup(u16 id, const Fvector& pos, const Fvector& angle)
 {
-    s_pending_fixups.push_back({ { id, Device.dwFrame, Device.dwFrame + FIXUP_WAIT_FRAMES },
-                                 pos, angle });
+    s_peer_level->pending_fixups.push_back({ { id, Device.dwFrame, Device.dwFrame + FIXUP_WAIT_FRAMES },
+                                             pos, angle });
 }
 
 static void forget_fixup(u16 id)
 {
-    for (auto it = s_pending_fixups.begin(); it != s_pending_fixups.end(); )
-        it = (it->id == id) ? s_pending_fixups.erase(it) : it + 1;
+    xr_vector<PendingFixup>& fixups = s_peer_level->pending_fixups;
+    for (auto it = fixups.begin(); it != fixups.end(); )
+        it = (it->id == id) ? fixups.erase(it) : it + 1;
 }
 
 // setXYZ(o_Angle) as net_Spawn does, so there is no quaternion to mis-convert.
@@ -189,8 +215,8 @@ static void apply_placement_to_copy(u16 id, const XrrItemPlacement& pl)
         // No fixup for a pinned item: the anti-sink lift would float it.
         if (!pl.fixed) { xrr_queue_world_item_fixup(id, pl.pos, pl.angle); return; }
 
-        CObject* o = Level().Objects.net_Find(id);
-        CGameObject* go = o ? smart_cast<CGameObject*>(o) : nullptr;
+        CObject* obj = Level().Objects.net_Find(id);
+        CGameObject* go = obj ? smart_cast<CGameObject*>(obj) : nullptr;
         if (go && xrr_item_shell(go)) fix_shell(go);
         else                          note_spawn_fixed(id);
         return;
@@ -291,11 +317,11 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItem
             parented ? "PARENTED" : "free-standing (identity link)");
 
     // The verb goes before the bake so a refusal leaves the copy untouched.
-    XrrMoveResult r = XrrMoveResult::NoOp;
+    XrrMoveResult result = XrrMoveResult::NoOp;
     if (parented)
     {
-        r = xrr_move_item(id, 0xFFFFu, &pl.pos, pl.lvid, pl.gvid, /*host_stated=*/true);
-        if (r != XrrMoveResult::Applied && r != XrrMoveResult::InFlight)
+        result = xrr_move_item(id, 0xFFFFu, &pl.pos, pl.lvid, pl.gvid, /*host_stated=*/true);
+        if (result != XrrMoveResult::Applied && result != XrrMoveResult::InFlight)
         {
             ++s_link_refused;   // the verb logged its own reason
             return LinkOutcome::Blocked;
@@ -324,7 +350,7 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItem
         return LinkOutcome::Linked;
     }
 
-    if (r == XrrMoveResult::Applied) apply_placement_to_copy(id, pl);
+    if (result == XrrMoveResult::Applied) apply_placement_to_copy(id, pl);
     else                             park_world_move(id, pl);
     ++s_link_moved;
     return LinkOutcome::Linked;
@@ -368,18 +394,11 @@ void xrr_release_ground_item_copy(u16 id)
 }
 
 // Parented facts
-// An avatar-inventory fact can outrun its mirror by seconds.
-struct PendingParentedSpawn : XrrDeferred
-{
-    XrrItemSnapshot snap;
-    u16             parent_wire;   // undecoded: the drain re-runs the sentinel decode
-};
-static xr_vector<PendingParentedSpawn> s_pending_parented;
 static constexpr u32 PARENTED_WAIT_FRAMES = 3600;
 
 void xrr_park_parented_spawn(u16 item_id, const XrrItemSnapshot& snap, u16 parent_wire)
 {
-    s_pending_parented.push_back(
+    s_peer_level->pending_parented.push_back(
         { { item_id, Device.dwFrame, Device.dwFrame + PARENTED_WAIT_FRAMES }, snap, parent_wire });
 }
 
@@ -388,15 +407,15 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
 {
     if (!ai().get_alife()) return false;
 
-    const FactHolder p = resolve_fact_holder(parent_wire);
+    const FactHolder parent = resolve_fact_holder(parent_wire);
 
     // An offline holder would stay empty for good if parked, so it gets a CSE spawn;
     // a bolt is the exception below. The host actor's mirror is never offline: a miss
     // there means not ready yet.
     CSE_ALifeDynamicObject* offline =
-        (!p.h.live && p.h.se && !p.h.se->m_bOnline && parent_wire != XRR_PARENT_HOST_ACTOR)
-            ? p.h.se : nullptr;
-    if (!p.ok() || (!p.h.live && !offline)) return false;
+        (!parent.holder.live && parent.holder.se && !parent.holder.se->m_bOnline && parent_wire != XRR_PARENT_HOST_ACTOR)
+            ? parent.holder.se : nullptr;
+    if (!parent.ok() || (!parent.holder.live && !offline)) return false;
 
     // The host's bolt lives one online of its holder, and this fact comes as it
     // starts: the mirror is about to come online, so the bolt waits for it.
@@ -406,27 +425,27 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     CSE_Abstract* held = fact_entity(item_id);
     if (held && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
     {
-        if (held->ID_Parent == p.id)
+        if (held->ID_Parent == parent.id)
         {
-            xrr_defer_child_props(item_id, snap, p.id, p.h.live != nullptr);
-            refresh_if_container(p.id);
+            xrr_defer_child_props(item_id, snap, parent.id, parent.holder.live != nullptr);
+            refresh_if_container(parent.id);
             return true;
         }
 
         const u16 from = held->ID_Parent;
-        const XrrMoveResult r = xrr_move_item(item_id, p.id, nullptr, u32(-1), u16(-1),
+        const XrrMoveResult result = xrr_move_item(item_id, parent.id, nullptr, u32(-1), u16(-1),
                                               /*host_stated=*/true);
-        if (r == XrrMoveResult::InFlight) return false;
-        if (r == XrrMoveResult::Refused)
+        if (result == XrrMoveResult::InFlight) return false;
+        if (result == XrrMoveResult::Refused)
         {
             Msg("![xrRazom] ItemSpawn(parent): id=%u sec=%s -> %u refused by the verb — the "
-                "local copy stays at parent %u", item_id, snap.section.c_str(), p.id, from);
+                "local copy stays at parent %u", item_id, snap.section.c_str(), parent.id, from);
             return true;
         }
 
-        xrr_defer_child_props(item_id, snap, p.id, p.h.live != nullptr);
+        xrr_defer_child_props(item_id, snap, parent.id, parent.holder.live != nullptr);
         refresh_if_container(from);
-        refresh_if_container(p.id);
+        refresh_if_container(parent.id);
         return true;
     }
 
@@ -434,70 +453,61 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     {
         bool waits = false;
         CSE_Abstract* se = spawn_copy(snap, offline->o_Position, offline->m_tNodeID,
-                                      offline->m_tGraphID, p.id, /*spawns_online=*/false, &waits);
+                                      offline->m_tGraphID, parent.id, /*spawns_online=*/false, &waits);
         if (!se)
         {
             if (waits) return false;
             Msg("![xrRazom] ItemSpawn(parent): OFFLINE holder %u spawn FAILED sec=%s",
-                p.id, snap.section.c_str());
+                parent.id, snap.section.c_str());
             return true;
         }
-        const bool deferred = xrr_defer_child_props(static_cast<u16>(se->ID), snap, p.id,
+        const bool deferred = xrr_defer_child_props(static_cast<u16>(se->ID), snap, parent.id,
                                                     /*holder_live=*/false);
         Msg("[xrRazom] ItemSpawn(parent): id=%u sec=%s -> OFFLINE holder %u (%s)",
-            item_id, snap.section.c_str(), p.id, deferred ? "deferred to its online" : "CSE apply");
+            item_id, snap.section.c_str(), parent.id, deferred ? "deferred to its online" : "CSE apply");
         return true;
     }
 
-    CGameObject* pgo = p.h.live;
+    CGameObject* pgo = parent.holder.live;
     bool waits = false;
     CSE_Abstract* se = spawn_copy(snap, pgo->Position(),
                                   pgo->ai_location().level_vertex_id(),
-                                  pgo->ai_location().game_vertex_id(), p.id,
+                                  pgo->ai_location().game_vertex_id(), parent.id,
                                   /*spawns_online=*/true, &waits);
     if (!se)
     {
         if (waits) return false;
         Msg("![xrRazom] ItemSpawn(parent): spawn FAILED sec=%s parent=%u",
-            snap.section.c_str(), p.id);
+            snap.section.c_str(), parent.id);
         return true;
     }
 
-    xrr_defer_item_props(static_cast<u16>(se->ID), snap, p.id);
+    xrr_defer_item_props(static_cast<u16>(se->ID), snap, parent.id);
 
     // An avatar mirror's equip channel may be waiting on exactly this weapon.
     CObject* me = Level().CurrentEntity();
-    if (p.h.cls == XrrHolderClass::Player && !(me && me->ID() == p.id))
+    if (parent.holder.cls == XrrHolderClass::Player && !(me && me->ID() == parent.id))
         if (XrrNetManager* mgr = XrrNetManager::get())
-            mgr->mirrors().rearm(p.id);
+            mgr->mirrors().rearm(parent.id);
 
-    refresh_if_container(p.id);
+    refresh_if_container(parent.id);
     return true;
 }
 
 // Moves
-struct PendingMove : XrrDeferred
-{
-    u16              dest;   // 0xFFFF = the world; the host-actor sentinel is decoded at read time
-    XrrItemPlacement pl;
-    shared_str       section;   // the item's when queued, or when its entity first shows
-};
-
 static shared_str fact_section(u16 item_id)
 {
     const CSE_Abstract* se = fact_entity(item_id);
     return se ? se->s_name : shared_str();
 }
-static xr_vector<PendingMove> s_pending_moves;
 static constexpr u32 MOVE_WAIT_FRAMES = 120;
-static u32 s_move_defer_lines = 0;
-static u32 s_move_unknown_lines = 0;
 
 static void forget_parked_move(u16 id)
 {
-    for (auto it = s_pending_moves.begin(); it != s_pending_moves.end(); )
+    xr_vector<PendingMove>& moves = s_peer_level->pending_moves;
+    for (auto it = moves.begin(); it != moves.end(); )
     {
-        if (it->id == id) it = s_pending_moves.erase(it);
+        if (it->id == id) it = moves.erase(it);
         else              ++it;
     }
 }
@@ -505,51 +515,54 @@ static void forget_parked_move(u16 id)
 static void park_world_move(u16 id, const XrrItemPlacement& pl)
 {
     forget_parked_move(id);
-    if (xrr_log_budget(s_move_defer_lines, 32))
+    if (xrr_log_budget(s_peer_level->move_defer_lines, 32))
         Msg("[xrRazom][possess] ItemMove %u -> world: in flight — deferred", id);
-    s_pending_moves.push_back({ { id, Device.dwFrame, Device.dwFrame + MOVE_WAIT_FRAMES },
-                                u16(-1), pl, fact_section(id) });
+    s_peer_level->pending_moves.push_back({ { id, Device.dwFrame, Device.dwFrame + MOVE_WAIT_FRAMES },
+                                            u16(-1), pl, fact_section(id) });
 }
 
 void xrr_release_bolts_of(u16 holder_id)
 {
-    s_pending_parented.erase(
-        std::remove_if(s_pending_parented.begin(), s_pending_parented.end(),
-                       [holder_id](const PendingParentedSpawn& p)
-                       { return p.parent_wire == holder_id && xrr_section_is_bolt(p.snap.section.c_str()); }),
-        s_pending_parented.end());
+    xr_vector<PendingParentedSpawn>& parented = s_peer_level->pending_parented;
+    parented.erase(
+        std::remove_if(parented.begin(), parented.end(),
+                       [holder_id](const PendingParentedSpawn& spawn)
+                       { return spawn.parent_wire == holder_id && xrr_section_is_bolt(spawn.snap.section.c_str()); }),
+        parented.end());
 
     CSE_Abstract* holder = xrr_server_entity(holder_id);
     if (!xrr_is_host_creature_se(holder)) return;
     // A copy: each release edits the holder's children.
     const xr_vector<ALife::_OBJECT_ID> children = holder->children;
-    for (const ALife::_OBJECT_ID c : children)
-        if (CSE_Abstract* se = xrr_server_entity(c))
+    for (const ALife::_OBJECT_ID child_id : children)
+        if (CSE_Abstract* se = xrr_server_entity(child_id))
             if (xrr_section_is_bolt(se->s_name.c_str()))
-                xrr_release_entity(c);
+                xrr_release_entity(child_id);
 }
 
 // A newer fact supersedes a parented spawn still waiting for its holder, which would
 // otherwise land later and pull the item back (the host avatar spawns seconds late).
 static bool drop_parked_spawn(u16 item_id)
 {
+    xr_vector<PendingParentedSpawn>& parented = s_peer_level->pending_parented;
     bool dropped = false;
-    for (auto it = s_pending_parented.begin(); it != s_pending_parented.end(); )
+    for (auto it = parented.begin(); it != parented.end(); )
     {
         if (it->id != item_id) { ++it; continue; }
-        it = s_pending_parented.erase(it);
+        it = parented.erase(it);
         dropped = true;
     }
     return dropped;
 }
 
-// The join bundle's host-actor items wait in s_pending_parented for the avatar's
+// The join bundle's host-actor items wait in pending_parented for the avatar's
 // mirror, so a move of one lands on the parked spawn instead of a missing entity.
 static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement& pl)
 {
-    auto it = std::find_if(s_pending_parented.begin(), s_pending_parented.end(),
-                           [item_id](const PendingParentedSpawn& p) { return p.id == item_id; });
-    if (it == s_pending_parented.end()) return false;
+    xr_vector<PendingParentedSpawn>& parented = s_peer_level->pending_parented;
+    auto it = std::find_if(parented.begin(), parented.end(),
+                           [item_id](const PendingParentedSpawn& spawn) { return spawn.id == item_id; });
+    if (it == parented.end()) return false;
 
     if (dest != u16(-1))
     {
@@ -558,7 +571,7 @@ static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement&
     }
 
     const XrrItemSnapshot snap = std::move(it->snap);
-    s_pending_parented.erase(it);
+    parented.erase(it);
     const u16 id = xrr_place_ground_item(snap, pl);
     if (id != u16(-1))
         xrr_defer_item_props(id, snap);
@@ -567,29 +580,29 @@ static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement&
 
 // No `dest == ID_Parent` shortcut: DEST_SELF resolves inside the verb, which owns
 // the no-op verdict.
-static XrrMoveResult apply_item_move(const PendingMove& m)
+static XrrMoveResult apply_item_move(const PendingMove& pending)
 {
-    u16 dest = m.dest;
+    u16 dest = pending.dest;
     if (dest == XRR_PARENT_HOST_ACTOR)
     {
         // The avatar's mirror spawn waits out precache; facts don't.
-        const FactHolder h = resolve_fact_holder(dest);
-        if (!h.ok()) return XrrMoveResult::InFlight;
-        dest = h.id;
+        const FactHolder holder = resolve_fact_holder(dest);
+        if (!holder.ok()) return XrrMoveResult::InFlight;
+        dest = holder.id;
     }
 
     // Routine: the host also announces moves of items this peer never held. Into a
     // holder this peer has, though, the item should have been here too.
-    CSE_Abstract* cur = fact_entity(m.id);
+    CSE_Abstract* cur = fact_entity(pending.id);
     // Its creation row is still waiting here (a claim or a client slot).
-    if (!cur && xrr::creationrows::peer_parked(m.id)) return XrrMoveResult::InFlight;
+    if (!cur && xrr::creationrows::peer_parked(pending.id)) return XrrMoveResult::InFlight;
     if (!cur)
     {
         const bool dest_here = dest == XRR_ITEM_DEST_SELF
             || (dest != u16(-1) && resolve_fact_holder(dest).ok());
-        if (dest_here && xrr_log_budget(s_move_unknown_lines))
+        if (dest_here && xrr_log_budget(s_peer_level->move_unknown_lines))
             Msg("![xrRazom] ItemMove %u -> %u: no local copy, though the destination "
-                "exists here — divergence, fact dropped", m.id, dest);
+                "exists here — divergence, fact dropped", pending.id, dest);
         return XrrMoveResult::Refused;
     }
 
@@ -597,14 +610,14 @@ static XrrMoveResult apply_item_move(const PendingMove& m)
     const bool to_world = (dest == u16(-1));
 
     const XrrMoveResult res = to_world
-        ? xrr_move_item(m.id, 0xFFFFu, &m.pl.pos, m.pl.lvid, m.pl.gvid, /*host_stated=*/true)
-        : xrr_move_item(m.id, dest, nullptr, u32(-1), u16(-1), /*host_stated=*/true);
+        ? xrr_move_item(pending.id, 0xFFFFu, &pending.pl.pos, pending.pl.lvid, pending.pl.gvid, /*host_stated=*/true)
+        : xrr_move_item(pending.id, dest, nullptr, u32(-1), u16(-1), /*host_stated=*/true);
 
     if (res == XrrMoveResult::Refused)
     {
         // Nothing is released: the host's next fact about this id lands on the copy we keep.
         Msg("![xrRazom] ItemMove %u -> %u: refused by the verb — local copy kept (parent %u)",
-            m.id, dest, from);
+            pending.id, dest, from);
         return res;
     }
     if (res == XrrMoveResult::InFlight) return res;
@@ -613,13 +626,13 @@ static XrrMoveResult apply_item_move(const PendingMove& m)
     if (to_world)
     {
         // A no-op poses too: a local eject beat the fact and the copy sits wherever it fell.
-        apply_placement_to_copy(m.id, m.pl);
+        apply_placement_to_copy(pending.id, pending.pl);
         return res;
     }
     if (res != XrrMoveResult::Applied) return res;
 
-    forget_spawn_fixed(m.id);   // a later drop must fall, not freeze
-    if (CSE_Abstract* moved = fact_entity(m.id))
+    forget_spawn_fixed(pending.id);   // a later drop must fall, not freeze
+    if (CSE_Abstract* moved = fact_entity(pending.id))
         refresh_if_container(moved->ID_Parent);   // the LOCAL parent the verb resolved
     return res;
 }
@@ -637,18 +650,18 @@ static bool online_without_client(u16 id, CSE_Abstract* se)
 {
     const auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (!dyn || !dyn->m_bOnline) return false;
-    CObject* o = Level().Objects.net_Find(id);
-    return !o || o->getDestroy();
+    CObject* obj = Level().Objects.net_Find(id);
+    return !obj || obj->getDestroy();
 }
 
 // A parented spawn waiting for its holder has no entity yet, so its state facts
 // merge into the parked spawn.
 static bool merge_into_parked(u16 item_id, u16 field_mask, const PeerInventoryItem& diff)
 {
-    for (auto& p : s_pending_parented)
+    for (auto& spawn : s_peer_level->pending_parented)
     {
-        if (p.id != item_id) continue;
-        xrr_merge_inv_fields(field_mask, diff, p.snap);
+        if (spawn.id != item_id) continue;
+        xrr_merge_inv_fields(field_mask, diff, spawn.snap);
         ++s_state_parked;
         return true;
     }
@@ -662,8 +675,8 @@ static bool apply_item_pinned(u16 id, const PeerInventoryItem& diff)
     if (!smart_cast<CSE_ALifeItem*>(fact_entity(id))) return false;
 
     forget_fixup(id);
-    CObject* o = Level().Objects.net_Find(id);
-    CGameObject* go = o ? smart_cast<CGameObject*>(o) : nullptr;
+    CObject* obj = Level().Objects.net_Find(id);
+    CGameObject* go = obj ? smart_cast<CGameObject*>(obj) : nullptr;
     if (diff.fixed)
     {
         if (pose_shell(id, diff.fixed_pos, diff.fixed_angle))
@@ -752,16 +765,16 @@ void xrr_apply_host_move(u16 item_id, u16 dest, const XrrItemPlacement& pl)
                          fact_section(item_id) };
     if (apply_item_move(mv) != XrrMoveResult::InFlight) return;
 
-    if (xrr_log_budget(s_move_defer_lines, 32))
+    if (xrr_log_budget(s_peer_level->move_defer_lines, 32))
         Msg("[xrRazom][possess] ItemMove %u -> %u: in flight — deferred", item_id, dest);
-    s_pending_moves.push_back(mv);
+    s_peer_level->pending_moves.push_back(mv);
 }
 
-void xrr_handle_item_remove(XrrReader& rd)
+void xrr_handle_item_remove(XrrDown& down)
 {
-    const u16 item_id = rd.r_u16();
-    const u8  reason  = rd.r_u8();
-    if (!rd.good() || !g_pGameLevel) return;
+    const u16 item_id = down.rd.r_u16();
+    const u8  reason  = down.rd.r_u8();
+    if (!down.rd.good() || !g_pGameLevel) return;
 
     xrr_intent_clear_inflight(item_id);
 
@@ -782,9 +795,6 @@ void xrr_handle_item_remove(XrrReader& rd)
     // Released wherever it sits, our own inventory included: the host decided from the
     // authoritative view, and a second opinion from this laggier side can only drop a
     // true fact.
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
-
     const u16 holder = se->ID_Parent;
     if (!smart_cast<CSE_ALifeItem*>(se))
     {
@@ -798,7 +808,7 @@ void xrr_handle_item_remove(XrrReader& rd)
     Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside %u reason=%u%s — releasing "
         "the local copy", item_id, se->s_name.c_str(), holder, reason,
         (me && holder == me->ID()) ? " (OUR OWN inventory — host-stated)" : "");
-    mgr->phys_broadcast().on_object_destroyed(item_id);
+    down.peer.net.phys_broadcast().on_object_destroyed(item_id);
     xrr_release_entity(item_id);
     refresh_if_container(holder);
 }
@@ -882,65 +892,66 @@ static void print_state_census(const char* reason)
 
 void xrr_item_facts_peer_tick()
 {
-    xrr_drain_deferred(s_pending_fixups, "item-fixup", [](PendingFixup& f, bool)
+    xrr_drain_deferred(s_peer_level->pending_fixups, "item-fixup", [](PendingFixup& fixup, bool)
     {
-        return pose_shell(f.id, f.pos, f.angle);
+        return pose_shell(fixup.id, fixup.pos, fixup.angle);
     });
 
-    xrr_drain_deferred(s_pending_parented, "item-spawn(parent)",
-                       [](PendingParentedSpawn& p, bool last)
+    xrr_drain_deferred(s_peer_level->pending_parented, "item-spawn(parent)",
+                       [](PendingParentedSpawn& spawn, bool last)
     {
-        if (spawn_item_into_parent(p.snap, p.id, p.parent_wire)) return true;
+        if (spawn_item_into_parent(spawn.snap, spawn.id, spawn.parent_wire)) return true;
         if (!last) return false;
         Msg("![xrRazom] ItemSpawn(parent): id=%u sec=%s parent=%u never landed — fact "
             "dropped (holder never resolved, or the copy never came online)",
-            p.id, p.snap.section.c_str(), p.parent_wire);
+            spawn.id, spawn.snap.section.c_str(), spawn.parent_wire);
         return true;
     });
 
-    xrr_drain_deferred(s_pending_moves, "item-move", [](PendingMove& m, bool last)
+    xrr_drain_deferred(s_peer_level->pending_moves, "item-move", [](PendingMove& pending, bool last)
     {
-        if (apply_item_move(m) != XrrMoveResult::InFlight) return true;
+        if (apply_item_move(pending) != XrrMoveResult::InFlight) return true;
         // Bounded by the row's own park limit.
-        if (!fact_entity(m.id) && xrr::creationrows::peer_parked(m.id))
+        if (!fact_entity(pending.id) && xrr::creationrows::peer_parked(pending.id))
         {
-            m.deadline = Device.dwFrame + MOVE_WAIT_FRAMES;
+            pending.deadline = Device.dwFrame + MOVE_WAIT_FRAMES;
             return false;
         }
         if (!last) return false;
         // The verb waits on the item's client object or the destination's. The section
         // stops the hold from passing to the id's next tenant.
-        if (CSE_Abstract* se = fact_entity(m.id))
+        if (CSE_Abstract* se = fact_entity(pending.id))
         {
-            if (!m.section.size()) m.section = se->s_name;
-            const FactHolder dest = resolve_fact_holder(m.dest);
-            if (se->s_name == m.section
-                && (xrr_client_spawn_queued(m.id) || (dest.ok() && xrr_client_spawn_queued(dest.id))))
+            if (!pending.section.size()) pending.section = se->s_name;
+            const FactHolder dest = resolve_fact_holder(pending.dest);
+            if (se->s_name == pending.section
+                && (xrr_client_spawn_queued(pending.id) || (dest.ok() && xrr_client_spawn_queued(dest.id))))
             {
-                m.deadline = Device.dwFrame + MOVE_WAIT_FRAMES;
+                pending.deadline = Device.dwFrame + MOVE_WAIT_FRAMES;
                 return false;
             }
         }
-        if (m.dest == XRR_PARENT_HOST_ACTOR && !resolve_fact_holder(m.dest).ok())
+        if (pending.dest == XRR_PARENT_HOST_ACTOR && !resolve_fact_holder(pending.dest).ok())
         {
             Msg("![xrRazom] ItemMove %u: the host actor's avatar mirror never registered — "
-                "fact dropped", m.id);
+                "fact dropped", pending.id);
             return true;
         }
-        CSE_Abstract* se = xrr_server_entity(m.id);
+        CSE_Abstract* se = xrr_server_entity(pending.id);
         Msg("![xrRazom][possess] ItemMove %u -> %u: online with no client object after %u "
             "frames (CSE parent %u) — fact dropped, this is a divergence",
-            m.id, m.dest, Device.dwFrame - m.queued, se ? se->ID_Parent : u16(-1));
+            pending.id, pending.dest, Device.dwFrame - pending.queued, se ? se->ID_Parent : u16(-1));
         return true;
     });
 
     // CPhysicItem::net_Spawn builds the shell after the net_Spawn seam fires, so the
     // first tick with a shell is the earliest a pin can act.
-    for (auto it = s_client_flags.begin(); it != s_client_flags.end();)
+    xr_vector<PendingClientFlags>& client_flags = s_peer_level->client_flags;
+    for (auto it = client_flags.begin(); it != client_flags.end();)
     {
         CSE_Abstract* se = fact_entity(it->id);
         const auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
-        if (!se || se->s_name != it->section || !it->flags) { it = s_client_flags.erase(it); continue; }
+        if (!se || se->s_name != it->section || !it->flags) { it = client_flags.erase(it); continue; }
         if (!dyn || !dyn->m_bOnline) { ++it; continue; }
 
         CObject* obj = g_pGameLevel ? Level().Objects.net_Find(it->id) : nullptr;
@@ -961,18 +972,12 @@ void xrr_item_facts_peer_tick()
             Msg("![xrRazom] client flags 0x%02X for id=%u sec=%s: no client object or shell after %u "
                 "online frames — dropped", u32(it->flags), u32(it->id), it->section.c_str(),
                 it->online_frames);
-        it = s_client_flags.erase(it);
+        it = client_flags.erase(it);
     }
 }
 
-void xrr_item_facts_peer_clear(const char* reason)
+void xrr_item_facts_peer_end_level(const char* reason)
 {
-    s_pending_fixups.clear();
-    s_pending_parented.clear();
-    s_pending_moves.clear();
-    s_move_defer_lines = 0;
-    s_move_unknown_lines = 0;
-    s_client_flags.clear();
     print_link_census(reason);
     print_state_census(reason);
 }

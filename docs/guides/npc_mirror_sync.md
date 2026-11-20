@@ -233,7 +233,7 @@ near the host's camera, so the host extends each of its distance throttles to th
 |---|---|---|---|
 | A-life online / offline | the host actor | the nearest avatar | `xrr_nearest_actor_distance`, [alife-objects-ids.md](../engine/alife-objects-ids.md#online-and-offline) |
 | AI think rate (`shedule_Scale`) | the host camera | the nearest avatar, in any direction | `CCustomMonster::shedule_Scale` |
-| Per-frame `UpdateCL` (crow) | the host camera | 25 m around each avatar, a ~140° wedge to 200 m (100 m sphere if its facing is unknown), and the scope sightline | `crow_classify`, `mirror/xrr_mirror_registry.cpp` |
+| Per-frame `UpdateCL` (crow) | the host camera | 25 m around each avatar, a ~140° wedge to 200 m (100 m sphere if its facing is unknown), and the scope sightline | `crow_classify`, `net/xrr_sched_views.cpp` |
 | The NPC's held weapon | its owner's crow | the same, so it can fire more than once per think | `CWeapon::AlwaysTheCrow` |
 | Bone computation (MT) | the host camera's frustum | a 100 m sphere around each avatar, the crow wedge to 200 m, and the scope sightline capped at fog distance | `CalculateBonesThread`, `xrEngine/EngineThreading.cpp` |
 
@@ -354,7 +354,7 @@ hitting peer, and the hit-then-death order. This section is what xrRazom adds ar
     `inherited::Hit`. The amount is `100 × power`, and the direction is in world space.
 
 **Script health writes on a remote-authored object are refused.** This covers mirrors, their corpses
-and avatars. The check is `xrr_script_health_write_refused` (`mirror/xrr_mirror_registry.cpp`), used by
+and avatars. The check is `xrr_script_health_write_refused` (`sync/xrr_entity_release.cpp`), used by
 `CScriptGameObject::SetHealth`, `ChangeHealth` and `SetHealthEx`. It is the one guard that stops a hit
 listener (GBO's `set_health_ex`, a bleeding mod) from changing a mirror's health on the peer.
 
@@ -448,7 +448,7 @@ Both are in `xrRazom/gamedata/scripts/`.
 - It wraps `haru_skills.creature_on_before_hit` and re-registers it on `npc_on_before_hit` and
   `monster_on_before_hit`.
 - Drafted by a player dummy (only on the host): it scales the power and returns without running the body.
-- Peer (`XrrSessionActive and not XrrHosting`): it runs the body and declares the ratio.
+- Peer (`XrrPeering`): it runs the body and declares the ratio.
 - Otherwise it runs vanilla.
 - Verb `skills:scavenge`: the peer runs `scavanger_effect` with scavenging skill 0 (XP only) and,
   when its skill is above 0, forwards it. The host, for a dead NPC, runs the roll with the skill clamped to 0..100.
@@ -573,7 +573,7 @@ Vanilla monster abilities target `Actor()`. On the host each one also considers 
 - **Controller psy hit** (`controller_psy_hit.cpp`): prefers the actor, then the first live avatar it
   sees beyond the minimum range (`m_target`, `m_target_is_proxy`). Against an avatar it skips the local
   actor's effects and sends psy start and end.
-- **Bloodsucker vampire:** `xrr_find_nearest_proxy` (`mirror/xrr_mirror_registry.cpp`) picks the avatar
+- **Bloodsucker vampire:** `xrr_find_nearest_proxy` (`player/xrr_player_targeting.cpp`) picks the avatar
   and sets `xrr_vampire_proxy`.
 - **Burer gravi:** the prepare and hit stages send their effects to an avatar enemy; the wave is
   broadcast.
@@ -595,8 +595,8 @@ Vanilla monster abilities target `Actor()`. On the host each one also considers 
   the stomp's target. The peer runs the player's stomp block locally (`stomp_player` on the mirror).
   The FX goes first on the same reliable channel, so a player in the air still hears the stomp.
 
-The peer's timed particles and effectors are dropped at level teardown
-(`xrr_cleanup_monster_ability_effects`).
+The peer's timed particles and effectors are dropped at level teardown: the effectors by
+`xrr_monster_ability_end_objects`, the waves and particles as `PeerMonsterAbilityObjectsState`.
 
 ## Telekinesis
 
@@ -629,8 +629,8 @@ an avatar is in [helicopters](../engine/actor-and-avatar.md#helicopters). This s
 part, in `sync/xrr_heli_sync.*` and `Helicopter.cpp` / `Helicopter2.cpp`.
 
 A `CHelicopter` is kinematic while alive: its shell is disabled, and `MoveStep` writes `XFORM`. The
-host is authoritative. On a peer every heli is a mirror (`xrr_is_mirror_heli` is
-`xrr_is_peer_session()`).
+host is authoritative. On a peer every heli is a mirror, so the gate is
+`xrr_is_peer_session()`.
 
 1. **Host:** `xrr_heli_host_tick` sends `HELI_STATE` every 55 ms (~18 Hz), unreliable, to every ready
    peer: `u32` host time, `u16 count`, then per heli `u16 id`, position, quaternion, `u8 flags` (bit 0
@@ -657,7 +657,7 @@ host is authoritative. On a peer every heli is a mirror (`xrr_is_mirror_heli` is
    The host applies it with the sender's avatar as attacker. `CHelicopter::Hit` raises
    `eHelicopterOnHit` for a `CActor` attacker, so the heli's brain turns on the peer.
 
-On a peer, these `CHelicopter` methods return early (`xrr_is_mirror_heli`), so neither a local brain
+On a peer, these `CHelicopter` methods return early (`xrr_is_peer_session()`), so neither a local brain
 nor a script moves the mirror: `Hit` (after forwarding the hit), `DieHelicopter`, `ExplodeHelicopter`
 (unless `m_mirror_explode` is set), `SetEnemy`, `SetDestPosition`, `goByRoundPath`,
 `goPatrolByPatrolPath` and `LookAtPoint`.
@@ -709,7 +709,7 @@ A peer talks to or trades with an NPC by claiming it with `NPC_LOCK`; the host g
     for everyone). The gate follows the mod without knowing its name.
   - There is deliberately no rule for the opposite case, a stricter mod. Nothing needs it, and
     xrRazom's own `NPC_LOCK` `DisableTalk` would look the same.
-- **A talk lock sets `after_first_meet`.** In `handle_npc_lock` (`net/xrr_rpc_npc_trade.cpp`), a grant
+- **A talk lock sets `after_first_meet`.** In `host_npc_lock` (`net/xrr_rpc_npc_trade.cpp`), a grant
   calls `_G.xrr_on_peer_npc_talk` and a refusal calls `_G.xrr_on_peer_npc_talk_refused`; both set the
   flag. Without it an armed neutral peer would get the threat reaction forever after talking. A trade
   lock does not set it.
@@ -760,7 +760,7 @@ is `sync/xrr_npc_info_sync.cpp`.
 **Install.**
 - `xrr_callbacks.script` `on_game_start` calls `xrr_patch_companions.apply()`, then
   `xrr_patch_useful_idiots.apply()`, which registers its ops on the former.
-- Each installs its host half only when `XrrIsHost() and XrrWillHost()`, so solo changes no
+- Each installs its host half only when `XrrOwnsWorld and XrrWillHost()`, so solo changes no
   behaviour (the quest-accept handlers are registered but never called).
 - At `on_game_start` the core installs the host half, the quest-accept handlers, the peer's recruit,
   dismiss, special-dialog and paid forwarders, and the `tasks_guide` stubs.
@@ -784,7 +784,7 @@ share one shape.
   `CInfoPortionRegistry` whose id resolves to a live `CSE_ALifeCreatureAbstract` that is also a
   `CSE_ALifeTraderAbstract`. Released ids (the registry keeps infos on a recycled id) and dead companions
   are skipped.
-- **Peer.** `XrrNpcInfoSync::handle` keeps a per-id set (`s_peer_infos`). If the mirror is online, it
+- **Peer.** `XrrNpcInfoSync::handle` keeps a per-id set (`PeerNpcInfoSessionState::infos`). If the mirror is online, it
   applies through `TransferInfo` at once, skipping an info the mirror already has or lacks. A mirror that
   arrives later gets its set on spawn (`on_mirror_net_spawn`, from `xrr_on_object_net_spawn`). After
   each apply, `refresh_talk_with` refreshes the peer's open talk window when that NPC is the partner.
@@ -792,8 +792,8 @@ share one shape.
   peer's local `npcx_` write to a host creature unless the sync itself is applying. That also drops
   vanilla `xr_motivator`'s `npcx_is_companion` strip at `net_spawn`. Avatars never take this path:
   `CXrrPeerAvatar::TransferInfo` forwards to the local actor.
-- **Forget.** `ENTITY_RELEASED` calls `XrrNpcInfoSync::forget(id)` (via `xrr_teardown_mirror`). The end
-  of a session calls `reset()` (`reset_session_modules`).
+- **Forget.** `ENTITY_RELEASED` calls `XrrNpcInfoSync::forget(id)` (via `xrr_teardown_mirror`). The sets
+  and the roster are session state (`PeerNpcInfoSessionState`), reset at the end of `end_session`.
 
 ### The peer's roster
 
@@ -953,7 +953,7 @@ own; the engine's unload is the only destroy.
 1. `CLevel::remove_objects` destroys every client object, mirrors and avatars included. A same-level
    quick load reaches it without `net_Stop`.
 2. It then calls `xrr_on_level_objects_removed`.
-3. `XrrNetManager::on_level_objects_removed` (`net/xrr_net_level_change.cpp`) clears the mirror and
+3. `XrrNetManager::end_objects` (`net/xrr_net_level_change.cpp`) clears the mirror and
    dummy registries and ends the peer-world flag.
 4. It also resets zone state, possession settles and ability effects.
 

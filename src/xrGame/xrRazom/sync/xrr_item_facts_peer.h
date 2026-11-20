@@ -5,11 +5,12 @@
 // machines, so a copy that cannot take a fact is kept rather than replaced.
 
 struct XrrReader;
+struct XrrDown;
 class  CGameObject;
 
 void xrr_handle_item_spawn(XrrReader& rd);
 void xrr_handle_item_move(XrrReader& rd);
-void xrr_handle_item_remove(XrrReader& rd);
+void xrr_handle_item_remove(XrrDown& down);
 void xrr_handle_item_state(XrrReader& rd);
 
 // ITEM_MOVE's apply, for a host-stated move that comes inside another message
@@ -38,4 +39,4 @@ u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& p
 void xrr_release_ground_item_copy(u16 id);
 
 void xrr_item_facts_peer_tick();
-void xrr_item_facts_peer_clear(const char* reason);
+void xrr_item_facts_peer_end_level(const char* reason);

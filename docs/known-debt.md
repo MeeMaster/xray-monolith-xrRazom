@@ -26,21 +26,21 @@ the tree and drift as the code changes.
 `sync/` holds about twenty queues that hold an entry until something exists, plus several id-to-time
 maps. One shared shape exists, `XrrDeferred` with `xrr_drain_deferred` (`sync/xrr_item_facts.h`): a
 frame deadline, a retry each tick, and a loud drop at the deadline. Six queues use it: the item-facts
-queues in `sync/xrr_item_facts_host.cpp` and `sync/xrr_item_facts_peer.cpp`, and `s_pending_explosions`
+queues in `sync/xrr_item_facts_host.cpp` and `sync/xrr_item_facts_peer.cpp`, and `pending_explosions`
 in `sync/xrr_destroyable_sync.cpp`. Every other queue rolls its own expiry, in one of these ways:
-- a wall-clock deadline on `Device.dwTimeGlobal`: `s_pending_refresh`, `s_pending_props` and
-  `s_deferred_trader_ready` in `sync/xrr_container_sync.cpp`;
-- a millisecond and a frame bound together: `s_deferred_box_sends` (`sync/xrr_container_sync.cpp`),
-  the creation-row `s_parked` (`sync/xrr_creation_rows.cpp`) and the role-spot `s_pending`
+- a wall-clock deadline on `Device.dwTimeGlobal`: `pending_refresh`, `pending_props` and
+  `deferred_trader_ready` in `sync/xrr_container_sync.cpp`;
+- a millisecond and a frame bound together: `deferred_box_sends` (`sync/xrr_container_sync.cpp`),
+  the creation-row `s_parked` (`sync/xrr_creation_rows.cpp`) and the role-spot `pending`
   (`sync/xrr_pda_role.cpp`);
-- a frame stamp or frame deadline outside `XrrDeferred`: `s_window_creates`
+- a frame stamp or frame deadline outside `XrrDeferred`: `window_creates`
   (`sync/xrr_container_intent.cpp`), `s_pending_avatar_drops` and `s_pending_settles`
-  (`sync/xrr_possession.cpp`), `s_pending_fixups` (`sync/xrr_world_objects.cpp`) and
+  (`sync/xrr_possession.cpp`), `pending_fixups` (`sync/xrr_world_objects.cpp`) and
   `s_pending_mutations` (`sync/xrr_world_seed.cpp`);
 - a millisecond-stamped map: the squad-row `s_parked` (`sync/xrr_squad_rows.cpp`), and the TTL maps
-  `s_suppressed_items` (`sync/xrr_container_intent.cpp`), `s_synced_containers`
-  (`sync/xrr_container_sync.cpp`), `s_intent_inflight` and `s_gear_inflight` (`sync/xrr_possession.cpp`);
-- no deadline, cleared by an event: `s_pending` in `sync/xrr_zone_state_sync.cpp` and
+  `suppressed_items` (`sync/xrr_container_intent.cpp`), `synced_containers`
+  (`sync/xrr_container_sync.cpp`), `intent_inflight` and `s_gear_inflight` (`sync/xrr_possession.cpp`);
+- no deadline, cleared by an event: `s_pending` in `sync/xrr_zone_state_sync.cpp`, `pending` in
   `sync/xrr_heli_sync.cpp`, `s_parked_adds` (`sync/xrr_pda_stash.cpp`), `s_pending_materialize`
   (`sync/xrr_possession.cpp`), `s_pending_blobs` (`sync/xrr_world_seed.cpp`).
 
@@ -53,16 +53,18 @@ and where each one goes under the target model is in
 §4.3; the wall-clock deadlines that still drop one-shot state are
 [designs/ids/xrr_deferred_queue_deadlines.md](designs/ids/xrr_deferred_queue_deadlines.md).
 
-## Join and boot state as boolean latches
+## Join and boot state beside the entry phase
 
-A peer's join and boot are fourteen independent `bool` members of `XrrWorldEntry`
-(`net/xrr_world_entry.h`): `m_await_bundle`, `m_await_group`, `m_boot_in_flight`, `m_coop_boot_latch`,
-`m_pending_world_sync`, `m_join_bulk_received`, `m_join_complete`, `m_pending_auto_rejoin`,
-`m_shroud_on` and more, each with its own `arm_*` / `clear_*` or setter. `handle_load_level`
-(`net/xrr_rpc_join.cpp`) arms and clears them by hand on each of its paths, and no single state says
-which combinations are valid.
+A peer's progress into a world is one phase (`XrrEntryPhase`, `net/xrr_world_entry.h`) with one
+writer and a table of legal edges
+([designs/architecture/xrr_session_structure.md](designs/architecture/xrr_session_structure.md) §4.4)
+†. What is left as `bool` latches beside it is what the phase cannot hold: `m_await_bundle`,
+`m_await_group`, `m_coop_boot_latch`, `m_pending_auto_rejoin`, `m_shroud_on` and the manager's
+`m_game_loaded`, `m_live_sent` and `m_host_directed_level_change`, each written by hand on the paths
+of `handle_load_level` (`net/xrr_rpc_join.cpp`). `m_game_loaded` has three writers with three
+meanings, and the boot latch outlives the session it reports on.
 
-On top of the latches, the inbound path has its own layers of hold and defer:
+On top of the phase and the latches, the inbound path has its own layers of hold and defer:
 - the pre-gates at the top of `dispatch_typed` (`net/xrr_net_rpc.cpp`);
 - the sequence watermark, `is_dropped_by_watermark` (`net/xrr_net_rpc.cpp`);
 - the boot cut and its requeue, `XrrRpcDispatcher::take_boot_cut` and
@@ -102,24 +104,23 @@ takes.
 **Direction:** open. One ledger that classifies once and hands each entry to its channel would remove
 the repeat, but no design proposes it, and
 [designs/architecture/xrr_network_architecture.md](designs/architecture/xrr_network_architecture.md)
-§4.3 keeps `s_pending_creations` unchanged.
+§4.3 keeps `pending_creations` unchanged.
 
 ## Oversized functions and files
 
 - `XrrRpcDispatcher::dispatch_pending` (`net/xrr_net_rpc.cpp`), about 250 lines.
 - `xrr_move_item` (`sync/xrr_possession.cpp`), about 315 lines.
-- `mirror/xrr_mirror_registry.cpp`, about 930 lines. Beside `MirrorRegistry` it holds the session
-  predicates (`xrr_is_host`, `xrr_session_active`, `xrr_peer_world`), the save and load seams
-  (`xrr_on_alife_save`, `xrr_on_alife_load`, `xrr_on_host_save_load`), the frame ticks (`xrr_tick`,
-  `xrr_menu_tick`), player targeting (`xrr_find_nearest_proxy`, `xrr_any_player_sees`,
-  `xrr_nearest_peer_dist_sq`) and the crow set (`xrr_crow_set_rebuild`).
 - `handle_load_level` and `handle_client_ready` (`net/xrr_rpc_join.cpp`), listed in
   [guides/code_architecture.md](guides/code_architecture.md#known-gaps).
 
+`mirror/xrr_mirror_registry.cpp` is split by job, about 400 lines: the session predicates and the
+ticks are in `net/xrr_net_manager.cpp`, the save and load seams in `net/xrr_net_level_change.cpp`,
+player targeting in `player/xrr_player_targeting.cpp`, the crow set and the peer-view readers in
+`net/xrr_sched_views.cpp`. The peer-world group (`xrr_peer_world`, the task shadows,
+`XrrHostDeathScope`) stays beside `MirrorRegistry`, because its functions share four statics.
+
 **Direction:** split by job, under the filing rules in
-[guides/code_architecture.md](guides/code_architecture.md): the registry file keeps the mirror
-registry, the session predicates and save seams move to session modules, targeting to its own unit.
-No design yet.
+[guides/code_architecture.md](guides/code_architecture.md). No design yet.
 
 ## Null checks on the manager, and hand-kept module lists
 
@@ -132,15 +133,17 @@ from the dispatcher or a manager tick, where the manager always exists. Not ever
 such as `host_session()` (`sync/xrr_creation_rows.cpp`, `sync/xrr_item_facts_host.cpp`) return null on
 purpose when no host session is running.
 
-`XrrNetManager::run_frame_polls` (`net/xrr_net_manager.cpp`) is a hand-kept list of about thirty
-module ticks, and `XrrNetManager::reset_session_modules`, called from `end_session`, the matching list
-of resets, with a few more resets in `end_session`'s tail. A new module adds its tick or reset line by
-hand, and nothing flags one that is missing.
+`XrrNetManager::run_host_frame_polls` and `run_peer_frame_polls` (`net/xrr_net_manager.cpp`) are
+hand-kept lists of about twenty module ticks each. A new module adds its tick line by hand, and
+nothing flags one that is missing. The reset lists are smaller: pure state declares its lifetime and
+needs no line, so `XrrNetManager::reset_session_modules` and `clear_level_sync_state` list only the
+steps with a side effect or an order constraint; a missing step is still caught only by review.
 
 **Direction:** no design yet. Creating the manager at boot and keeping it to shutdown would make
-`get()` non-null and let the dispatcher-only checks go. The stated rule for the two lists is in
+`get()` non-null and let the dispatcher-only checks go. The stated rule for the tick lists is in
 [guides/code_architecture.md](guides/code_architecture.md) ("`update()` and `end_session()` are a
-cross-cut"); the reset seams are listed there under Known gaps.
+cross-cut"); the rule for resets is its [state lifetimes](guides/code_architecture.md#state-lifetimes)
+section.
 
 ## Use gestures keyed by section name
 
@@ -162,7 +165,7 @@ can add one without code. No design yet.
 - **Log throttles:** `xrr_log_budget` (a line cap, `sync/xrr_item_facts.h`), `ReleaseLogBudget` with
   `release_log_tick` (a per-second count, `sync/xrr_alife_send.cpp`), last-log-time gates
   (`s_last_error_log_ms` in `sync/xrr_squad_sync.cpp`, `last_stutter_log_ms` in
-  `net/xrr_perf_probe.cpp`), next-log-time gates (`s_next_block_log_ms` in
+  `net/xrr_perf_probe.cpp`), next-log-time gates (`next_block_log_ms` in
   `net/xrr_time_authority.cpp`) and value-change gates (`s_logged_steps` in
   `player/xrr_peer_avatar.cpp`).
 - **Calls into Lua:** the by-name helpers in `core/xrr_lua_call.h` (`xrr_lua_call_safe`,

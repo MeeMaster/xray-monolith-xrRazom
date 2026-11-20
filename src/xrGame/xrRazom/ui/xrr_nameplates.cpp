@@ -2,7 +2,9 @@
 #include "pch_script.h"
 
 #include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/core/xrr_lifetime.h"
 #include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/ui/xrr_nameplates.h"
 
 #include "Level.h"
 #include "entity_alive.h"
@@ -28,8 +30,12 @@ constexpr float HEAD_OFFSET_Y = 0.30f;
 constexpr float MID_SIZE = 0.097f;
 constexpr float UP_SIZE  = 0.33f;
 
-// BI_NONE = resolved, no head bone.
-std::unordered_map<u16, u16> s_head_bone_cache;
+struct NameplateObjectsState
+{
+    // Object id → head bone; BI_NONE = resolved, no head bone.
+    std::unordered_map<u16, u16> head_bones;
+};
+XrrPerObjects<NameplateObjectsState> s_objects;
 
 // Pushed from Lua: render runs concurrently with mt_Thread's a-life update, which
 // calls into Lua, so the render path must never touch the lua_State.
@@ -37,25 +43,26 @@ std::atomic<bool> s_show_names{ false };
 
 u16 resolve_head_bone(CObject* obj)
 {
-    auto it = s_head_bone_cache.find(obj->ID());
-    if (it != s_head_bone_cache.end())
+    std::unordered_map<u16, u16>& head_bones = s_objects->head_bones;
+    auto it = head_bones.find(obj->ID());
+    if (it != head_bones.end())
         return it->second;
 
-    IKinematics* K = smart_cast<IKinematics*>(obj->Visual());
-    if (!K) return BI_NONE;
+    IKinematics* kinematics = smart_cast<IKinematics*>(obj->Visual());
+    if (!kinematics) return BI_NONE;
 
-    const u16 head = K->LL_BoneID("bip01_head");
-    s_head_bone_cache[obj->ID()] = head;
+    const u16 head = kinematics->LL_BoneID("bip01_head");
+    head_bones[obj->ID()] = head;
     return head;
 }
 
-bool project_head(CObject* obj, IKinematics* K, u16 head_bone,
+bool project_head(CObject* obj, IKinematics* kinematics, u16 head_bone,
                   float& out_x, float& out_y)
 {
-    Fmatrix M;
-    M.mul(obj->XFORM(), K->LL_GetTransform(head_bone));
+    Fmatrix xform;
+    xform.mul(obj->XFORM(), kinematics->LL_GetTransform(head_bone));
 
-    Fvector v0 = M.c, v1 = M.c;
+    Fvector v0 = xform.c, v1 = xform.c;
     v1.add(Device.vCameraTop);
 
     Fvector v0r, v1r;
@@ -64,10 +71,10 @@ bool project_head(CObject* obj, IKinematics* K, u16 head_bone,
     const float size = v1r.distance_to(v0r);
 
     const float delta_up = (size < MID_SIZE) ? UP_SIZE : UP_SIZE * (MID_SIZE / size);
-    M.c.y += HEAD_OFFSET_Y + delta_up;
+    xform.c.y += HEAD_OFFSET_Y + delta_up;
 
     Fvector4 v_res;
-    Device.mFullTransform.transform(v_res, M.c);
+    Device.mFullTransform.transform(v_res, xform.c);
     if (v_res.z < 0 || v_res.w < 0) return false;
     if (v_res.x < -1.f || v_res.x > 1.f || v_res.y < -1.f || v_res.y > 1.f) return false;
 
@@ -120,12 +127,12 @@ void xrr_render_nameplates()
         const u16 head_bone = resolve_head_bone(obj);
         if (head_bone == BI_NONE) continue;
 
-        IKinematics* K = smart_cast<IKinematics*>(obj->Visual());
-        if (!K) continue;
-        K->CalculateBones();
+        IKinematics* kinematics = smart_cast<IKinematics*>(obj->Visual());
+        if (!kinematics) continue;
+        kinematics->CalculateBones();
 
         float x = 0.f, y = 0.f;
-        if (!project_head(obj, K, head_bone, x, y)) continue;
+        if (!project_head(obj, kinematics, head_bone, x, y)) continue;
 
         string32 dist_buf;
         const int dist = int(Device.vCameraPosition.distance_to(obj->Position()));
@@ -138,11 +145,6 @@ void xrr_render_nameplates()
         pFont->SetColor(DIST_COLOR);
         pFont->Out(x, y + line_h, "%s", dist_buf);
     }
-}
-
-void xrr_nameplates_reset()
-{
-    s_head_bone_cache.clear();
 }
 
 void xrr_nameplates_set_show(bool on)

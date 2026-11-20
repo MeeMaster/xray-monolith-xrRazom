@@ -5,6 +5,7 @@
 
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_lifetime.h"
 #include "../core/xrr_lua_call.h"
 #include "../net/xrr_net_manager.h"
 
@@ -20,8 +21,13 @@ constexpr size_t MAX_LINES = 50;
 // Must cover chatbox.xml's max_symb_count: xr_strcpy faults on overflow, it never truncates.
 constexpr size_t MAX_TEXT = 200;
 
-xr_vector<XrrChatLine> s_lines;
-bool                   s_input_open = false;
+// Unlike tags, chat survives level transitions.
+struct ChatSessionState
+{
+    xr_vector<XrrChatLine> lines;
+    bool                   input_open = false;
+};
+XrrPerSession<ChatSessionState> s_session;
 
 constexpr pcstr CHAT_SND_PATH   = "device\\pda\\pda_beep_1";
 constexpr u32   SND_DEBOUNCE_MS = 150;
@@ -55,36 +61,41 @@ void push_line(const char* nick, const char* text)
     line.nick.assign(nick ? nick : "");
     line.text.assign(text ? text : "");
     line.received_at = Device.dwTimeGlobal;
-    s_lines.push_back(std::move(line));
-    if (s_lines.size() > MAX_LINES)
-        s_lines.erase(s_lines.begin());
+    xr_vector<XrrChatLine>& lines = s_session->lines;
+    lines.push_back(std::move(line));
+    if (lines.size() > MAX_LINES)
+        lines.erase(lines.begin());
 }
 
 } // namespace
 
-xr_vector<XrrChatLine>& xrr_chat_lines() { return s_lines; }
+xr_vector<XrrChatLine>& xrr_chat_lines() { return s_session->lines; }
 
 void xrr_chat_send(const char* text)
 {
     if (!text || !*text) return;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return;
+    XrrHost* host = xrr_host();
+    XrrPeer* peer = host ? nullptr : xrr_peer();
+    if (!host && !peer) return;
 
     char clamped[MAX_TEXT + 1];
     strncpy_s(clamped, sizeof(clamped), text, _TRUNCATE);
     if (!clamped[0]) return;
 
-    const char* nick = mgr->get_nickname();
+    const char* nick = (host ? host->net : peer->net).get_nickname();
 
     // Local echo first: the host relay excludes the originator.
     push_line(nick, clamped);
 
-    XrrWriter w;
-    w.w_u64(mgr->is_host() ? 0 : mgr->get_my_snetid());
-    w.w_str(nick);
-    w.w_str(clamped);
-    mgr->route_any_to_any(XrrMsgType::PLAYER_CHAT, w.buf);
+    XrrWriter writer;
+    writer.w_u64(host ? 0 : peer->net.get_my_snetid());
+    writer.w_str(nick);
+    writer.w_str(clamped);
+    if (host)
+        host->net.send_rpc_all(XrrMsgType::PLAYER_CHAT, writer.buf);
+    else
+        peer->net.send_to_host_reliable(XrrMsgType::PLAYER_CHAT, writer.buf);
 }
 
 bool xrr_chat_apply_wire(XrrReader& rd)
@@ -110,19 +121,12 @@ void xrr_chat_release_sound()
     s_snd_loaded = false;
 }
 
-void xrr_chat_set_input_open(bool open) { s_input_open = open; }
-bool xrr_chat_input_open()              { return s_input_open; }
-
-void xrr_chat_clear()
-{
-    s_lines.clear();
-    s_input_open = false;
-}
+void xrr_chat_set_input_open(bool open) { s_session->input_open = open; }
+bool xrr_chat_input_open()              { return s_session->input_open; }
 
 void xrr_chat_toggle_input()
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return;   // vanilla key path unchanged
+    if (!xrr_host() && !xrr_peer()) return;   // vanilla key path unchanged
 
     // Not a DLL->Lua->DLL loop: the box's SendChat comes later, user-initiated.
     lua_State* L = ai().script_engine().lua();

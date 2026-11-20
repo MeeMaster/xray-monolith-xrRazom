@@ -28,6 +28,11 @@ and no `FATAL ERROR`, then exited cleanly: its log ends with
 `[xrLogger] InternalCloseLog called` and the process returned 0. A role that
 passed but failed that last check is reported as `CRASH at exit`.
 
+A role whose log holds a `![xrRazom][phase] illegal edge` line fails too; the count
+and the first lines are printed like a `FATAL ERROR`. By default such an edge also
+asserts and ends the process; `-PhaseAssertOff` forces `xrr_phase_assert 0` on every
+role, so the edge is only logged and one launch shows every illegal edge of the run.
+
 ## Suites: many tests per launch
 
 ```powershell
@@ -39,7 +44,7 @@ passed but failed that last check is reported as `CRASH at exit`.
 The regression passes are suite files too, one command each:
 
 ```powershell
-.\test.ps1 -Suite base_pass -Peer               # base Anomaly, 5 worlds in one launch
+.\test.ps1 -Suite base_pass -Peer               # base Anomaly, 8 worlds in one launch
 .\test.ps1 -Suite gamma_pass -Peer -Gamma       # GAMMA, 5 worlds in one launch
 .\test.ps1 -Suite gamma_pass -Peer -Gamma -Launch 1    # only the first world
 ```
@@ -79,6 +84,16 @@ The tests run like this:
   their part (`<run>|<k>|skip`) and goes on with *k+1*. A test that aborts skips
   the rest of its own body, so anything a later test depends on (god mode, held
   health, spawned NPCs) is put back in `t.defer`.
+- `test.ps1` holds the display on for as long as it runs (`SetThreadExecutionState`),
+  so the idle screen lock does not start: behind a locked desktop both games drop to
+  a few frames a second and the run is void. A lock forced by policy or by hand
+  still voids it; the `[RPC-stats] N frames` lines show a throttled run (about 18
+  per 5 s against 80 and up).
+- Every test starts with `g_god on` on each machine (set at its `BEGIN`, where the
+  exe has the command: `-dbg`). Only a test of incoming damage, or of the downed
+  state, whose condition tick god mode skips, turns it off, and it clears the
+  hostile NPCs it spawned before it ends. `alife_release` does nothing for a
+  creature with no squad; release a lone mutant with `xrr_release_entity(id)`.
 - The launch ends early only when a peer leaves outside a world's last test or a
   `reloads` test, on a crash, or on a stall (a test past its timeout + 60 s by the
   wall clock, e.g. a dead actor that no longer ticks). `test.ps1` then relaunches

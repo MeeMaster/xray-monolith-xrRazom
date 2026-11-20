@@ -35,8 +35,8 @@ bool xrr_tag_apply_wire(XrrReader& rd);
 void xrr_tag_update();
 
 // Level transition: entity ids don't survive it; a spot tag carries its level and stays.
-void xrr_tags_on_level_change();
-void xrr_tags_clear();
+void xrr_tags_end_level();
+void xrr_tags_end_session();
 
-// Icon shaders + head-bone cache; called by both of the above.
+// Icon shaders; called by both of the above.
 void xrr_tag_render_destroy();

@@ -76,7 +76,7 @@ loads a save. The peer drops its world and rejoins fresh: a new cut, gear rebuil
 
 **Engine bridge** — `core/xrr_engine_bridge.h`, the only xrRazom header engine files include, bar two
 declaration-only boot headers in `x_ray.cpp`. It declares the free functions engine code calls
-(`xrr_is_host()`, `xrr_peer_world()`, `xrr_is_npc_mirror()`, the `xrr_on_*` hooks …), each of which
+(`xrr_is_host_session()`, `xrr_peer_world()`, `xrr_is_npc_mirror()`, the `xrr_on_*` hooks …), each of which
 returns at once without a peer session. See [the engine boundary](guides/code_architecture.md#the-engine-boundary).
 
 **Fixture, `SE_MUTATE`** — A fixture is a parentless object that is not the actor, an avatar, an item, a
@@ -172,10 +172,11 @@ fires the mods' `save_state` into a scratch table from `actor_on_update` and ado
 keys, so captures read current values. See
 [Lua item data: se data and m_data riders](guides/item_sync.md#lua-item-data-se-data-and-m_data-riders).
 
-**Message table (`XrrMsgType`)** — `net/xrr_msg_table.h`, one `XRR_MSG(name, jf, short_name)` row per
-message slot. The `XrrMsgType` enum, the RPC-stats names and the join-flow set are expanded from it; rows
-carry no wire value, the compiler numbers them in row order, and a hash of the row names and
-join-flow flags, in order, goes into `HELLO` (`xrr_msg_table_hash`). See [the message table](guides/code_architecture.md#the-message-table) and
+**Message table (`XrrMsgType`)** — `net/xrr_msg_table.h`, one `XRR_MSG(name, jf, dir, short_name)` row per
+message slot; `dir` is `UP` (peer → host), `DOWN` (host → peer) or `ANY`. The `XrrMsgType` enum, the
+RPC-stats names, the join-flow set and the direction table are expanded from it; rows carry no wire value,
+the compiler numbers them in row order, and a hash of the row names, join-flow flags and directions, in
+order, goes into `HELLO` (`xrr_msg_table_hash`). See [the message table](guides/code_architecture.md#the-message-table) and
 [adding a message](guides/code_architecture.md#adding-a-message).
 
 **Mirror (mirror NPC)** — On a peer, the local copy of a host creature: every `CCustomMonster` and
@@ -289,8 +290,9 @@ sidecar section after the rows. See [the stream](guides/world_sync_objects.md#th
 [Lua item data](guides/item_sync.md#lua-item-data-se-data-and-m_data-riders).
 
 **Session** — A host plus its connected peers. `is_session_active()` is true on a host, and on a peer
-while it is connected; in Lua `XrrIsHosted()` is the host's predicate and `XrrIsConnected()` the
-peer's, and neither is true in solo play. See [roles](guides/session_lifecycle.md#roles).
+while it is connected; in Lua `XrrSessionActive` says the same, `XrrHosting` is the host's predicate
+and `XrrPeering` the peer's (true until the peer's world unloads, past a lost link), and none is
+true in solo play. See [roles](guides/session_lifecycle.md#roles).
 
 **Sim bubble, scope tier** — The host extends each of its distance throttles (a-life switching, AI think
 rate, per-frame updates, bone computation) from its own actor or camera to the nearest player, so NPCs

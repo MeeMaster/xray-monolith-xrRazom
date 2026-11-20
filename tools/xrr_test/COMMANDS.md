@@ -39,9 +39,13 @@ Nothing marked UNCONFIRMED was verified; none of the recipes at the end has been
 
 | Call | Role | Meaning / gotcha |
 | --- | --- | --- |
-| `XrrIsHosted()` | H | `XrrNet():IsListening()`: hosting, with or without peers. |
-| `XrrIsConnected()` | P | `XrrNet():IsConnected()`, meaning a link handle exists. True as soon as `Connect` returns, before the join; use `JoinSettling()` for "joined". |
-| `XrrIsHost()` | both | True on a solo game too. A peer world left running after `EndSession` reads as host unless `XrrPeerWorldOrphaned` is set (`xrRazom/gamedata/scripts/xrr_core.script:48-56`). |
+| `XrrHosting` | H | Plain global: the listen socket is open, hosting with or without peers. False through `on_game_start` on the host's first world entry. |
+| `XrrSessionActive` | both | Plain global: hosting, or a live link to a host. |
+| `XrrPeerCount` | both | Plain global: other players' avatars registered here. |
+| `XrrPeering` | P | Plain global (`XrrNetManager::is_peering`): in a session and not the host, or the loaded level's creatures are the host's. Stays true after `EndSession` or a lost link until `disconnect` unloads the world. |
+| `XrrOwnsWorld` | both | Plain global, `not XrrPeering`: hosting or solo. |
+| `XrrIsConnected()` | P | `XrrNet():IsConnected()`, meaning a link handle exists. True as soon as `Connect` returns, before the join; use `JoinSettling()` for "joined". False the moment the link goes, while `XrrPeering` stays true. |
+| `XrrIsHosted()` / `XrrIsHost()` / `XrrIsClient()` | both | Deprecated aliases of `XrrHosting` / `XrrOwnsWorld` / `XrrPeering` (`xrr_core.script`): each logs one `[xrRazom] deprecated:` line per VM. A test asserts on the new names. |
 | `XrrNet():JoinSettling()` | P | True while the load-screen hold or gear restore is pending. |
 | `XrrNet():PendingError()` / `ClearPendingError()` | P | Why the session ended (host ended it, lost, kicked). It stays set until cleared, so clear it at the start of a test that waits for it. |
 | `XrrNet():GetMySNETID()` | both | Own netid as a decimal string. |
@@ -137,7 +141,7 @@ before that logs "attempt to kill dead object".
 
 | Action | Call | Role | What happens |
 | --- | --- | --- | --- |
-| Peer leaves | `_G.XrrPeerWorldOrphaned = true; XrrNet():EndSession(); t.cmd("disconnect")` | P | See below. |
+| Peer leaves | `XrrNet():EndSession(); t.cmd("disconnect")` | P | See below. |
 | Peer joins | `XrrNet():Connect("127.0.0.1:27015")` | P, from the menu | The runner already does this on each menu opening. |
 | Host ends hosting | `XrrNet():EndSession()` | H | No console command does this; the host continues solo. |
 | Host quits | `t.cmd("quit")` with a peer connected | H | Sends no reset. |
@@ -150,7 +154,8 @@ before that logs "attempt to kill dead object".
   `GetPeerCount()` drops in the same update.
 - Without `EndSession`, the link stays open and the host keeps the peer registered.
   A plain `quit` skips the final reports.
-- Without the orphaned flag, the leftover world reads as host for a frame.
+- Between `EndSession` and the unload, the leftover world is still a peer world:
+  `XrrPeering` is true and `XrrSessionActive` / `XrrIsConnected()` are false.
 
 **Peer joins.**
 - The input must contain a `.`; `"localhost"` does nothing. `:27015` is added when
@@ -171,7 +176,8 @@ before that logs "attempt to kill dead object".
 
 **Host quits** with a peer connected.
 - The peer sees the link close and runs `end_session`, then `OnSessionLost`: it sets
-  `XrrPeerWorldOrphaned` and `PendingError` = connection lost, then disconnects.
+  `PendingError` = connection lost, then disconnects. `XrrPeering` stays true until the
+  world unloads (UNCONFIRMED: no test kills the host).
 - Detection delay UNCONFIRMED. Prefer `EndSession` before `quit`.
 
 ## 8. Moving around, level change, save/load
@@ -270,7 +276,7 @@ shadow id. Remove it with `xrr_release_direct(id)`.
 | `t.cmd("time_factor <x>")` | — | — | Engine slow-mo; refused for anything other than 1 while a session is active. |
 | `level.set_weather("w_rain1", true)` then `XrrWorld():SendWeatherChanged(true)` | H | RPC | `set_weather` alone does **not** replicate. The weather manager overrides it at its next period change. The peer ignores weather during a surge or psi-storm. |
 | `level.set_weather_fx(name)` | H | RPC | Relays itself. |
-| `t.cmd("g_god 1")` | both, per machine | sync | Exists only when launched with `-dbg` (`src/xrGame/console_commands.cpp:3059`). `test.ps1` does not pass it, but the engine appends `<install>\commandline.txt`, and both local installs carry `-smap2048 -dbg` there. Check the log's `command line` line. Hits on a player apply on that player's machine, so each side needs its own. |
+| `t.cmd("g_god 1")` | both, per machine | sync | Exists only when launched with `-dbg` (`src/xrGame/console_commands.cpp:3059`). `test.ps1` does not pass it, but the engine appends `<install>\commandline.txt`, and both local installs carry `-smap2048 -dbg` there. Check the log's `command line` line. Hits on a player apply on that player's machine, so each side needs its own. The runner turns it on at every test's `BEGIN`. |
 | `db.actor:set_health_ex(1)` | both | sync | No-`-dbg` alternative: top up in a loop. |
 | `t.cmd("xrr_rpc_stats 1")` | both | — | Logs `[xrRazom][RPC-out] NAME:count(bytesB) …` once 5 s of wall time pass at a send, and `[xrRazom][RPC-stats] N frames … \| NAME:count(…)` on frames with inbound traffic. |
 
@@ -301,8 +307,7 @@ end,
 peer = function(t)
     t.wait_until(function() return XrrPlayers():GetPeerVar("phase") ~= "" end, 30, "phase")
     if XrrPlayers():GetPeerVar("phase") == "leave" then
-        _G.XrrPeerWorldOrphaned = true
-        XrrNet():EndSession()
+        XrrNet():EndSession()     -- XrrPeering stays true until disconnect unloads the world
         t.cmd("disconnect")
         t.wait(1e6)               -- the VM dies; the runner reconnects from the menu
     end
@@ -317,7 +322,7 @@ end,
 
 **(2) The host ends the session with the peer connected.**
 - Host: `SetPeerVarOf(nick, "ending", "1")`, wait about 1 s, `XrrNet():EndSession()`,
-  then keep testing solo (`not XrrIsHosted()`, the world still ticks). The peer
+  then keep testing solo (`not XrrHosting`, the world still ticks). The peer
   count is already 0, so the host's end-of-test wait passes at once.
 - Peer: at its start, call `XrrNet():ClearPendingError()`. Then poll every tick,
   never inside `t.wait`:

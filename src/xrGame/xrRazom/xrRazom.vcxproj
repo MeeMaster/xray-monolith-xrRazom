@@ -290,9 +290,13 @@
     <ClInclude Include="core\xrr_hit_wire.h" />
     <ClCompile Include="core\xrr_id_space.cpp" />
     <ClInclude Include="core\xrr_id_space.h" />
+    <ClCompile Include="core\xrr_lifetime.cpp" />
+    <ClInclude Include="core\xrr_lifetime.h" />
     <ClInclude Include="core\xrr_lua_call.h" />
+    <ClInclude Include="core\xrr_roles.h" />
     <ClInclude Include="core\xrr_section_placement.h" />
     <ClCompile Include="core\xrr_script_rewrite.cpp" />
+    <ClInclude Include="core\xrr_script_rewrite.h" />
     <ClCompile Include="core\xrr_settings.cpp" />
     <ClInclude Include="core\xrr_settings.h" />
     <!-- net/ -->
@@ -303,9 +307,11 @@
     <ClCompile Include="net\xrr_net_init.cpp" />
     <ClCompile Include="net\xrr_link.cpp" />
     <ClCompile Include="net\xrr_net_manager.cpp" />
+    <ClCompile Include="net\xrr_sched_views.cpp" />
     <ClCompile Include="net\xrr_item_intent_send.cpp" />
     <ClCompile Include="net\xrr_net_rpc.cpp" />
     <ClCompile Include="net\xrr_perf_probe.cpp" />
+    <ClCompile Include="net\xrr_phase.cpp" />
     <ClCompile Include="net\xrr_net_send_level.cpp" />
     <ClCompile Include="net\xrr_net_level_change.cpp" />
     <ClCompile Include="net\xrr_rpc_alife.cpp" />
@@ -328,6 +334,9 @@
     <ClInclude Include="net\xrr_rpc_pda.h" />
     <ClInclude Include="net\xrr_rpc_player_sync.h" />
     <ClInclude Include="net\xrr_rpc_world.h" />
+    <ClInclude Include="net\xrr_rpc_npc_hit.h" />
+    <ClInclude Include="net\xrr_sched_views.h" />
+    <ClInclude Include="net\xrr_time_authority.h" />
     <ClInclude Include="net\xrr_host_clock.h" />
     <ClInclude Include="net\xrr_host_transition.h" />
     <ClInclude Include="net\xrr_net_level_change.h" />
@@ -341,7 +350,9 @@
     <ClInclude Include="net\xrr_net_manager.h" />
     <ClInclude Include="net\xrr_msg_table.h" />
     <ClInclude Include="net\xrr_net_rpc.h" />
+    <ClInclude Include="net\xrr_dispatch_ctx.h" />
     <ClInclude Include="net\xrr_perf_probe.h" />
+    <ClInclude Include="net\xrr_phase.h" />
     <ClInclude Include="net\xrr_rpc_monster_ability.h" />
     <ClInclude Include="net\xrr_net_sockets.h" />
     <ClInclude Include="net\xrr_pending_join.h" />
@@ -352,6 +363,7 @@
     <ClCompile Include="player\xrr_avatar_prop.cpp" />
     <ClCompile Include="player\xrr_peer_avatar.cpp" />
     <ClCompile Include="player\xrr_phased_gesture.cpp" />
+    <ClCompile Include="player\xrr_player_targeting.cpp" />
     <ClInclude Include="player\xrr_player_manager.h" />
     <ClInclude Include="player\xrr_player_roster.h" />
     <ClInclude Include="player\xrr_peer_avatar.h" />
@@ -476,6 +488,7 @@
     <ClInclude Include="sync\xrr_world_rows.h" />
     <ClInclude Include="sync\xrr_destroyable_sync.h" />
     <ClInclude Include="sync\xrr_heli_sync.h" />
+    <ClInclude Include="sync\xrr_grenade_send.h" />
     <ClInclude Include="sync\xrr_mounted_gun_sync.h" />
     <ClInclude Include="sync\xrr_vehicle_sync.h" />
     <ClInclude Include="sync\xrr_level_music_sync.h" />
@@ -516,6 +529,7 @@
     <ClInclude Include="sync\xrr_possession.h" />
     <!-- ui/ -->
     <ClCompile Include="ui\xrr_nameplates.cpp" />
+    <ClInclude Include="ui\xrr_nameplates.h" />
     <ClCompile Include="ui\xrr_tag_render.cpp" />
     <ClCompile Include="ui\xrr_wounded_render.cpp" />
     <ClCompile Include="ui\xrr_chat_render.cpp" />

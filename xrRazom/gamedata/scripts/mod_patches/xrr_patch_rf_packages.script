@@ -85,10 +85,10 @@ local function peer_on_item_take(item)
         clear_local_package()
     end
 
-    local n = string.match(sec, "^" .. PACKAGE_PREFIX .. "(%d+)$")
-    if not n then return end
+    local package_number = string.match(sec, "^" .. PACKAGE_PREFIX .. "(%d+)$")
+    if not package_number then return end
 
-    local reward = "quest_package_" .. n
+    local reward = "quest_package_" .. package_number
     if not alife_create_item(reward, db.actor) then return end
     tb.tb_bonus_items = (tb.tb_bonus_items or 0) + 1
 
@@ -165,6 +165,6 @@ end
 
 function on_game_start()
     if not tb_rf_receiver_packages then return end
-    printf("[xrRazom][rf-pkg] patch applied (%s)", XrrIsClient() and "peer" or "host")
-    if XrrIsClient() then apply_peer() else apply_host() end
+    printf("[xrRazom][rf-pkg] patch applied (%s)", XrrPeering and "peer" or "host")
+    if XrrPeering then apply_peer() else apply_host() end
 end

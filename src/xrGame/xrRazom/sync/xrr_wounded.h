@@ -9,7 +9,10 @@
 
 class CActor;
 class CGameObject;
-struct lua_State;
+struct XrrUp;
+struct XrrDown;
+struct XrrHost;
+struct XrrPeer;
 
 // WOUNDED_STATE sub-action byte. ENTER/EXIT are news for toasts, safe to lose: the
 // wounded flag itself is XRR_MSTATE_WOUNDED on PLAYER_STATE.
@@ -40,7 +43,10 @@ bool xrr_wounded_rule_medkit();
 void xrr_wounded_notify_death(CGameObject* victim);
 
 // Exits a local wounded state at current HP: no heal, no death.
-void xrr_wounded_session_reset();
+void xrr_wounded_end_session();
+
+// Frees the wounded HUD's shader.
+void xrr_wounded_render_end_session();
 
 // The local actor was (re)created: its wounded state is forgotten, not undone.
 void xrr_wounded_on_local_actor_spawn();
@@ -51,9 +57,11 @@ void xrr_wounded_on_peer_left(u64 netid);
 // missed tick self-corrects. Own netid ignored.
 void xrr_wounded_observe(u64 netid, bool wounded);
 
-void xrr_wounded_frame(lua_State* L);
+void xrr_wounded_host_frame(XrrHost& host);
+void xrr_wounded_peer_frame(XrrPeer& peer);
 
-void xrr_wounded_handle_msg(XrrReader& rd, u32 sender_conn, const xr_vector<u8>& raw);
+void xrr_wounded_handle_msg(XrrUp& up);
+void xrr_wounded_handle_msg(XrrDown& down);
 
 // Rescue prompt state for the HUD: valid_target = crosshair on a wounded teammate in
 // range; progress = 0..1 hold completion.

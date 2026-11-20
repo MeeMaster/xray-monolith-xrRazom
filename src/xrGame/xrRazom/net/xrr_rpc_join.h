@@ -1,5 +1,6 @@
 #pragma once
 #include "xrr_net_rpc.h"
+#include "xrr_dispatch_ctx.h"
 
 struct lua_State;
 struct XrrReader;
@@ -11,8 +12,8 @@ class  XrrNetManager;
 // mid-game difficulty re-push.
 
 // False = the message is not ours.
-bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
-                           HSteamNetConnection sender);
+bool xrr_dispatch_join_up  (XrrMsgType type, XrrUp& up);
+bool xrr_dispatch_join_down(XrrMsgType type, XrrDown& down);
 
 // True only inside the info-portion receive handler's local apply, so a wire
 // info can be told from a locally originated one.
@@ -30,4 +31,4 @@ void xrr_join_notify_transition_pending(XrrNetManager* mgr,
 void xrr_join_notify_transition_cancel(XrrNetManager* mgr);
 
 // Host-only re-send of the JOIN_DIFFICULTY blob to every ready peer.
-void xrr_join_resync_difficulty(XrrNetManager* mgr);
+void xrr_join_resync_difficulty();

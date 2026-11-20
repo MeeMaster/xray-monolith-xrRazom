@@ -6,6 +6,7 @@
 ]]
 
 local NOP         = function() end
+local RETURN_NIL   = function() return nil end
 local RETURN_TRUE  = function() return true end
 local RETURN_FALSE = function() return false end
 
@@ -57,6 +58,108 @@ local function clear_mirror_bookmark_on_spawn(cls, name)
         end
         return orig(self, se_obj)
     end
+end
+
+-- { owner, key, value }: host-owned behaviour the peer stubs out. A slot another
+-- line of apply() reads, or a later patch captures, stays a statement there.
+local function constant_slots()
+    return {
+        -- create_release_item stays live for mod wrappers; these leaves gut its body.
+        { death_manager,       "create_item",               NOP },
+        { death_manager,       "try_spawn_ammo",            NOP },
+        -- GAMMA Economy's ammo-part and Sin-artefact leaves.
+        { death_manager,       "try_spawn_powders",         NOP },
+        { death_manager,       "try_spawn_bullets",         NOP },
+        { death_manager,       "try_spawn_casings",         NOP },
+        { death_manager,       "try_spawn_sin_artefacts",   NOP },
+        { death_manager,       "spawn_cosmetics",           NOP },
+        { death_manager,       "set_weapon_drop_condition", NOP },
+        { death_manager,       "keep_item",                 RETURN_FALSE },
+        -- Money is minted host-side; converting here would mint a divergent amount.
+        { item_money,          "actor_on_loot_money",       NOP },
+        { treasure_manager,    "try_spawn_treasure",        NOP },
+        -- Stash loot rolls an independent math.random per machine.
+        { treasure_manager,    "create_random_stash",       NOP },
+        { xrs_rnd_npc_loadout, "create_item_on_npc",        NOP },
+        -- The peer's DESTROYABLE_DESTROY handler fires eDeath too; box loot is the host's.
+        { xr_box.ph_item_box,  "spawn_items",               NOP },
+        -- Vanilla bug: factions_table_all's column order mismatches game_relations.ltx;
+        -- the C++ table is already correct.
+        { game_relations,      "reset_all_relations",       NOP },
+        { xr_logic,            "spawn_items",               NOP },
+
+        { game_setup,          "try_spawn_world_item",      NOP },
+        { ph_door,             "try_to_open_door",          NOP },
+        { ph_door,             "try_to_close_door",         NOP },
+        { tasks_clear_map,     "mutants_in_map",            NOP },
+        { state_mgr_direction, "turn",                      NOP },
+        { state_mgr_direction, "look_at_object",            NOP },
+        { xr_effects,          "set_weather",               NOP },
+        { xr_effects,          "setup_companion_task",      NOP },
+        { xr_effects,          "spawn_corpse",              NOP },
+        { utils_obj,           "create_squad",              NOP },
+        { bind_anomaly_field,  "dyn_anomalies_refresh",     NOP },
+        { bind_anomaly_field,  "dyn_anomalies_suffle",      NOP },
+        { bind_anomaly_field,  "dyn_anomalies_spawn",       NOP },
+        { bind_anomaly_zone,   "force_spawn_artefacts",     NOP },
+
+        { sim_squad_bounty,    "try_spawn",                 NOP },
+        { sim_squad_bounty,    "spawn_timer",               RETURN_TRUE },
+        { sim_squad_bounty,    "state_timer",               RETURN_TRUE },
+        { sim_squad_bounty,    "on_game_start",             NOP },
+        { tasks_chimera_scan,  "spawn_on_squad_member",     NOP },
+
+        { sim_board.simulation_board, "create_squad",                   RETURN_NIL },
+        { sim_board.simulation_board, "create_squad_at_named_location", RETURN_NIL },
+        { sim_board.simulation_board, "assign_squad_to_smart",          RETURN_NIL },
+        -- The whole method goes, SendScriptCallback included: mod hooks there spawn
+        -- through the gated creators and deref the nil back.
+        { sim_board.simulation_board, "fill_start_position",            RETURN_NIL },
+
+        { smart_terrain.se_smart_terrain, "try_respawn",  NOP },
+        -- Every creature here is the host's: a job would set m_smart_terrain_id and
+        -- walk the frozen record to its smart.
+        { smart_terrain.se_smart_terrain, "register_npc", NOP },
+
+        { mob_walker.mob_walker, "update",            NOP },
+        { mob_walker.mob_walker, "waypoint_callback", NOP },
+
+        { sim_squad_scripted.sim_squad_scripted, "check_online_status", NOP },
+        { sim_squad_scripted.sim_squad_scripted, "remove_squad",        NOP },
+        { sim_squad_scripted.sim_squad_scripted, "sim_available",       NOP },
+        -- Vanilla indexes the nil the client alife gate returns before any caller can
+        -- test it; returning nil is the contract every caller already handles.
+        { sim_squad_scripted.sim_squad_scripted, "add_squad_member",    NOP },
+
+        { xr_conditions,       "validate_spy_task",         RETURN_FALSE },
+        { task_status_functor, "spy_task_status_functor",   NOP },
+        { utils_obj,           "switch_online",             NOP },
+
+        { bind_anomaly_zone.anomaly_zone_binder, "spawn_artefact_randomly", NOP },
+
+        -- Dynamic news reaches the peer as the host's GAME_NEWS.
+        { dynamic_news_manager.DynamicNewsManager, "TickNews",                   RETURN_TRUE },
+        { dynamic_news_manager.DynamicNewsManager, "TickQuick",                  RETURN_TRUE },
+        { dynamic_news_manager.DynamicNewsManager, "TickSpecial",                RETURN_TRUE },
+        { dynamic_news_manager.DynamicNewsManager, "TickTask",                   RETURN_TRUE },
+        { dynamic_news_manager.DynamicNewsManager, "TickRandom",                 RETURN_TRUE },
+        { dynamic_news_manager.DynamicNewsManager, "TickCompanion",              RETURN_TRUE },
+        { dynamic_news_manager.DynamicNewsManager, "npc_on_death_callback",      NOP },
+        { dynamic_news_manager.DynamicNewsManager, "monster_on_death_callback",  NOP },
+        { dynamic_news_manager.DynamicNewsManager, "npc_on_get_all_from_corpse", NOP },
+        { dynamic_news_manager.DynamicNewsManager, "WelcomeToNetwork",           NOP },
+        { dynamic_news_manager.DynamicNewsManager, "GossipTaskDRX",              NOP },
+        { dynamic_news_manager.DynamicNewsManager, "RadioInHeli",                RETURN_FALSE },
+
+        { release_body_manager.Crelease_body, "clear", NOP },
+
+        -- A mirror's binder still dies: its death animation reset stays off the
+        -- host-driven body.
+        { state_mgr_animation.animation, "set_state", NOP },
+
+        -- A mirror's own verdict stays false, since its binder never clears the combat table.
+        { xr_combat_ignore.action_process_enemy, "enemy_callback", RETURN_FALSE },
+    }
 end
 
 function apply()
@@ -142,8 +245,8 @@ function apply()
     _G.alife_create = function(sec, pos, lid, gid, id, state)
         -- item_tent's sleepbag branch derefs se_obj.id inline: forward it, stub id.
         if not id and sec == "ph_sleepbag" and db.actor then
-            local p = pos or db.actor:position()
-            XrrWorld():SendPeerStashDeploy(sec, p.x, p.y, p.z,
+            local position = pos or db.actor:position()
+            XrrWorld():SendPeerStashDeploy(sec, position.x, position.y, position.z,
                 lid or db.actor:level_vertex_id(), gid or db.actor:game_vertex_id(),
                 ui_item.get_sec_name("itm_sleepbag"), "ui_pda2_actor_sleep_location", "")
             return { id = XRR_SLEEPBAG_STUB_ID }
@@ -170,11 +273,11 @@ function apply()
     end
 
     -- The peer's own items spawn via xrr_spawn_actor_item instead of dying on the
-    -- block above; t.ammo lands as one box, not vanilla's split.
+    -- block above; params.ammo lands as one box, not vanilla's split.
     local _orig_create_item = _G.alife_create_item
-    _G.alife_create_item = function(section, owner, t)
+    _G.alife_create_item = function(section, owner, params)
         if not (section and owner_is_local_actor(owner)) then
-            return _orig_create_item(section, owner, t)
+            return _orig_create_item(section, owner, params)
         end
         local sec, uses = extract_uses(section)
         local id = xrr_spawn_actor_item(sec)
@@ -183,7 +286,7 @@ function apply()
             return
         end
         if uses then alife_process_item(sec, id, { uses = uses }) end
-        if t then alife_process_item(sec, id, t) end
+        if params then alife_process_item(sec, id, params) end
         return alife_object(id)
     end
 
@@ -211,17 +314,18 @@ function apply()
             return _orig_ac(sec, pos, lid, gid, id, state)
         end
 
-        xr_effects.bar_arena_teleport = function(actor, npc, p)
+        xr_effects.bar_arena_teleport = function(actor, npc, params)
             _capturing = {}
-            _orig_arena_tp(actor, npc, p)
+            local ok, err = pcall(_orig_arena_tp, actor, npc, params)
             local loadout = _capturing
             _capturing = nil
-            local n = 0
+            if not ok then error(err, 0) end
+            local spawned = 0
             for _, sec in ipairs(loadout) do
-                if xrr_spawn_actor_item(sec) ~= -1 then n = n + 1 end
+                if xrr_spawn_actor_item(sec) ~= -1 then spawned = spawned + 1 end
             end
             printf("[xrRazom] arena: peer match loadout = %s/%s item(s) via client-spawn",
-                   tostring(n), tostring(#loadout))
+                   tostring(spawned), tostring(#loadout))
         end
     end
 
@@ -285,19 +389,10 @@ function apply()
         if key == DIK_keys["DIK_LMENU"] then xrr_dis_key_flag = false end
     end)
 
-    -- create_release_item stays live for mod wrappers; these leaves gut its body.
-    death_manager.create_item            = NOP
-    death_manager.try_spawn_ammo         = NOP
-    -- GAMMA Economy's ammo-part and Sin-artefact leaves.
-    death_manager.try_spawn_powders      = NOP
-    death_manager.try_spawn_bullets      = NOP
-    death_manager.try_spawn_casings      = NOP
-    death_manager.try_spawn_sin_artefacts = NOP
-    death_manager.spawn_cosmetics        = NOP
-    death_manager.set_weapon_drop_condition = NOP
-    death_manager.keep_item              = RETURN_FALSE
-    -- Money is minted host-side; converting here would mint a divergent amount.
-    item_money.actor_on_loot_money       = NOP
+    for _, slot in ipairs(constant_slots()) do
+        slot[1][slot[2]] = slot[3]
+    end
+
     -- The story-id branch evaluates a condlist, and %+info% side effects
     -- replicate. init_drop_settings refills the table at every actor spawn.
     death_manager.item_by_story_id       = {}
@@ -306,10 +401,6 @@ function apply()
         _xrr_orig_init_drop_settings(...)
         death_manager.item_by_story_id = {}
     end
-    treasure_manager.try_spawn_treasure  = NOP
-    -- Stash loot rolls an independent math.random per machine.
-    treasure_manager.create_random_stash = NOP
-    xrs_rnd_npc_loadout.create_item_on_npc = NOP
     itms_manager.new_game_equippment = function()
         if not has_alife_info("start_equippment_handled") then
             give_info("start_equippment_handled")
@@ -318,22 +409,16 @@ function apply()
         -- true, or delay_new_game_autosave's time event re-fires every tick
         return true
     end
-    -- The peer's DESTROYABLE_DESTROY handler fires eDeath too; box loot is the host's.
-    function xr_box.ph_item_box:spawn_items() end
-    -- Vanilla bug: factions_table_all's column order mismatches game_relations.ltx;
-    -- the C++ table is already correct.
-    game_relations.reset_all_relations   = function() end
     -- Its guaranteed drop would mint a peer-local item into a mirror corpse.
     unregister_cb("npc_on_use", guaranteed_loot, "npc_on_use")
-    xr_logic.spawn_items                 = NOP
 
     -- A mirror sets up its [logic] at net_spawn but never ticks it alive, so the
     -- section is stale: a corpse's dead tick would replay the host's switches.
     -- Traders bind as stype_trader and keep theirs.
     local _orig_try_switch = xr_logic.try_switch_to_another_section
     xr_logic.try_switch_to_another_section = function(npc, st, actor)
-        local s = npc and XrrIsConnected() and db.storage[npc:id()]
-        if s and (s.stype == modules.stype_stalker or s.stype == modules.stype_mobile) then
+        local npc_storage = npc and XrrIsConnected() and db.storage[npc:id()]
+        if npc_storage and (npc_storage.stype == modules.stype_stalker or npc_storage.stype == modules.stype_mobile) then
             return false
         end
         return _orig_try_switch(npc, st, actor)
@@ -392,54 +477,25 @@ function apply()
     UnregisterScriptCallback("actor_on_first_update", tasks_guide.actor_on_first_update)
     tasks_guide.actor_on_first_update = NOP
 
-    game_setup.try_spawn_world_item = NOP
-    ph_door.try_to_open_door        = NOP
-    ph_door.try_to_close_door       = NOP
-
-
+    -- xrr_patch_task_guards wraps every task_functor field later.
     task_functor.smart_control_task_target_functor = NOP
-    tasks_clear_map.mutants_in_map                 = NOP
-
-    state_mgr_direction.turn          = NOP
-    state_mgr_direction.look_at_object = NOP
-
-    xr_effects.set_weather     = NOP
-    xr_effects.setup_companion_task = NOP
-    xr_effects.spawn_corpse    = NOP
-    utils_obj.create_squad     = NOP
 
     -- Gear-gated scripted kills re-evaluate every tick, and a rejoin lands before
     -- the host's gear does. Deferred, not bypassed.
     local _kill_actor = xr_effects.kill_actor
-    xr_effects.kill_actor = function(actor, npc, p)
+    xr_effects.kill_actor = function(actor, npc, params)
         if XrrNet():JoinSettling() then
             printf("[xrRazom] kill_actor deferred — world/gear restore still in flight")
             return
         end
-        _kill_actor(actor, npc, p)
+        _kill_actor(actor, npc, params)
     end
 
-    bind_anomaly_field.dyn_anomalies_refresh = NOP
-    bind_anomaly_field.dyn_anomalies_suffle  = NOP
+    -- xrr_patch_anomalies captures this NOP under its own wrapper.
     bind_anomaly_field.dyn_anomalies_update  = NOP
-    bind_anomaly_field.dyn_anomalies_spawn   = NOP
-    bind_anomaly_zone.force_spawn_artefacts  = NOP
 
+    -- xrr_patch_quest_drx replaces it later.
     dialogs.drx_sl_give_sl_task = NOP
-
-    sim_squad_bounty.try_spawn    = NOP
-    sim_squad_bounty.spawn_timer  = RETURN_TRUE
-    sim_squad_bounty.state_timer  = RETURN_TRUE
-    sim_squad_bounty.on_game_start = NOP
-    tasks_chimera_scan.spawn_on_squad_member = NOP
-
-    function sim_board.simulation_board:create_squad()             return nil end
-    function sim_board.simulation_board:create_squad_at_named_location() return nil end
-    function sim_board.simulation_board:assign_squad_to_smart()   return nil end
-
-    -- The whole method goes, SendScriptCallback included: mod hooks there spawn
-    -- through the gated creators and deref the nil back.
-    function sim_board.simulation_board:fill_start_position()      return nil end
 
     -- warfare's save_state / load_state stay: peer-local persistence.
     unregister_cb("smart_terrain_on_update",     smart_terrain_warfare, "smart_terrain_on_update")
@@ -450,10 +506,6 @@ function apply()
 
     -- Only the actor-local half stays: dist_to_actor / nearest_to_actor_smart, which
     -- condlists and mods read, and the visit callback fast travel's spots key on.
-    function smart_terrain.se_smart_terrain:try_respawn() end
-    -- Every creature here is the host's: a job would set m_smart_terrain_id and
-    -- walk the frozen record to its smart.
-    function smart_terrain.se_smart_terrain:register_npc() end
     function smart_terrain.se_smart_terrain:update()
         local se_actor = alife():actor()
         self.dist_to_actor = self.online and self.position:distance_to(se_actor.position) or math.huge
@@ -481,9 +533,6 @@ function apply()
 
     clear_mirror_bookmark_on_spawn(xr_motivator.motivator_binder, "xr_motivator.motivator_binder")
     clear_mirror_bookmark_on_spawn(bind_monster.generic_object_binder, "bind_monster.generic_object_binder")
-
-    function mob_walker.mob_walker:update() end
-    function mob_walker.mob_walker:waypoint_callback() end
 
     local squad_cls = sim_squad_scripted.sim_squad_scripted
 
@@ -518,45 +567,16 @@ function apply()
         return orig_on_unregister(self)
     end
 
-    function sim_squad_scripted.sim_squad_scripted:check_online_status() end
-    function sim_squad_scripted.sim_squad_scripted:remove_squad() end
-    function sim_squad_scripted.sim_squad_scripted:sim_available() end
-
-    -- Vanilla indexes the nil the client alife gate returns before any caller can
-    -- test it; returning nil is the contract every caller already handles.
-    function sim_squad_scripted.sim_squad_scripted:add_squad_member() end
-
-    xr_conditions.validate_spy_task       = RETURN_FALSE
-    task_status_functor.spy_task_status_functor = NOP
-    utils_obj.switch_online               = NOP
-    task_functor.spy_task_target_functor  = function(task_id, field, p, tsk)
+    task_functor.spy_task_target_functor  = function(task_id, field, params, tsk)
         if not (field == "target" and tsk and db.actor) then return end
         return tsk.current_target or tsk.task_giver_id
     end
 
-    function bind_anomaly_zone.anomaly_zone_binder:spawn_artefact_randomly() end
-
-    -- Dynamic news reaches the peer as the host's GAME_NEWS.
-    function dynamic_news_manager.DynamicNewsManager:TickNews() return true end
-    function dynamic_news_manager.DynamicNewsManager:TickQuick() return true end
-    function dynamic_news_manager.DynamicNewsManager:TickSpecial() return true end
-    function dynamic_news_manager.DynamicNewsManager:TickTask() return true end
-    function dynamic_news_manager.DynamicNewsManager:TickRandom() return true end
-    function dynamic_news_manager.DynamicNewsManager:TickCompanion() return true end
-    function dynamic_news_manager.DynamicNewsManager:npc_on_death_callback() end
-    function dynamic_news_manager.DynamicNewsManager:monster_on_death_callback() end
-    function dynamic_news_manager.DynamicNewsManager:npc_on_get_all_from_corpse() end
-    function dynamic_news_manager.DynamicNewsManager:WelcomeToNetwork() end
-    function dynamic_news_manager.DynamicNewsManager:GossipTaskDRX() end
-    function dynamic_news_manager.DynamicNewsManager:RadioInHeli() return false end
-
-    function release_body_manager.Crelease_body:clear() end
-
     -- No wounded scheme on a mirror; host wound state rides the pstor snapshot.
     local function pstor_wounded_state(npc_id)
         local st = db.storage[npc_id]
-        local s = st and st.pstor and st.pstor.wounded_state
-        return s ~= nil and tostring(s) or "nil"
+        local wounded_state = st and st.pstor and st.pstor.wounded_state
+        return wounded_state ~= nil and tostring(wounded_state) or "nil"
     end
     function xr_wounded.is_wounded(npc)
         return npc ~= nil and pstor_wounded_state(npc:id()) ~= "nil"
@@ -565,17 +585,14 @@ function apply()
         return pstor_wounded_state(npc_id) ~= "nil"
     end
 
-    -- A mirror's binder still spawns and dies: keep its spawn-time patrol setup and
-    -- its death animation reset off the host-driven body.
-    function state_mgr_animation.animation:set_state() end
+    -- A mirror's binder still spawns: its spawn-time patrol setup stays off the
+    -- host-driven body.
     function move_mgr.move_mgr:initialize() self.__disable = true end
 
     -- Relation only: the vanilla body fires override condlists and on_enemy_eval hooks.
-    -- A mirror's own verdict stays false, since its binder never clears the combat table.
     xr_combat_ignore.is_enemy = function(obj, enemy)
         return obj:alive() and enemy:alive() and obj:relation(enemy) >= game_object.enemy
     end
-    function xr_combat_ignore.action_process_enemy:enemy_callback() return false end
 
     -- Vanilla's alife_create("inv_backpack") returns nil under the block above.
     if item_backpack.UICreateStash then
@@ -615,8 +632,8 @@ function apply()
         local pos = vector():set(actor:position())
         -- Older stashes on this spot must not swallow the transfer.
         local known = {}
-        level.iterate_nearest(pos, 2, function(o)
-            if o and o:section() == "inv_backpack" then known[o:id()] = true end
+        level.iterate_nearest(pos, 2, function(obj)
+            if obj and obj:section() == "inv_backpack" then known[obj:id()] = true end
             return false
         end)
 
@@ -634,9 +651,9 @@ function apply()
         local attempts = 0
         CreateTimeEvent("xrr_qr_backpack", my_seq, 0.25, function()
             local box
-            level.iterate_nearest(pos, 2, function(o)
-                if o and o:section() == "inv_backpack" and not known[o:id()] then
-                    box = o
+            level.iterate_nearest(pos, 2, function(obj)
+                if obj and obj:section() == "inv_backpack" and not known[obj:id()] then
+                    box = obj
                     return true
                 end
                 return false
@@ -671,12 +688,12 @@ function apply()
     xrr_register_cleanup(function() _phantom_sec_cache = {} end)  -- ids are per-session
     local function _phantom_section(npc)
         local id = npc:id()
-        local v = _phantom_sec_cache[id]
-        if v ~= nil then return v end
-        v = ini_sys:r_string_ex(npc:section(), "spawn_phantom")
-        if not v or v == "" then v = false end
-        _phantom_sec_cache[id] = v
-        return v
+        local phantom_section = _phantom_sec_cache[id]
+        if phantom_section ~= nil then return phantom_section end
+        phantom_section = ini_sys:r_string_ex(npc:section(), "spawn_phantom")
+        if not phantom_section or phantom_section == "" then phantom_section = false end
+        _phantom_sec_cache[id] = phantom_section
+        return phantom_section
     end
 
     -- Own throttle: a false-returning time event re-fires every frame once due,
@@ -767,8 +784,8 @@ function apply()
     -- and CTDs. Forwarded with the __no_spot sentinel; facing angle is dropped.
     if itms_manager.use_place then
         function itms_manager.use_place(obj)
-            local p = obj and obj:parent()
-            if not (db.actor and p and p:id() == AC_ID) then return end
+            local parent = obj and obj:parent()
+            if not (db.actor and parent and parent:id() == AC_ID) then return end
             local section = obj:section()
             alife_release_id(obj:id())
             local pos = db.actor:position()
@@ -896,8 +913,8 @@ end
 
 -- Engine-called while writing CLOSE.
 function xrr_get_mutant_close_table()
-    local t = _mutant_close_tbl
+    local close_table = _mutant_close_tbl
     _mutant_close_tbl = nil
-    return t
+    return close_table
 end
 _G.xrr_get_mutant_close_table = xrr_get_mutant_close_table

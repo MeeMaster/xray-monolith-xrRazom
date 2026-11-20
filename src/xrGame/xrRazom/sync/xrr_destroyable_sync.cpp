@@ -3,9 +3,11 @@
 #include "xrr_destroyable_sync.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_hit_wire.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_lifetime.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "Hit.h"
@@ -20,7 +22,11 @@
 #include "xrr_world_rows.h"
 #include "xrServer_Objects_ALife.h"
 
-static xr_set<u16> s_destroyed_ids;
+struct DestroyableLevelState
+{
+    xr_set<u16> destroyed_ids;
+};
+static XrrPerLevel<DestroyableLevelState> s_level;
 
 // A host explosion that arrived before the peer's copy of the object was up.
 struct PendingExplosion : XrrDeferred
@@ -30,17 +36,16 @@ struct PendingExplosion : XrrDeferred
     Fvector    pos;
     Fvector    normal;
 };
-static xr_vector<PendingExplosion> s_pending_explosions;
+
+struct PeerDestroyableLevelState
+{
+    xr_vector<PendingExplosion> pending_explosions;
+};
+static XrrPerLevel<PeerDestroyableLevelState> s_peer_level;
 static constexpr u32 EXPLOSION_WAIT_FRAMES = 600;
 
-void xrr_destroyed_add(u16 object_id)   { s_destroyed_ids.insert(object_id); }
-void xrr_destroyed_prune(u16 object_id) { s_destroyed_ids.erase(object_id); }
-
-void xrr_destroyed_clear()
-{
-    s_destroyed_ids.clear();
-    s_pending_explosions.clear();
-}
+void xrr_destroyed_add(u16 object_id)   { s_level->destroyed_ids.insert(object_id); }
+void xrr_destroyed_prune(u16 object_id) { s_level->destroyed_ids.erase(object_id); }
 
 static bool s_peer_explosion_in_progress = false;
 
@@ -63,8 +68,8 @@ static void replay_explosion(CObject* obj, u16 initiator_id, const Fvector& pos,
 
 bool xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
+    XrrPeer* peer = xrr_peer();
+    if (!peer) return false;
 
     // From here on the hit is "handled": the caller suppresses its local damage
     // path in a peer session even when the forward below is dropped.
@@ -75,36 +80,36 @@ bool xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
     CCar* crashed = hit.who && hit.who->ID() == target_id ? smart_cast<CCar*>(hit.who) : nullptr;
     if (hit.who != local_actor && !(crashed && xrr_local_actor_mans(crashed))) return true;
 
-    XrrWriter w;
-    w.w_u64(mgr->get_my_snetid());
-    w.w_u16(target_id);   // host-canonical by adoption
-    XrrHitWire::from(hit).write(w);
+    XrrWriter writer;
+    writer.w_u64(peer->net.get_my_snetid());
+    writer.w_u16(target_id);   // host-canonical by adoption
+    XrrHitWire::from(hit).write(writer);
 
-    mgr->send_to_host_reliable(XrrMsgType::PEER_DESTROYABLE_HIT, w.buf);
+    peer->net.send_to_host_reliable(XrrMsgType::PEER_DESTROYABLE_HIT, writer.buf);
     return true;
 }
 
 void xrr_on_destroyable_destroyed(u16 object_id, const Fvector& hit_dir)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
+    XrrHost* host = xrr_host();
+    if (!host) return;
 
     // Recorded even with no peers: late joiners replay it.
     xrr_destroyed_add(object_id);
 
-    if (!mgr->has_active_peers()) return;
+    if (!host->net.has_active_peers()) return;
 
-    XrrWriter w;
-    w.w_u16(object_id);
-    w.w_vec3(hit_dir);
-    mgr->send_rpc_world(XrrMsgType::DESTROYABLE_DESTROY, w.buf);
+    XrrWriter writer;
+    writer.w_u16(object_id);
+    writer.w_vec3(hit_dir);
+    host->net.send_rpc_world(XrrMsgType::DESTROYABLE_DESTROY, writer.buf);
 }
 
 void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
                                const Fvector& pos, const Fvector& normal)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
+    XrrHost* host = xrr_host();
+    if (!host) return;
 
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(object_id) : nullptr;
     if (!obj || !(xrr_is_explosive_item(obj) || smart_cast<CCar*>(obj))) return;
@@ -112,31 +117,29 @@ void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
     // Recorded even with no peers: late joiners replay it.
     xrr_destroyed_add(object_id);
 
-    if (!mgr->has_active_peers()) return;
+    if (!host->net.has_active_peers()) return;
 
     xrr_mark_phys_explosion(pos, 10.f);
 
-    XrrWriter w;
-    w.w_u16(object_id);
-    w.w_u16(initiator_id);
-    w.w_vec3(pos);
-    w.w_vec3(normal);
-    mgr->send_rpc_world(XrrMsgType::EXPLOSIVE_EXPLODE, w.buf);
+    XrrWriter writer;
+    writer.w_u16(object_id);
+    writer.w_u16(initiator_id);
+    writer.w_vec3(pos);
+    writer.w_vec3(normal);
+    host->net.send_rpc_world(XrrMsgType::EXPLOSIVE_EXPLODE, writer.buf);
 }
 
-void xrr_handle_peer_destroyable_hit(XrrReader& rd)
+void xrr_handle_peer_destroyable_hit(XrrUp& up)
 {
     if (!g_pGameLevel) return;
 
+    XrrReader& rd = up.rd;
     const u64 sender_netid = rd.r_u64();
     const u16 target_id    = rd.r_u16();
     const XrrHitWire wire  = XrrHitWire::read(rd);
     if (!rd.good()) return;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
-
-    const u16 attacker_host_id = mgr->dummies().avatar_id(sender_netid);
+    const u16 attacker_host_id = up.host.net.dummies().avatar_id(sender_netid);
     if (attacker_host_id == u16(-1))
     {
         Msg("![xrRazom] PEER_DESTROYABLE_HIT: no proxy for peer %llu", sender_netid);
@@ -199,43 +202,44 @@ void xrr_handle_explosive_explode(XrrReader& rd)
     CSE_ALifeObject* ao = se ? smart_cast<CSE_ALifeObject*>(se) : nullptr;
     if (!ao || !(ao->m_bOnline || ao->m_tSpawnID == ALife::_SPAWN_ID(-1))) return;
 
-    s_pending_explosions.push_back({ { object_id, Device.dwFrame,
-                                       Device.dwFrame + EXPLOSION_WAIT_FRAMES },
-                                     ao->s_name, initiator_id, pos, normal });
+    s_peer_level->pending_explosions.push_back({ { object_id, Device.dwFrame,
+                                                   Device.dwFrame + EXPLOSION_WAIT_FRAMES },
+                                                 ao->s_name, initiator_id, pos, normal });
 }
 
 void xrr_tick_pending_explosions()
 {
-    if (s_pending_explosions.empty()) return;
+    if (s_peer_level->pending_explosions.empty()) return;
 
-    xrr_drain_deferred(s_pending_explosions, "EXPLOSIVE_EXPLODE(deferred)",
-                       [](PendingExplosion& e, bool)
+    xrr_drain_deferred(s_peer_level->pending_explosions, "EXPLOSIVE_EXPLODE(deferred)",
+                       [](PendingExplosion& explosion, bool)
     {
-        CObject* obj = xrr_net_find(e.id);
+        CObject* obj = xrr_net_find(explosion.id);
         if (!obj) return false;
-        if (obj->cNameSect() != e.section)
+        if (obj->cNameSect() != explosion.section)
         {
             Msg("![xrRazom] EXPLOSIVE_EXPLODE(deferred): id %u is now [%s], not [%s] — dropped",
-                u32(e.id), obj->cNameSect().c_str(), e.section.c_str());
+                u32(explosion.id), obj->cNameSect().c_str(), explosion.section.c_str());
             return true;
         }
-        replay_explosion(obj, e.initiator, e.pos, e.normal);
+        replay_explosion(obj, explosion.initiator, explosion.pos, explosion.normal);
         return true;
     });
 }
 
 void xrr_send_join_destroyed_objects(HSteamNetConnection conn, u64 netid)
 {
-    if (s_destroyed_ids.empty()) return;
+    const xr_set<u16>& destroyed = s_level->destroyed_ids;
+    if (destroyed.empty()) return;
 
-    XrrWriter w;
-    w.w_u16(static_cast<u16>(s_destroyed_ids.size()));
-    for (u16 id : s_destroyed_ids)
-        w.w_u16(id);
+    XrrWriter writer;
+    writer.w_u16(static_cast<u16>(destroyed.size()));
+    for (u16 id : destroyed)
+        writer.w_u16(id);
 
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_DESTROYED_OBJECTS, w.buf);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_DESTROYED_OBJECTS, writer.buf);
     Msg("[xrRazom] SyncJoinDestroyedObjects: %u entries -> peer %llu",
-        static_cast<u32>(s_destroyed_ids.size()), netid);
+        static_cast<u32>(destroyed.size()), netid);
 }
 
 // The xrr_force_* calls report a type match, not a change, so the state they would

@@ -76,7 +76,7 @@ A lease is freed when its peer disconnects and when the session ends. The host n
 from the peer's pool: `ID_LEASE_GRANT` carries a count and ids, with no revoke.
 
 **The lease survives a host world reload.** The host re-takes every leased id at the generator-rebuild
-seam, `xrr_on_alife_ids_restored` (`mirror/xrr_mirror_registry.cpp`, through
+seam, `xrr_on_alife_ids_restored` (`net/xrr_net_level_change.cpp`, through
 `host_reserve_lease_records_after_load`). It is called from `CALifeStorageManager::load` right after
 every saved entity's id is re-taken and before `registry().load` and the `on_register()` pass, and from
 `CALifeUpdateManager::new_game` after `spawn_new_objects()`. At that instant the generator holds
@@ -134,7 +134,7 @@ The seams, in the order a session meets them:
    holds everything). The rest are re-keyed onto `host_mint_possession_id`, and the bundle carries the
    new id, so the peer learns it; only host-side script state holding the old id goes stale. Orphan
    marks are freed last.
-7. **Materialise** (`xrr_materialize_avatar_inventory`) creates the avatar's items at their recorded
+7. **Materialise** (`host_materialize_avatar_inventory`) creates the avatar's items at their recorded
    ids: a marked id is freed and spawned at; an id in this peer's lease is consumed for the spawn; any
    other free id is spawned at directly; an id the loaded world owns is left in PeerDb only
    (`NOT materialised`), never minted fresh. An entry whose spawn fails is dropped from PeerDb.
@@ -211,7 +211,7 @@ body in between is settled out of PeerDb, so it does not also restore.
 `xrr_note_avatar_item_reject`, which queues the id for a dead avatar; `xrr_tick_possession` decides a
 frame later. If the server entity still exists, the item was looted and its PeerDb entry is erased. If
 it is gone, it was a destroy cascade (rejoin, teardown) and the entry is kept.
-`xrr_possession_drop_level_pending` drops undecided entries at world teardown, with the pending
+`xrr_possession_end_objects` drops undecided entries at world teardown, with the pending
 materializes and gear marks. The loot window shows a dead
 player's body as empty ([below](#a-dead-players-body)), so settlement is reached mainly by host
 scripts that move items off the avatar.
@@ -515,7 +515,7 @@ Every `se_save_var` write in a session reaches the other machines through one se
    [fixture channel](world_sync_objects.md#fixture-se-data-se_mutate).
 3. `xrr_enqueue_parts_resync` (`net/xrr_item_intent_send.cpp`) coalesces writes 100 ms and records
    whether the peer chain window was open (`in_window`).
-4. `xrr_tick_pending_parts_resync` sends it. The host broadcasts `ITEM_STATE(SE_DATA)` for an item it
+4. `xrr_parts_resync_host_tick` / `xrr_parts_resync_peer_tick` sends it. The host broadcasts `ITEM_STATE(SE_DATA)` for an item it
    voices (`host_voices_item`: its own, container-held, companion-held, an NPC's ruck or trader stock)
    and for a ground item (`xrr_item_rides_world_channel`). A peer sends `MUTATE(SE_DATA)` for its own
    item, or `CONTAINER_MUTATE(SE_DATA)` for a container-held item when `in_window` was set.
@@ -606,10 +606,10 @@ item of the local actor, and `xrr_move_item` refuses a move out of it unless the
 | `DETACH_ADDON`, `DISASSEMBLE` | `xrr_handle_container_intent` | acts on a container-held item |
 | `UNLOAD` | `xrr_handle_container_intent` | acts on a container-held item or a weapon on the ground |
 | `BUY`, `SELL` | `xrr_handle_trader_intent` | moves the item between the avatar and the trader (`sync/xrr_trade_sync.cpp`) |
-| `GIVE` | `handle_peer_give_item` | moves the item to the recipient's avatar and tells the recipient |
+| `GIVE` | `host_give_item` | moves the item to the recipient's avatar and tells the recipient |
 | `CONTAINER_MUTATE` | `xrr_handle_container_intent` | applies a field write to a container-held item (below) |
 
-`dispatch_typed` (`net/xrr_net_rpc.cpp`) routes the op byte; ops 0–2 (`ADD`, `REMOVE`, `MUTATE`) go to
+`dispatch_item_intent_up` (`net/xrr_net_rpc.cpp`) routes the op byte; ops 0–2 (`ADD`, `REMOVE`, `MUTATE`) go to
 `xrr_handle_inv_item_op`. The pickup and drop handlers are in `net/xrr_rpc_player_sync.cpp`, the
 container ops in `net/xrr_rpc_npc_trade.cpp`. Container ops name a kind (`XrrIntentContKind`): box,
 corpse, or ground (`UNLOAD` only, naming the weapon itself). The peer classifies with
@@ -723,7 +723,7 @@ A sale to a host trader takes the same three arms (`xrr_host_process_sell`).
 
 ### Gifts
 
-A "Send To" gift moves the real item. The host's `GIVE` handler (`handle_peer_give_item`,
+A "Send To" gift moves the real item. The host's `GIVE` handler (`host_give_item`,
 `net/xrr_net_rpc.cpp`) transfers it from the giver's avatar to the recipient's, and that transfer
 updates both PeerDb records. If the giver's avatar does not hold the item, nothing is relayed and the
 giver keeps it. A gift to the host goes into the host's actor. On a peer recipient,
@@ -733,7 +733,9 @@ giver keeps it. A gift to the host goes into the host's actor. On a peer recipie
   apply) and queues the snapshot as a refresh (`xrr_defer_item_props`). The `ITEM_MOVE` ahead of
   `GIVE` may still be parked: when the host creates an item and gives it at once, the copy's spawn is
   still queued on this machine. A claim here would release that copy without cancelling its spawn,
-  and the gift's own spawn would then fail on the duplicate id †;
+  and the gift's own spawn would then fail on the duplicate id †. The host's creation fact is never
+  behind the move: a take of an item whose creation is still queued sends the creation first, under
+  the parent it was made in (`xrr_on_world_item_taken`, `sync/xrr_item_facts_host.cpp`) †;
 - otherwise claims the host id ([the claim](world_sync_objects.md#the-claim)) and spawns the item
   baked. A claim that must wait parks the spawn.
 
@@ -744,7 +746,7 @@ arm.
 The giver marks the item (`xrr_mark_send_to_peer_transfer`), so its own drop seam reports a
 `REMOVE TRANSFERRED` instead of a drop.
 
-When the host is the giver (`xrr_item_intent_give`, `net/xrr_item_intent_send.cpp`), it transfers the
+When the host is the giver (`xrr_host_item_intent_give`, `net/xrr_item_intent_send.cpp`), it transfers the
 item to the recipient's avatar and sends `GIVE`. When the recipient has no avatar or the transfer is
 refused, the gift is refused and the host keeps the item, as on the peer-giver path †.
 
@@ -786,7 +788,7 @@ condition. On a peer these writes would stay local. So:
    cooking and item repair (and the artefact melter, if installed). After the original, it re-adds the
    button callback so that on a peer it runs the dialog's method inside the **peer chain window**
    (`run_peer_chain`, which closes the window in a `pcall`, so an error cannot leave it open). On the
-   host and in solo the click runs the plain method (`XrrIsHost()` is true with no session). The
+   host and in solo the click runs the plain method (`XrrOwnsWorld` is true with no session). The
    re-added callback wins because `CUIDialogWndEx::AddCallback` (`ui/UIScriptWnd.cpp`) replaces an
    existing callback for the same control and event. It never overrides the class methods, so mods that
    hook those methods after us still run inside the window.
@@ -801,7 +803,7 @@ condition. On a peer these writes would stay local. So:
      differs from the one the peer read off its own CSE (a stale id must not release the id's
      successor), the actor, any creature, a squad and a player avatar †, then releases with
      `xrr_release_entity`;
-   - a write to a container-held item is forwarded (`xrr_peer_container_mutate_parent`);
+   - a write to a container-held item is forwarded (`peer_container_mutate_parent`);
    - a create parented to a box or corpse (Craft From Stashes' partial-ammo remainder into the Hideout
      Furniture `workshop_stash`) is queued at the gated create (`xrr_note_client_alife_create`) and,
      once its client object exists, sent as an ordinary `PUT` (`xrr_tick_window_creates`,

@@ -24,30 +24,27 @@ bool xrr_is_player_dummy(u16 id);
 // past the session's end, so nothing un-gates a mirror its driver left.
 bool xrr_peer_world();
 
-// Peer world, and e alive outside a host-driven Die(). For creature-class code,
+// Peer world, and entity alive outside a host-driven Die(). For creature-class code,
 // whose class already says "the host's".
 class CEntity;
-bool xrr_peer_world_live(const CEntity* e);
+bool xrr_peer_world_live(const CEntity* entity);
 
 // The host's creature on a peer, by class: CCustomMonster or CAI_Crow, alive or
 // dead. Must stay equal to xrr_creature_is_mirrored.
 class CObject;
-bool xrr_is_npc_mirror(const CObject* o);
+bool xrr_is_npc_mirror(const CObject* obj);
 
 // The record of a creature the host mirrors: not an actor, an a-life phantom or
 // a peer task shadow.
 class CSE_Abstract;
 bool xrr_is_host_creature_se(const CSE_Abstract* se);
 
-// The record of a host squad on a peer, by class: any squad but a task shadow.
-bool xrr_is_host_squad_se(const CSE_Abstract* se);
-
 // A live mirror NPC or an avatar: its hits, throws, shots and condition are
 // authored on another machine. The avatar term is the class, so it holds until
 // the object is destroyed, past the session's end.
-bool xrr_is_remote_authored(const CObject* o);
+bool xrr_is_remote_authored(const CObject* obj);
 // Also a dead mirror.
-bool xrr_is_remote_authored_or_corpse(const CObject* o);
+bool xrr_is_remote_authored_or_corpse(const CObject* obj);
 bool xrr_is_remote_authored_or_corpse_se(const CSE_Abstract* se);
 // By id: the object when online, else its server entity.
 bool xrr_is_remote_authored_or_corpse_at(u16 id);
@@ -59,14 +56,14 @@ void xrr_on_avatar_footstep(CGameObject* avatar, pcstr material, float power);
 // xrr_is_remote_authored_or_corpse plus a rate-limited log line for the refused write.
 bool xrr_script_health_write_refused(u16 id);
 
-// In a session: o's server entity is gone, or names another section. A destroy
+// In a session: obj's server entity is gone, or names another section. A destroy
 // releases the server half inline and the CObject outlives it until the destroy
 // pass, so id-keyed script mdata reads nil in that window.
-bool xrr_server_entity_lost(const CObject* o);
+bool xrr_server_entity_lost(const CObject* obj);
 
 // Every CActor but the local player's: avatars, live or leaving.
 class CActor;
-bool xrr_is_remote_actor(const CActor* a);
+bool xrr_is_remote_actor(const CActor* actor);
 
 // A slung weapon stays the avatar's active item, so ActiveItem() alone misreports it.
 bool xrr_avatar_weapon_in_hands(const CActor* avatar);
@@ -127,9 +124,6 @@ bool xrr_relay_mirror_npc_use(CGameObject* target);
 
 bool xrr_arena_walkin_active();
 
-// Read on the host only: the host's value alone decides whether PvP damage lands.
-bool xrr_friendly_fire();
-
 // grenade_id is the host's m_fake_missile id (the flying CGrenade), which peers adopt.
 void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section);
 
@@ -137,25 +131,22 @@ struct SHit;
 // For a mirror NPC or mirror corpse; the caller then returns without its own hit body.
 void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit);
 
-// Live mirror, each UpdateCL once XFORM holds the drawn pose. Missiles, props and the
-// actor collide with the capsule, which vanilla moves only from the skipped AI path step.
-class CCustomMonster;
-void xrr_mirror_follow_capsule(CCustomMonster* mon);
+// CControlAnimationBase::SetTurnAnimation for a monster mirror: plays the host's turn.
+class CControlAnimationBase;
+class CBaseMonster;
+void xrr_mirror_turn_animation(CControlAnimationBase* control, CBaseMonster* monster);
+
+// CBaseMonster::UpdateCL, live mirror: XFORM back onto NET_Last's heading, then the capsule.
+void xrr_mirror_monster_resnap(CBaseMonster* monster);
 
 // Live stalker mirror, from CAI_Stalker::UpdateCL: once before inherited::UpdateCL (gait
 // stop, rotation flag) and once after it (wire angles, aim target, XFORM onto NET_Last).
 class CAI_Stalker;
 void xrr_mirror_stalker_update_cl(CAI_Stalker* stalker, bool after_inherited);
 
-// Call before the invulnerability gate: the proxy stays immune, the peer takes the hit.
-void xrr_relay_npc_hit_to_peer(u16 proxy_id, const SHit& hit);
-
-void xrr_send_peer_actor_hit(u16 target_id, const SHit& hit);
-
-// grenade_id is the local m_fake_missile id.
-void xrr_send_player_grenade_throw(pcstr section, u32 grenade_id,
-                                   float ox, float oy, float oz,
-                                   float vx, float vy, float vz);
+// CMissile::Throw by the actor: relays it; true when the caller returns (a peer's fake is destroyed).
+class CMissile;
+bool xrr_missile_relay_actor_throw(CMissile* missile);
 
 void xrr_on_missile_destroy(u16 id);
 
@@ -169,11 +160,12 @@ class CEntityAlive;
 // nullptr when no proxy is in range or no session.
 CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist);
 
-// Returns the count written (≤ cap); 0 in solo.
-u32 xrr_player_dummy_ids(u16* out, u32 cap);
-
 // The local actor or, on the host, any avatar sees obj now. In solo: the actor's own sight.
 bool xrr_any_player_sees(const CGameObject* obj);
+
+// CMonsterEnemyMemory::update: each live avatar under the actor's feel/sight rule.
+class CMonsterEnemyMemory;
+void xrr_add_avatar_enemies(CMonsterEnemyMemory* memory, CBaseMonster* monster, float feel_enemy_max_distance);
 
 // For an ability that targets "the player": current_enemy if it is a standing player that
 // qualifies, else the nearest qualifying standing player, else a downed one, else null.
@@ -196,10 +188,6 @@ float xrr_nearest_actor_distance(const Fvector& obj_pos, float host_actor_dist);
 // Host only. For a CWeapon pass the OWNER's id.
 bool xrr_peer_wants_crow_id(u16 id);
 
-// Rebuild right after refresh_sched_peer_views; clear whenever the views are cleared.
-void xrr_crow_set_rebuild();
-void xrr_crow_set_clear();
-
 void xrr_stat_sched_bubble_hit();
 
 #include "xrr_settings.h"
@@ -219,6 +207,8 @@ void xrr_net_sim_cmd(const char* args);
 extern int g_xrr_perf_probe;
 // 0 = relative threshold only.
 extern int g_xrr_perf_stutter_ms;
+
+extern int g_xrr_phase_assert;
 
 extern int g_xrr_player_sync_ms;
 
@@ -240,7 +230,6 @@ void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
                                const Fvector& pos, const Fvector& normal);
 
 // Defined in the engine .cpp files that see the full types. True = right type, done.
-class CObject;
 bool xrr_is_explosive_item(CObject* obj);
 bool xrr_force_destroy_object(CObject* obj, const Fvector& hit_dir);
 bool xrr_force_break_object(CObject* obj);
@@ -311,7 +300,6 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
 
 // The true teardown seam, not the offline switch. Takes the CSE so the creature
 // test works while the entity is offline.
-class CSE_Abstract;
 void xrr_on_alife_entity_release(CSE_Abstract* se);
 
 // A new entity entered the registry (not a load). Host: queued for its creation row,
@@ -337,8 +325,12 @@ void xrr_on_weapon_shot(CGameObject* parent);
 
 // Local player's own active item only, after the caller's allowlist gate. The
 // sender's own OnStateSwitch still runs from vanilla's self-echo.
-void xrr_send_local_weapon_state_edge(u8 S, u8 sub_state, u8 ammo_type,
+void xrr_send_local_weapon_state_edge(u8 state, u8 sub_state, u8 ammo_type,
                                       u8 ammo_elapsed, u8 set_next);
+
+// CWeapon::SwitchState after SetNextState: relays the local player's edges it allows.
+class CWeapon;
+void xrr_on_weapon_state_switch(CWeapon* weapon, u32 next_state);
 
 // sub_state marking a CMissile edge: CMissile and CWeapon state values collide
 // numerically (eThrowStart==eFire, eThrow==eReload). Reload substates never reach 0xFF.
@@ -369,10 +361,6 @@ void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 obje
 
 void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
 
-// True on a connected peer: the zone must not GENERATE GE_ZONE_STATE_CHANGE, but
-// its machine keeps running (OnServer() is true on both machines here).
-bool xrr_zone_state_is_remote();
-
 // Call after m_eZoneState is assigned and after the event queue drain, so the
 // broadcast order is the applied order.
 void xrr_on_zone_state_switch(CGameObject* zone, u8 old_state, u8 new_state);
@@ -401,21 +389,13 @@ void xrr_on_alife_squad_changed(u16 squad_id);
 
 // AI helicopter sync
 class CHelicopter;
-struct SHit;
 
 void xrr_on_heli_spawn(CHelicopter* heli);
 
 void xrr_on_heli_destroy(u16 id);
 
-bool xrr_is_mirror_heli(u16 id);
-
-// False until a snapshot has arrived; the caller then keeps the last XFORM.
-bool xrr_heli_get_mirror_state(u16 id, Fmatrix& out_xform,
-                               bool& out_has_enemy, Fvector& out_enemy_pos,
-                               bool& out_flaming);
-
-// 0 = none, 1 = death, 2 = explode. Clears on read.
-u8 xrr_heli_consume_lifecycle(u16 id);
+// CHelicopter::UpdateCL on a peer, in place of the heli's own simulation.
+void xrr_heli_mirror_update_cl(CHelicopter* heli);
 
 // Only the local actor's hits are forwarded; the caller drops the rest.
 void xrr_send_peer_heli_hit(u16 id, const SHit& hit);
@@ -437,7 +417,6 @@ u16 xrr_car_gun_shooter(CGameObject* car);
 
 // Vehicle seat sync: every CActor attach/detach edge; non-car holders are ignored.
 // seat: 0 the driver's, k passenger seat k.
-class CActor;
 void xrr_on_vehicle_attached(CActor* actor, CHolderCustom* holder, int seat);
 void xrr_on_vehicle_detached(CActor* actor, CHolderCustom* holder, int seat);
 // The seat a loaded actor resumes in car_id; 0 (the driver's) when none was saved. Only the
@@ -456,10 +435,6 @@ bool xrr_vehicle_is_kinematic(u16 id);
 
 // Display only; never gates compatibility.
 pcstr xrr_mod_version();
-
-// True before the manager exists, but false in single-player once it does: gate a path that must
-// also run solo on !xrr_is_peer_session() instead.
-bool xrr_is_host();
 
 // A host's session stays active while peerless; this needs a connected peer.
 bool xrr_has_active_peers();
@@ -570,10 +545,6 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
 void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
                               float kick_damage, float dist_max, u16 target_id);
 
-// Host only. `action` is a MonsterControlEdge code; `arg` is 0 unless the edge
-// carries jump entry-state / rotation-jump flags.
-void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg = 0);
-
 // Host only; from CControlJump::grounding.
 void xrr_send_monster_jump_ground(u16 host_id);
 
@@ -595,7 +566,6 @@ void xrr_send_zombie_fake_death_end(u16 host_id);
 
 void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
                          const Fvector& dir, float impulse, u16 bone_id);
-void xrr_mark_phys_explosion(const Fvector& center, float radius);
 
 // A host prop on a peer or a car another machine drives: skip local collision damage.
 bool xrr_is_peer_kinematic_prop(u16 id);
@@ -682,28 +652,27 @@ void xrr_talk_release_pending();
 
 bool xrr_is_peer_session();
 
+// This process hosts a session, with or without peers. False in solo: gate a
+// path that must also run solo on !xrr_is_peer_session() instead.
+bool xrr_is_host_session();
+
 // Map marks (CMapMarkManager). A session peer forwards its edits to the host and
 // changes nothing locally (true = forwarded); a session host broadcasts what it applied.
 struct SMapMark;
-bool xrr_map_mark_forward(const SMapMark& m, bool remove);
-void xrr_on_map_mark_applied(const SMapMark& m, bool removed);
+bool xrr_map_mark_forward(const SMapMark& mark, bool remove);
+void xrr_on_map_mark_applied(const SMapMark& mark, bool removed);
 
 // 0xffff = none leased; fall through to the vanilla mint.
 u16 xrr_lease_draw();
 
 bool xrr_client_alife_create_blocked(const char* what);
-void xrr_set_client_alife_create_gate(bool armed);
 // Peer, inside the chain window: queues a parented create for its container PUT. Returns se.
-class CSE_Abstract;
 CSE_Abstract* xrr_note_client_alife_create(CSE_Abstract* se);
 
 // Gate the luabind THUNKS only, never the C++ symbols: xrr_release_entity's
 // engine callers are host-directed applies that must always run.
 bool xrr_peer_release_blocked_se(CSE_Abstract* se, const char* what);
 bool xrr_peer_release_blocked(u16 id, const char* what);
-
-// The same rule, silent.
-bool xrr_is_host_owned_entity(u16 id);
 
 // xrr_is_host_owned_entity plus a rate-limited log line for the refused write.
 bool xrr_script_ammo_write_refused(u16 id);
@@ -804,7 +773,6 @@ void xrr_send_npc_script_anim_clear(u16 npc_id);
 
 // XRR_AIM_TARGET_SELF maps to Actor(), XRR_PARENT_HOST_ACTOR to the host's avatar;
 // nullptr when nothing wears the id.
-class CObject;
 CObject* xrr_resolve_aim_target(u16 host_id);
 
 // Player-proxy nameplates
@@ -812,14 +780,8 @@ CObject* xrr_resolve_aim_target(u16 host_id);
 // Device.mFullTransform the world was drawn with.
 void xrr_render_nameplates();
 
-void xrr_nameplates_reset();
-
 // Same CLevel::OnRender slot as the nameplates.
 void xrr_render_net_health();
-
-// The render path must read this atomic snapshot, never the setting: OnRender
-// runs concurrently with the alife secondary thread.
-void xrr_nameplates_set_show(bool on);
 
 // Co-op ping/tag
 void xrr_tag_keypress();
@@ -837,8 +799,6 @@ void xrr_chat_toggle_input();
 // Wounded / rescue-teammate
 // The xrr_wounded_* seams are inert unless armed: a session with ≥ 2 players and the
 // xrr_rescue rule on, or xrr_wounded_debug.
-
-class CActor;
 
 // Call at the TOP of UpdateCondition, ahead of its godmode / g_Alive early-outs:
 // a lethal script write leaves g_Alive() false and the callers' death check runs
@@ -881,8 +841,7 @@ float xrr_wounded_move_scale();
 bool xrr_wounded_rescue_locks_input(CActor* actor);
 
 // The local actor or an avatar is downed: the AI's counterpart of a wounded stalker.
-class CEntityAlive;
-bool xrr_is_player_downed(const CEntityAlive* e);
+bool xrr_is_player_downed(const CEntityAlive* entity);
 
 // Call last in cam_Update's HUD-FOV block; returns fov unchanged outside a hold.
 float xrr_wounded_rescue_hud_fov(CActor* actor, float fov);
@@ -899,8 +858,6 @@ bool xrr_peer_keeps_row_client_data(u16 id);
 
 void xrr_render_wounded();
 
-void xrr_wounded_render_destroy();
-
 // A loose gamedata install has no per-file layering, so one message_box.xml wins
 // whole; xrRazom's "msg_box_xrr_" templates get their own file. Others unchanged.
 LPCSTR xrr_message_box_xml_file(LPCSTR box_template);
@@ -909,43 +866,11 @@ LPCSTR xrr_message_box_xml_file(LPCSTR box_template);
 // change_game_time is the chokepoint every Lua clock jump goes through: the host
 // owns the clock, peer jumps no-op.
 
-// Lets the peer's authorized TIME_SYNC apply through the chokepoint. Nests.
-class XrrTimeSyncApplyGuard
-{
-public:
-    XrrTimeSyncApplyGuard();
-    ~XrrTimeSyncApplyGuard();
-private:
-    bool m_prev;
-};
-
 // Call before the vanilla apply; true = block.
 bool xrr_time_advance_blocked(u32 days, u32 hours, u32 mins);
 
-// While armed, a peer's next blocked jump is forwarded to the host instead of
-// dropped. Always disarm after the call.
-void xrr_time_advance_arm(u8 reason);
-void xrr_time_advance_disarm();
-
 // Call after the vanilla apply.
 void xrr_on_engine_time_advanced();
-
-// change_game_time without its floor to whole minutes, which cannot close a
-// sub-minute gap.
-void xrr_apply_clock_delta_ms(u64 delta_ms);
-
-// Bypasses the peer-local chokepoint like the delta apply.
-void xrr_apply_time_factor(float tf);
-
-// The alife clock as of this instant: game_time() samples dwTimeGlobal once per
-// frame and reads stale inside a long frame. Zero with no alife.
-u64 xrr_game_time_now_ms();
-
-// True when applied; the caller then fires the Lua OnTimeAdvanced latches.
-bool xrr_time_advance_host_apply(u32 sender_conn, u16 minutes, u8 reason);
-
-// DLL statics outlive the script VM, so call this at session teardown.
-void xrr_time_authority_reset();
 
 // Call before the vanilla apply; true = block.
 bool xrr_time_factor_blocked(float tf);
@@ -962,12 +887,8 @@ void xrr_on_weather_fx_started(pcstr name);
 // Load-time source rewrites from $game_config$\xrr_rewrites\*.ltx; no-ops
 // without that folder.
 #include <string>
-struct lua_State;
 // True with the rewritten source in `out`.
 bool xrr_rewrite_script_source(const char* ns_name, const char* src, size_t len, std::string& out);
 // Call after the package library opens.
 void xrr_install_lua_rewrite_searcher(lua_State* L);
-// pSettings never reads those files, so the HELLO fingerprint and manifest list them
-// here: "xrr_rewrites\<name>.ltx", lowercased and sorted.
-void xrr_rewrite_file_keys(xr_vector<xr_string>& out);
 

@@ -41,25 +41,60 @@ for _, name in ipairs({ "XrrNet", "XrrPlayers", "XrrMirrors", "XrrAlife",
     _G[name] = function() return facade end
 end
 _G.XrrIsConnected = function() return XrrNet():IsConnected() end
-_G.XrrIsHosted    = function() return XrrNet():IsListening() end
--- A peer whose host dropped stays a client until the host's world unloads: until
--- the disconnect lands, that world keeps ticking under the peer-side guards.
-_G.XrrPeerWorldOrphaned = false
-_G.XrrIsHost      = function()
-    if not (XrrIsHosted() or XrrIsConnected()) then
-        return not (XrrPeerWorldOrphaned and level.present())
-    end
-    return XrrNet():IsHost()
-end
-_G.XrrIsClient    = function() return not XrrIsHost() end
 
 -- Plain globals so per-frame code learns "no session" without a luabind crossing.
 -- C++ rewrites them on change; this only seeds them when the VM loads.
 do
-    local n = XrrNet()
-    _G.XrrHosting       = n:IsListening()
-    _G.XrrSessionActive = n:IsListening() or n:IsConnected()
+    local net = XrrNet()
+    _G.XrrHosting       = net:IsListening()
+    _G.XrrSessionActive = net:IsListening() or net:IsConnected()
     _G.XrrPeerCount     = XrrPlayers():GetPeerCount()
+    _G.XrrPeering       = net:IsPeering()
+    _G.XrrOwnsWorld     = not XrrPeering
+end
+
+-- Deprecated aliases, kept for mods for one release.
+local warned = {}
+local function warn_deprecated(old_name, new_name)
+    if warned[old_name] then return end
+    warned[old_name] = true
+    -- Level 3: the alias's caller, past this helper and the alias. The engine
+    -- opens the debug library only under -dbg.
+    local caller = debug and debug.getinfo(3, "Sl")
+    printf("[xrRazom] deprecated: %s - use %s (caller %s:%s)", old_name, new_name,
+           caller and caller.short_src or "?", caller and caller.currentline or "?")
+end
+
+_G.XrrIsHosted = function()
+    warn_deprecated("XrrIsHosted()", "XrrHosting")
+    return XrrHosting
+end
+_G.XrrIsHost = function()
+    warn_deprecated("XrrIsHost()", "XrrOwnsWorld")
+    return XrrOwnsWorld
+end
+_G.XrrIsClient = function()
+    warn_deprecated("XrrIsClient()", "XrrPeering")
+    return XrrPeering
+end
+
+-- owner[key] runs fn(orig, ...) in the role, the original outside it; the role is
+-- read per call, as hosting starts and stops inside one VM. Returns the original.
+_G.xrr_wrap_host = function(owner, key, fn)
+    local orig = owner[key]
+    owner[key] = function(...)
+        if not XrrHosting then return orig(...) end
+        return fn(orig, ...)
+    end
+    return orig
+end
+_G.xrr_wrap_session = function(owner, key, fn)
+    local orig = owner[key]
+    owner[key] = function(...)
+        if not XrrSessionActive then return orig(...) end
+        return fn(orig, ...)
+    end
+    return orig
 end
 
 -- Seeded so no reader ever meets nil. Readers test truthiness; writers assign
@@ -78,9 +113,9 @@ _G.XrrDebugTasks               = _G.XrrDebugTasks or false
 -- as the engine opens its socket only once the actor is live.
 _G.XrrWillHost    = function() return XrrNet():WillHost() end
 
-_G.IsSquad = function(o, c)
-    c = c or (o and o:clsid())
-    return c == clsid.online_offline_group or c == clsid.online_offline_group_s
+_G.IsSquad = function(obj, cls)
+    cls = cls or (obj and obj:clsid())
+    return cls == clsid.online_offline_group or cls == clsid.online_offline_group_s
 end
 
 _G.alife_release = function(se_obj, msg)
@@ -129,7 +164,7 @@ _G.alife_release = function(se_obj, msg)
         alife_record(se_obj, false)
         -- Raw alife():release() frees the CSE while the client CObject is only queued for
         -- async destroy — the orphan's net_Destroy CTDs in CModelPool::DeleteInternal.
-        if XrrIsHosted() or XrrIsConnected() then
+        if XrrSessionActive then
             xrr_release_entity(se_obj.id)
         else
             alife():release(se_obj, true)
@@ -140,7 +175,7 @@ _G.alife_release = function(se_obj, msg)
 end
 
 _G.alife_release_client = function(se_obj, msg)
-    if XrrIsHost() then return alife_release(se_obj, msg) end
+    if XrrOwnsWorld then return alife_release(se_obj, msg) end
     if not se_obj then
         callstack()
         printe("!ERROR: alife_release_client | no server object!")
@@ -160,8 +195,8 @@ _G.xrr_get_actor_pstor = function()
         local st = db.storage and db.storage[db.actor:id()]
         return st and st.pstor
     end
-    local m = alife_storage_manager.get_state()
-    local go = m and m.game_object and m.game_object[0]
+    local state = alife_storage_manager.get_state()
+    local go = state and state.game_object and state.game_object[0]
     return go and go.pstor_all
 end
 

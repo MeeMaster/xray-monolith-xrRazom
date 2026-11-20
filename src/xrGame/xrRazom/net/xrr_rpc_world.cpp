@@ -2,9 +2,12 @@
 #include "pch_script.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_lifetime.h"
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "xrr_rpc_world.h"
+#include "xrr_time_authority.h"
+#include "xrr_world_entry.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_emission_wire.h"
 #include "ai_space.h"
@@ -41,13 +44,6 @@
 static bool hosting_peers();
 static bool news_is_shared();
 
-static xr_string s_pending_news_sound;
-void xrr_set_news_sound(LPCSTR sound)
-{
-    if (!hosting_peers() || !news_is_shared()) return;
-    s_pending_news_sound = sound ? sound : "";
-}
-
 struct PendingNewsBroadcast {
     // Decompiled at queue time, while the translation journal is fresh.
     xr_vector<XrrNewsPart> caption_parts, text_parts;
@@ -55,52 +51,60 @@ struct PendingNewsBroadcast {
     u32 delay, show_time;
     u8  type;
 };
-static xr_vector<PendingNewsBroadcast> s_pending_news;
 
-static void send_game_news(XrrNetManager* mgr,
+struct HostNewsSessionState
+{
+    xr_vector<PendingNewsBroadcast> pending;
+    xr_string pending_sound;
+};
+static XrrPerSession<HostNewsSessionState> s_host_session;
+
+void xrr_set_news_sound(LPCSTR sound)
+{
+    if (!hosting_peers() || !news_is_shared()) return;
+    s_host_session->pending_sound = sound ? sound : "";
+}
+
+static void send_game_news(XrrHost& host,
                            const xr_vector<XrrNewsPart>& caption_parts,
                            const xr_vector<XrrNewsPart>& text_parts,
                            pcstr texture,
                            u32 delay, u32 show_time, u8 type,
                            pcstr sound)
 {
-    if (!mgr->is_host()) return;
-    XrrWriter w;
-    XrrNewsI18n::write_parts(w, caption_parts);
-    XrrNewsI18n::write_parts(w, text_parts);
-    w.w_str(texture);
-    w.w_u32(delay);
-    w.w_u32(show_time);
-    w.w_u8(type);
-    w.w_str(sound ? sound : "");
-    mgr->send_rpc_all(XrrMsgType::GAME_NEWS, w.buf);
+    XrrWriter writer;
+    XrrNewsI18n::write_parts(writer, caption_parts);
+    XrrNewsI18n::write_parts(writer, text_parts);
+    writer.w_str(texture);
+    writer.w_u32(delay);
+    writer.w_u32(show_time);
+    writer.w_u8(type);
+    writer.w_str(sound ? sound : "");
+    host.net.send_rpc_all(XrrMsgType::GAME_NEWS, writer.buf);
 }
 
-void xrr_tick_pending_news()
+void xrr_tick_pending_news(XrrHost& host)
 {
-    if (s_pending_news.empty()) { s_pending_news_sound.clear(); return; }
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) { s_pending_news.clear(); s_pending_news_sound.clear(); return; }
+    HostNewsSessionState& session = *s_host_session;
+    if (session.pending.empty()) { session.pending_sound.clear(); return; }
 
-    for (auto& n : s_pending_news)
+    for (auto& news : session.pending)
     {
-        send_game_news(mgr, n.caption_parts, n.text_parts, n.texture.c_str(),
-                       n.delay, n.show_time, n.type, s_pending_news_sound.c_str());
-        s_pending_news_sound.clear();
+        send_game_news(host, news.caption_parts, news.text_parts, news.texture.c_str(),
+                       news.delay, news.show_time, news.type, session.pending_sound.c_str());
+        session.pending_sound.clear();
     }
-    s_pending_news.clear();
+    session.pending.clear();
 }
 
 // A peer can receive one toggle twice (dispatch relay and this seam);
 // xrr_world_apply_campfire is idempotent.
 void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr)                     return;
-    if (!mgr->is_host())          return;
-    if (!mgr->has_active_peers()) return;
+    XrrHost* host = xrr_host();
+    if (!host || !host->net.has_active_peers()) return;
 
-    xrr_world_send_interact(mgr, campfire_id, /*type=*/0, turned_on);
+    xrr_world_send_interact(&host->net, campfire_id, /*type=*/0, turned_on);
 }
 
 // Depth counts, not bools: a scope wraps arbitrary Lua that may re-enter a
@@ -123,16 +127,16 @@ static xr_vector<NewsOriginFunction> s_origin_functions;
 
 void xrr_news_share_script(pcstr name)
 {
-    xr_string s = name;
-    for (char& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    if (std::find(s_origin_scripts.begin(), s_origin_scripts.end(), s) == s_origin_scripts.end())
-        s_origin_scripts.push_back(std::move(s));
+    xr_string lowered = name;
+    for (char& character : lowered) character = static_cast<char>(tolower(static_cast<unsigned char>(character)));
+    if (std::find(s_origin_scripts.begin(), s_origin_scripts.end(), lowered) == s_origin_scripts.end())
+        s_origin_scripts.push_back(std::move(lowered));
 }
 
 void xrr_news_share_function(pcstr source, int linedefined)
 {
-    for (const auto& f : s_origin_functions)
-        if (f.linedefined == linedefined && f.source == source) return;
+    for (const auto& origin : s_origin_functions)
+        if (origin.linedefined == linedefined && origin.source == source) return;
     s_origin_functions.push_back({ source, linedefined });
 }
 
@@ -147,17 +151,17 @@ void xrr_news_origins_clear()
 static bool frame_is_origin(const lua_Debug& ar)
 {
     if (!ar.source) return false;
-    for (const auto& f : s_origin_functions)
-        if (f.linedefined == ar.linedefined && f.source == ar.source) return true;
+    for (const auto& origin : s_origin_functions)
+        if (origin.linedefined == ar.linedefined && origin.source == ar.source) return true;
 
     if (s_origin_scripts.empty() || ar.source[0] != '@') return false;
     pcstr base = ar.source + 1;
-    for (pcstr p = base; *p; ++p)
-        if (*p == '\\' || *p == '/') base = p + 1;
+    for (pcstr cursor = base; *cursor; ++cursor)
+        if (*cursor == '\\' || *cursor == '/') base = cursor + 1;
     pcstr dot = strchr(base, '.');
     const size_t len = dot ? static_cast<size_t>(dot - base) : xr_strlen(base);
-    for (const auto& s : s_origin_scripts)
-        if (s.size() == len && !_strnicmp(base, s.c_str(), len)) return true;
+    for (const auto& script : s_origin_scripts)
+        if (script.size() == len && !_strnicmp(base, script.c_str(), len)) return true;
     return false;
 }
 
@@ -182,8 +186,8 @@ static bool news_is_shared()
 
 static bool hosting_peers()
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    return mgr && mgr->is_host() && mgr->has_active_peers();
+    XrrHost* host = xrr_host();
+    return host && host->net.has_active_peers();
 }
 
 bool xrr_news_share_scope_open()
@@ -204,7 +208,7 @@ void xrr_queue_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
     nb.delay     = static_cast<u32>(delay);
     nb.show_time = static_cast<u32>(show_time);
     nb.type      = static_cast<u8>(type);
-    s_pending_news.push_back(std::move(nb));
+    s_host_session->pending.push_back(std::move(nb));
 }
 
 void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
@@ -240,11 +244,11 @@ void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
 // type 0 = campfire, 2 = button.
 void xrr_world_send_interact(XrrNetManager* mgr, u16 obj_id, u8 type, bool state)
 {
-    XrrWriter w;
-    w.w_u32(obj_id);
-    w.w_u8(type);
-    w.w_bool(state);
-    mgr->send_up_or_fanout(XrrMsgType::INTERACT, w.buf);
+    XrrWriter writer;
+    writer.w_u32(obj_id);
+    writer.w_u8(type);
+    writer.w_bool(state);
+    mgr->send_up_or_fanout(XrrMsgType::INTERACT, writer.buf);
 }
 
 void xrr_world_apply_campfire(u16 obj_id, bool on)
@@ -256,50 +260,56 @@ void xrr_world_apply_campfire(u16 obj_id, bool on)
     else    cf->turn_off_script();
 }
 
-static void handle_interact(lua_State* L, XrrReader& rd)
+static void apply_interact(lua_State* L, XrrReader& rd)
 {
     u32  obj_id = rd.r_u32();
-    u8   t      = rd.r_u8();
+    u8   kind   = rd.r_u8();
     bool state  = rd.r_bool();
 
-    if (t == 2)
+    if (kind == 2)
     {
         lua_pushnumber(L, 0);
         lua_pushnumber(L, obj_id);
         lua_pushboolean(L, state);
         xrr_lua_call_safe(L, "OnPlayerSwitchButton", 3);
     }
-    else if (t == 0)
+    else if (kind == 0)
         xrr_world_apply_campfire(static_cast<u16>(obj_id), state);
+}
+
+static void handle_interact(XrrUp& up)
+{
+    apply_interact(up.L, up.rd);
+    up.host.net.relay_raw_reliable_except(up.conn, up.raw);
+}
+
+static void handle_interact(XrrDown& down)
+{
+    apply_interact(down.L, down.rd);
 }
 
 void xrr_world_send_use_intent(XrrNetManager* mgr, pcstr verb, u32 obj_id, u8 state, pcstr args)
 {
-    XrrWriter w;
-    w.w_str(verb ? verb : "");
-    w.w_u32(obj_id);
-    w.w_u8(state);
-    w.w_str(args ? args : "");
+    XrrWriter writer;
+    writer.w_str(verb ? verb : "");
+    writer.w_u32(obj_id);
+    writer.w_u8(state);
+    writer.w_str(args ? args : "");
     Msg("[xrRazom][use] → verb=%s obj=%u state=%u", verb ? verb : "", obj_id, state);
-    mgr->send_to_host_reliable(XrrMsgType::WORLD_USE_INTENT, w.buf);
+    mgr->send_to_host_reliable(XrrMsgType::WORLD_USE_INTENT, writer.buf);
 }
 
-static void handle_use_intent(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+static void handle_use_intent(XrrUp& up)
 {
+    lua_State* L  = up.L;
+    XrrReader& rd = up.rd;
     XrrStrView verb   = rd.r_str();
     u32        obj_id = rd.r_u32();
     u8         state  = rd.r_u8();
     XrrStrView args   = rd.r_str();
     if (!rd.good()) return;
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host())
-    {
-        Msg("![xrRazom][use] intent reached a peer — dropped");
-        return;
-    }
-
-    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    const u64 netid = up.sender;
     Msg("[xrRazom][use] ← verb=%.*s obj=%u from=%llu",
         (int)verb.len, verb.ptr, obj_id, netid);
 
@@ -311,77 +321,94 @@ static void handle_use_intent(lua_State* L, XrrReader& rd, HSteamNetConnection s
     xrr_lua_call_safe(L, "OnWorldUseIntent", 5);
 }
 
-void xrr_world_send_logic_section(XrrNetManager* mgr, u16 obj_id, pcstr section)
+void xrr_world_send_logic_section(u16 obj_id, pcstr section)
 {
-    XrrWriter w;
-    w.w_u32(obj_id);
-    w.w_str(section ? section : "");
-    if (mgr->is_host())
-        mgr->send_rpc_world(XrrMsgType::LOGIC_SECTION, w.buf);
-    else
-        mgr->send_to_host_reliable(XrrMsgType::LOGIC_SECTION, w.buf);
+    XrrWriter writer;
+    writer.w_u32(obj_id);
+    writer.w_str(section ? section : "");
+    if (XrrHost* host = xrr_host())
+        host->net.send_rpc_world(XrrMsgType::LOGIC_SECTION, writer.buf);
+    else if (XrrPeer* peer = xrr_peer())
+        peer->net.send_to_host_reliable(XrrMsgType::LOGIC_SECTION, writer.buf);
 }
 
-// false = refused: a restrictor's section is the host's alone to write, so one
-// arriving at the host is neither applied nor relayed.
-static bool handle_logic_section(lua_State* L, XrrReader& rd)
+static void apply_logic_section(lua_State* L, u32 obj_id, const XrrStrView& section)
 {
-    u32        obj_id  = rd.r_u32();
-    XrrStrView section = rd.r_str();
-    if (!rd.good()) return false;
-
-    const XrrNetManager* mgr = XrrNetManager::get();
-    if (mgr && mgr->is_host() && g_pGameLevel
-        && smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(static_cast<u16>(obj_id))))
-        return false;
-
     lua_pushnumber(L, obj_id);
     lua_pushlstring(L, section.ptr, section.len);
     xrr_lua_call_safe(L, "OnLogicSection", 2);
-    return true;
 }
 
-static void write_restrictor_effect(XrrWriter& w, u16 restrictor_id, u8 effect, pcstr args)
+// A restrictor's section is the host's alone to write, so a peer's is neither
+// applied nor relayed.
+static void handle_logic_section(XrrUp& up)
 {
-    w.w_u8(effect);
-    w.w_u16(restrictor_id);
-    w.w_str(args ? args : "");
+    u32        obj_id  = up.rd.r_u32();
+    XrrStrView section = up.rd.r_str();
+    if (!up.rd.good()) return;
+
+    if (g_pGameLevel
+        && smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(static_cast<u16>(obj_id))))
+        return;
+
+    apply_logic_section(up.L, obj_id, section);
+    up.host.net.relay_raw_reliable_except(up.conn, up.raw, XrrReach::World);
 }
 
-void xrr_world_send_restrictor_effect(XrrNetManager* mgr, u16 target_avatar, u16 restrictor_id,
-                                      u8 effect, pcstr args)
+static void handle_logic_section(XrrDown& down)
 {
-    if (!mgr->is_host()) return;
+    u32        obj_id  = down.rd.r_u32();
+    XrrStrView section = down.rd.r_str();
+    if (!down.rd.good()) return;
+
+    apply_logic_section(down.L, obj_id, section);
+}
+
+static void write_restrictor_effect(XrrWriter& writer, u16 restrictor_id, u8 effect, pcstr args)
+{
+    writer.w_u8(effect);
+    writer.w_u16(restrictor_id);
+    writer.w_str(args ? args : "");
+}
+
+static void host_send_restrictor_effect_to(XrrHost& host, u64 netid, u16 restrictor_id,
+                                           u8 effect, pcstr args)
+{
+    if (!netid) return;
+    XrrWriter writer;
+    write_restrictor_effect(writer, restrictor_id, effect, args);
+    host.net.send_rpc_to(netid, XrrMsgType::RESTRICTOR_EFFECT, writer.buf);
+}
+
+void xrr_world_send_restrictor_effect(u16 target_avatar, u16 restrictor_id, u8 effect, pcstr args)
+{
+    XrrHost* host = xrr_host();
+    if (!host) return;
     if (target_avatar != XRR_EVERY_PEER)
     {
-        xrr_world_send_restrictor_effect_to(mgr, mgr->dummies().peer_netid(target_avatar),
-                                            restrictor_id, effect, args);
+        host_send_restrictor_effect_to(*host, host->net.dummies().peer_netid(target_avatar),
+                                       restrictor_id, effect, args);
         return;
     }
-    XrrWriter w;
-    write_restrictor_effect(w, restrictor_id, effect, args);
-    mgr->send_rpc_all(XrrMsgType::RESTRICTOR_EFFECT, w.buf);
+    XrrWriter writer;
+    write_restrictor_effect(writer, restrictor_id, effect, args);
+    host->net.send_rpc_all(XrrMsgType::RESTRICTOR_EFFECT, writer.buf);
 }
 
-void xrr_world_send_restrictor_effect_to(XrrNetManager* mgr, u64 netid, u16 restrictor_id,
-                                         u8 effect, pcstr args)
+void xrr_world_send_restrictor_effect_to(u64 netid, u16 restrictor_id, u8 effect, pcstr args)
 {
-    if (!mgr->is_host() || !netid) return;
-    XrrWriter w;
-    write_restrictor_effect(w, restrictor_id, effect, args);
-    mgr->send_rpc_to(netid, XrrMsgType::RESTRICTOR_EFFECT, w.buf);
+    if (XrrHost* host = xrr_host())
+        host_send_restrictor_effect_to(*host, netid, restrictor_id, effect, args);
 }
 
-// The host is the only author: one arriving there is dropped.
-static void handle_restrictor_effect(lua_State* L, XrrReader& rd)
+static void handle_restrictor_effect(XrrDown& down)
 {
+    lua_State* L  = down.L;
+    XrrReader& rd = down.rd;
     const u8   effect = rd.r_u8();
     const u16  id     = rd.r_u16();
     XrrStrView args   = rd.r_str();
     if (!rd.good()) return;
-
-    const XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host()) return;
 
     lua_pushnumber(L, id);
     lua_pushnumber(L, effect);
@@ -392,15 +419,17 @@ static void handle_restrictor_effect(lua_State* L, XrrReader& rd)
 void xrr_world_send_radio_channel_state(XrrNetManager* mgr, u8 channel, u8 kind, pcstr name)
 {
     if (!name || !*name) return;
-    XrrWriter w;
-    w.w_u8(channel);
-    w.w_u8(kind);
-    w.w_str(name);
-    mgr->send_rpc_all(XrrMsgType::RADIO_CHANNEL_STATE, w.buf);
+    XrrWriter writer;
+    writer.w_u8(channel);
+    writer.w_u8(kind);
+    writer.w_str(name);
+    mgr->send_rpc_all(XrrMsgType::RADIO_CHANNEL_STATE, writer.buf);
 }
 
-static void handle_radio_channel_state(lua_State* L, XrrReader& rd)
+static void handle_radio_channel_state(XrrDown& down)
 {
+    lua_State* L  = down.L;
+    XrrReader& rd = down.rd;
     u8         channel = rd.r_u8();
     u8         kind    = rd.r_u8();
     XrrStrView name    = rd.r_str();
@@ -412,8 +441,9 @@ static void handle_radio_channel_state(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnRadioChannelState", 3);
 }
 
-static void handle_sound(XrrReader& rd)
+static void handle_sound(XrrDown& down)
 {
+    XrrReader& rd = down.rd;
     XrrStrView name  = rd.r_str();
     float      x     = rd.r_f32();
     float      y     = rd.r_f32();
@@ -459,40 +489,40 @@ void xrr_world_play_sound_at(pcstr file_name, const Fvector& pos, u16 anchor_id)
 }
 
 void xrr_world_send_emission_psy(XrrNetManager* mgr, bool is_psy, bool active,
-                                 u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s, u32 delta,
+                                 u32 year, u32 month, u32 day, u32 hour, u32 minute, u32 second, u32 delta,
                                  u32 ay, u32 amo, u32 ad, u32 ah, u32 ami, u32 as)
 {
-    XrrEmissionWire e;
-    e.is_psy = is_psy;
-    e.active = active;
-    e.inited = { y,  mo,  d,  h,  mi,  s  };
-    e.delta  = delta;
-    e.last   = { ay, amo, ad, ah, ami, as };
+    XrrEmissionWire wire;
+    wire.is_psy = is_psy;
+    wire.active = active;
+    wire.inited = { year,  month,  day,  hour,  minute,  second  };
+    wire.delta  = delta;
+    wire.last   = { ay, amo, ad, ah, ami, as };
 
-    XrrWriter w;
-    e.write(w);
-    mgr->send_rpc_all(XrrMsgType::EMISSION, w.buf);
+    XrrWriter writer;
+    wire.write(writer);
+    mgr->send_rpc_all(XrrMsgType::EMISSION, writer.buf);
 }
 
 // Pushes 15 values.
-static void push_emission(lua_State* L, const XrrEmissionWire& e)
+static void push_emission(lua_State* L, const XrrEmissionWire& wire)
 {
-    lua_pushboolean(L, e.is_psy);
-    lua_pushboolean(L, e.active);
-    lua_pushnumber(L, e.inited.y); lua_pushnumber(L, e.inited.mo); lua_pushnumber(L, e.inited.d);
-    lua_pushnumber(L, e.inited.h); lua_pushnumber(L, e.inited.mi); lua_pushnumber(L, e.inited.s);
-    lua_pushnumber(L, e.delta);
-    lua_pushnumber(L, e.last.y);   lua_pushnumber(L, e.last.mo);   lua_pushnumber(L, e.last.d);
-    lua_pushnumber(L, e.last.h);   lua_pushnumber(L, e.last.mi);   lua_pushnumber(L, e.last.s);
+    lua_pushboolean(L, wire.is_psy);
+    lua_pushboolean(L, wire.active);
+    lua_pushnumber(L, wire.inited.year); lua_pushnumber(L, wire.inited.month); lua_pushnumber(L, wire.inited.day);
+    lua_pushnumber(L, wire.inited.hour); lua_pushnumber(L, wire.inited.minute); lua_pushnumber(L, wire.inited.second);
+    lua_pushnumber(L, wire.delta);
+    lua_pushnumber(L, wire.last.year);   lua_pushnumber(L, wire.last.month);   lua_pushnumber(L, wire.last.day);
+    lua_pushnumber(L, wire.last.hour);   lua_pushnumber(L, wire.last.minute);   lua_pushnumber(L, wire.last.second);
 }
 
-static void handle_emission(lua_State* L, XrrReader& rd)
+static void handle_emission(XrrDown& down)
 {
-    XrrEmissionWire e;
-    e.read(rd);
+    XrrEmissionWire wire;
+    wire.read(down.rd);
 
-    push_emission(L, e);
-    xrr_lua_call_safe(L, "OnEmissionPsy", 15);
+    push_emission(down.L, wire);
+    xrr_lua_call_safe(down.L, "OnEmissionPsy", 15);
 }
 
 void xrr_world_request_entity_despawn(XrrNetManager* mgr, u16 se_id)
@@ -504,24 +534,24 @@ void xrr_world_request_entity_despawn(XrrNetManager* mgr, u16 se_id)
         Msg("![xrRazom] despawn request for id %u not sent: no server entity here", u32(se_id));
         return;
     }
-    XrrWriter w;
-    w.w_u16(se_id);
-    w.w_str(se->s_name.c_str());
-    mgr->send_to_host_reliable(XrrMsgType::DESPAWN_REQUEST, w.buf);
+    XrrWriter writer;
+    writer.w_u16(se_id);
+    writer.w_str(se->s_name.c_str());
+    mgr->send_to_host_reliable(XrrMsgType::DESPAWN_REQUEST, writer.buf);
 }
 
 // The section fingerprints the id: a stale one must not release the id's successor.
 // The actor (id 0) passes that check on every machine, hence its own refusal. A squad
 // needs Lua's remove_squad, which xrr_release_entity skips.
-static void handle_despawn_request(lua_State* L, XrrReader& rd)
+static void handle_despawn_request(XrrUp& up)
 {
+    lua_State* L  = up.L;
+    XrrReader& rd = up.rd;
     const u16 server_id = rd.r_u16();
     char section[256];
     xrr_copy_strview(section, rd.r_str());
     if (!rd.good()) return;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
     const CSE_Abstract* se = xrr_server_entity(server_id);
     if (!se) return;
     if (xr_strcmp(se->s_name.c_str(), section) != 0)
@@ -555,20 +585,22 @@ void xrr_world_send_time_changed(XrrNetManager* mgr)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    XrrWriter w;
-    w.w_u64(xrr_game_time_now_ms());
-    w.w_f32(alife->time_manager().time_factor());
-    mgr->send_rpc_all(XrrMsgType::TIME_SYNC, w.buf);
+    XrrWriter writer;
+    writer.w_u64(xrr_game_time_now_ms());
+    writer.w_f32(alife->time_manager().time_factor());
+    mgr->send_rpc_all(XrrMsgType::TIME_SYNC, writer.buf);
 }
 
-static void handle_time_sync(lua_State* L, XrrReader& rd)
+static void handle_time_sync(XrrDown& down)
 {
-    if (rd.end - rd.p >= 12)
+    lua_State* L  = down.L;
+    XrrReader& rd = down.rd;
+    if (rd.end - rd.cursor >= 12)
     {
         u64   host_time_ms  = rd.r_u64();
         float host_tf       = rd.r_f32();
         // Optional trailing flag, present only on the join-phase sync.
-        bool  is_join       = (rd.end - rd.p >= 1) ? (rd.r_u8() != 0) : false;
+        bool  is_join       = (rd.end - rd.cursor >= 1) ? (rd.r_u8() != 0) : false;
         // As of now, not of frame start: the join-bulk frame can last seconds.
         u64   local_time_ms = xrr_game_time_now_ms();
 
@@ -606,28 +638,23 @@ static void handle_time_sync(lua_State* L, XrrReader& rd)
     }
 }
 
-void xrr_world_send_time_advance_request(XrrNetManager* mgr, u16 minutes, u8 reason)
+void xrr_world_send_time_advance_request(XrrPeer& peer, u16 minutes, u8 reason)
 {
-    if (mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u16(minutes);
-    w.w_u8(reason);
-    mgr->send_to_host_reliable(XrrMsgType::TIME_ADVANCE_REQUEST, w.buf);
+    XrrWriter writer;
+    writer.w_u16(minutes);
+    writer.w_u8(reason);
+    peer.net.send_to_host_reliable(XrrMsgType::TIME_ADVANCE_REQUEST, writer.buf);
 }
 
-static void handle_time_advance_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+static void handle_time_advance_request(XrrUp& up)
 {
+    lua_State* L  = up.L;
+    XrrReader& rd = up.rd;
     const u16 minutes = rd.r_u16();
     const u8  reason  = rd.r_u8();
     if (!rd.good()) return;
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host())
-    {
-        Msg("![xrRazom][time] TIME_ADVANCE_REQUEST reached a peer — dropped");
-        return;
-    }
-    if (!xrr_time_advance_host_apply(u32(sender), minutes, reason))
+    if (!xrr_time_advance_host_apply(u32(up.conn), minutes, reason))
         return;
 
     lua_pushinteger(L, minutes);
@@ -637,10 +664,10 @@ static void handle_time_advance_request(lua_State* L, XrrReader& rd, HSteamNetCo
 
 static void send_weather_sync(XrrNetManager* mgr, bool changed, pcstr name)
 {
-    XrrWriter w;
-    w.w_bool(changed);
-    w.w_str(name ? name : "");
-    mgr->send_rpc_all(XrrMsgType::WEATHER_SYNC, w.buf);
+    XrrWriter writer;
+    writer.w_bool(changed);
+    writer.w_str(name ? name : "");
+    mgr->send_rpc_all(XrrMsgType::WEATHER_SYNC, writer.buf);
 }
 
 // Not GetWeather(): that names the FX while one plays, and a peer starts any FX
@@ -652,14 +679,17 @@ void xrr_world_send_weather_changed(XrrNetManager* mgr, bool changed)
 
 void xrr_on_weather_fx_started(pcstr name)
 {
-    if (hosting_peers())
-        send_weather_sync(XrrNetManager::get(), true, name);
+    XrrHost* host = xrr_host();
+    if (host && host->net.has_active_peers())
+        send_weather_sync(&host->net, true, name);
 }
 
-static void handle_weather_sync(lua_State* L, XrrReader& rd)
+static void handle_weather_sync(XrrDown& down)
 {
+    lua_State* L  = down.L;
+    XrrReader& rd = down.rd;
     bool changed = rd.r_bool();
-    if (rd.end - rd.p < 2)
+    if (rd.end - rd.cursor < 2)
     {
         lua_pushboolean(L, changed);
         xrr_lua_call_safe(L, "OnWeatherChanged", 1);
@@ -686,8 +716,8 @@ static void handle_weather_sync(lua_State* L, XrrReader& rd)
             return;
         }
     }
-    const auto to_shared = [](const XrrStrView& s) { return shared_str(xr_string(s.ptr, s.len).c_str()); };
-    if (name.len && rd.p < rd.end)
+    const auto to_shared = [](const XrrStrView& view) { return shared_str(xr_string(view.ptr, view.len).c_str()); };
+    if (name.len && rd.cursor < rd.end)
     {
         CEnvironment& env = g_pGamePersistent->Environment();
         const auto tail = XrrWeatherJoinTail(rd.r_u8());
@@ -710,9 +740,9 @@ static void handle_weather_sync(lua_State* L, XrrReader& rd)
             XrrStrView from = rd.r_str();
             XrrStrView to = rd.r_str();
             const float weight = rd.r_f32();
-            auto is_cycle = [&](const XrrStrView& s)
+            auto is_cycle = [&](const XrrStrView& view)
             {
-                return env.WeatherCycles.find(to_shared(s)) != env.WeatherCycles.end();
+                return env.WeatherCycles.find(to_shared(view)) != env.WeatherCycles.end();
             };
             if (rd.good() && is_cycle(from) && is_cycle(to))
             {
@@ -734,14 +764,15 @@ static void handle_weather_sync(lua_State* L, XrrReader& rd)
 }
 
 // The netid names the receiver: this peer, by construction.
-static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
+static void handle_emission_sync_with(XrrDown& down)
 {
-    rd.r_u64();
-    handle_emission(L, rd);
+    down.rd.r_u64();
+    handle_emission(down);
 }
 
-static void handle_game_news(XrrReader& rd)
+static void handle_game_news(XrrDown& down)
 {
+    XrrReader& rd = down.rd;
     xr_vector<XrrNewsPart> caption_parts, text_parts;
     if (!XrrNewsI18n::read_parts(rd, caption_parts)) return;
     if (!XrrNewsI18n::read_parts(rd, text_parts))    return;
@@ -763,21 +794,23 @@ static void handle_game_news(XrrReader& rd)
                           static_cast<int>(type), s_sound.c_str());
 }
 
-void xrr_world_send_effector(XrrNetManager* mgr, u8 kind, pcstr name, u16 id,
-                             u8 loop, float param)
+void xrr_world_send_effector(u8 kind, pcstr name, u16 id, u8 loop, float param)
 {
-    if (!mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u8(kind);
-    w.w_str(name ? name : "");
-    w.w_u16(id);
-    w.w_u8(loop);
-    w.w_f32(param);
-    mgr->send_rpc_all(XrrMsgType::WORLD_EFFECTOR, w.buf);
+    XrrHost* host = xrr_host();
+    if (!host) return;
+    XrrWriter writer;
+    writer.w_u8(kind);
+    writer.w_str(name ? name : "");
+    writer.w_u16(id);
+    writer.w_u8(loop);
+    writer.w_f32(param);
+    host->net.send_rpc_all(XrrMsgType::WORLD_EFFECTOR, writer.buf);
 }
 
-static void handle_world_effector(lua_State* L, XrrReader& rd)
+static void handle_world_effector(XrrDown& down)
 {
+    lua_State* L  = down.L;
+    XrrReader& rd = down.rd;
     u8         kind  = rd.r_u8();
     XrrStrView name  = rd.r_str();
     u16        id    = rd.r_u16();
@@ -793,19 +826,19 @@ static void handle_world_effector(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnWorldEffector", 5);
 }
 
-void xrr_world_send_peer_screen_msg(XrrNetManager* mgr, u64 target_netid, u8 kind, pcstr arg)
+void xrr_world_send_peer_screen_msg(XrrHost& host, u64 target_netid, u8 kind, pcstr arg)
 {
-    if (!mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u8(kind);
-    w.w_str(arg ? arg : "");
-    mgr->send_rpc_to(target_netid, XrrMsgType::PEER_SCREEN_MSG, w.buf);
+    XrrWriter writer;
+    writer.w_u8(kind);
+    writer.w_str(arg ? arg : "");
+    host.net.send_rpc_to(target_netid, XrrMsgType::PEER_SCREEN_MSG, writer.buf);
 }
 
-static void handle_peer_screen_msg(lua_State* L, XrrReader& rd)
+static void handle_peer_screen_msg(XrrDown& down)
 {
-    const u8 kind = rd.r_u8();
-    XrrStrView arg = rd.r_str();
+    lua_State* L = down.L;
+    const u8 kind = down.rd.r_u8();
+    XrrStrView arg = down.rd.r_str();
     if (!L) return;
     lua_pushnumber(L, kind);
     lua_pushlstring(L, arg.ptr, arg.len);
@@ -821,55 +854,29 @@ static const size_t XRR_EVT_ARGS_MAX = 4096;
 static bool send_to_ready_peer(XrrNetManager* mgr, u64 target, const xr_vector<u8>& buf)
 {
     XrrPlayerManager* pm = mgr->get_player_manager();
-    for (const auto& p : pm->peers())
+    for (const auto& info : pm->peers())
     {
-        if (p.netid != target) continue;
-        if (p.conn == k_HSteamNetConnection_Invalid || !pm->is_ready(p.netid)) return false;
-        mgr->send_rpc_to_conn(p.conn, XrrMsgType::SCRIPT_EVENT, buf);
+        if (info.netid != target) continue;
+        if (info.conn == k_HSteamNetConnection_Invalid || !pm->is_ready(info.netid)) return false;
+        mgr->send_rpc_to_conn(info.conn, XrrMsgType::SCRIPT_EVENT, buf);
         return true;
     }
     return false;
 }
 
-bool xrr_script_event_send(XrrNetManager* mgr, u8 scope, u64 target, pcstr name, pcstr args)
+static bool host_send_script_event(XrrHost& host, u8 scope, u64 target, pcstr name,
+                                   const xr_vector<u8>& buf)
 {
-    if (!mgr || !mgr->is_session_active()) return false;
-
-    const size_t name_len = name ? strlen(name) : 0;
-    const size_t args_len = args ? strlen(args) : 0;
-    if (name_len == 0 || name_len > XRR_EVT_NAME_MAX || args_len > XRR_EVT_ARGS_MAX)
-    {
-        Msg("![xrRazom][evt] refused: name=%u args=%u bytes", (u32)name_len, (u32)args_len);
-        return false;
-    }
-
-    XrrWriter w;
-    w.w_u8(scope);
-    w.w_u64(scope == 2 ? target : 0);
-    w.w_u64(0);  // sender: the host stamps it
-    w.w_str(name);
-    w.w_str(args ? args : "");
-
     switch (scope)
     {
     case 0:
-        mgr->route_any_to_any(XrrMsgType::SCRIPT_EVENT, w.buf);
+        host.net.route_any_to_any(XrrMsgType::SCRIPT_EVENT, buf);
         return true;
     case 1:
-        if (mgr->is_host())
-        {
-            Msg("![xrRazom][evt] refused: host cannot send to itself (%s)", name);
-            return false;
-        }
-        mgr->send_to_host_reliable(XrrMsgType::SCRIPT_EVENT, w.buf);
-        return true;
+        Msg("![xrRazom][evt] refused: host cannot send to itself (%s)", name);
+        return false;
     case 2:
-        if (!mgr->is_host())
-        {
-            mgr->send_to_host_reliable(XrrMsgType::SCRIPT_EVENT, w.buf);
-            return true;
-        }
-        if (!send_to_ready_peer(mgr, target, w.buf))
+        if (!send_to_ready_peer(&host.net, target, buf))
         {
             Msg("![xrRazom][evt] refused: peer %llu is not connected or not ready (%s)", target, name);
             return false;
@@ -879,6 +886,48 @@ bool xrr_script_event_send(XrrNetManager* mgr, u8 scope, u64 target, pcstr name,
         Msg("![xrRazom][evt] refused: bad scope %u (%s)", scope, name);
         return false;
     }
+}
+
+static bool peer_send_script_event(XrrPeer& peer, u8 scope, pcstr name, const xr_vector<u8>& buf)
+{
+    switch (scope)
+    {
+    case 0:
+        peer.net.route_any_to_any(XrrMsgType::SCRIPT_EVENT, buf);
+        return true;
+    case 1:
+    case 2:
+        peer.net.send_to_host_reliable(XrrMsgType::SCRIPT_EVENT, buf);
+        return true;
+    default:
+        Msg("![xrRazom][evt] refused: bad scope %u (%s)", scope, name);
+        return false;
+    }
+}
+
+bool xrr_script_event_send(u8 scope, u64 target, pcstr name, pcstr args)
+{
+    XrrHost* host = xrr_host();
+    XrrPeer* peer = host ? nullptr : xrr_peer();
+    if (!host && !peer) return false;
+
+    const size_t name_len = name ? strlen(name) : 0;
+    const size_t args_len = args ? strlen(args) : 0;
+    if (name_len == 0 || name_len > XRR_EVT_NAME_MAX || args_len > XRR_EVT_ARGS_MAX)
+    {
+        Msg("![xrRazom][evt] refused: name=%u args=%u bytes", (u32)name_len, (u32)args_len);
+        return false;
+    }
+
+    XrrWriter writer;
+    writer.w_u8(scope);
+    writer.w_u64(scope == 2 ? target : 0);
+    writer.w_u64(0);  // sender: the host stamps it
+    writer.w_str(name);
+    writer.w_str(args ? args : "");
+
+    return host ? host_send_script_event(*host, scope, target, name, writer.buf)
+                : peer_send_script_event(*peer, scope, name, writer.buf);
 }
 
 static void dispatch_script_event(lua_State* L, const XrrStrView& name,
@@ -892,30 +941,32 @@ static void dispatch_script_event(lua_State* L, const XrrStrView& name,
     xrr_lua_call_safe(L, "OnScriptEvent", 3);
 }
 
-static void handle_script_event(lua_State* L, XrrReader& rd, HSteamNetConnection sender_conn)
+static void handle_script_event(XrrDown& down)
 {
-    const u8   scope       = rd.r_u8();
-    const u64  target      = rd.r_u64();
-    const u64  wire_sender = rd.r_u64();  // trusted only on a peer: the host stamped it
+    XrrReader& rd = down.rd;
+    rd.r_u8();
+    rd.r_u64();
+    const u64  wire_sender = rd.r_u64();  // the host stamped it
     XrrStrView name        = rd.r_str();
     XrrStrView args        = rd.r_str();
     if (!rd.good()) return;
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr) return;
+    dispatch_script_event(down.L, name, args, wire_sender);
+}
 
-    if (!mgr->is_host())
-    {
-        dispatch_script_event(L, name, args, wire_sender);
-        return;
-    }
+static void handle_script_event(XrrUp& up)
+{
+    lua_State* L  = up.L;
+    XrrReader& rd = up.rd;
+    const u8   scope       = rd.r_u8();
+    const u64  target      = rd.r_u64();
+    rd.r_u64();  // the wire sender: never trusted here, the host stamps it
+    XrrStrView name        = rd.r_str();
+    XrrStrView args        = rd.r_str();
+    if (!rd.good()) return;
 
-    const u64 from = mgr->get_player_manager()->netid_by_conn(sender_conn);
-    if (from == 0)
-    {
-        Msg("![xrRazom][evt] dropped: unknown sender connection");
-        return;
-    }
+    XrrNetManager* const mgr = &up.host.net;
+    const u64 from = up.sender;
     // The sender's client is not trusted to have enforced the caps.
     if (name.len == 0 || name.len > XRR_EVT_NAME_MAX || args.len > XRR_EVT_ARGS_MAX)
     {
@@ -924,18 +975,18 @@ static void handle_script_event(lua_State* L, XrrReader& rd, HSteamNetConnection
     }
 
     // Re-serialized with the stamped sender; the inbound packet is never forwarded.
-    XrrWriter w;
-    w.w_u8(scope);
-    w.w_u64(target);
-    w.w_u64(from);
-    w.w_u16(name.len); w.w_raw(name.ptr, name.len);
-    w.w_u16(args.len); w.w_raw(args.ptr, args.len);
+    XrrWriter writer;
+    writer.w_u8(scope);
+    writer.w_u64(target);
+    writer.w_u64(from);
+    writer.w_u16(name.len); writer.w_raw(name.ptr, name.len);
+    writer.w_u16(args.len); writer.w_raw(args.ptr, args.len);
 
     switch (scope)
     {
     case 0:
         dispatch_script_event(L, name, args, from);
-        mgr->route_any_to_any(XrrMsgType::SCRIPT_EVENT, w.buf, sender_conn);
+        mgr->route_any_to_any(XrrMsgType::SCRIPT_EVENT, writer.buf, up.conn);
         return;
     case 1:
         dispatch_script_event(L, name, args, from);
@@ -946,7 +997,7 @@ static void handle_script_event(lua_State* L, XrrReader& rd, HSteamNetConnection
             Msg("![xrRazom][evt] dropped: peer %llu addressed itself", from);
             return;
         }
-        if (!send_to_ready_peer(mgr, target, w.buf))
+        if (!send_to_ready_peer(mgr, target, writer.buf))
             Msg("![xrRazom][evt] dropped: target %llu is not connected or not ready", target);
         return;
     default:
@@ -955,10 +1006,11 @@ static void handle_script_event(lua_State* L, XrrReader& rd, HSteamNetConnection
     }
 }
 
-void xrr_world_send_anomaly_zones_sync(XrrNetManager* mgr)
+void xrr_world_send_anomaly_zones_sync()
 {
-    if (!mgr->is_host() || mgr->get_player_manager()->peers().empty()) return;
-    lua_State* const L = mgr->lua_state();
+    XrrHost* host = xrr_host();
+    if (!host || host->net.get_player_manager()->peers().empty()) return;
+    lua_State* const L = host->net.lua_state();
     if (!L) return;
 
     if (!xrr_lua_collect_table(L, "xrr_collect_anomaly_zone_states",
@@ -971,28 +1023,30 @@ void xrr_world_send_anomaly_zones_sync(XrrNetManager* mgr)
     const u16 zone_count = static_cast<u16>(lua_tointeger(L, -1));
     lua_pop(L, 1);
 
-    XrrWriter w;
-    w.w_u16(zone_count);
+    XrrWriter writer;
+    writer.w_u16(zone_count);
 
     for (u16 i = 0; i < zone_count; ++i)
     {
         lua_rawgeti(L, -1, idx++);
-        w.w_u16(static_cast<u16>(lua_tointeger(L, -1)));
+        writer.w_u16(static_cast<u16>(lua_tointeger(L, -1)));
         lua_pop(L, 1);
 
         lua_rawgeti(L, -1, idx++);
-        w.w_u8(static_cast<u8>(lua_tointeger(L, -1)));
+        writer.w_u8(static_cast<u8>(lua_tointeger(L, -1)));
         lua_pop(L, 1);
     }
 
     lua_pop(L, 1);  // result table
 
-    mgr->send_rpc_world(XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
+    host->net.send_rpc_world(XrrMsgType::ANOMALY_ZONES_SYNC, writer.buf);
     Msg("[xrRazom] AnomalyZonesSync broadcast: %d zones", zone_count);
 }
 
-static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
+static void handle_anomaly_zones_sync(XrrDown& down)
 {
+    lua_State* L  = down.L;
+    XrrReader& rd = down.rd;
     const u16 zone_count = rd.r_u16();
     for (u16 i = 0; i < zone_count; ++i)
     {
@@ -1012,54 +1066,72 @@ void xrr_world_send_pulse_anomaly(XrrNetManager* mgr, pcstr level, float x, floa
                                   HSteamNetConnection originator)
 {
     if (!level || !*level) return;
-    XrrWriter w;
-    w.w_str(level);
-    w.w_f32(x);
-    w.w_f32(y);
-    w.w_f32(z);
-    mgr->route_any_to_any(XrrMsgType::PULSE_ANOMALY, w.buf, originator);
+    XrrWriter writer;
+    writer.w_str(level);
+    writer.w_f32(x);
+    writer.w_f32(y);
+    writer.w_f32(z);
+    mgr->route_any_to_any(XrrMsgType::PULSE_ANOMALY, writer.buf, originator);
 }
 
-static void handle_pulse_anomaly(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+struct PulseStrike
 {
-    XrrStrView level = rd.r_str();
-    float x = rd.r_f32();
-    float y = rd.r_f32();
-    float z = rd.r_f32();
-    if (!rd.good()) return;
+    XrrStrView level;
+    float x, y, z;
+};
 
-    lua_pushlstring(L, level.ptr, level.len);
-    lua_pushnumber(L, x);
-    lua_pushnumber(L, y);
-    lua_pushnumber(L, z);
+static bool replay_pulse_anomaly(lua_State* L, XrrReader& rd, PulseStrike& strike)
+{
+    strike.level = rd.r_str();
+    strike.x = rd.r_f32();
+    strike.y = rd.r_f32();
+    strike.z = rd.r_f32();
+    if (!rd.good()) return false;
+
+    lua_pushlstring(L, strike.level.ptr, strike.level.len);
+    lua_pushnumber(L, strike.x);
+    lua_pushnumber(L, strike.y);
+    lua_pushnumber(L, strike.z);
     xrr_lua_call_safe(L, "OnPulseAnomaly", 4);
+    return true;
+}
 
-    auto* mgr = XrrNetManager::get();
-    if (mgr && mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
-    {
-        xr_string lvl(level.ptr, level.len);
-        xrr_world_send_pulse_anomaly(mgr, lvl.c_str(), x, y, z, sender);
-    }
+static void handle_pulse_anomaly(XrrUp& up)
+{
+    PulseStrike strike;
+    if (!replay_pulse_anomaly(up.L, up.rd, strike)) return;
+
+    xr_string lvl(strike.level.ptr, strike.level.len);
+    xrr_world_send_pulse_anomaly(&up.host.net, lvl.c_str(), strike.x, strike.y, strike.z, up.conn);
+}
+
+static void handle_pulse_anomaly(XrrDown& down)
+{
+    PulseStrike strike;
+    replay_pulse_anomaly(down.L, down.rd, strike);
 }
 
 // Mines sync
 
-void xrr_world_send_mine_plant(XrrNetManager* mgr, pcstr section, u8 mode, u8 delay,
+void xrr_world_send_mine_plant(pcstr section, u8 mode, u8 delay,
                                float x, float y, float z, u32 lvid, u16 gvid)
 {
-    if (mgr->is_host()) return;
-    XrrWriter w;
-    w.w_str(section ? section : "");
-    w.w_u8(mode);
-    w.w_u8(delay);
-    w.w_f32(x); w.w_f32(y); w.w_f32(z);
-    w.w_u32(lvid);
-    w.w_u16(gvid);
-    mgr->send_to_host_reliable(XrrMsgType::PEER_MINE_PLANT, w.buf);
+    XrrPeer* peer = xrr_peer();
+    if (!peer) return;
+    XrrWriter writer;
+    writer.w_str(section ? section : "");
+    writer.w_u8(mode);
+    writer.w_u8(delay);
+    writer.w_f32(x); writer.w_f32(y); writer.w_f32(z);
+    writer.w_u32(lvid);
+    writer.w_u16(gvid);
+    peer->net.send_to_host_reliable(XrrMsgType::PEER_MINE_PLANT, writer.buf);
 }
 
-static void handle_peer_mine_plant(lua_State* L, XrrReader& rd)
+static void handle_peer_mine_plant(XrrUp& up)
 {
+    lua_State* L  = up.L;
+    XrrReader& rd = up.rd;
     XrrStrView section = rd.r_str();
     u8         mode    = rd.r_u8();
     u8         delay   = rd.r_u8();
@@ -1081,15 +1153,16 @@ static void handle_peer_mine_plant(lua_State* L, XrrReader& rd)
 
 // reason 0 = host ended/quit, 1 = host loaded a save without this peer.
 // Teardown is scheduled, not inline: the rest of this dispatch batch still runs.
-static void handle_session_reset(lua_State* L, XrrReader& rd)
+static void handle_session_reset(XrrDown& down)
 {
-    const u8 reason = rd.r_u8();
+    lua_State* L = down.L;
+    const u8 reason = down.rd.r_u8();
     Msg("[xrRazom] SESSION_RESET received — reason=%u", reason);
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr) return;
-
-    mgr->reset_level_state();
+    down.peer.net.end_level("level transition");
+    xrr_world_entry().enter(xrr_world_entry().booting() ? XrrEntryPhase::Resetting
+                            : down.peer.net.is_game_loaded() ? XrrEntryPhase::LiveUnjoined
+                                                          : XrrEntryPhase::Idle, "SESSION_RESET");
 
     if (L)
     {
@@ -1097,54 +1170,51 @@ static void handle_session_reset(lua_State* L, XrrReader& rd)
         xrr_lua_call_safe(L, "OnSessionReset", 1);
     }
 
-    if (!mgr->is_host())
-        mgr->request_session_reset();
+    down.peer.net.request_session_reset();
 }
 
 // Dispatcher
 
-bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
-                            HSteamNetConnection sender, const xr_vector<u8>& raw)
+bool xrr_dispatch_world_up(XrrMsgType type, XrrUp& up)
 {
     switch (type)
     {
-    case XrrMsgType::INTERACT:
-        handle_interact(L, rd);
-        {
-            auto* mgr = XrrNetManager::get();
-            if (mgr && mgr->is_host())
-                mgr->relay_raw_reliable_except(sender, raw);
-        }
-        return true;
-    case XrrMsgType::LOGIC_SECTION:
-        if (handle_logic_section(L, rd))
-        {
-            auto* mgr = XrrNetManager::get();
-            if (mgr && mgr->is_host())
-                mgr->relay_raw_reliable_except(sender, raw, XrrReach::World);
-        }
-        return true;
-    case XrrMsgType::RESTRICTOR_EFFECT: handle_restrictor_effect(L, rd); return true;
-    case XrrMsgType::WORLD_USE_INTENT:  handle_use_intent(L, rd, sender); return true;
-    case XrrMsgType::SOUND:             handle_sound(rd); return true;
-    case XrrMsgType::RADIO_CHANNEL_STATE: handle_radio_channel_state(L, rd); return true;
-    case XrrMsgType::EMISSION:          handle_emission(L, rd); return true;
-    case XrrMsgType::DESPAWN_REQUEST:   handle_despawn_request(L, rd); return true;
-    case XrrMsgType::TIME_SYNC:         handle_time_sync(L, rd); return true;
-    case XrrMsgType::TIME_ADVANCE_REQUEST: handle_time_advance_request(L, rd, sender); return true;
-    case XrrMsgType::WEATHER_SYNC:      handle_weather_sync(L, rd); return true;
-    case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); return true;
-    case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
-    case XrrMsgType::WORLD_EFFECTOR:    handle_world_effector(L, rd); return true;
-    case XrrMsgType::LEVEL_MUSIC:       xrr_handle_level_music(rd); return true;
-    case XrrMsgType::PEER_SCREEN_MSG:   handle_peer_screen_msg(L, rd); return true;
-    case XrrMsgType::SCRIPT_EVENT:      handle_script_event(L, rd, sender); return true;
-    case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
-    case XrrMsgType::ZONE_STATE:         XrrZoneStateSync::handle(rd); return true;
-    case XrrMsgType::MCM_AUTHORITY:      XrrMcmSync::handle(L, rd); return true;
-    case XrrMsgType::PULSE_ANOMALY:      handle_pulse_anomaly(L, rd, sender); return true;
-    case XrrMsgType::PEER_MINE_PLANT:    handle_peer_mine_plant(L, rd); return true;
-    case XrrMsgType::SESSION_RESET:      handle_session_reset(L, rd); return true;
+    case XrrMsgType::INTERACT:             handle_interact(up); return true;
+    case XrrMsgType::LOGIC_SECTION:        handle_logic_section(up); return true;
+    case XrrMsgType::WORLD_USE_INTENT:     handle_use_intent(up); return true;
+    case XrrMsgType::DESPAWN_REQUEST:      handle_despawn_request(up); return true;
+    case XrrMsgType::TIME_ADVANCE_REQUEST: handle_time_advance_request(up); return true;
+    case XrrMsgType::SCRIPT_EVENT:         handle_script_event(up); return true;
+    case XrrMsgType::PULSE_ANOMALY:        handle_pulse_anomaly(up); return true;
+    case XrrMsgType::PEER_MINE_PLANT:      handle_peer_mine_plant(up); return true;
+    default:
+        return false;
+    }
+}
+
+bool xrr_dispatch_world_down(XrrMsgType type, XrrDown& down)
+{
+    switch (type)
+    {
+    case XrrMsgType::INTERACT:            handle_interact(down); return true;
+    case XrrMsgType::LOGIC_SECTION:       handle_logic_section(down); return true;
+    case XrrMsgType::RESTRICTOR_EFFECT:   handle_restrictor_effect(down); return true;
+    case XrrMsgType::SOUND:               handle_sound(down); return true;
+    case XrrMsgType::RADIO_CHANNEL_STATE: handle_radio_channel_state(down); return true;
+    case XrrMsgType::EMISSION:            handle_emission(down); return true;
+    case XrrMsgType::TIME_SYNC:           handle_time_sync(down); return true;
+    case XrrMsgType::WEATHER_SYNC:        handle_weather_sync(down); return true;
+    case XrrMsgType::EMISSION_SYNC_WITH:  handle_emission_sync_with(down); return true;
+    case XrrMsgType::GAME_NEWS:           handle_game_news(down); return true;
+    case XrrMsgType::WORLD_EFFECTOR:      handle_world_effector(down); return true;
+    case XrrMsgType::LEVEL_MUSIC:         xrr_handle_level_music(down); return true;
+    case XrrMsgType::PEER_SCREEN_MSG:     handle_peer_screen_msg(down); return true;
+    case XrrMsgType::SCRIPT_EVENT:        handle_script_event(down); return true;
+    case XrrMsgType::ANOMALY_ZONES_SYNC:  handle_anomaly_zones_sync(down); return true;
+    case XrrMsgType::ZONE_STATE:          XrrZoneStateSync::handle(down.rd); return true;
+    case XrrMsgType::MCM_AUTHORITY:       XrrMcmSync::handle(down.L, down.rd); return true;
+    case XrrMsgType::PULSE_ANOMALY:       handle_pulse_anomaly(down); return true;
+    case XrrMsgType::SESSION_RESET:       handle_session_reset(down); return true;
     default:
         return false;
     }

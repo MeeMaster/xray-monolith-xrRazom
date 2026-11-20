@@ -2,6 +2,7 @@
 #include "pch_script.h"
 
 #include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/core/xrr_lifetime.h"
 #include "xrRazom/net/xrr_net_manager.h"
 #include "xrRazom/sync/xrr_tag_sync.h"
 
@@ -48,8 +49,12 @@ float s_aim_fade = 0.f;
 CUIStaticItem* s_icon_neutral = nullptr;
 CUIStaticItem* s_icon_hostile = nullptr;
 
-// BI_NONE = resolved, no head bone (the anchor falls back to the bbox top).
-std::unordered_map<u16, u16> s_head_bone_cache;
+struct TagRenderObjectsState
+{
+    // Object id → head bone; BI_NONE = resolved, no head bone (the anchor falls back to the bbox top).
+    std::unordered_map<u16, u16> head_bones;
+};
+XrrPerObjects<TagRenderObjectsState> s_objects;
 
 CUIStaticItem* get_icon(bool hostile)
 {
@@ -67,29 +72,30 @@ CUIStaticItem* get_icon(bool hostile)
 
 u16 resolve_head_bone(CObject* obj)
 {
-    auto it = s_head_bone_cache.find(obj->ID());
-    if (it != s_head_bone_cache.end())
+    std::unordered_map<u16, u16>& head_bones = s_objects->head_bones;
+    auto it = head_bones.find(obj->ID());
+    if (it != head_bones.end())
         return it->second;
 
-    IKinematics* K = smart_cast<IKinematics*>(obj->Visual());
-    if (!K) return BI_NONE;
+    IKinematics* kinematics = smart_cast<IKinematics*>(obj->Visual());
+    if (!kinematics) return BI_NONE;
 
-    const u16 head = K->LL_BoneID("bip01_head");
-    s_head_bone_cache[obj->ID()] = head;
+    const u16 head = kinematics->LL_BoneID("bip01_head");
+    head_bones[obj->ID()] = head;
     return head;
 }
 
 // Requires obj->Visual().
 Fvector entity_anchor(CObject* obj)
 {
-    IKinematics* K = smart_cast<IKinematics*>(obj->Visual());
-    const u16 head_bone = K ? resolve_head_bone(obj) : BI_NONE;
-    if (K && head_bone != BI_NONE)
+    IKinematics* kinematics = smart_cast<IKinematics*>(obj->Visual());
+    const u16 head_bone = kinematics ? resolve_head_bone(obj) : BI_NONE;
+    if (kinematics && head_bone != BI_NONE)
     {
-        K->CalculateBones();
-        Fmatrix M;
-        M.mul(obj->XFORM(), K->LL_GetTransform(head_bone));
-        Fvector anchor = M.c;
+        kinematics->CalculateBones();
+        Fmatrix xform;
+        xform.mul(obj->XFORM(), kinematics->LL_GetTransform(head_bone));
+        Fvector anchor = xform.c;
         anchor.y += HEAD_OFFSET_Y;
         return anchor;
     }
@@ -145,8 +151,7 @@ void xrr_render_tags()
         return;
     }
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return;
+    if (!xrr_host() && !xrr_peer()) return;
     if (!g_pGameLevel) return;
 
     // pFontArial14's atlas is uppercase-only.
@@ -212,5 +217,4 @@ void xrr_tag_render_destroy()
 {
     xr_delete(s_icon_neutral);
     xr_delete(s_icon_hostile);
-    s_head_bone_cache.clear();
 }

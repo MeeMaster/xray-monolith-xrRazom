@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_id_space.h"
 #include "xrr_engine_bridge.h"
+#include "xrr_lifetime.h"
 
 #include "Level.h"
 #include "xrServer.h"
@@ -12,6 +13,7 @@
 
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_dispatch_ctx.h"
 #include "../player/xrr_player_manager.h"
 #include "../sync/xrr_possession.h"
 #include "xrr_buf.h"
@@ -61,9 +63,9 @@ void xrr::idspace::log_high_water(const char* tag)
     u32 run = 0, best_run = 0, best_run_start = 0;
     u32 fill_empty = 0, fill_low = 0, fill_mid = 0, fill_high = 0, fill_full = 0;
 
-    for (u32 b = 0; b < block_count; ++b)
+    for (u32 block = 0; block < block_count; ++block)
     {
-        const u32 b_used = srv.xrr_id_block_used_count(b);
+        const u32 b_used = srv.xrr_id_block_used_count(block);
 
         if (!b_used)
         {
@@ -71,7 +73,7 @@ void xrr::idspace::log_high_water(const char* tag)
             if (++run > best_run)
             {
                 best_run = run;
-                best_run_start = b + 1 - run;
+                best_run_start = block + 1 - run;
             }
         }
         else
@@ -147,8 +149,12 @@ namespace
     // The host answers nothing when it holds no lease record or has no free ids.
     constexpr u32 REFILL_RETRY_FRAMES = 1200;
 
-    bool s_world_ids_prepared = false;
-    bool s_lease_from_queue   = false;   // this boot's lease came from the await step
+    struct PeerIdSpaceWorldState
+    {
+        bool world_ids_prepared = false;
+        bool lease_from_queue   = false;   // this boot's lease came from the await step
+    };
+    XrrPerWorld<PeerIdSpaceWorldState> s_peer_world_state;
 
     xrServer* xrr_server()
     {
@@ -175,33 +181,33 @@ static void host_mint_into_lease(u64 netid, HostLease& lease, u32 count,
     if (!srv || !mgr) return;
 
     const u32 capacity = host_free_id_count(*srv);
-    const u32 n = std::min(count, capacity);
-    if (n < count)
+    const u32 grant_count = std::min(count, capacity);
+    if (grant_count < count)
         Msg("![xrRazom][idspace] lease: generator has only %u free — short grant (wanted %u)",
             capacity, count);
-    if (!n) return;
+    if (!grant_count) return;
 
-    lease.ids.reserve(lease.ids.size() + n);
+    lease.ids.reserve(lease.ids.size() + grant_count);
     if (out_ids)
-        out_ids->reserve(out_ids->size() + n);
-    XrrWriter w;
-    w.w_u16(static_cast<u16>(n));
+        out_ids->reserve(out_ids->size() + grant_count);
+    XrrWriter writer;
+    writer.w_u16(static_cast<u16>(grant_count));
     u16 batch_min = u16(-1), batch_max = 0;
-    for (u32 i = 0; i < n; ++i)
+    for (u32 i = 0; i < grant_count; ++i)
     {
         const u16 id = srv->PerformIDgen(u16(-1));
         lease.ids.push_back(id);
         s_host_lease_owner[id] = netid;
         if (out_ids) out_ids->push_back(id);
-        else         w.w_u16(id);
+        else         writer.w_u16(id);
         if (id < batch_min) batch_min = id;
         if (id > batch_max) batch_max = id;
     }
 
     if (!out_ids)
-        mgr->send_rpc_to(netid, XrrMsgType::ID_LEASE_GRANT, w.buf);
+        mgr->send_rpc_to(netid, XrrMsgType::ID_LEASE_GRANT, writer.buf);
     Msg("[xrRazom][idspace] lease: %s %u ids [%u..%u] to peer %llu (outstanding %u)",
-        out_ids ? "minted inline" : "granted", n, u32(batch_min), u32(batch_max),
+        out_ids ? "minted inline" : "granted", grant_count, u32(batch_min), u32(batch_max),
         netid, (u32)lease.ids.size());
 }
 
@@ -285,8 +291,8 @@ void xrr::idspace::host_lease_consume(u64 netid, u16 id)
 {
     auto it = s_host_leases.find(netid);
     if (it == s_host_leases.end()) return;
-    auto& v = it->second.ids;
-    v.erase(std::remove(v.begin(), v.end(), id), v.end());
+    auto& lease_ids = it->second.ids;
+    lease_ids.erase(std::remove(lease_ids.begin(), lease_ids.end(), id), lease_ids.end());
     s_host_lease_owner.erase(id);
 }
 
@@ -423,7 +429,7 @@ void xrr::idspace::peer_apply_lease_grant(const u16* ids, u32 count)
 
 void xrr::idspace::peer_stash_lease(const u16* ids, u32 count)
 {
-    if (s_lease_from_queue)
+    if (s_peer_world_state->lease_from_queue)
     {
         Msg("[xrRazom][idspace] lease: %u ids in WORLD_CREATE already taken by the await step — not re-stashed",
             count);
@@ -437,7 +443,7 @@ void xrr::idspace::peer_stash_lease(const u16* ids, u32 count)
 void xrr::idspace::peer_stash_queued_lease(const u16* ids, u32 count)
 {
     s_peer_lease_stash.assign(ids, ids + count);
-    s_lease_from_queue = true;
+    s_peer_world_state->lease_from_queue = true;
     Msg("[xrRazom][idspace] lease: %u ids stashed from the queued WORLD_CREATE — applied in the build",
         count);
 }
@@ -513,12 +519,12 @@ void xrr::idspace::peer_prepare_world_ids(const char* tag)
 {
     // A second bump would mark the pool just applied as a previous world's, so
     // its undrawn ids would be forgotten instead of freed.
-    if (s_world_ids_prepared) return;
-    s_world_ids_prepared = true;
+    if (s_peer_world_state->world_ids_prepared) return;
+    s_peer_world_state->world_ids_prepared = true;
 
     // Before the lease apply, so the lease is stamped with this world's generation.
     peer_note_world_built();
-    if (xrr_is_peer_session())
+    if (xrr_peer())
         Msg("[xrRazom][idspace] world ids prepared at %s: generation %u", tag, s_world_gen);
     // Before the first fresh mint, so every one draws the pool.
     peer_apply_stashed_lease();
@@ -526,16 +532,14 @@ void xrr::idspace::peer_prepare_world_ids(const char* tag)
 
 void xrr::idspace::peer_reset_world_ids_latch()
 {
-    s_world_ids_prepared = false;
-    s_lease_from_queue   = false;
+    *s_peer_world_state = {};
 }
 
 u16 xrr_lease_draw()
 {
-    if (!xrr_is_peer_session())
+    XrrPeer* peer = xrr_peer();
+    if (!peer)
         return 0xffff;
-
-    XrrNetManager* mgr = XrrNetManager::get();
 
     if (s_peer_pool.empty())
     {
@@ -553,15 +557,15 @@ u16 xrr_lease_draw()
 
     const bool refill_unanswered = s_peer_refill_in_flight
         && Device.dwFrame - s_peer_refill_asked_frame > REFILL_RETRY_FRAMES;
-    if ((!s_peer_refill_in_flight || refill_unanswered) && s_peer_pool.size() < REFILL_AT && mgr)
+    if ((!s_peer_refill_in_flight || refill_unanswered) && s_peer_pool.size() < REFILL_AT)
     {
         s_peer_refill_in_flight = true;
         s_peer_refill_asked_frame = Device.dwFrame;
         const u16 wanted = static_cast<u16>(xrr::idspace::LEASE_INITIAL - s_peer_pool.size());
-        XrrWriter w;
-        w.w_u64(mgr->get_my_snetid());
-        w.w_u16(wanted);
-        mgr->send_to_host_reliable(XrrMsgType::ID_LEASE_REFILL, w.buf);
+        XrrWriter writer;
+        writer.w_u64(peer->net.get_my_snetid());
+        writer.w_u16(wanted);
+        peer->net.send_to_host_reliable(XrrMsgType::ID_LEASE_REFILL, writer.buf);
         Msg("[xrRazom][idspace] lease pool low (%u) — refill of %u requested",
             (u32)s_peer_pool.size(), u32(wanted));
     }
@@ -579,21 +583,14 @@ void xrr_handle_id_lease_grant(XrrReader& rd)
         xrr::idspace::peer_apply_lease_grant(ids.data(), (u32)ids.size());
 }
 
-void xrr_handle_id_lease_refill(XrrReader& rd, u32 sender_conn)
+void xrr_handle_id_lease_refill(XrrUp& up)
 {
-    const u64 claimed = rd.r_u64();
-    const u16 wanted  = rd.r_u16();
-    if (!rd.good()) return;
+    const u64 claimed = up.rd.r_u64();
+    const u16 wanted  = up.rd.r_u16();
+    if (!up.rd.good()) return;
 
     // The connection is the identity; the payload netid is only a claim.
-    XrrNetManager* mgr = XrrNetManager::get();
-    XrrPlayerManager* pm = mgr ? mgr->get_player_manager() : nullptr;
-    const u64 sender_netid = pm ? pm->netid_by_conn(sender_conn) : 0;
-    if (!sender_netid)
-    {
-        Msg("![xrRazom][idspace] lease refill from an unregistered connection — ignored");
-        return;
-    }
+    const u64 sender_netid = up.sender;
     if (sender_netid != claimed)
         Msg("![xrRazom][idspace] lease refill claims netid %llu but the sender is %llu — using the sender",
             claimed, sender_netid);

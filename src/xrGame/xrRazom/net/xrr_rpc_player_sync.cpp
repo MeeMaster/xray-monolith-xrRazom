@@ -31,6 +31,8 @@
 #include "Level.h"
 #include "ai_object_location.h"
 #include "Inventory.h"
+#include "Weapon.h"
+#include "WeaponKnife.h"
 #include "ai_space.h"
 #include "script_engine.h"
 #include "alife_simulator.h"
@@ -39,10 +41,10 @@
 #include "xrServer_Objects_ALife_Items.h"
 #include <steam/isteamnetworkingsockets.h>
 
-static void relay_reliable_to_others(XrrNetManager* mgr, HSteamNetConnection sender,
+static void relay_reliable_to_others(XrrHost& host, HSteamNetConnection sender,
                                      const xr_vector<u8>& raw)
 {
-    mgr->relay_raw_reliable_except(sender, raw);
+    host.net.relay_raw_reliable_except(sender, raw);
 }
 
 // One-way lag, sizing the avatar's CrPr prediction steps.
@@ -59,10 +61,10 @@ static u32 gns_lag_ms(HSteamNetConnection sender)
     return 0;
 }
 
-static CObject* resolve_dummy_object(XrrNetManager* mgr, u64 sender_netid, const char* tag)
+static CObject* resolve_dummy_object(XrrNetManager& net, u64 sender_netid, const char* tag)
 {
     auto& logged = xrr_player_sync_state().no_avatar_logged;
-    const u16 avatar_id = mgr->dummies().avatar_id(sender_netid);
+    const u16 avatar_id = net.dummies().avatar_id(sender_netid);
     if (avatar_id == u16(-1))
     {
         if (logged.insert({ sender_netid, tag }).second)
@@ -78,37 +80,11 @@ static CObject* resolve_dummy_object(XrrNetManager* mgr, u64 sender_netid, const
 
 // PLAYER_STATE
 
-static void finish_player_state(XrrNetManager* mgr, HSteamNetConnection sender,
-                                const xr_vector<u8>& raw, u64 sender_netid,
-                                u16 mask, const Fvector& pos, float body_yaw,
-                                float torso_yaw, float health, float radiation)
+struct PlayerStateSample
 {
-    if (mgr->is_host())
-    {
-        mgr->relay_player_state_to_all_except(sender, raw);
-
-        const xr_string& nick = mgr->get_player_manager()->peer_nickname(sender_netid);
-        mgr->peer_db().capture_player_state(nick.c_str(), mask,
-            pos, body_yaw, torso_yaw, health, radiation);
-    }
-
-    // Not while a restore is pending: empty equipment would wipe the host's PeerDb.
-    if (!mgr->is_host() && !xrr_player_sync_state().sent_initial_full_to_host)
-    {
-        if (!mgr->pending_restore().has_pending())
-        {
-            xrr_player_sync_state().sent_initial_full_to_host = true;
-            xrr_player_sync_send_full(mgr, /*to_netid (unused on peer)*/ 0);
-        }
-    }
-}
-
-static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
-                                const xr_vector<u8>& raw)
-{
-    u64 sender_netid = rd.r_u64();
-    u16 seq  = rd.r_u16();
-    u16 mask = rd.r_u16();
+    u64 sender_netid = 0;
+    u16 seq  = 0;
+    u16 mask = 0;
 
     Fvector pos{ 0, 0, 0 };
     Fvector vel{ 0, 0, 0 };
@@ -120,231 +96,330 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     bool have_vel = false;
 
     Fvector     phys_lin_vel { 0, 0, 0 };
-    Fquaternion phys_quat;   phys_quat.x = phys_quat.y = phys_quat.z = 0.f; phys_quat.w = 1.f;
+    Fquaternion phys_quat;
     bool        have_phys = false;
 
-    if (mask & AI_POS)
-        pos = rd.r_vec3();
-    if (mask & AI_YAW)
-        body_yaw = rd.r_f32();
-    if (mask & AI_AIM)
+    void read(XrrReader& rd)
     {
-        torso_yaw = rd.r_f32();
-        torso_pitch = rd.r_f32();
-    }
-    if (mask & AI_HEALTH)
-        health = rd.r_f32();
-    if (mask & AI_FLAGS)
-    {
-        flags  = rd.r_u8();
-        slot   = rd.r_u8();
-        mstate = rd.r_u32();   // PLAYER_STATE-only extension of the AI_FLAGS slice
-    }
-    if (mask & AI_WEAPON_STATE)
-    {
-        weapon_state    = rd.r_u8();
-        weapon_substate = rd.r_u8();
-    }
-    if (mask & PLAYER_RADIATION)
-        radiation = rd.r_f32();
-    if (mask & PLAYER_LEAN)
-        torso_roll = rd.r_f32();
-    if (mask & PLAYER_VEL)
-    {
-        vel = rd.r_vec3();
-        have_vel = true;
-    }
-    if (mask & PLAYER_PHYS)
-    {
-        phys_lin_vel = rd.r_vec3();
-        phys_quat    = rd.r_quat();
-        have_phys = true;
-    }
+        phys_quat.x = phys_quat.y = phys_quat.z = 0.f; phys_quat.w = 1.f;
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
+        sender_netid = rd.r_u64();
+        seq  = rd.r_u16();
+        mask = rd.r_u16();
 
+        if (mask & AI_POS)
+            pos = rd.r_vec3();
+        if (mask & AI_YAW)
+            body_yaw = rd.r_f32();
+        if (mask & AI_AIM)
+        {
+            torso_yaw = rd.r_f32();
+            torso_pitch = rd.r_f32();
+        }
+        if (mask & AI_HEALTH)
+            health = rd.r_f32();
+        if (mask & AI_FLAGS)
+        {
+            flags  = rd.r_u8();
+            slot   = rd.r_u8();
+            mstate = rd.r_u32();   // PLAYER_STATE-only extension of the AI_FLAGS slice
+        }
+        if (mask & AI_WEAPON_STATE)
+        {
+            weapon_state    = rd.r_u8();
+            weapon_substate = rd.r_u8();
+        }
+        if (mask & PLAYER_RADIATION)
+            radiation = rd.r_f32();
+        if (mask & PLAYER_LEAN)
+            torso_roll = rd.r_f32();
+        if (mask & PLAYER_VEL)
+        {
+            vel = rd.r_vec3();
+            have_vel = true;
+        }
+        if (mask & PLAYER_PHYS)
+        {
+            phys_lin_vel = rd.r_vec3();
+            phys_quat    = rd.r_quat();
+            have_phys = true;
+        }
+    }
+};
+
+// true = applied to a live avatar; only then is the sample passed on.
+static bool apply_player_state(XrrNetManager& net, HSteamNetConnection sender,
+                               const PlayerStateSample& sample)
+{
     CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
-        resolve_dummy_object(mgr, sender_netid, "PLAYER_STATE"));
+        resolve_dummy_object(net, sample.sender_netid, "PLAYER_STATE"));
     // A stale sample is neither applied nor relayed, bar the join seed's weapon state,
     // which no later sample carries.
-    if (avatar && !avatar->accept_state_seq(seq))
+    if (avatar && !avatar->accept_state_seq(sample.seq))
     {
-        if ((mask & AI_WEAPON_STATE) && avatar->g_Alive())
-            avatar->apply_weapon_state(weapon_state, weapon_substate);
-        return;
+        if ((sample.mask & AI_WEAPON_STATE) && avatar->g_Alive())
+            avatar->apply_weapon_state(sample.weapon_state, sample.weapon_substate);
+        return false;
     }
 
     // Before the alive test: the wounded tracker also runs before the avatar spawns.
-    if (mask & AI_FLAGS)
-        xrr_wounded_observe(sender_netid, (mstate & XRR_MSTATE_WOUNDED) != 0);
+    if (sample.mask & AI_FLAGS)
+        xrr_wounded_observe(sample.sender_netid, (sample.mstate & XRR_MSTATE_WOUNDED) != 0);
 
-    if (!avatar || !avatar->g_Alive()) return;
+    if (!avatar || !avatar->g_Alive()) return false;
 
-    avatar->apply_player_state(mask, pos, body_yaw, torso_yaw, torso_pitch,
-                               torso_roll, health, mstate, flags, slot,
-                               have_vel, vel,
-                               have_phys, phys_quat, phys_lin_vel,
+    avatar->apply_player_state(sample.mask, sample.pos, sample.body_yaw, sample.torso_yaw, sample.torso_pitch,
+                               sample.torso_roll, sample.health, sample.mstate, sample.flags, sample.slot,
+                               sample.have_vel, sample.vel,
+                               sample.have_phys, sample.phys_quat, sample.phys_lin_vel,
                                gns_lag_ms(sender));
-    if (mask & AI_WEAPON_STATE)
-        avatar->apply_weapon_state(weapon_state, weapon_substate);
-    finish_player_state(mgr, sender, raw, sender_netid, mask, pos, body_yaw,
-                        torso_yaw, health, radiation);
+    if (sample.mask & AI_WEAPON_STATE)
+        avatar->apply_weapon_state(sample.weapon_state, sample.weapon_substate);
+    return true;
+}
+
+static void finish_player_state(XrrHost& host, HSteamNetConnection sender,
+                                const xr_vector<u8>& raw, const PlayerStateSample& sample)
+{
+    host.net.relay_player_state_to_all_except(sender, raw);
+
+    const xr_string& nick = host.net.get_player_manager()->peer_nickname(sample.sender_netid);
+    host.net.peer_db().capture_player_state(nick.c_str(), sample.mask,
+        sample.pos, sample.body_yaw, sample.torso_yaw, sample.health, sample.radiation);
+}
+
+static void handle_player_state(XrrUp& up)
+{
+    PlayerStateSample sample;
+    sample.read(up.rd);
+    if (!g_pGameLevel) return;
+
+    if (apply_player_state(up.host.net, up.conn, sample))
+        finish_player_state(up.host, up.conn, up.raw, sample);
+}
+
+static void handle_player_state(XrrDown& down)
+{
+    PlayerStateSample sample;
+    sample.read(down.rd);
+    if (!g_pGameLevel) return;
+
+    if (!apply_player_state(down.peer.net, down.conn, sample)) return;
+
+    // Not while a restore is pending: empty equipment would wipe the host's PeerDb.
+    if (!xrr_player_sync_state().sent_initial_full_to_host)
+    {
+        if (!down.peer.net.pending_restore().has_pending())
+        {
+            xrr_player_sync_state().sent_initial_full_to_host = true;
+            xrr_player_sync_send_full(/*to_netid (unused on peer)*/ 0);
+        }
+    }
 }
 
 // PLAYER_EQUIPPED
 
-static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
-                                   const xr_vector<u8>& raw)
+struct PlayerEquipped
 {
-    u64        sender_netid    = rd.r_u64();
-    XrrStrView visual_sv       = rd.r_str();
-    XrrStrView armor_sv        = rd.r_str();
-    XrrStrView weapon_sv       = rd.r_str();
-    u8         active_slot     = rd.r_u8();
-    u8         addon_state     = rd.r_u8();
-    const u16  device_id       = rd.r_u16();
-    u8         fire_mode_index = rd.r_u8();
-    u8         gl_mode         = rd.r_u8();
-    u8         lights          = rd.r_u8();
+    u64       sender_netid = 0;
+    xr_string visual, armor, weapon, helmet;
+    u8        active_slot = 0, addon_state = 0, fire_mode_index = 0, gl_mode = 0, lights = 0;
+    u16       device_id = 0;
+    u16       weapon_item_id = 0, outfit_item_id = 0, helmet_item_id = 0,
+              torch_item_id = 0, worn_light_id = 0;
 
-    // Item ids: 0xFFFF = slot empty. A short packet is dropped whole rather than
-    // read as "naked".
-    XrrStrView helmet_sv      = rd.r_str();
-    const u16  weapon_item_id = rd.r_u16();
-    const u16  outfit_item_id = rd.r_u16();
-    const u16  helmet_item_id = rd.r_u16();
-    const u16  torch_item_id  = rd.r_u16();
-    const u16  worn_light_id  = rd.r_u16();
-    if (!rd.good())
+    bool read(XrrReader& rd)
     {
-        Msg("![xrRazom] PLAYER_EQUIPPED from %llu: short packet — dropped", sender_netid);
-        return;
-    }
-    xr_string helmet(helmet_sv.ptr, helmet_sv.len);
+        sender_netid               = rd.r_u64();
+        XrrStrView visual_sv       = rd.r_str();
+        XrrStrView armor_sv        = rd.r_str();
+        XrrStrView weapon_sv       = rd.r_str();
+        active_slot                = rd.r_u8();
+        addon_state                = rd.r_u8();
+        device_id                  = rd.r_u16();
+        fire_mode_index            = rd.r_u8();
+        gl_mode                    = rd.r_u8();
+        lights                     = rd.r_u8();
 
-    xr_string visual  (visual_sv.ptr,    visual_sv.len);
-    xr_string armor   (armor_sv.ptr,     armor_sv.len);
-    xr_string weapon  (weapon_sv.ptr,    weapon_sv.len);
-
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-
-    mgr->dummies().set_armor(sender_netid, armor.c_str());
-
-    u16 avatar_id = mgr->dummies().avatar_id(sender_netid);
-    if (avatar_id != u16(-1))
-    {
-        if (CObject* obj = Level().Objects.net_Find(avatar_id))
+        // Item ids: 0xFFFF = slot empty. A short packet is dropped whole rather than
+        // read as "naked".
+        XrrStrView helmet_sv = rd.r_str();
+        weapon_item_id       = rd.r_u16();
+        outfit_item_id       = rd.r_u16();
+        helmet_item_id       = rd.r_u16();
+        torch_item_id        = rd.r_u16();
+        worn_light_id        = rd.r_u16();
+        if (!rd.good())
         {
-            // The setup drain runs after RPC dispatch in the same tick and would
-            // replay an older deferred snapshot on top of this one.
-            mgr->dummies().clear_deferred_equipped(sender_netid);
-
-            if (CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(obj))
-                avatar->apply_equipped(visual.c_str(), weapon.c_str(),
-                                       active_slot, addon_state,
-                                       fire_mode_index, gl_mode,
-                                       device_id, lights,
-                                       weapon_item_id, outfit_item_id, helmet_item_id,
-                                       torch_item_id, worn_light_id);
-            else
-                Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-avatar '%s' — dropped",
-                    avatar_id, sender_netid, obj->cNameSect().c_str());
+            Msg("![xrRazom] PLAYER_EQUIPPED from %llu: short packet — dropped", sender_netid);
+            return false;
         }
-        else
-        {
-            mgr->dummies().defer_player_equipped(sender_netid,
-                visual.c_str(), weapon.c_str(), active_slot,
-                lights, device_id,
-                addon_state, fire_mode_index, gl_mode, weapon_item_id,
-                outfit_item_id, helmet_item_id, torch_item_id, worn_light_id);
-        }
-    }
-    else if (!mgr->is_host())
-    {
-        mgr->dummies().defer_player_equipped(sender_netid,
-            visual.c_str(), weapon.c_str(), active_slot,
-            lights, device_id,
-            addon_state, fire_mode_index, gl_mode, weapon_item_id,
-            outfit_item_id, helmet_item_id, torch_item_id, worn_light_id);
-    }
+        helmet.assign(helmet_sv.ptr, helmet_sv.len);
 
-    if (mgr->is_host())
-    {
-        relay_reliable_to_others(mgr, sender, raw);
-
-        // The host's world holds the peer's items, so the id names a live object.
-        CObject* device = device_id != u16(-1) ? Level().Objects.net_Find(device_id) : nullptr;
-        xr_string nick = mgr->get_player_manager()->peer_nickname(sender_netid);
-        mgr->peer_db().capture_player_equipped(nick.c_str(),
-            visual.c_str(), armor.c_str(), helmet.c_str(),
-            device ? device->cNameSect().c_str() : "", weapon.c_str(),
-            active_slot, addon_state, static_cast<s8>(fire_mode_index),
-            gl_mode, weapon_item_id, outfit_item_id, helmet_item_id, lights);
+        visual.assign(visual_sv.ptr, visual_sv.len);
+        armor.assign (armor_sv.ptr,  armor_sv.len);
+        weapon.assign(weapon_sv.ptr, weapon_sv.len);
+        return true;
     }
+};
+
+static void defer_player_equipped(XrrNetManager& net, const PlayerEquipped& equipped)
+{
+    net.dummies().defer_player_equipped(equipped.sender_netid,
+        equipped.visual.c_str(), equipped.weapon.c_str(), equipped.active_slot,
+        equipped.lights, equipped.device_id,
+        equipped.addon_state, equipped.fire_mode_index, equipped.gl_mode, equipped.weapon_item_id,
+        equipped.outfit_item_id, equipped.helmet_item_id, equipped.torch_item_id, equipped.worn_light_id);
 }
 
-// PLAYER_GRENADE_THROW: the host mints the missile and relays the re-stamped
-// packet to every peer, the thrower included.
-static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sender,
-                                        const xr_vector<u8>& raw)
+// false = the sender has no avatar id yet.
+static bool apply_player_equipped(XrrNetManager& net, const PlayerEquipped& equipped)
 {
-    u64        sender_netid = rd.r_u64();
-    u32        grenade_id   = rd.r_u32();
-    XrrStrView section      = rd.r_str();
-    const Fvector origin   = rd.r_vec3();
-    const Fvector velocity = rd.r_vec3();
+    net.dummies().set_armor(equipped.sender_netid, equipped.armor.c_str());
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
+    u16 avatar_id = net.dummies().avatar_id(equipped.sender_netid);
+    if (avatar_id == u16(-1)) return false;
+
+    if (CObject* obj = Level().Objects.net_Find(avatar_id))
+    {
+        // The setup drain runs after RPC dispatch in the same tick and would
+        // replay an older deferred snapshot on top of this one.
+        net.dummies().clear_deferred_equipped(equipped.sender_netid);
+
+        if (CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(obj))
+            avatar->apply_equipped(equipped.visual.c_str(), equipped.weapon.c_str(),
+                                   equipped.active_slot, equipped.addon_state,
+                                   equipped.fire_mode_index, equipped.gl_mode,
+                                   equipped.device_id, equipped.lights,
+                                   equipped.weapon_item_id, equipped.outfit_item_id, equipped.helmet_item_id,
+                                   equipped.torch_item_id, equipped.worn_light_id);
+        else
+            Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-avatar '%s' — dropped",
+                avatar_id, equipped.sender_netid, obj->cNameSect().c_str());
+    }
+    else
+        defer_player_equipped(net, equipped);
+    return true;
+}
+
+static void handle_player_equipped(XrrUp& up)
+{
+    PlayerEquipped equipped;
+    if (!equipped.read(up.rd)) return;
+    if (!g_pGameLevel) return;
+
+    XrrNetManager& net = up.host.net;
+    apply_player_equipped(net, equipped);
+
+    relay_reliable_to_others(up.host, up.conn, up.raw);
+
+    // The host's world holds the peer's items, so the id names a live object.
+    CObject* device = equipped.device_id != u16(-1) ? Level().Objects.net_Find(equipped.device_id) : nullptr;
+    xr_string nick = net.get_player_manager()->peer_nickname(equipped.sender_netid);
+    net.peer_db().capture_player_equipped(nick.c_str(),
+        equipped.visual.c_str(), equipped.armor.c_str(), equipped.helmet.c_str(),
+        device ? device->cNameSect().c_str() : "", equipped.weapon.c_str(),
+        equipped.active_slot, equipped.addon_state, static_cast<s8>(equipped.fire_mode_index),
+        equipped.gl_mode, equipped.weapon_item_id, equipped.outfit_item_id, equipped.helmet_item_id, equipped.lights);
+}
+
+static void handle_player_equipped(XrrDown& down)
+{
+    PlayerEquipped equipped;
+    if (!equipped.read(down.rd)) return;
+    if (!g_pGameLevel) return;
+
+    if (!apply_player_equipped(down.peer.net, equipped))
+        defer_player_equipped(down.peer.net, equipped);
+}
+
+// PLAYER_GRENADE_THROW
+struct GrenadeThrowWire
+{
+    u64        sender_netid;
+    u32        grenade_id;
+    XrrStrView section;
+    Fvector    origin;
+    Fvector    velocity;
+
+    void read(XrrReader& rd)
+    {
+        sender_netid = rd.r_u64();
+        grenade_id   = rd.r_u32();
+        section      = rd.r_str();
+        origin       = rd.r_vec3();
+        velocity     = rd.r_vec3();
+    }
+};
+
+static void handle_player_grenade_throw(XrrDown& down)
+{
+    GrenadeThrowWire wire;
+    wire.read(down.rd);
+    if (!g_pGameLevel) return;
 
     char sec_buf[128];
-    xrr_copy_strview(sec_buf, section);
+    xrr_copy_strview(sec_buf, wire.section);
 
-    if (!mgr->is_host() && sender_netid == mgr->get_my_snetid())
+    if (wire.sender_netid == down.peer.net.get_my_snetid())
     {
         // Our own throw relayed back: no avatar of ourselves, the swing already played.
         CGameObject* me = smart_cast<CGameObject*>(Level().CurrentEntity());
         if (!me) return;
 
-        PendingPeerGrenade e;
-        e.section         = sec_buf;
-        e.pos             = origin;
-        e.vel             = velocity;
-        e.lvid            = me->ai_location().level_vertex_id();
-        e.gvid            = me->ai_location().game_vertex_id();
-        e.entity_id       = 0;
-        e.initiator_id    = me->ID();
-        e.host_grenade_id = grenade_id;
-        mgr->mirrors().enqueue_grenade(std::move(e));
+        PendingPeerGrenade grenade;
+        grenade.section         = sec_buf;
+        grenade.pos             = wire.origin;
+        grenade.vel             = wire.velocity;
+        grenade.lvid            = me->ai_location().level_vertex_id();
+        grenade.gvid            = me->ai_location().game_vertex_id();
+        grenade.entity_id       = 0;
+        grenade.initiator_id    = me->ID();
+        grenade.host_grenade_id = wire.grenade_id;
+        down.peer.net.mirrors().enqueue_grenade(std::move(grenade));
         return;
     }
 
     CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
-        resolve_dummy_object(mgr, sender_netid, "PLAYER_GRENADE_THROW"));
+        resolve_dummy_object(down.peer.net, wire.sender_netid, "PLAYER_GRENADE_THROW"));
     if (!avatar) return;
 
-    if (!mgr->is_host())
-    {
-        // Relayed by the host, so grenade_id is the host's id.
-        avatar->apply_grenade_throw(sec_buf, grenade_id, origin, velocity);
-        return;
-    }
+    // Relayed by the host, so grenade_id is the host's id.
+    avatar->apply_grenade_throw(sec_buf, wire.grenade_id, wire.origin, wire.velocity);
+}
+
+// The host mints the missile and relays the re-stamped packet to every peer, the thrower included.
+static void handle_player_grenade_throw(XrrUp& up)
+{
+    GrenadeThrowWire wire;
+    wire.read(up.rd);
+    if (!g_pGameLevel) return;
+
+    XrrNetManager& net          = up.host.net;
+    const u64      sender_netid = wire.sender_netid;
+    const Fvector& origin       = wire.origin;
+    const Fvector& velocity     = wire.velocity;
+
+    char sec_buf[128];
+    xrr_copy_strview(sec_buf, wire.section);
+
+    CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
+        resolve_dummy_object(net, sender_netid, "PLAYER_GRENADE_THROW"));
+    if (!avatar) return;
 
     // Inbound grenade_id is vestigial on the host: the thrower destroyed its fake.
     avatar->drive_throw_pose(sec_buf);
 
     // Nothing retries a failure below; the thrower has already spent its missile.
-    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!a)
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!alife)
     {
         Msg("![xrRazom][grenade] throw by peer %llu (%s) dropped — no a-life; the "
             "thrower's missile is lost", sender_netid, sec_buf);
         return;
     }
 
-    CSE_Abstract* se = a->spawn_item(sec_buf, origin,
+    CSE_Abstract* se = alife->spawn_item(sec_buf, origin,
                                      avatar->ai_location().level_vertex_id(),
                                      avatar->ai_location().game_vertex_id(),
                                      u16(-1), true);
@@ -366,64 +441,71 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
 
     if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
         if (!dyn->m_bOnline)
-            a->add_online(dyn, true);
+            alife->add_online(dyn, true);
 
     // entity_id pre-filled: the drain skips the spawn and only activates the throw.
-    PendingPeerGrenade e;
-    e.section         = sec_buf;
-    e.pos             = origin;
-    e.vel             = velocity;
-    e.lvid            = avatar->ai_location().level_vertex_id();
-    e.gvid            = avatar->ai_location().game_vertex_id();
-    e.entity_id       = u16(host_grenade_id);
-    e.initiator_id    = avatar->ID();
-    e.host_grenade_id = 0;
-    e.since_ms        = Device.dwTimeGlobal;
-    e.since_frame     = Device.dwFrame;
-    mgr->mirrors().enqueue_grenade(std::move(e));
+    PendingPeerGrenade grenade;
+    grenade.section         = sec_buf;
+    grenade.pos             = origin;
+    grenade.vel             = velocity;
+    grenade.lvid            = avatar->ai_location().level_vertex_id();
+    grenade.gvid            = avatar->ai_location().game_vertex_id();
+    grenade.entity_id       = u16(host_grenade_id);
+    grenade.initiator_id    = avatar->ID();
+    grenade.host_grenade_id = 0;
+    grenade.since_ms        = Device.dwTimeGlobal;
+    grenade.since_frame     = Device.dwFrame;
+    net.mirrors().enqueue_grenade(std::move(grenade));
 
     // raw layout: [type:u8][netid:u64][grenade_id:u32][...]
     {
-        xr_vector<u8> relay = raw;
+        xr_vector<u8> relay = up.raw;
         if (relay.size() >= 1 + 8 + 4)
         {
-            u8* p = relay.data() + 1 + 8;
-            p[0] = u8((host_grenade_id      ) & 0xFF);
-            p[1] = u8((host_grenade_id >>  8) & 0xFF);
-            p[2] = u8((host_grenade_id >> 16) & 0xFF);
-            p[3] = u8((host_grenade_id >> 24) & 0xFF);
+            u8* cursor = relay.data() + 1 + 8;
+            cursor[0] = u8((host_grenade_id      ) & 0xFF);
+            cursor[1] = u8((host_grenade_id >>  8) & 0xFF);
+            cursor[2] = u8((host_grenade_id >> 16) & 0xFF);
+            cursor[3] = u8((host_grenade_id >> 24) & 0xFF);
         }
         // Excluding no connection reaches the thrower too.
-        mgr->relay_raw_reliable_except(k_HSteamNetConnection_Invalid, relay);
+        net.relay_raw_reliable_except(k_HSteamNetConnection_Invalid, relay);
     }
 }
 
 // PLAYER_DIED
 
-static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
-                               const xr_vector<u8>& raw)
+// false = no avatar for the sender.
+static bool apply_player_died(XrrNetManager& net, u64 sender_netid)
 {
-    u64 sender_netid = rd.r_u64();
-
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-
-    if (mgr->is_host())
-    {
-        // The sampled health stream stops at the sender's AlreadyDie() latch,
-        // so its last value predates the killing blow.
-        const xr_string nick = mgr->get_player_manager()->peer_nickname(sender_netid);
-        if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
-            pd->health = 0.f;
-    }
-
     CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
-        resolve_dummy_object(mgr, sender_netid, "PLAYER_DIED"));
-    if (!avatar) return;
+        resolve_dummy_object(net, sender_netid, "PLAYER_DIED"));
+    if (!avatar) return false;
     avatar->apply_death();
+    return true;
+}
 
-    if (mgr->is_host())
-        mgr->relay_player_state_to_all_except(sender, raw);
+static void handle_player_died(XrrUp& up)
+{
+    u64 sender_netid = up.rd.r_u64();
+    if (!g_pGameLevel) return;
+
+    // The sampled health stream stops at the sender's AlreadyDie() latch,
+    // so its last value predates the killing blow.
+    const xr_string nick = up.host.net.get_player_manager()->peer_nickname(sender_netid);
+    if (PeerPlayerData* pd = up.host.net.peer_db().find(nick.c_str()))
+        pd->health = 0.f;
+
+    if (apply_player_died(up.host.net, sender_netid))
+        relay_reliable_to_others(up.host, up.conn, up.raw);
+}
+
+static void handle_player_died(XrrDown& down)
+{
+    u64 sender_netid = down.rd.r_u64();
+    if (!g_pGameLevel) return;
+
+    apply_player_died(down.peer.net, sender_netid);
 }
 
 // A peer's drop raises no engine drop callback on the host.
@@ -439,8 +521,9 @@ static void raise_peer_item_drop(u16 avatar_id, u16 item_id)
 
 // ITEM_INTENT DROP: a possession change, not a spawn. The dropper already holds
 // the entity, so each arm suppresses its spawn echo.
-void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
+void xrr_handle_player_item_drop(XrrUp& up)
 {
+    XrrReader& rd   = up.rd;
     Fvector pos     = rd.r_vec3();   // non-const: xrr_transfer_item takes its address
     u32   lvid      = rd.r_u32();
     u16   gvid      = rd.r_u16();
@@ -450,18 +533,18 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     XrrItemSnapshot snap;
     if (!snap.read(rd) || snap.section.empty()) return;
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !ai().get_alife()) return;
+    if (!ai().get_alife()) return;
+    XrrNetManager& net = up.host.net;
 
     const u16 item_id = (shared_id <= 0xFFFFu) ? static_cast<u16>(shared_id) : u16(-1);
 
-    const u64 netid     = mgr->get_player_manager()->netid_by_conn(sender);
-    const u16 avatar_id = netid ? mgr->dummies().avatar_id(netid) : u16(-1);
+    const u64 netid     = up.sender;
+    const u16 avatar_id = net.dummies().avatar_id(netid);
 
     if (item_id != u16(-1) && avatar_id != u16(-1)
         && xrr_avatar_holds_item(avatar_id, item_id, snap.section.c_str()))
     {
-        xrr_suppress_world_item(item_id, static_cast<u32>(sender));
+        xrr_suppress_world_item(item_id, static_cast<u32>(up.conn));
         if (xrr_transfer_item(item_id, u16(-1), &pos, &snap, lvid, gvid))
         {
             raise_peer_item_drop(avatar_id, item_id);
@@ -478,14 +561,14 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     if (item_id == u16(-1)) return;
     if (xrr_server_entity(item_id))
     {
-        xrr_restate_item_to_sender(item_id, snap.section.c_str(), static_cast<u32>(sender), "drop");
+        xrr_restate_item_to_sender(item_id, snap.section.c_str(), static_cast<u32>(up.conn), "drop");
         return;
     }
     // A host destroy (turn-in consume) drops the PeerDb row and frees the id
     // before the paired REMOVE: an id the sender neither leases nor reports was destroyed.
-    const xr_string       nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
-    const PeerPlayerData* pd   = nick.empty() ? nullptr : mgr->peer_db().find(nick.c_str());
-    const bool leased = netid && xrr::idspace::host_lease_owner_of(item_id) == netid;
+    const xr_string       nick = net.get_player_manager()->peer_nickname(up.sender);
+    const PeerPlayerData* pd   = net.peer_db().find(nick.c_str());
+    const bool leased = xrr::idspace::host_lease_owner_of(item_id) == netid;
     if (!leased && !(pd && pd->inventory.count(item_id)))
     {
         Msg("![xrRazom][possess] drop: %s(%u) is neither leased to nor reported by the dropper — "
@@ -498,7 +581,7 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     // Client-only fields (remaining_uses, GL round) and the se_object blob.
     xrr_defer_item_props(se->ID, snap);
 
-    xrr_suppress_world_item(static_cast<u16>(se->ID), static_cast<u32>(sender));
+    xrr_suppress_world_item(static_cast<u16>(se->ID), static_cast<u32>(up.conn));
     raise_peer_item_drop(avatar_id, static_cast<u16>(se->ID));
 }
 
@@ -512,30 +595,30 @@ static bool peer_pickup_allowed(lua_State* L, u16 avatar_id, u16 item_id)
     lua_pushnumber(L, avatar_id);
     lua_pushnumber(L, item_id);
     if (!xrr_lua_pcall(L, 2, 1, "xrr_host_peer_pickup_allowed")) return true;
-    const bool r = lua_toboolean(L, -1) != 0;
+    const bool allowed = lua_toboolean(L, -1) != 0;
     lua_pop(L, 1);
-    return r;
+    return allowed;
 }
 
 // ITEM_INTENT TAKE_GROUND arrives before any local take: the ITEM_MOVE this
 // handler states IS the picker's take, so every refusal refuses for everyone.
-void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+void xrr_handle_player_item_pickup(XrrUp& up)
 {
+    XrrReader& rd = up.rd;
     XrrStrView section_sv = rd.r_str();
     const Fvector pickup_pos = rd.r_vec3();
     u32 shared_id = rd.r_u32();
     if (!rd.good()) return;
 
-    auto* mgr = XrrNetManager::get();
     // objects() is protected on the non-const simulator.
     const CALifeSimulator* alife = ai().get_alife();
-    if (!mgr || !mgr->is_host() || !alife) return;
+    if (!alife) return;
 
     char sec_buf[128];
     xrr_copy_strview(sec_buf, section_sv);
 
-    const u64 netid    = mgr->get_player_manager()->netid_by_conn(sender);
-    const u16 avatar_h = netid ? mgr->dummies().avatar_id(netid) : u16(-1);
+    const u64 netid    = up.sender;
+    const u16 avatar_h = up.host.net.dummies().avatar_id(netid);
 
     if (shared_id == 0 || shared_id > 0xFFFFu)
     {
@@ -595,7 +678,7 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
     // client objects.
     if (avatar_h != u16(-1) && (best->m_bOnline || live))
     {
-        if (!peer_pickup_allowed(L, avatar_h, static_cast<u16>(best->ID)))
+        if (!peer_pickup_allowed(up.L, avatar_h, static_cast<u16>(best->ID)))
         {
             Msg("[xrRazom][possess] pickup: %s(%u) vetoed by a host pickup hook — refused",
                 best->s_name.c_str(), best->ID);
@@ -610,8 +693,9 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
         avatar_h, best->m_bOnline ? 1 : 0, live ? 1 : 0);
 }
 
-static void handle_player_inventory(XrrReader& rd, HSteamNetConnection sender)
+static void handle_player_inventory(XrrUp& up)
 {
+    XrrReader& rd  = up.rd;
     u32 money      = rd.r_u32();
     u16 item_count = rd.r_u16();
     xr_vector<PeerInventoryItem> items;
@@ -629,53 +713,41 @@ static void handle_player_inventory(XrrReader& rd, HSteamNetConnection sender)
         qslots[i].assign(sv.ptr, sv.len);
     }
 
-    if (auto* mgr = XrrNetManager::get())
-    {
-        if (mgr->is_host())
-        {
-            xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
-            if (!nick.empty())
-            {
-                mgr->peer_db().store_inventory(nick.c_str(), money, items);
-                mgr->peer_db().capture_quickslots(nick.c_str(), qslots);
+    XrrNetManager& net = up.host.net;
+    xr_string nick = net.get_player_manager()->peer_nickname(up.sender);
+    net.peer_db().store_inventory(nick.c_str(), money, items);
+    net.peer_db().capture_quickslots(nick.c_str(), qslots);
 
-                const u64 netid  = mgr->get_player_manager()->netid_by_conn(sender);
-                const u16 avatar = netid ? mgr->dummies().avatar_id(netid) : u16(-1);
-                const PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
-                if (avatar != u16(-1) && pd)
-                    xrr_promote_reported_lease_bolts(netid, avatar, *pd,
-                                                     static_cast<u32>(sender));
-            }
-        }
-    }
+    const u64 netid  = up.sender;
+    const u16 avatar = net.dummies().avatar_id(netid);
+    const PeerPlayerData* pd = net.peer_db().find(nick.c_str());
+    if (avatar != u16(-1) && pd)
+        xrr_promote_reported_lease_bolts(netid, avatar, *pd,
+                                         static_cast<u32>(up.conn));
 }
 
-static void handle_request_inventory()
+static void handle_request_inventory(XrrDown& down)
 {
-    if (auto* mgr = XrrNetManager::get())
-    {
-        if (!mgr->is_host())
-            xrr_player_inventory_send_now(mgr);
-    }
+    xrr_player_inventory_send_now(&down.peer.net);
 }
 
 static u32 s_inv_remove_noop_lines = 0;
 
 // ITEM_INTENT ADD / REMOVE / MUTATE; the dispatcher has already consumed op.
-void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
+void xrr_handle_inv_item_op(u8 op, XrrUp& up)
 {
+    XrrReader& rd = up.rd;
     const u32 pid = rd.r_u32();
     if (!rd.good()) return;
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
+    XrrNetManager* mgr = &up.host.net;
+    const HSteamNetConnection sender = up.conn;
 
-    xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
-    if (nick.empty()) return;
+    xr_string nick = mgr->get_player_manager()->peer_nickname(up.sender);
 
     // avatar_id is u16(-1) before CLIENT_READY; the entity half is then skipped.
-    const u64 sender_netid = mgr->get_player_manager()->netid_by_conn(sender);
-    const u16 avatar_id    = sender_netid ? mgr->dummies().avatar_id(sender_netid) : u16(-1);
+    const u64 sender_netid = up.sender;
+    const u16 avatar_id    = mgr->dummies().avatar_id(sender_netid);
     const u16 item_id      = (pid <= 0xFFFFu) ? static_cast<u16>(pid) : u16(-1);
 
     switch (op)
@@ -786,28 +858,19 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
     }
 }
 
-static void handle_player_quickslots(XrrReader& rd, HSteamNetConnection sender)
+static void handle_player_quickslots(XrrUp& up)
 {
     xr_string slots[4];
-    for (int i = 0; i < 4 && rd.good(); ++i)
+    for (int i = 0; i < 4 && up.rd.good(); ++i)
     {
-        XrrStrView sv = rd.r_str();
+        XrrStrView sv = up.rd.r_str();
         slots[i].assign(sv.ptr, sv.len);
     }
-    if (auto* mgr = XrrNetManager::get())
-    {
-        if (mgr->is_host())
-        {
-            xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
-            if (!nick.empty())
-            {
-                mgr->peer_db().capture_quickslots(nick.c_str(), slots);
-                Msg("[xrRazom] PLAYER_QUICKSLOTS from %s: [%s] [%s] [%s] [%s]",
-                    nick.c_str(), slots[0].c_str(), slots[1].c_str(),
-                    slots[2].c_str(), slots[3].c_str());
-            }
-        }
-    }
+    xr_string nick = up.host.net.get_player_manager()->peer_nickname(up.sender);
+    up.host.net.peer_db().capture_quickslots(nick.c_str(), slots);
+    Msg("[xrRazom] PLAYER_QUICKSLOTS from %s: [%s] [%s] [%s] [%s]",
+        nick.c_str(), slots[0].c_str(), slots[1].c_str(),
+        slots[2].c_str(), slots[3].c_str());
 }
 
 // PEER_ANIM
@@ -816,21 +879,21 @@ static void handle_player_quickslots(XrrReader& rd, HSteamNetConnection sender)
 static bool any_ready_peer(XrrNetManager* mgr)
 {
     XrrPlayerManager* players = mgr->get_player_manager();
-    for (const auto& p : players->peers())
-        if (players->is_ready(p.netid)) return true;
+    for (const auto& info : players->peers())
+        if (players->is_ready(info.netid)) return true;
     return false;
 }
 
 static void send_peer_anim(XrrNetManager* mgr, pcstr motion, u8 flags, float duration,
                            pcstr sound, pcstr item_section)
 {
-    XrrWriter w;
-    w.w_u64(mgr->get_my_snetid());
-    w.w_str(motion);
-    w.w_u8(flags);
-    w.w_f32(duration);
-    w.w_str(sound ? sound : "");
-    w.w_str(item_section ? item_section : "");
+    XrrWriter writer;
+    writer.w_u64(mgr->get_my_snetid());
+    writer.w_str(motion);
+    writer.w_u8(flags);
+    writer.w_f32(duration);
+    writer.w_str(sound ? sound : "");
+    writer.w_str(item_section ? item_section : "");
 
     // No ack on this channel: this line is the only send record.
     const char* drop = mgr->is_host()
@@ -840,7 +903,7 @@ static void send_peer_anim(XrrNetManager* mgr, pcstr motion, u8 flags, float dur
         drop[0] ? "!" : "", motion ? motion : "", (u32)flags, duration,
         item_section ? item_section : "", sound ? sound : "", drop);
 
-    mgr->send_up_or_fanout(XrrMsgType::PEER_ANIM, w.buf);
+    mgr->send_up_or_fanout(XrrMsgType::PEER_ANIM, writer.buf);
 }
 
 void xrr_player_send_anim(XrrNetManager* mgr, pcstr motion, float duration, pcstr sound)
@@ -875,8 +938,8 @@ void xrr_player_send_phased(XrrNetManager* mgr, pcstr base, XrrGestureEdge edge)
     send_peer_anim(mgr, base, xrr_phased_flags(edge), 0.f, "", "");
 }
 
-static void handle_peer_anim(XrrReader& rd, HSteamNetConnection sender,
-                             const xr_vector<u8>& raw)
+// false = no live avatar for the sender.
+static bool apply_peer_anim(XrrNetManager& net, XrrReader& rd)
 {
     u64        sender_netid = rd.r_u64();
     XrrStrView motion      = rd.r_str();
@@ -885,16 +948,15 @@ static void handle_peer_anim(XrrReader& rd, HSteamNetConnection sender,
     XrrStrView sound        = rd.r_str();
     XrrStrView item_sv     = rd.r_str();
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
+    if (!g_pGameLevel) return false;
 
     CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
-        resolve_dummy_object(mgr, sender_netid, "PEER_ANIM"));
+        resolve_dummy_object(net, sender_netid, "PEER_ANIM"));
     if (!avatar || !avatar->g_Alive())
     {
         Msg("![xrRazom][peer-anim] recv '%.*s' from %llu dropped - avatar %s",
             (int)motion.len, motion.ptr, sender_netid, avatar ? "dead" : "missing");
-        return;
+        return false;
     }
 
     char motion_buf[128];
@@ -910,34 +972,23 @@ static void handle_peer_anim(XrrReader& rd, HSteamNetConnection sender,
         const xr_string sound_name(sound.ptr, sound.len);
         xrr_world_play_sound_at(sound_name.c_str(), avatar->Position(), avatar->ID());
     }
+    return true;
+}
 
-    if (mgr->is_host())
-        relay_reliable_to_others(mgr, sender, raw);
+static void handle_peer_anim(XrrUp& up)
+{
+    if (apply_peer_anim(up.host.net, up.rd))
+        relay_reliable_to_others(up.host, up.conn, up.raw);
+}
+
+static void handle_peer_anim(XrrDown& down)
+{
+    apply_peer_anim(down.peer.net, down.rd);
 }
 
 // PEER_PUSH: applied only to an AFK actor; the next PLAYER_STATE carries the displacement.
-static void handle_peer_push(XrrReader& rd)
+static void apply_peer_push(float dx, float dz)
 {
-    const u64   target_netid = rd.r_u64();
-    const float dx           = rd.r_f32();
-    const float dz           = rd.r_f32();
-
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-
-    if (target_netid != mgr->get_my_snetid())
-    {
-        if (mgr->is_host())
-        {
-            XrrWriter w;
-            w.w_u64(target_netid);
-            w.w_f32(dx);
-            w.w_f32(dz);
-            mgr->send_rpc_to(target_netid, XrrMsgType::PEER_PUSH, w.buf);
-        }
-        return;
-    }
-
     if (!xrr_player_sync_is_afk()) return;
 
     CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
@@ -959,6 +1010,38 @@ static void handle_peer_push(XrrReader& rd)
     st.push_residual_ms = PUSH_RESIDUAL_MS;
 }
 
+static void handle_peer_push(XrrUp& up)
+{
+    const u64   target_netid = up.rd.r_u64();
+    const float dx           = up.rd.r_f32();
+    const float dz           = up.rd.r_f32();
+
+    if (!g_pGameLevel) return;
+
+    if (target_netid != up.host.net.get_my_snetid())
+    {
+        XrrWriter writer;
+        writer.w_u64(target_netid);
+        writer.w_f32(dx);
+        writer.w_f32(dz);
+        up.host.net.send_rpc_to(target_netid, XrrMsgType::PEER_PUSH, writer.buf);
+        return;
+    }
+    apply_peer_push(dx, dz);
+}
+
+static void handle_peer_push(XrrDown& down)
+{
+    const u64   target_netid = down.rd.r_u64();
+    const float dx           = down.rd.r_f32();
+    const float dz           = down.rd.r_f32();
+
+    if (!g_pGameLevel) return;
+
+    if (target_netid != down.peer.net.get_my_snetid()) return;
+    apply_peer_push(dx, dz);
+}
+
 // MONEY_TRANSFER. nick is borrowed from the local nickname or the message
 // buffer, both of which outlive the write.
 struct XrrMoneyWire
@@ -969,13 +1052,13 @@ struct XrrMoneyWire
     XrrStrView nick         { "", 0 };  // sender's display name; empty on a refund
     u32        amount       { 0 };
 
-    void write(XrrWriter& w) const
+    void write(XrrWriter& writer) const
     {
-        w.w_u8(kind);
-        w.w_u64(sender_netid);
-        w.w_u64(target_netid);
-        w.w_str(nick);
-        w.w_u32(amount);
+        writer.w_u8(kind);
+        writer.w_u64(sender_netid);
+        writer.w_u64(target_netid);
+        writer.w_str(nick);
+        writer.w_u32(amount);
     }
 
     bool read(XrrReader& rd)
@@ -989,9 +1072,59 @@ struct XrrMoneyWire
     }
 };
 
-u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amount)
+// The host's own sends have no refund leg, so the target is checked before deducting.
+static u32 host_send_money(XrrHost& host, CActor* actor, u32 have, u64 target_netid, u32 amount)
 {
-    if (!mgr->is_session_active() || !g_pGameLevel) return 0;
+    if (target_netid == 0 || target_netid == host.net.get_my_snetid())
+    {
+        Msg("![xrRazom][money] host send-to-self ignored");
+        return 0;
+    }
+    const XrrPlayerManager::PeerInfo* target = nullptr;
+    for (const auto& info : host.net.get_player_manager()->peers())
+        if (info.netid == target_netid) { target = &info; break; }
+    if (!target)
+    {
+        Msg("![xrRazom][money] send: peer %llu not connected — nothing sent", target_netid);
+        return 0;
+    }
+
+    actor->set_money(have - amount, true);
+
+    XrrMoneyWire wire;                 // sender_netid stays 0: the host is sending
+    wire.target_netid = target_netid;
+    wire.nick         = xrr_str_view(host.net.get_nickname());
+    wire.amount       = amount;
+
+    XrrWriter writer;
+    wire.write(writer);
+    host.net.send_rpc_to_conn(target->conn, XrrMsgType::MONEY_TRANSFER, writer.buf);
+    Msg("[xrRazom][money] sent %u to peer %llu (host sender)", amount, target_netid);
+    return amount;
+}
+
+static u32 peer_send_money(XrrPeer& peer, CActor* actor, u32 have, u64 target_netid, u32 amount)
+{
+    actor->set_money(have - amount, true);
+
+    XrrMoneyWire wire;
+    wire.sender_netid = peer.net.get_my_snetid();
+    wire.target_netid = target_netid;
+    wire.nick         = xrr_str_view(peer.net.get_nickname());
+    wire.amount       = amount;
+
+    XrrWriter writer;
+    wire.write(writer);
+    peer.net.send_to_host_reliable(XrrMsgType::MONEY_TRANSFER, writer.buf);
+    Msg("[xrRazom][money] sent %u to %llu (via host)", amount, target_netid);
+    return amount;
+}
+
+u32 xrr_player_send_money_transfer(u64 target_netid, u32 amount)
+{
+    XrrHost* host = xrr_host();
+    XrrPeer* peer = host ? nullptr : xrr_peer();
+    if ((!host && !peer) || !g_pGameLevel) return 0;
     if (amount == 0) return 0;
 
     CActor* actor = smart_cast<CActor*>(Level().CurrentEntity());
@@ -1001,50 +1134,8 @@ u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amo
     if (have == 0) return 0;
     if (amount > have) amount = have;   // overdraft sends everything
 
-    if (mgr->is_host())
-    {
-        // The host's own sends have no refund leg, so the target is checked before deducting.
-        if (target_netid == 0 || target_netid == mgr->get_my_snetid())
-        {
-            Msg("![xrRazom][money] host send-to-self ignored");
-            return 0;
-        }
-        const XrrPlayerManager::PeerInfo* target = nullptr;
-        for (const auto& p : mgr->get_player_manager()->peers())
-            if (p.netid == target_netid) { target = &p; break; }
-        if (!target)
-        {
-            Msg("![xrRazom][money] send: peer %llu not connected — nothing sent", target_netid);
-            return 0;
-        }
-
-        actor->set_money(have - amount, true);
-
-        XrrMoneyWire m;                 // sender_netid stays 0: the host is sending
-        m.target_netid = target_netid;
-        m.nick         = xrr_str_view(mgr->get_nickname());
-        m.amount       = amount;
-
-        XrrWriter w;
-        m.write(w);
-        mgr->send_rpc_to_conn(target->conn, XrrMsgType::MONEY_TRANSFER, w.buf);
-        Msg("[xrRazom][money] sent %u to peer %llu (host sender)", amount, target_netid);
-        return amount;
-    }
-
-    actor->set_money(have - amount, true);
-
-    XrrMoneyWire m;
-    m.sender_netid = mgr->get_my_snetid();
-    m.target_netid = target_netid;
-    m.nick         = xrr_str_view(mgr->get_nickname());
-    m.amount       = amount;
-
-    XrrWriter w;
-    m.write(w);
-    mgr->send_to_host_reliable(XrrMsgType::MONEY_TRANSFER, w.buf);
-    Msg("[xrRazom][money] sent %u to %llu (via host)", amount, target_netid);
-    return amount;
+    return host ? host_send_money(*host, actor, have, target_netid, amount)
+                : peer_send_money(*peer, actor, have, target_netid, amount);
 }
 
 static void credit_local_actor_money(u32 amount)
@@ -1059,90 +1150,110 @@ static void credit_local_actor_money(u32 amount)
     actor->set_money(actor->get_money() + (amount < room ? amount : room), true);
 }
 
-static void handle_money_transfer(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+static void receive_money(lua_State* L, const XrrMoneyWire& wire)
 {
-    XrrMoneyWire m;
-    if (!m.read(rd) || m.amount == 0) return;
-
-    auto* mgr = XrrNetManager::get();
-    if (!mgr) return;
-
-    if (m.kind == XRR_MONEY_REFUND)
+    credit_local_actor_money(wire.amount);
+    if (L)
     {
-        credit_local_actor_money(m.amount);
-        if (L)
-        {
-            lua_pushnumber(L, m.amount);
-            xrr_lua_call_safe(L, "OnMoneyRefunded", 1);
-        }
-        Msg("[xrRazom][money] refunded %u (target %llu unreachable)", m.amount, m.target_netid);
-        return;
-    }
-
-    const auto notify_received = [&]()
-    {
-        if (!L) return;
-        lua_pushlstring(L, m.nick.ptr, m.nick.len);
-        lua_pushnumber(L, m.amount);
+        lua_pushlstring(L, wire.nick.ptr, wire.nick.len);
+        lua_pushnumber(L, wire.amount);
         xrr_lua_call_safe(L, "OnMoneyReceived", 2);
-    };
-
-    if (mgr->is_host())
-    {
-        if (m.target_netid == 0 || m.target_netid == mgr->get_my_snetid())
-        {
-            credit_local_actor_money(m.amount);
-            notify_received();
-            Msg("[xrRazom][money] received %u from %llu", m.amount, m.sender_netid);
-            return;
-        }
-
-        for (const auto& p : mgr->get_player_manager()->peers())
-        {
-            if (p.netid != m.target_netid) continue;
-            XrrWriter w;
-            m.write(w);
-            mgr->send_rpc_to_conn(p.conn, XrrMsgType::MONEY_TRANSFER, w.buf);
-            Msg("[xrRazom][money] relayed %u: %llu -> %llu",
-                m.amount, m.sender_netid, m.target_netid);
-            return;
-        }
-
-        // Target left between the sender's confirm and this receipt.
-        XrrMoneyWire back;
-        back.kind         = XRR_MONEY_REFUND;
-        back.target_netid = m.target_netid;
-        back.amount       = m.amount;
-
-        XrrWriter w;
-        back.write(w);
-        mgr->send_rpc_to_conn(sender, XrrMsgType::MONEY_TRANSFER, w.buf);
-        Msg("![xrRazom][money] target %llu not connected — refunded %u to %llu",
-            m.target_netid, m.amount, m.sender_netid);
-        return;
     }
-
-    credit_local_actor_money(m.amount);
-    notify_received();
-    Msg("[xrRazom][money] received %u from %llu", m.amount, m.sender_netid);
+    Msg("[xrRazom][money] received %u from %llu", wire.amount, wire.sender_netid);
 }
 
-static void handle_actor_shots(XrrReader& rd, HSteamNetConnection sender,
-                               const xr_vector<u8>& raw)
+static void host_money_send(XrrUp& up, const XrrMoneyWire& wire)
 {
-    u64 sender_netid = rd.r_u64();
-    u8  shells       = rd.r_u8();
-    const Fvector fire_pos = rd.r_vec3();
-    const Fvector fire_dir = rd.r_vec3();
-    if (!rd.good()) return;
+    XrrNetManager& net = up.host.net;
+    if (wire.target_netid == 0 || wire.target_netid == net.get_my_snetid())
+    {
+        receive_money(up.L, wire);
+        return;
+    }
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
+    for (const auto& info : net.get_player_manager()->peers())
+    {
+        if (info.netid != wire.target_netid) continue;
+        XrrWriter writer;
+        wire.write(writer);
+        net.send_rpc_to_conn(info.conn, XrrMsgType::MONEY_TRANSFER, writer.buf);
+        Msg("[xrRazom][money] relayed %u: %llu -> %llu",
+            wire.amount, wire.sender_netid, wire.target_netid);
+        return;
+    }
 
-    if (mgr->is_host())
-        relay_reliable_to_others(mgr, sender, raw);
+    // Target left between the sender's confirm and this receipt.
+    XrrMoneyWire back;
+    back.kind         = XRR_MONEY_REFUND;
+    back.target_netid = wire.target_netid;
+    back.amount       = wire.amount;
 
-    CObject* dummy_obj = resolve_dummy_object(mgr, sender_netid, "ACTOR_SHOTS");
+    XrrWriter writer;
+    back.write(writer);
+    net.send_rpc_to_conn(up.conn, XrrMsgType::MONEY_TRANSFER, writer.buf);
+    Msg("![xrRazom][money] target %llu not connected — refunded %u to %llu",
+        wire.target_netid, wire.amount, wire.sender_netid);
+}
+
+static void handle_money_transfer(XrrUp& up)
+{
+    XrrMoneyWire wire;
+    if (!wire.read(up.rd) || wire.amount == 0) return;
+
+    // A refund only travels host -> peer.
+    if (wire.kind == XRR_MONEY_REFUND)
+    {
+        Msg("![xrRazom][RPC] %s sub %u has no case on the %s — dropped", "MONEY_XFER", u32(wire.kind), "host");
+        return;
+    }
+    host_money_send(up, wire);
+}
+
+static void handle_money_transfer(XrrDown& down)
+{
+    XrrMoneyWire wire;
+    if (!wire.read(down.rd) || wire.amount == 0) return;
+
+    lua_State* L = down.L;
+    if (wire.kind != XRR_MONEY_REFUND)
+    {
+        receive_money(L, wire);
+        return;
+    }
+    credit_local_actor_money(wire.amount);
+    if (L)
+    {
+        lua_pushnumber(L, wire.amount);
+        xrr_lua_call_safe(L, "OnMoneyRefunded", 1);
+    }
+    Msg("[xrRazom][money] refunded %u (target %llu unreachable)", wire.amount, wire.target_netid);
+}
+
+struct ActorShotsWire
+{
+    u64     sender_netid;
+    u8      shells;
+    Fvector fire_pos;
+    Fvector fire_dir;
+
+    bool read(XrrReader& rd)
+    {
+        sender_netid = rd.r_u64();
+        shells       = rd.r_u8();
+        fire_pos     = rd.r_vec3();
+        fire_dir     = rd.r_vec3();
+        return rd.good();
+    }
+};
+
+static void apply_actor_shots(XrrNetManager* mgr, const ActorShotsWire& shots)
+{
+    const u64     sender_netid = shots.sender_netid;
+    const u8      shells       = shots.shells;
+    const Fvector& fire_pos    = shots.fire_pos;
+    const Fvector& fire_dir    = shots.fire_dir;
+
+    CObject* dummy_obj = resolve_dummy_object(*mgr, sender_netid, "ACTOR_SHOTS");
     CEntityAlive* ea = smart_cast<CEntityAlive*>(dummy_obj);
     if (!ea || !ea->g_Alive()) return;
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(dummy_obj);
@@ -1154,87 +1265,173 @@ static void handle_actor_shots(XrrReader& rd, HSteamNetConnection sender,
     fire_mirror_shells(mgr, io, shells);
 }
 
+// Relayed before the apply, so the apply's own hit and death sends reach peers after the shots.
+static void handle_actor_shots(XrrUp& up)
+{
+    ActorShotsWire shots;
+    if (!shots.read(up.rd)) return;
+    if (!g_pGameLevel) return;
+
+    relay_reliable_to_others(up.host, up.conn, up.raw);
+    apply_actor_shots(&up.host.net, shots);
+}
+
+static void handle_actor_shots(XrrDown& down)
+{
+    ActorShotsWire shots;
+    if (!shots.read(down.rd)) return;
+    if (!g_pGameLevel) return;
+
+    apply_actor_shots(&down.peer.net, shots);
+}
+
 // WPN_STATE_EDGE. Shares PLAYER_EQUIPPED's reliable ordered lane, so an equip
 // and its state edge cannot reorder.
-void xrr_send_local_weapon_state_edge(u8 S, u8 sub_state, u8 ammo_type,
+void xrr_send_local_weapon_state_edge(u8 state, u8 sub_state, u8 ammo_type,
                                       u8 ammo_elapsed, u8 set_next)
 {
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return;
+    XrrHost* host = xrr_host();
+    XrrPeer* peer = host ? nullptr : xrr_peer();
+    if (!host && !peer) return;
+    XrrNetManager& net = host ? host->net : peer->net;
 
-    XrrWriter w;
-    w.w_u64(mgr->get_my_snetid());
-    w.w_u8(S);
-    w.w_u8(sub_state);
-    w.w_u8(ammo_type);
-    w.w_u8(ammo_elapsed);
-    w.w_u8(set_next);
-    mgr->send_up_or_fanout(XrrMsgType::WPN_STATE_EDGE, w.buf);
+    XrrWriter writer;
+    writer.w_u64(net.get_my_snetid());
+    writer.w_u8(state);
+    writer.w_u8(sub_state);
+    writer.w_u8(ammo_type);
+    writer.w_u8(ammo_elapsed);
+    writer.w_u8(set_next);
+    net.send_up_or_fanout(XrrMsgType::WPN_STATE_EDGE, writer.buf);
 }
-static void handle_weapon_state_edge(XrrReader& rd, HSteamNetConnection sender,
-                                     const xr_vector<u8>& raw)
+
+void xrr_on_weapon_state_switch(CWeapon* weapon, u32 next_state)
 {
-    u64 sender_netid = rd.r_u64();
-    u8  S            = rd.r_u8();
-    u8  sub_state    = rd.r_u8();
-    u8  ammo_type    = rd.r_u8();   // for eSwitch: the post-flip GL mode
-    u8  ammo_elapsed = rd.r_u8();
-    u8  set_next     = rd.r_u8();
-    if (!rd.good()) return;
-    (void)ammo_elapsed; (void)set_next;
+    const u32 cur = weapon->GetState();   // state being left
+    bool relay_edge;
+    switch (next_state)
+    {
+    case CWeapon::eReload:
+    case CWeapon::eBore:    relay_edge = true;                         break;
+    case CWeapon::eIdle:    relay_edge = (cur == CWeapon::eReload);    break;
+    case CWeapon::eFire:
+    case CWeapon::eFire2:   relay_edge = smart_cast<CWeaponKnife*>(weapon) != nullptr; break;
+    default:                relay_edge = false;                        break;
+    }
+    if (relay_edge && weapon->ParentIsLocalActor() &&
+        smart_cast<CActor*>(weapon->H_Parent())->inventory().ActiveItem() == weapon)
+    {
+        xrr_send_local_weapon_state_edge(u8(next_state), u8(weapon->m_sub_state), weapon->m_ammoType,
+                                         u8(weapon->GetAmmoElapsed() & 0xff),
+                                         weapon->m_set_next_ammoType_on_reload);
+    }
+}
+struct WeaponEdgeWire
+{
+    u64 sender_netid;
+    u8  state;
+    u8  sub_state;
+    u8  ammo_type;   // for eSwitch: the post-flip GL mode
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
+    bool read(XrrReader& rd)
+    {
+        sender_netid = rd.r_u64();
+        state            = rd.r_u8();
+        sub_state    = rd.r_u8();
+        ammo_type    = rd.r_u8();
+        rd.r_u8();   // ammo_elapsed
+        rd.r_u8();   // set_next
+        return rd.good();
+    }
+};
 
-    if (mgr->is_host())
-        relay_reliable_to_others(mgr, sender, raw);
-
+static void apply_weapon_state_edge(XrrNetManager& net, const WeaponEdgeWire& edge)
+{
     CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
-        resolve_dummy_object(mgr, sender_netid, "WPN_STATE_EDGE"));
+        resolve_dummy_object(net, edge.sender_netid, "WPN_STATE_EDGE"));
     if (!avatar || !avatar->g_Alive()) return;
 
-    avatar->apply_weapon_edge(S, sub_state, ammo_type);
+    avatar->apply_weapon_edge(edge.state, edge.sub_state, edge.ammo_type);
 }
 
-static void handle_player_tag(XrrReader& rd, HSteamNetConnection sender,
-                              const xr_vector<u8>& raw)
+static void handle_weapon_state_edge(XrrUp& up)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
-    if (!xrr_tag_apply_wire(rd)) return;
-    if (mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
-        relay_reliable_to_others(mgr, sender, raw);
+    WeaponEdgeWire edge;
+    if (!edge.read(up.rd)) return;
+    if (!g_pGameLevel) return;
+
+    relay_reliable_to_others(up.host, up.conn, up.raw);
+    apply_weapon_state_edge(up.host.net, edge);
 }
 
-static void handle_player_chat(XrrReader& rd, HSteamNetConnection sender,
-                               const xr_vector<u8>& raw)
+static void handle_weapon_state_edge(XrrDown& down)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
-    if (!xrr_chat_apply_wire(rd)) return;
-    if (mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
-        relay_reliable_to_others(mgr, sender, raw);
+    WeaponEdgeWire edge;
+    if (!edge.read(down.rd)) return;
+    if (!g_pGameLevel) return;
+
+    apply_weapon_state_edge(down.peer.net, edge);
 }
 
-bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
-                                  HSteamNetConnection sender, const xr_vector<u8>& raw)
+static void handle_player_tag(XrrUp& up)
+{
+    if (!xrr_tag_apply_wire(up.rd)) return;
+    relay_reliable_to_others(up.host, up.conn, up.raw);
+}
+
+static void handle_player_tag(XrrDown& down)
+{
+    xrr_tag_apply_wire(down.rd);
+}
+
+static void handle_player_chat(XrrUp& up)
+{
+    if (!xrr_chat_apply_wire(up.rd)) return;
+    relay_reliable_to_others(up.host, up.conn, up.raw);
+}
+
+static void handle_player_chat(XrrDown& down)
+{
+    xrr_chat_apply_wire(down.rd);
+}
+
+bool xrr_dispatch_player_sync_up(XrrMsgType type, XrrUp& up)
 {
     switch (type)
     {
-    case XrrMsgType::PLAYER_STATE:          handle_player_state(rd, sender, raw);    return true;
-    case XrrMsgType::PLAYER_EQUIPPED:       handle_player_equipped(rd, sender, raw); return true;
-    case XrrMsgType::PLAYER_GRENADE_THROW:  handle_player_grenade_throw(rd, sender, raw); return true;
-    case XrrMsgType::PLAYER_DIED:           handle_player_died(rd, sender, raw);     return true;
-    case XrrMsgType::PLAYER_INVENTORY:      handle_player_inventory(rd, sender);     return true;
-    case XrrMsgType::REQUEST_INVENTORY:     handle_request_inventory();              return true;
-    case XrrMsgType::PLAYER_QUICKSLOTS:     handle_player_quickslots(rd, sender);    return true;
-    case XrrMsgType::PEER_ANIM:             handle_peer_anim(rd, sender, raw);       return true;
-    case XrrMsgType::PEER_PUSH:             handle_peer_push(rd);                    return true;
-    case XrrMsgType::MONEY_TRANSFER:        handle_money_transfer(L, rd, sender);    return true;
-    case XrrMsgType::ACTOR_SHOTS:           handle_actor_shots(rd, sender, raw);     return true;
-    case XrrMsgType::WPN_STATE_EDGE:        handle_weapon_state_edge(rd, sender, raw); return true;
-    case XrrMsgType::PLAYER_TAG:            handle_player_tag(rd, sender, raw);      return true;
-    case XrrMsgType::PLAYER_CHAT:           handle_player_chat(rd, sender, raw);     return true;
+    case XrrMsgType::PLAYER_STATE:          handle_player_state(up);         return true;
+    case XrrMsgType::PLAYER_EQUIPPED:       handle_player_equipped(up);      return true;
+    case XrrMsgType::PLAYER_GRENADE_THROW:  handle_player_grenade_throw(up); return true;
+    case XrrMsgType::PLAYER_DIED:           handle_player_died(up);          return true;
+    case XrrMsgType::PLAYER_INVENTORY:      handle_player_inventory(up);     return true;
+    case XrrMsgType::PLAYER_QUICKSLOTS:     handle_player_quickslots(up);    return true;
+    case XrrMsgType::PEER_ANIM:             handle_peer_anim(up);            return true;
+    case XrrMsgType::PEER_PUSH:             handle_peer_push(up);            return true;
+    case XrrMsgType::MONEY_TRANSFER:        handle_money_transfer(up);       return true;
+    case XrrMsgType::ACTOR_SHOTS:           handle_actor_shots(up);          return true;
+    case XrrMsgType::WPN_STATE_EDGE:        handle_weapon_state_edge(up);    return true;
+    case XrrMsgType::PLAYER_TAG:            handle_player_tag(up);           return true;
+    case XrrMsgType::PLAYER_CHAT:           handle_player_chat(up);          return true;
+    default:                                return false;
+    }
+}
+
+bool xrr_dispatch_player_sync_down(XrrMsgType type, XrrDown& down)
+{
+    switch (type)
+    {
+    case XrrMsgType::PLAYER_STATE:          handle_player_state(down);         return true;
+    case XrrMsgType::PLAYER_EQUIPPED:       handle_player_equipped(down);      return true;
+    case XrrMsgType::PLAYER_GRENADE_THROW:  handle_player_grenade_throw(down); return true;
+    case XrrMsgType::PLAYER_DIED:           handle_player_died(down);          return true;
+    case XrrMsgType::REQUEST_INVENTORY:     handle_request_inventory(down);    return true;
+    case XrrMsgType::PEER_ANIM:             handle_peer_anim(down);            return true;
+    case XrrMsgType::PEER_PUSH:             handle_peer_push(down);            return true;
+    case XrrMsgType::MONEY_TRANSFER:        handle_money_transfer(down);       return true;
+    case XrrMsgType::ACTOR_SHOTS:           handle_actor_shots(down);          return true;
+    case XrrMsgType::WPN_STATE_EDGE:        handle_weapon_state_edge(down);    return true;
+    case XrrMsgType::PLAYER_TAG:            handle_player_tag(down);           return true;
+    case XrrMsgType::PLAYER_CHAT:           handle_player_chat(down);          return true;
     default:                                return false;
     }
 }

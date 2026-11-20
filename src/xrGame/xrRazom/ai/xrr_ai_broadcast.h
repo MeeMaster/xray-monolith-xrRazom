@@ -88,6 +88,7 @@ struct NpcClass
 };
 
 struct AiEntityState;
+struct XrrHost;
 
 // Host side only; each peer gets its own ALIFE_NPC_STATE_BULK.
 class XrrAiBroadcast
@@ -95,7 +96,7 @@ class XrrAiBroadcast
 public:
     XrrAiBroadcast() = default;
 
-    void on_host_tick(u32 dt_ms, class XrrNetManager* mgr);
+    void on_host_tick(XrrHost& host, u32 dt_ms);
 
     void reset();
 
@@ -111,17 +112,17 @@ public:
     void note_npc_shot(u32 host_id);
 
     // Every host tick, independent of the view-gated bulk cadence.
-    void flush_npc_shots(class XrrNetManager* mgr);
+    void flush_npc_shots(XrrHost& host);
 
     // Coalesces the tick's MONSTER_CONTROL_EDGE / STALKER_PLANNER_EDGE /
     // ALIFE_NPC_WEAPON_CHANGE into one NPC_EDGE_BATCH. Dropped while there are no peers.
-    void queue_edge(XrrMsgType inner, const xr_vector<u8>& payload);
-    void flush_edges(class XrrNetManager* mgr);
+    void queue_edge(XrrHost& host, XrrMsgType inner, const xr_vector<u8>& payload);
+    void flush_edges(XrrHost& host);
 
     const xr_hash_map<u32, NpcClass>& alive_npcs() const { return m_alive_npcs; }
 
 private:
-    void extract_and_dispatch_global(class XrrNetManager* mgr, u32 host_id,
+    void extract_and_dispatch_global(XrrHost& host, u32 host_id,
                                      class CCustomMonster* mon, bool is_stalker,
                                      AiEntityState& cur);
 

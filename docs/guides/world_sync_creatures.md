@@ -285,9 +285,9 @@ creature at that id. **It keeps no list of mirrors**, and avatars are not in it.
 the host's except the peer's own actor, task shadows and psy-field phantoms (`CPhantom`, not a
 `CCustomMonster`), so "is this a mirror?" is answered by a flag and the class.
 
-| Predicate (`mirror/xrr_mirror_registry.cpp`, declared in `core/xrr_engine_bridge.h`) | True for |
+| Predicate (`mirror/xrr_mirror_registry.cpp`, declared in `core/xrr_engine_bridge.h`, the two `*host_creature_at` in `mirror/xrr_mirror_registry.h`) | True for |
 |---|---|
-| `xrr_peer_world()` | a peer's world: set by `xrr_peer_world_begin` from `xrr_on_alife_load` on a peer, cleared by `xrr_peer_world_end` from `XrrNetManager::on_level_objects_removed` |
+| `xrr_peer_world()` | a peer's world: set by `xrr_peer_world_begin` from `xrr_on_alife_load` on a peer, cleared by `xrr_peer_world_end` from `XrrNetManager::end_objects` |
 | `xrr_peer_world_live(e)` | the flag, `g_Alive()`, and `e` is not the id inside `XrrHostDeathScope` |
 | `xrr_is_npc_mirror(o)` | the flag and `CCustomMonster` or `CAI_Crow`, alive or dead |
 | `xrr_is_host_creature_se(se)` | the flag and `xrr_creature_is_mirrored(se)`: a parentless creature, not `CSE_ALifeCreatureActor`, not `CSE_ALifeCreaturePhantom`; minus task shadows. The avatar's CSE is `CSE_ALifeCreatureActor`, so it is excluded |
@@ -330,7 +330,7 @@ not only creatures.
   crow the peer shot (`CAI_Crow::Hit` is not relayed; `xrr_on_crow_die` also runs `on_mirror_died`). The
   host (`PEER_NPC_KILLED` in `net/xrr_rpc_alife.cpp`) refuses an offline, dead or invulnerable victim, and a
   wire id 0, which is the host's own actor; otherwise it kills the creature with the sender's avatar as the
-  killer (the host's actor when the avatar does not resolve). `xrr_handle_peer_npc_hit` (`net/xrr_rpc_npc_hit.cpp`) refuses id 0 too, and the peer's
+  killer (the victim itself when the avatar does not resolve, so the kill is credited to nobody). `xrr_handle_peer_npc_hit` (`net/xrr_rpc_npc_hit.cpp`) refuses id 0 too, and the peer's
   `NPC_DIED` refuses a killer id 0.
 - **A corpse is still the host's.** Gates about ownership or authorship cover it: a corpse never
   throws, deals shot or frag damage, takes a local npcx_ info or invulnerable write, or runs a creature's
@@ -394,7 +394,7 @@ squad's online and offline switches, both exits of `register_member`, `unregiste
 squad dirty under a mutex, and only on a host in a session with peers. It runs on the a-life thread
 (switching) and on the main thread (Lua `register_member` / `remove_npc`); sending from it would send a
 squad once per member, for example during a host load's unregister pass. `xrr::squadrows::host_flush`
-(`sync/xrr_squad_rows.*`) runs in `XrrNetManager::run_frame_polls` and sends the dirty squads:
+(`sync/xrr_squad_rows.*`) runs in `XrrNetManager::run_host_frame_polls` and sends the dirty squads:
 - A squad that is online, or was sent online and is offline now, goes to every ready peer as a
   `XRR_ONLINE_SQUAD` (2) entry on `ALIFE_ENTITY_ONLINE`: one row entry (no se blob), then the host
   squad's `m_bOnline`. A squad never sent online and offline now sends nothing. A squad is recorded as sent
@@ -475,7 +475,7 @@ directly and sends none, so the host's `unregister_member` reaches the peer as a
 beacons, offline squads, and task markers on squads. A squad record alone gives map spots nothing: vanilla
 anchors the spot on the commander, and an off-bubble commander has no record on the peer.
 
-**Host.** `XrrSquadSync::update` runs every frame on the host with peers, a level and an a-life. A pass
+**Host.** `XrrSquadSync::host_update` runs every frame on the host with peers, a level and an a-life. A pass
 starts every 2 s (`SCAN_INTERVAL_MS`) and walks `alife().objects()` a chunk per frame (`collect_chunk`:
 `n/64+1`, at least 256, with a cursor that survives churn), because the registry runs to tens of thousands
 of objects.

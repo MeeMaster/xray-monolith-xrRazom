@@ -2,6 +2,7 @@
 #include "../core/xrr_buf.h"
 
 class OnlineBulkAccumulator;
+struct XrrHost;
 
 // Squads as host rows. The host sends a squad's row at its online, offline and
 // membership edges while a peer holds its members (XRR_ONLINE_SQUAD entries on the
@@ -12,7 +13,7 @@ namespace xrr
 namespace squadrows
 {
 // Host, main thread: sends the squads the seam marked since the last flush.
-void host_flush();
+void host_flush(XrrHost& host);
 
 // Host, join bulk: every online squad, after the creatures. Returns the count.
 u32 host_add_join_bulk(OnlineBulkAccumulator& bulk);
@@ -36,7 +37,13 @@ void peer_tick();
 // parked row.
 void peer_forget(u16 id);
 
-// Host save load, session end, a peer's new world.
+// End of a world: the locked host sets. Empty on a peer.
+void host_clear();
+
+// Session end: the peer's row bookkeeping. Empty on the host.
+void peer_clear();
+
+// A peer's new world: both halves.
 void clear();
 }
 }

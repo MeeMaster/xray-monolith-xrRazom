@@ -46,10 +46,10 @@ local function compute_item_factor()
         { gd.examinate_inventory(),   ui_options.get("gameplay/disguise/inventory_factor")   or 1 },
     }
     local fraction, sum = 0, 0
-    for _, p in ipairs(vals) do
-        if p[1] and p[1] > 0 then           -- examinate returns 0 only when its factor is disabled
+    for _, pair in ipairs(vals) do
+        if pair[1] and pair[1] > 0 then           -- examinate returns 0 only when its factor is disabled
             fraction = fraction + 1
-            sum = sum + p[1] * p[2]
+            sum = sum + pair[1] * pair[2]
         end
     end
     if fraction <= 0 then return 1 end
@@ -107,7 +107,6 @@ end
 -- HOST_FACTION_SET (host → peer): applies via vanilla update_default, NOT
 -- set_actor_true_community, which would also recycle host-owned DRX questlines locally.
 function OnHostFactionSet(community)
-    if XrrIsHost() then return end
     if not (community and community ~= "" and db.actor) then return end
     local gd = gameplay_disguise
     if gd.update_default then
@@ -120,7 +119,6 @@ end
 
 -- Always sent at proxy (re)spawn; empty = not disguised.
 function OnDisguiseRestore(community)
-    if XrrIsHost() then return end
     pending_restore = community or ""
 end
 
@@ -156,8 +154,8 @@ local function peer_hud_update()
     if hud_d == nil then
         hud:AddCustomStatic("bar_disguise", true)
         hud_d = hud:GetCustomStatic("bar_disguise")
-        local w = hud_d:wnd()
-        if w ~= nil then w:SetAutoDelete(true) end
+        local wnd = hud_d:wnd()
+        if wnd ~= nil then wnd:SetAutoDelete(true) end
     end
 
     local tg = time_global()
@@ -259,7 +257,7 @@ local function disguise_update_impl()
         install_hud_override()
         apply_pending_restore()
         if reporter_armed then peer_report() end
-    elseif XrrIsHosted() then         -- host with peers
+    elseif XrrHosting then            -- host with peers
         local tg = time_global()
         if tg < next_host_tg then return end
         next_host_tg = tg + 1000      -- disguise changes are rare; 1 Hz matches the peer poll
@@ -286,7 +284,7 @@ local function on_item_drop(_)   peer_spike = 15 end
 local function on_weapon_zoom(_) peer_spike = 30 end
 
 local function on_option_change()
-    if XrrIsHosted() then refresh_host_config() end
+    if XrrHosting then refresh_host_config() end
 end
 
 _G.xrr_disguise_report_update     = disguise_update

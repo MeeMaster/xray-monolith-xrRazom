@@ -147,12 +147,16 @@ frame's arrivals plus last frame's leftovers (`m_deferred`):
 3. `ALIFE_NPC_STATE_BULK` is thinned to the last 4 per sender (`XRR_AI_BULK_KEEP`), not to 1: the host's
    16 ms tick beats against a 16.7 ms frame, so two real samples often share a frame.
 
+This frame's newest `PLAYER_STATE` and its `JOIN_PRE_COMPLETE` therefore run ahead of the older backlog.
 Everything else runs, backlog first, until `DISPATCH_BUDGET_MS` (4 ms of `GetTickCount()`) is spent; the
 remainder waits for the next frame. The budget is checked between messages, so one slow handler still
 takes as long as it takes. The join-flow drain and the actor-state replay have no budget at all.
 
-**xrRazom: handlers run one at a time, on the main thread, and never nest.** `dispatch_one` runs each
-message to completion before the next. A single global flag that means "a handler is servicing X right
+**xrRazom: handlers run one at a time, on the main thread.** `dispatch_one` runs each message to
+completion before the next. Two things are not that plain pump: `NPC_EDGE_BATCH` runs the handlers of its
+inner types inside its own, without `dispatch_one`; and the replays (the held actor state, the deferred
+`CLIENT_READY`, the deferred `LOAD_LEVEL`) call `dispatch_one` from outside the drain, so the drain's
+watermark filter and budget do not apply to them. A single global flag that means "a handler is servicing X right
 now" is therefore safe for any number of peers. Example: `xrr_set_peer_dialog_active` makes the host
 actor's `IsTalking()` answer true while the host services a peer's dialog. Work a handler defers with
 `CreateTimeEvent` runs on a later frame, after the handler has returned, so such a flag no longer covers it.
@@ -215,7 +219,7 @@ one is, three gates refuse, all in `net/xrr_net_level_change.cpp`
 before `Level().ClientSave`. In order:
 1. It places the peers past the level changer, teleporting cars first.
 2. It sends `LOAD_LEVEL` to each peer that has a character.
-3. It runs `reset_level_state`, `clear_ready` for every peer, and `tr.begin()`.
+3. It runs `end_level`, `clear_ready` for every peer, and `tr.begin()`.
 
 The world cut and the gear bundle ride `LOAD_LEVEL` only for a same-level change. A cross-level peer
 reloads its own autosave instead.
@@ -224,8 +228,8 @@ reloads its own autosave instead.
 The trigger is a same-level `LOAD_LEVEL` or a host save load (`XRR_LOAD_SAVE_LOAD_DETACH`, even across
 levels). `handle_load_level` (`net/xrr_rpc_join.cpp`) then runs the console `disconnect`, and the peer
 rejoins from the menu boot. A `ChangeLevel` autosave would capture stale xrRazom state that crashes on
-reload. `reset_level_state` only begins the mirror teardown. The mirror registry and the peer-world
-flag are cleared once `CLevel::remove_objects` reaches `on_level_objects_removed`, so live objects stay
+reload. `end_level` only begins the mirror teardown. The mirror registry and the peer-world
+flag are cleared once `CLevel::remove_objects` reaches `end_objects`, so live objects stay
 gated until they are actually gone. That path also covers `Game:QuickLoad`.
 
 **Vanilla: `Level().Send` runs the server handler on the sender's thread; only the reload is
@@ -261,13 +265,14 @@ result across a nested send. It is also unsynchronised. The a-life worker's offl
 thread's sends share it safely only through the frame's
 [temporal separation](threads-timing.md#threads-and-what-runs-where).
 
-**xrRazom: with no session, `XrrIsHost()` is true.** Solo play behaves as the host, so a host branch
+**xrRazom: with no session, `XrrOwnsWorld` is true.** Solo play behaves as the host, so a host branch
 in a patch is also the solo branch. The one exception is a peer whose host dropped while the peer's
-world is still loaded (`XrrPeerWorldOrphaned` and `level.present()`, `xrr_core.script`). That world
-keeps the Lua peer-side guards until it unloads. C++ session gates read those frames as solo:
-`xrr_is_peer_session()` (`mirror/xrr_mirror_registry.cpp`) needs a live link, and `xrr_is_host()` is
-`m_is_host`, false as in solo. Creature-class gates use `xrr_peer_world()`, which holds until
-`CLevel::remove_objects` reaches `XrrNetManager::on_level_objects_removed`.
+world is still loaded: `XrrPeering` is `XrrNetManager::is_peering`, which folds in
+`xrr_peer_world()`, so that world keeps the Lua peer-side guards until it unloads †. C++ session gates
+read those frames as solo:
+`xrr_is_peer_session()` (`net/xrr_net_manager.cpp`) needs a live link, and `xrr_is_host_session()`
+is `m_is_host`, false as in solo. Creature-class gates use `xrr_peer_world()`, which holds until
+`CLevel::remove_objects` reaches `XrrNetManager::end_objects`.
 
 **Vanilla MP: a throw carries no launch parameters.** On `GE_OWNERSHIP_REJECT`, `CMissile::OnH_B_Independent`
 (`Missile.cpp`) calls `Throw()` on every machine whose copy is in the throw state. Each machine
@@ -363,7 +368,7 @@ frame.** Far from the host actor, an NPC's locomotion is integrated at schedule 
 second. Extra sends of it carry nothing new. A "crow" is an object the engine updates every frame
 (`CObject::AlwaysTheCrow`, `xr_object.cpp`) instead of at its scheduled, distance-scaled rate. So the
 host force-crows NPCs near or in front of each peer (`crow_classify`,
-`mirror/xrr_mirror_registry.cpp`). The force-crow set is rebuilt and read on the main thread; the
+`net/xrr_sched_views.cpp`). The force-crow set is rebuilt and read on the main thread; the
 peer views it is built from are also read on workers (see
 [threads-timing.md](threads-timing.md#xrrazom-code-on-worker-threads)).
 
@@ -372,7 +377,7 @@ scope or binoculars (the `FLAG_AIM` bit already on the wire, `ai/xrr_ai_flags.h`
 about 30° and 600 m in front of its body gets:
 - a faster send rate: `XRR_SCOPE_TX_RADIUS_SQ` / `XRR_SCOPE_TX_COS2` (`ai/xrr_ai_broadcast.h`);
 - force-crowing: `XRR_PEER_SCOPE_CROW_RADIUS_SQ` / `XRR_PEER_SCOPE_CROW_COS2`
-  (`mirror/xrr_mirror_registry.cpp`);
+  (`net/xrr_sched_views.cpp`);
 - per-frame bones in `CalculateBonesThread`'s peer bubble: `XRR_PEER_SCOPE_BONES_*`
   (`EngineThreading.cpp`).
 

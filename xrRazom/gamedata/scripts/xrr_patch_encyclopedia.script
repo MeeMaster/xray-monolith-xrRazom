@@ -34,15 +34,15 @@ end
 local function apply_muted(orig, section, all)
     local stat = game_statistics.increment_statistic
     game_statistics.increment_statistic = noop
-    local n = all and #mutes or 0
-    for i = 1, n do
-        local m = mutes[i]
-        m.saved, m.tbl[m.key] = m.tbl[m.key], noop
+    local count = all and #mutes or 0
+    for i = 1, count do
+        local mute = mutes[i]
+        mute.saved, mute.tbl[mute.key] = mute.tbl[mute.key], noop
     end
     local ok, err = pcall(orig, section)
-    for i = n, 1, -1 do
-        local m = mutes[i]
-        m.tbl[m.key], m.saved = m.saved, nil
+    for i = count, 1, -1 do
+        local mute = mutes[i]
+        mute.tbl[mute.key], mute.saved = mute.saved, nil
     end
     game_statistics.increment_statistic = stat
     return ok, err
@@ -75,26 +75,14 @@ local function apply_section(section, silent)
     return unlock_and_verify(section, _orig_unlock_article, "all")
 end
 
-local function sharing()
-    return XrrIsHosted() or XrrIsConnected()
-end
-
 local function announce(section)
     if section then
         XrrPda():SendEncyclopediaUnlocked(tostring(section))
     end
 end
 
-local function unlock_note_wrapper(section)
-    if not sharing() then return _orig_unlock_note(section) end
-    local res = unlock_and_verify(section, _orig_unlock_note)
-    if res then announce(section) end
-    return res
-end
-
-local function unlock_article_wrapper(section)
-    if not sharing() then return _orig_unlock_article(section) end
-    local res = unlock_and_verify(section, _orig_unlock_article)
+local function unlock_and_announce(orig, section)
+    local res = unlock_and_verify(section, orig)
     if res then announce(section) end
     return res
 end
@@ -144,9 +132,9 @@ function xrr_collect_encyclopedia()
         for i = 0, cat_count - 1 do
             local _, cat = ini:r_line("encyclopedia", i, "", "")
             if cat and cat ~= "" and ini:section_exist(cat) then
-                local n = ini:line_count(cat) or 0
-                for j = 0, n - 1 do
-                    local _, section = ini:r_line(cat, j, "", "")
+                local count = ini:line_count(cat) or 0
+                for line_index = 0, count - 1 do
+                    local _, section = ini:r_line(cat, line_index, "", "")
                     collect(section)
                 end
             end
@@ -156,8 +144,8 @@ function xrr_collect_encyclopedia()
     local inter = ini_file("plugins\\encyclopedia_interactivity.ltx")
     local notes = "encyclopedia_interactivity__notes"
     if inter and inter:section_exist(notes) then
-        local n = inter:line_count(notes) or 0
-        for i = 0, n - 1 do
+        local count = inter:line_count(notes) or 0
+        for i = 0, count - 1 do
             local _, _, value = inter:r_line(notes, i, "", "")
             for _, section in ipairs(str_explode(value or "", ",")) do
                 collect(section)
@@ -180,11 +168,9 @@ function on_game_start()
     end
     mute_during_apply(actor_menu, "set_notification")
     mute_during_apply(enc, "set_article")
-    _orig_unlock_note    = enc.unlock_note
-    _orig_unlock_article = enc.unlock_article
     -- The module env is this table, so the tab's own internal calls hit the wrappers too.
-    enc.unlock_note      = unlock_note_wrapper
-    enc.unlock_article   = unlock_article_wrapper
+    _orig_unlock_note    = xrr_wrap_session(enc, "unlock_note", unlock_and_announce)
+    _orig_unlock_article = xrr_wrap_session(enc, "unlock_article", unlock_and_announce)
     log("[xrRazom] encyclopedia sync: wrapped unlock_note + unlock_article")
 end
 

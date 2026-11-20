@@ -38,70 +38,70 @@ xr_vector<XrrTag> s_tags;
 bool s_arrows_dirty = false;
 
 // The 3D tag's own icons, so a ping reads the same in the world and on the map.
-const shared_str& ping_spot_type(const XrrTag& t)
+const shared_str& ping_spot_type(const XrrTag& tag)
 {
     static const shared_str neutral("xrr_ping_location");
     static const shared_str hostile("xrr_ping_hostile_location");
-    return t.hostile ? hostile : neutral;
+    return tag.hostile ? hostile : neutral;
 }
 
-bool same_target(const XrrTag& a, const XrrTag& b)
+bool same_target(const XrrTag& first, const XrrTag& second)
 {
-    if (a.kind != b.kind) return false;
-    if (a.kind == 1) return a.host_id == b.host_id;
-    return a.level == b.level && a.pos.distance_to(b.pos) < SPOT_RETAG_RADIUS;
+    if (first.kind != second.kind) return false;
+    if (first.kind == 1) return first.host_id == second.host_id;
+    return first.level == second.level && first.pos.distance_to(second.pos) < SPOT_RETAG_RADIUS;
 }
 
 XrrTag* find_own(u64 owner)
 {
-    for (auto& t : s_tags)
-        if (t.owner == owner)
-            return &t;
+    for (auto& tag : s_tags)
+        if (tag.owner == owner)
+            return &tag;
     return nullptr;
 }
 
 // Also re-adds the spot the engine drops when the object is unregistered (a mirror going
 // offline), once the se-object is back: a spot without one is dropped on the next update.
-void keep_entity_spot(const XrrTag& t)
+void keep_entity_spot(const XrrTag& tag)
 {
     CMapManager& mm = Level().MapManager();
-    CMapLocation* ml = mm.GetMapLocation(ping_spot_type(t), t.host_id);
+    CMapLocation* ml = mm.GetMapLocation(ping_spot_type(tag), tag.host_id);
     if (!ml)
     {
         const CALifeSimulator* alife = ai().get_alife();
-        if (!alife || !alife->objects().object(t.host_id, true))
+        if (!alife || !alife->objects().object(tag.host_id, true))
             return;
-        ml = mm.AddObjectLocation(ping_spot_type(t), t.host_id);
+        ml = mm.AddObjectLocation(ping_spot_type(tag), tag.host_id);
     }
     pcstr hint = ml->GetHintRaw();
-    if (!hint || xr_strcmp(hint, t.nick.c_str()))
-        ml->SetHint(t.nick.c_str());
+    if (!hint || xr_strcmp(hint, tag.nick.c_str()))
+        ml->SetHint(tag.nick.c_str());
 }
 
 // A world reload takes every spot with it; a spot tag outlives it.
-void keep_map_spot(const XrrTag& t)
+void keep_map_spot(const XrrTag& tag)
 {
-    if (t.kind == 1)
+    if (tag.kind == 1)
     {
-        keep_entity_spot(t);
+        keep_entity_spot(tag);
         return;
     }
     CMapManager& mm = Level().MapManager();
-    if (mm.GetPointLocation(CPointMapLocation::ePing, t.owner))
+    if (mm.GetPointLocation(CPointMapLocation::ePing, tag.owner))
         return;
-    CPointMapLocation* l = mm.AddPointLocation(ping_spot_type(t), CPointMapLocation::ePing, t.owner,
-                                               t.level.c_str(), t.pos);
-    l->SetText(t.nick.c_str());
+    CPointMapLocation* location = mm.AddPointLocation(ping_spot_type(tag), CPointMapLocation::ePing, tag.owner,
+                                               tag.level.c_str(), tag.pos);
+    location->SetText(tag.nick.c_str());
 }
 
-void remove_map_spot(const XrrTag& t)
+void remove_map_spot(const XrrTag& tag)
 {
     if (!g_pGameLevel) return;
     CMapManager& mm = Level().MapManager();
-    if (t.kind == 1)
-        mm.RemoveMapLocation(ping_spot_type(t), t.host_id);
+    if (tag.kind == 1)
+        mm.RemoveMapLocation(ping_spot_type(tag), tag.host_id);
     else
-        mm.RemovePointLocation(CPointMapLocation::ePing, t.owner);
+        mm.RemovePointLocation(CPointMapLocation::ePing, tag.owner);
 }
 
 xr_vector<XrrTag>::iterator erase_tag(xr_vector<XrrTag>::iterator it)
@@ -139,15 +139,15 @@ void apply_place(XrrTag& tag)
         keep_map_spot(tag);
 }
 
-bool should_drop(const XrrTag& t, u32 now)
+bool should_drop(const XrrTag& tag, u32 now)
 {
-    if (t.expire_at && now >= t.expire_at)
+    if (tag.expire_at && now >= tag.expire_at)
         return true;
-    if (t.kind != 1)
+    if (tag.kind != 1)
         return false;
     // An entity that does not resolve right now (mirror not spawned yet, NPC offline)
     // keeps its tag.
-    CObject* obj = Level().Objects.net_Find(t.host_id);
+    CObject* obj = Level().Objects.net_Find(tag.host_id);
     CEntityAlive* alive = obj ? smart_cast<CEntityAlive*>(obj) : nullptr;
     return alive && !obj->getDestroy() && !alive->g_Alive();
 }
@@ -156,54 +156,64 @@ void publish_arrows()
 {
     s_arrows_dirty = false;
     xr_vector<SStickyPointer> entries;
-    for (const XrrTag& t : s_tags)
+    for (const XrrTag& tag : s_tags)
     {
-        if (!t.arrow_until)
+        if (!tag.arrow_until)
             continue;
-        SStickyPointer p;
-        if (t.kind == 1)
+        SStickyPointer pointer;
+        if (tag.kind == 1)
         {
-            p.kind = SStickyPointer::eObject;
-            p.spot_type = ping_spot_type(t);
-            p.object_id = t.host_id;
+            pointer.kind = SStickyPointer::eObject;
+            pointer.spot_type = ping_spot_type(tag);
+            pointer.object_id = tag.host_id;
         }
         else
         {
-            p.kind = SStickyPointer::ePoint;
-            p.point_kind = CPointMapLocation::ePing;
-            p.point_id = t.owner;
+            pointer.kind = SStickyPointer::ePoint;
+            pointer.point_kind = CPointMapLocation::ePing;
+            pointer.point_id = tag.owner;
         }
-        p.rgb = t.color;
-        entries.push_back(p);
+        pointer.rgb = tag.color;
+        entries.push_back(pointer);
     }
     sticky_pointers::publish(sticky_pointers::eSourcePings, std::move(entries), false);
 }
 
-void send_remove(XrrNetManager* mgr, u64 owner)
+xr_vector<u8> remove_payload(u64 owner)
 {
-    XrrWriter w;
-    w.w_u8(1);          // op = REMOVE
-    w.w_u64(owner);
-    mgr->route_any_to_any(XrrMsgType::PLAYER_TAG, w.buf);
+    XrrWriter writer;
+    writer.w_u8(1);          // op = REMOVE
+    writer.w_u64(owner);
+    return writer.buf;
 }
 
-void send_place(XrrNetManager* mgr, const XrrTag& tag, u16 duration_sec)
+xr_vector<u8> place_payload(const XrrTag& tag, u16 duration_sec)
 {
-    XrrWriter w;
-    w.w_u8(0);          // op = PLACE
-    w.w_u64(tag.owner);
-    w.w_str(tag.nick.c_str());
-    w.w_u8(tag.kind);
-    w.w_u8(tag.hostile);
-    w.w_u16(duration_sec);
+    XrrWriter writer;
+    writer.w_u8(0);          // op = PLACE
+    writer.w_u64(tag.owner);
+    writer.w_str(tag.nick.c_str());
+    writer.w_u8(tag.kind);
+    writer.w_u8(tag.hostile);
+    writer.w_u16(duration_sec);
     if (tag.kind == 1)
-        w.w_u16(tag.host_id);
+        writer.w_u16(tag.host_id);
     else
     {
-        w.w_str(tag.level.c_str());
-        w.w_vec3(tag.pos);
+        writer.w_str(tag.level.c_str());
+        writer.w_vec3(tag.pos);
     }
-    mgr->route_any_to_any(XrrMsgType::PLAYER_TAG, w.buf);
+    return writer.buf;
+}
+
+void send_tag(XrrHost& host, const xr_vector<u8>& payload)
+{
+    host.net.send_rpc_all(XrrMsgType::PLAYER_TAG, payload);
+}
+
+void send_tag(XrrPeer& peer, const xr_vector<u8>& payload)
+{
+    peer.net.send_to_host_reliable(XrrMsgType::PLAYER_TAG, payload);
 }
 
 bool debounced()
@@ -214,30 +224,38 @@ bool debounced()
     return false;
 }
 
-XrrTag new_tag(XrrNetManager* mgr)
+XrrTag new_tag(XrrHost& host)
 {
     XrrTag tag;
-    tag.owner = mgr->is_host() ? 0 : mgr->get_my_snetid();
-    tag.nick  = mgr->get_nickname();
+    tag.owner = 0;
+    tag.nick  = host.net.get_nickname();
     return tag;
 }
 
-// Tagging your own tag's target again takes it down.
-void commit(XrrNetManager* mgr, XrrTag& tag)
+XrrTag new_tag(XrrPeer& peer)
+{
+    XrrTag tag;
+    tag.owner = peer.net.get_my_snetid();
+    tag.nick  = peer.net.get_nickname();
+    return tag;
+}
+
+// Applies the tag here and returns what goes out. Tagging your own tag's target
+// again takes it down.
+xr_vector<u8> commit(XrrTag& tag)
 {
     if (XrrTag* own = find_own(tag.owner))
         if (same_target(*own, tag))
         {
             apply_remove(tag.owner);
-            send_remove(mgr, tag.owner);
-            return;
+            return remove_payload(tag.owner);
         }
 
     // The placer's lifetime governs every machine — it goes out on the wire.
     const u16 duration = (g_xrr_tag_duration > 0) ? u16(g_xrr_tag_duration) : 0;
     tag.expire_at = duration ? Device.dwTimeGlobal + u32(duration) * 1000 : 0;
     apply_place(tag);
-    send_place(mgr, tag, duration);
+    return place_payload(tag, duration);
 }
 
 u8 hostile_to_actor(CEntityAlive* alive)
@@ -255,8 +273,9 @@ const xr_vector<XrrTag>& xrr_tags()
 
 void xrr_tag_keypress()
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return;
+    XrrHost* host = xrr_host();
+    XrrPeer* peer = host ? nullptr : xrr_peer();
+    if (!host && !peer) return;
     if (!g_pGameLevel) return;
     CActor* actor = Actor();
     if (!actor || !actor->g_Alive()) return;
@@ -267,7 +286,7 @@ void xrr_tag_keypress()
     if (RQ.range < MIN_TAG_RANGE || RQ.range > MAX_TAG_RANGE) return;
 
     // Anything but a live, host-addressable creature degrades to a spot tag.
-    XrrTag tag = new_tag(mgr);
+    XrrTag tag = host ? new_tag(*host) : new_tag(*peer);
     tag.level = Level().name().c_str();
     tag.pos.mad(pp.defs.start, pp.defs.dir, RQ.range);
 
@@ -276,7 +295,7 @@ void xrr_tag_keypress()
     if (alive && alive->g_Alive() && alive != actor && !xrr_is_player_dummy(alive->ID()))
     {
         // On a peer only a mirror is host-addressable: its id is the host's.
-        if (mgr->is_host() || xrr_is_npc_mirror(alive))
+        if (host || xrr_is_npc_mirror(alive))
         {
             tag.host_id = alive->ID();
             tag.kind = 1;
@@ -284,17 +303,22 @@ void xrr_tag_keypress()
         }
     }
 
-    commit(mgr, tag);
+    const xr_vector<u8> payload = commit(tag);
+    if (host)
+        send_tag(*host, payload);
+    else
+        send_tag(*peer, payload);
 }
 
 void xrr_tag_place_from_map(const char* level_name, const Fvector& pos, u16 object_id)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return;
+    XrrHost* host = xrr_host();
+    XrrPeer* peer = host ? nullptr : xrr_peer();
+    if (!host && !peer) return;
     if (!g_pGameLevel || !level_name) return;
     if (debounced()) return;
 
-    XrrTag tag = new_tag(mgr);
+    XrrTag tag = host ? new_tag(*host) : new_tag(*peer);
     tag.level = level_name;
     tag.pos = pos;
     tag.map_only = xr_strcmp(level_name, Level().name().c_str()) != 0;
@@ -303,7 +327,7 @@ void xrr_tag_place_from_map(const char* level_name, const Fvector& pos, u16 obje
     CObject* obj = object_id != u16(-1) ? Level().Objects.net_Find(object_id) : nullptr;
     CEntityAlive* alive = obj ? smart_cast<CEntityAlive*>(obj) : nullptr;
     if (alive && alive->g_Alive() && alive != Actor() && !xrr_is_player_dummy(object_id) &&
-        (mgr->is_host() || xrr_is_npc_mirror(obj)))
+        (host || xrr_is_npc_mirror(obj)))
     {
         tag.kind = 1;
         tag.host_id = object_id;
@@ -311,7 +335,11 @@ void xrr_tag_place_from_map(const char* level_name, const Fvector& pos, u16 obje
         tag.map_only = false;
     }
 
-    commit(mgr, tag);
+    const xr_vector<u8> payload = commit(tag);
+    if (host)
+        send_tag(*host, payload);
+    else
+        send_tag(*peer, payload);
 }
 
 bool xrr_tag_apply_wire(XrrReader& rd)
@@ -390,17 +418,17 @@ void xrr_tag_update()
         publish_arrows();
 }
 
-void xrr_tags_on_level_change()
+void xrr_tags_end_level()
 {
     for (auto it = s_tags.begin(); it != s_tags.end();)
         it = it->kind == 1 ? erase_tag(it) : std::next(it);
     xrr_tag_render_destroy();
 }
 
-void xrr_tags_clear()
+void xrr_tags_end_session()
 {
-    for (const XrrTag& t : s_tags)
-        remove_map_spot(t);
+    for (const XrrTag& tag : s_tags)
+        remove_map_spot(tag);
     s_tags.clear();
     publish_arrows();
     xrr_tag_render_destroy();

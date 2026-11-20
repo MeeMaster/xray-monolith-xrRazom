@@ -55,14 +55,16 @@ the menu. A peer cannot continue alone, because it has no save of its own (see [
 - `is_session_active()` is true on a host, and on a peer while it is connected.
 - `has_active_peers()` is true when there is someone to sync with.
 
-In Lua, `XrrIsHosted()` is the host's predicate (true even with no peers yet) and `XrrIsConnected()` is
-the peer's; neither is true in solo play. `XrrIsHosted()` is false through `on_game_start` on the
+In Lua, `XrrHosting` is the host's predicate (true even with no peers yet) and `XrrPeering` is the
+peer's; neither is true in solo play. `XrrPeering` is `XrrNetManager::is_peering`, which also holds
+from the peer's a-life load until `end_objects`, so it outlives a lost link †; `XrrIsConnected()` is the
+link alone and is false the moment it drops. `XrrHosting` is false through `on_game_start` on the
 host's first world entry ([lua-script-env.md](../engine/lua-script-env.md#engine-lifecycle-points-seen-from-lua)).
 
 **A host session starts only with an open listen socket.** `start_host` / `start_host_lan`
 (`net/xrr_net_manager.cpp`) return before `enter_session` when `XrrLink::open_listen_steam` /
 `open_listen_lan` fails (a LAN port already bound, say), and the link keeps no poll group or LAN
-identity. The process stays solo: `is_session_active()`, `XrrSessionActive` and `XrrIsHosted()` all read
+identity. The process stays solo: `is_session_active()`, `XrrSessionActive` and `XrrHosting` all read
 false. `start_host_auto` returns 0 without firing `OnConnected`, so `OnHostAutoStarted`
 (`xrr_net_client.script`) shows its "failed to start server" tip. The auto-start latch re-arms on the
 next world entry, which tries again. The Steam P2P failure branch is †.
@@ -323,7 +325,7 @@ session adds to that hold:
 - **Deltas reach a joining peer.** `send_info_portion` / `send_info_portion_disabled`
   (`net/xrr_rpc_join.cpp`) route with `include_joining=true`, so a give or disable on the host during
   the peer's load is held and replays in order after the snapshot; none is lost.
-- **Lifetime.** `reset_for_level()` does not clear the hold (it runs inside the boot the hold
+- **Lifetime.** A level teardown does not clear the hold (it runs inside the boot the hold
   outlives); `XrrWorldEntry::reset()` does, at session end. Every dispatched `LOAD_LEVEL` drops it,
   since the snapshot behind it covers the held state (see
   [the three branches](#load_level-and-its-three-branches)), and so does a superseded boot †.
@@ -339,9 +341,12 @@ bulk and `JOIN_BULK_COMPLETE` are in [a join, end to end](world_sync_overview.md
 while `xrr_should_hold_load()` holds, so the load image stays until `JOIN_BULK_COMPLETE` has landed and
 the mirror spawn queue has drained; the engine runs behind it
 ([threads-timing.md](../engine/threads-timing.md#the-level-loader)). Only a peer arms it:
-`handle_load_level` sets `pending_world_sync` on the fresh-rejoin and pre-game branches, and on the
+`handle_load_level` enters the `Booting` phase on the fresh-rejoin and pre-game branches, and on the
 ChangeLevel branch only once `lua_change_level` returned true, so a refused ChangeLevel never arms.
-`XrrWorldEntry::reset_for_level` and `reset` clear it besides the release.
+The hold is the set of phases `XrrWorldEntry::behind_load_screen()` names (`Booting`, `Superseded`,
+`Hold`, `HoldJoined`, `HoldBulk`); the release enters `Live`, and a `LOAD_LEVEL` or `SESSION_RESET`
+teardown and `reset` leave the set too. Every change of phase is one `[xrRazom][phase] entry` line
+in the peer's log.
 
 While it is up, the *shroud* seals the peer (`XrrNetManager::shroud_reconcile`, mechanism in
 [threads-timing.md](../engine/threads-timing.md#the-level-loader)), and a level-changer touch is dropped, not deferred
@@ -429,14 +434,23 @@ the gear ids of the host's freshly loaded world.
 drop](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)). Each also drops the held
 actor-state messages: they describe the world it replaces, and a union snapshot could not undo a held
 give, such as one a peer on the faction screen held across a host save load †. Every dispatched `LOAD_LEVEL`, of any
-kind, first flushes the peer's pstor and m_data to the host and disarms both
-(`xrr_dispatch_join_msg`, see [Actor pstor and m_data](#actor-pstor-and-m_data)).
+kind, first flushes the peer's pstor and m_data to the host (`xrr_dispatch_join_down`); the world end
+in the handler then disarms both, whose channel state is world state (see
+[Actor pstor and m_data](#actor-pstor-and-m_data)).
 
 **A refused ChangeLevel rolls back.** If `lua_change_level` does not issue the change, the handler
 clears the pending join and the await flags. Left armed, they would make the next changer contact
 transition the peer alone, with `CLIENT_READY` suppressed. It also applies an empty m_data blob, so the
 sweep re-arms on the level the peer stayed on: the transition's WORLD_CREATE is discarded with no boot
-in flight (`tests/refused_change_level.lua`).
+in flight (`tests/refused_change_level.lua`). The rollback does not undo what the handler tore down
+before it chose its branch (the join flags, the level caches, the pending restore). When the
+`LOAD_LEVEL` came from a host transition, `on_host_level_change` has also cleared the peer's ready and
+live marks (`clear_ready`) and no `CLIENT_READY` follows, so `xrr_level_any_peer_in_flight` reports
+that peer, and refuses every later host transition and save load, until it disconnects †
+(`tests/refused_host_transition.lua` reproduces it by making `ChangeLevel` throw, and is expected to
+fail). It is left unfixed: the refusal needs a Lua error inside `ChangeLevel`, which nothing is known
+to raise. The peer's log shows the state as an entry phase that stops at
+`Live -> LiveUnjoined (LOAD_LEVEL teardown)`.
 
 **A boot that lands on the wrong level heals.** `handle_client_ready` answers a `CLIENT_READY` from a
 level other than the host's with a `TRANSITION` `LOAD_LEVEL` to the host actor's position (PeerDb
@@ -453,7 +467,9 @@ redirects †. Two `fake_start` landings feed it:
   game-live; on `fake_start` with no connection it calls `OnCoopBootLost`
   (`ui_xrr_session_lost_during_load`, cleanup, `disconnect`). `XrrWorldEntry::reset` drops the latch
   when an auto-rejoin was only queued, so a later solo new game through `fake_start` is not taken for a
-  lost session.
+  lost session. A boot that aborts after the latch was armed (`boot_abort`,
+  `net/xrr_net_level_change.cpp`) is not covered: the latch stays set through `end_session`, and the
+  next solo new game is taken for a lost session once †.
 
 **A fresh boot resets `game_statistics`' rank and reputation baselines to 0.** The first kill after a
 rejoin would then pop "rank improved". `OnPeerProgressRestore` (`xrr_net_client.script`) re-baselines
@@ -533,7 +549,7 @@ every host load:
 4. It clears every peer's ready and world flags: each gets a fresh cut once the save is loaded.
    Each detached peer's reports are discarded until its `CLIENT_READY` for the loaded world: the peer's
    flush at the `LOAD_LEVEL`, and any periodic report in flight, describe the discarded timeline and
-   would land on the reloaded record. `xrr_peer_data_for_conn` returns null meanwhile, which covers
+   would land on the reloaded record. `xrr_peer_data_for` (`player/xrr_player_manager.cpp`) returns null meanwhile, which covers
    pstor, m_data, progress, stats, condition, PeerVar, faction and disguise; the host's join pump keeps
    that peer's messages in wire order behind the `CLIENT_READY` (`keeps_wire_order`;
    `tools/xrr_test/tests/save_load_cut.lua`).
@@ -605,7 +621,7 @@ relations, PDA statistics, pstor and m_data keys. Engine-local actor state that 
 survives a cross-level reload, never a disconnect.
 
 **PeerDb reaches disk only in the sidecar, at a host save.** `xrr_on_alife_save`
-(`mirror/xrr_mirror_registry.cpp`) snapshots every avatar's relations, stamps `last_seen` on connected
+(`net/xrr_net_level_change.cpp`) snapshots every avatar's relations, stamps `last_seen` on connected
 records, then `XrrPeerDb::save` writes `<save>.xrr_peers` (versioned; an older version loads and
 migrates at the next save):
 - only records with `has_character`, plus the host's car seat as a trailer;
@@ -663,7 +679,7 @@ travels in the message: it is the placer's own value.
 - Host-evaluated, so the peer's copy is never read: `xrr_allow_peer_save_load`
   (`check_peer_save_load_allowed`), `xrr_max_players` (the `HELLO` check and
   `xrr_gear_reserve_floor`, `sync/xrr_possession.cpp`), `xrr_skip_mod_check`, and `xrr_friendly_fire`.
-  The host sits on every PvP path: `xrr_handle_peer_actor_hit` returns on the host's
+  The host sits on every PvP path: `xrr_handle_peer_actor_hit_up` returns on the host's
   `!xrr_friendly_fire()`, and `xrr_relay_npc_hit_to_peer` runs on the host only
   (`net/xrr_rpc_npc_hit.cpp`).
 - Carried per event, the initiator's value in the message: `xrr_tag_duration` (`sync/xrr_tag_sync.cpp`).
@@ -716,7 +732,7 @@ state, and with hundreds of mods any two machines can disagree invisibly. So:
 4. **Peer, after a delta or remove:** `notify` calls `_G.OnMcmAuthorityDelta(csv)`
    (`xrr_net_client.script`) only with a level and `is_game_loaded()`, the join gate, because a delta
    can land mid-Phase-A. It sends `mcm_option_change` and `on_option_change`; it never runs functors,
-   since an arrival is not an Apply. `XrrMcmSync::reset` clears the map at `end_session` without firing change callbacks.
+   since an arrival is not an Apply. `XrrMcmSync::end_session` clears the map at `end_session` without firing change callbacks.
 
 A key only one side has is harmless: one in the snapshot the peer's tree lacks sits inert, and a
 peer-only key is local. On a peer, `dph_mcm_save_storage`'s save-load writes to authored keys die at
@@ -823,7 +839,7 @@ mid-session host → peer pstor path; other essentials reach a peer at join only
 **One function applies a host value** (`xrr_pstor_apply_host_value`, `sync/xrr_peer_pstor.cpp`), from
 the snapshot and from the task rider. Under a task-id key a table merges: host fields overwrite,
 peer-only fields survive, and a field the previous host delivery had but this one lacks is removed (the
-peer keeps the last delivery per key, `s_host_baseline`). Scalars replace.
+peer keeps the last delivery per key, `host_baseline`). Scalars replace.
 
 ### The peer's own pstor
 
@@ -831,7 +847,7 @@ peer keeps the last delivery per key, `s_host_baseline`). Scalars replace.
 capturable key of `xrr_get_actor_pstor()` against what it last sent and reports changes and deletions
 as `DELTA` (`collect_capturable`, `report`):
 - every non-essential key, whole; function, userdata and thread values are skipped;
-- of a task-id table, only the peer's own fields (those absent from `s_host_baseline`);
+- of a task-id table, only the peer's own fields (those absent from `host_baseline`);
 - not a task key whose task is gone from `task_manager`'s `task_info`, so the next diff deletes it on the
   host.
 
@@ -848,7 +864,7 @@ the actor snapshot, always ending with a count-0 terminator, even for an empty b
 stays disarmed until that terminator lands, and only keys that applied enter its baseline. Over a
 peer's own task key the restore adds only the fields the host's value lacks (`apply_own_overlay`). On a
 cross-level ChangeLevel the peer keeps its live pstor and the restore only seeds the baseline
-(`own_pstor_kept()`).
+(`keeps_own_world()`).
 
 ### The peer's m_data
 
@@ -867,7 +883,7 @@ manifest and `PEER_CONDITION`, and a crash-rejoin restored the staler copy; they
 `PEER_CONDITION` only.
 
 **Peer → host: a sweep every 5 s.** `xrr_peer_mdata_tick` (`sync/xrr_peer_mdata.cpp`, from
-`XrrNetManager::run_frame_polls`) reads `alife_storage_manager.get_state()` once, encodes every
+`XrrNetManager::run_peer_frame_polls`) reads `alife_storage_manager.get_state()` once, encodes every
 manifest key straight off the live table into a scratch writer and byte-compares it with the cache of
 what the host holds. It sends only changes and deletes as `MDATA` per-key deltas (`len 0` = delete).
 It never fires `save_state`. Per key:
@@ -904,7 +920,7 @@ An empty map is `len 0`; a cross-level transition passes no record, so it is alw
    overlays the manifest keys onto the live m_data and fires `load_state`, with no `save_state` first
    (no actor exists yet). It seeds the sweep's cache from the delivered blob, not from a re-encode, so
    the first sweep deletes a key a mod nil'd while the channel was down. On a cross-level move
-   (`own_pstor_kept()`) the empty blob leaves the cache as the level change's flush left it, the
+   (`keeps_own_world()`) the empty blob leaves the cache as the level change's flush left it, the
    host's live record. An empty blob still counts as
    applied; a failed apply never arms, so the host keeps its copy.
 2. At world ready (`XrrNetManager::tick_peer_world_entry`: game live, no world sync pending)
@@ -1063,7 +1079,7 @@ in the ruck: `Take` auto-slots an item, and the restore's un-slot step undoes th
   from `CActor::UpdateCL`, mirror spawns need live frames), and a running world hands the player a
   caught-up world at the prompt. The player is simply not an agent until then. Game time advancing
 during the hold is no leak: the peer's clock is the host's. The shroud is derived
-  from `pending_world_sync` every tick, not a latch of its own, and mutes by master volume, since
+  from `behind_load_screen()` every tick, not a latch of its own, and mutes by master volume, since
   `pause_emitters` would let emitters started during the hold play.
 - **A host move waits for a loading peer by refusal, with no queue, timeout or override.** A replay
   seconds later would run a world change the host may no longer want; repeating the action is the

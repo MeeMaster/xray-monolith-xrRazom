@@ -67,7 +67,7 @@ return se_mag.id          -- <- outside the guard
 
 The nil arrives from **our** client-side alife-spawn gate: `weapon:parent()` is the corpse, so
 `id_parent != 0` and `xrr_gated_spawn_item2` refuses (`alife_simulator_script.cpp`,
-`xrr_mirror_registry.cpp`). The mod guards the branch it uses and then dereferences the same
+`xrr_entity_release.cpp`). The mod guards the branch it uses and then dereferences the same
 value unguarded one line later. The stack frame is `ActionCustom`, i.e. the RMB custom functor —
 the tester's report ("unloading a mag while it is still in a corpse") matches exactly.
 
@@ -385,9 +385,10 @@ Deferred findings against `xrr_patch_mags_redux.script` and its C++ seams, most 
 Items 1 and 5 are fixed in code but not run; 2 is confirmed in the current code; 3, 4 and 6 are
 unconfirmed or untested.
 
-1. **`s_mdata_hold_since` was not reset after the hold ceiling.** It now stays latched while the
-   prime stays pending (a reset there would re-hold the replayed `CLIENT_READY`) and is reset by
-   `xrr_item_mdata_hold_reset` at session end and on a level change †.
+1. **The m_data hold start was not reset after the hold ceiling.** It now stays latched while the
+   prime stays pending (a reset there would re-hold the replayed `CLIENT_READY`) and, as level state
+   (`ItemSeDataLevelState` in `sync/xrr_item_se_data.cpp`), resets at session end and on a level
+   change †.
 2. **Dot Marks is folded into `xrr_patch_mags_redux.script`**, against the one-patch-per-mod rule.
    It wants its own file.
 3. A ground eject with `retain_round` left peers at ammo 0 while the host had 1. Possibly closed:

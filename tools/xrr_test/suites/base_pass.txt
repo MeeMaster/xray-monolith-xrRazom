@@ -8,6 +8,7 @@ deferred_deadlines
 peer_release_and_patch_guards
 despawn_request
 item_possession
+gift_right_after_create
 upstream_2026_10_11
 code_hygiene
 avatar_state_identity
@@ -20,6 +21,9 @@ lua_cpp_batch2
 peer_save_load
 pstor_caps
 quest_reward_fixes
+task_callback_throw
+arena_capture_throw
+peer_client_patch_slots
 world_actions_fixes
 session_rules
 net_dispatch_fixes
@@ -49,3 +53,13 @@ player_record
 ---
 save 29
 refused_change_level
+---
+save 29
+session_reentry
+---
+save test_place
+host_solo_transition
+---
+# Alone in its world: the peer ends its own session in it.
+save 29
+lua_role_vocabulary

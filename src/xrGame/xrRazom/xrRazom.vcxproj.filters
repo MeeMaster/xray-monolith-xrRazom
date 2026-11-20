@@ -46,7 +46,16 @@
     <ClInclude Include="core\xrr_id_space.h">
       <Filter>core</Filter>
     </ClInclude>
+    <ClCompile Include="core\xrr_lifetime.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClInclude Include="core\xrr_lifetime.h">
+      <Filter>core</Filter>
+    </ClInclude>
     <ClInclude Include="core\xrr_lua_call.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\xrr_roles.h">
       <Filter>core</Filter>
     </ClInclude>
     <ClInclude Include="core\xrr_section_placement.h">
@@ -55,6 +64,9 @@
     <ClCompile Include="core\xrr_script_rewrite.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClInclude Include="core\xrr_script_rewrite.h">
+      <Filter>core</Filter>
+    </ClInclude>
     <ClCompile Include="core\xrr_settings.cpp">
       <Filter>core</Filter>
     </ClCompile>
@@ -86,6 +98,9 @@
     <ClCompile Include="net\xrr_net_manager.cpp">
       <Filter>net</Filter>
     </ClCompile>
+    <ClCompile Include="net\xrr_sched_views.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
     <ClCompile Include="net\xrr_item_intent_send.cpp">
       <Filter>net</Filter>
     </ClCompile>
@@ -93,6 +108,9 @@
       <Filter>net</Filter>
     </ClCompile>
     <ClCompile Include="net\xrr_perf_probe.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClCompile Include="net\xrr_phase.cpp">
       <Filter>net</Filter>
     </ClCompile>
     <ClCompile Include="net\xrr_net_send_level.cpp">
@@ -176,6 +194,9 @@
     <ClInclude Include="net\xrr_net_rpc.h">
       <Filter>net</Filter>
     </ClInclude>
+    <ClInclude Include="net\xrr_dispatch_ctx.h">
+      <Filter>net</Filter>
+    </ClInclude>
     <ClInclude Include="net\xrr_item_intent_send.h">
       <Filter>net</Filter>
     </ClInclude>
@@ -194,7 +215,19 @@
     <ClInclude Include="net\xrr_rpc_world.h">
       <Filter>net</Filter>
     </ClInclude>
+    <ClInclude Include="net\xrr_rpc_npc_hit.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_sched_views.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_time_authority.h">
+      <Filter>net</Filter>
+    </ClInclude>
     <ClInclude Include="net\xrr_perf_probe.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_phase.h">
       <Filter>net</Filter>
     </ClInclude>
     <ClInclude Include="net\xrr_rpc_monster_ability.h">
@@ -226,6 +259,9 @@
       <Filter>player</Filter>
     </ClInclude>
     <ClCompile Include="player\xrr_phased_gesture.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
+    <ClCompile Include="player\xrr_player_targeting.cpp">
       <Filter>player</Filter>
     </ClCompile>
     <ClInclude Include="player\xrr_phased_gesture.h">
@@ -556,6 +592,9 @@
     <ClInclude Include="sync\xrr_heli_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
+    <ClInclude Include="sync\xrr_grenade_send.h">
+      <Filter>sync</Filter>
+    </ClInclude>
     <ClInclude Include="sync\xrr_mounted_gun_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
@@ -661,6 +700,9 @@
     <ClCompile Include="ui\xrr_nameplates.cpp">
       <Filter>ui</Filter>
     </ClCompile>
+    <ClInclude Include="ui\xrr_nameplates.h">
+      <Filter>ui</Filter>
+    </ClInclude>
     <ClCompile Include="ui\xrr_tag_render.cpp">
       <Filter>ui</Filter>
     </ClCompile>

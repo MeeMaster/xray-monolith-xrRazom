@@ -79,7 +79,7 @@ result is heap corruption that crashes far away, typically in `~CALifeObjectRegi
 **A reservation belongs to one generator instance: records of ids held across a world rebuild are
 forgotten or re-taken, never freed.** The reason: every world creation (new game, save load, level
 change) builds a new generator. xrRazom forgets or re-takes its records in `xrr_on_alife_ids_restored`
-(`mirror/xrr_mirror_registry.cpp`, called from `CALifeStorageManager::load` and
+(`net/xrr_net_level_change.cpp`, called from `CALifeStorageManager::load` and
 `CALifeUpdateManager::new_game`):
 - `xrr_forget_gear_reservations` drops the gear marks (the generator reservations PeerDb keeps for each
   peer's gear).
@@ -183,7 +183,7 @@ own seam. The rule behind this: [the game type stays single](networking.md#the-g
 **xrRazom: on a connected peer, the Lua spawn gate refuses world creates.** `alife():create`,
 `create_ammo`, `create_on_level`, `register` and `release` are bound to `xrr_gated_*` wrappers
 (`alife_simulator_script.cpp`). The wrappers refuse on a connected peer
-(`xrr_client_alife_create_blocked`, `mirror/xrr_mirror_registry.cpp`), with three exemptions:
+(`xrr_client_alife_create_blocked`, `sync/xrr_entity_release.cpp`), with three exemptions:
 - A create parented to the local actor (`id_parent == 0`). `alife_create_item(sec, db.actor)` works; a
   parentless world spawn returns nil.
 - The peer-chain window around a dialog click (`XrrNet():SetPeerChainWindow`).
@@ -347,7 +347,7 @@ only for liveness.
 followed by `obj:is_enabled_anomaly()` reads the old value. The same holds for every `GE_*` event. A
 zone's own state machine also emits this event continuously, so a scripted write competes with it.
 Confirm a write on a later pass, and find out who else writes the field. (xrRazom: the host owns zone
-state, so on a peer `SwitchZoneState` returns at once, via `xrr_zone_state_is_remote`.)
+state, so on a peer `SwitchZoneState` returns at once, via `xrr_is_peer_session()`.)
 
 **Vanilla: a zone's state timers reset before its state does, and on/off zones skip `SwitchZoneState`.**
 `CCustomZone::SwitchZoneState` zeroes `m_iStateTime` at the call, not at the drain, so a call that lands
@@ -473,7 +473,7 @@ placed only in that binding therefore runs in solo play only.
 `se_*.script` `on_unregister` raises its own (vanilla, and repo-root `se_projector`, `se_stmgun`,
 `sim_squad_scripted`), as each `on_register` raises `server_entity_on_register`. Both are observe-only:
 they fire after the engine has committed.
-xrRazom's host-ownership gate (`xrr_is_host_owned_entity`, `core/xrr_engine_bridge.h`, and the
+xrRazom's host-ownership gate (`xrr_is_host_owned_entity`, `sync/xrr_entity_release.cpp`, and the
 `_G.alife_release` wrapper) runs before the mutation, so it is never a place to refuse one.
 
 Known gap: xrRazom's `_G.alife_release` (`xrRazom/gamedata/scripts/xrr_core.script`) replaces vanilla's
@@ -511,7 +511,7 @@ The peer's own a-life switches non-creature records by the distance to the peer'
 come online and go offline only when the host switches them: their mirrors are pinned
 (`can_switch_offline(false)`), so the peer's distance walk never switches them (see
 [world_sync_overview.md](../guides/world_sync_overview.md#the-model)). `xrr_peer_blocks_online`
-(`mirror/xrr_mirror_registry.cpp`) keeps the peer's own creature records (task shadows and a-life
+(`sync/xrr_entity_release.cpp`) keeps the peer's own creature records (task shadows and a-life
 phantoms) from going online at all.
 
 The peer cannot infer "offline" from distance. On a host save load or level transition, the engine's
@@ -593,7 +593,7 @@ How xrRazom builds on them: [world_sync_creatures.md](../guides/world_sync_creat
 raises `Game:QuickLoad`, and `CGamePersistent`'s handler calls `Level().remove_objects()` and
 `restart_simulator()` directly. Both paths, `net_Stop` and this quick load, reach
 `CLevel::remove_objects`, so hook cleanup for "the world just died" there. xrRazom's
-`xrr_on_level_objects_removed` sits at its end (`XrrNetManager::on_level_objects_removed`,
+`xrr_on_level_objects_removed` sits at its end (`XrrNetManager::end_objects`,
 `net/xrr_net_level_change.cpp`).
 
 **xrRazom: teardown is two-phase.** First, `MirrorRegistry::begin_level_teardown` drops only tracking
@@ -886,7 +886,7 @@ of any re-mint of the id (see the comment on `xrr_teardown_mirror`), which is wh
 a deadline safe against id reuse.
 
 **Deferred item props keep a wall-clock deadline, long where the holder is still coming.** In
-`s_pending_props` (`sync/xrr_container_sync.cpp`):
+`pending_props` (`sync/xrr_container_sync.cpp`):
 - `xrr_defer_item_props` defaults to 2000 ms (`sync/xrr_container_sync.h`).
 - `xrr_defer_child_props` passes `HOLDER_ONLINE_PROPS_DEADLINE_MS` (120000) when
   `MirrorRegistry::awaiting_online(holder)`, the default for a live holder, and bakes the snapshot into
@@ -898,7 +898,7 @@ a deadline safe against id reuse.
   `pending item props EXPIRED` at the deadline and `pending item props DROPPED` when another section now
   wears the id.
 
-`xrr_clear_synced_containers` empties the queue at session end and on a level change. Within a level
+The queue is level state (`XrrPerLevel` in `sync/xrr_container_sync.cpp`): it empties at session end and on a level change. Within a level
 the deadline stays: an entry that never resolves would otherwise persist, and the fingerprint drop
 fires only once the id resolves.
 

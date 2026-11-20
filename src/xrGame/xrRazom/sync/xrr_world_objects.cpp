@@ -9,6 +9,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lifetime.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include "Level.h"
 #include "Actor.h"
@@ -55,11 +56,16 @@ struct PendingObjectFixup
     Fquaternion quat;
     u32     frame;
 };
-static xr_vector<PendingObjectFixup> s_pending_fixups;
+
+struct PeerWorldObjectsLevelState
+{
+    xr_vector<PendingObjectFixup> pending_fixups;
+};
+static XrrPerLevel<PeerWorldObjectsLevelState> s_peer_level;
 
 // Helpers
 
-static void write_object_fields(XrrWriter& w, CSE_Abstract* se)
+static void write_object_fields(XrrWriter& writer, CSE_Abstract* se)
 {
     CSE_ALifeDynamicObjectVisual* dyn = smart_cast<CSE_ALifeDynamicObjectVisual*>(se);
     const Fvector pos = se->o_Position;
@@ -95,15 +101,15 @@ static void write_object_fields(XrrWriter& w, CSE_Abstract* se)
         }
     }
 
-    w.w_u32(static_cast<u32>(se->ID));
-    w.w_str(se->s_name.c_str());
+    writer.w_u32(static_cast<u32>(se->ID));
+    writer.w_str(se->s_name.c_str());
     CSE_Visual* vis = smart_cast<CSE_Visual*>(se);
     pcstr visual = vis ? vis->get_visual() : "";
-    w.w_str(visual ? visual : "");
-    w.w_vec3(live_pos);
-    w.w_quat(quat);
-    w.w_u32(lvid);
-    w.w_u16(gvid);
+    writer.w_str(visual ? visual : "");
+    writer.w_vec3(live_pos);
+    writer.w_quat(quat);
+    writer.w_u32(lvid);
+    writer.w_u16(gvid);
 
     // A live split copy: this seam runs before its UnsplitSingle, so the source's
     // front parked shell is still this copy's part.
@@ -116,42 +122,36 @@ static void write_object_fields(XrrWriter& w, CSE_Abstract* se)
         CPHSkeleton* src = g_pGameLevel ? smart_cast<CPHSkeleton*>(Level().Objects.net_Find(source_id)) : nullptr;
         if (src) split_bone = src->xrr_pending_split_bone();
     }
-    w.w_u16(source_id);
-    w.w_u16(split_bone);
+    writer.w_u16(source_id);
+    writer.w_u16(split_bone);
 }
 
-static void broadcast_world_object_spawn(CSE_Abstract* se)
+static void broadcast_world_object_spawn(XrrHost& host, CSE_Abstract* se)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
-
-    XrrWriter w;
-    write_object_fields(w, se);
-    mgr->send_rpc_world(XrrMsgType::WORLD_OBJECT_SPAWN, w.buf);
+    XrrWriter writer;
+    write_object_fields(writer, se);
+    host.net.send_rpc_world(XrrMsgType::WORLD_OBJECT_SPAWN, writer.buf);
 
     // Debris is born moving, so it could escape the 1 Hz proximity scan and
     // leave the peer's mirror frozen at its spawn pose.
-    mgr->phys_broadcast().mark_interesting(static_cast<u16>(se->ID));
+    host.net.phys_broadcast().mark_interesting(static_cast<u16>(se->ID));
 }
 
-static void broadcast_world_object_remove(u16 object_id, XrrReach reach)
+static void broadcast_world_object_remove(XrrHost& host, u16 object_id, XrrReach reach)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
-
     // The peer releases only a local SE wearing this section.
     pcstr section = "";
     if (const CALifeSimulator* alife = ai().get_alife())
         if (CSE_Abstract* se = alife->objects().object(object_id, true))
             section = se->s_name.c_str();
 
-    XrrWriter w;
-    w.w_u32(static_cast<u32>(object_id));
-    w.w_str(section);
+    XrrWriter writer;
+    writer.w_u32(static_cast<u32>(object_id));
+    writer.w_str(section);
     if (reach == XrrReach::World)
-        mgr->send_rpc_world(XrrMsgType::WORLD_OBJECT_REMOVE, w.buf);
+        host.net.send_rpc_world(XrrMsgType::WORLD_OBJECT_REMOVE, writer.buf);
     else
-        mgr->send_rpc_all(XrrMsgType::WORLD_OBJECT_REMOVE, w.buf);
+        host.net.send_rpc_all(XrrMsgType::WORLD_OBJECT_REMOVE, writer.buf);
 }
 
 static void release_local_object(u16 id)
@@ -213,8 +213,8 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
 
     if (visual && visual[0])
     {
-        if (CSE_Visual* v = smart_cast<CSE_Visual*>(se))
-            v->set_visual(visual);
+        if (CSE_Visual* se_visual = smart_cast<CSE_Visual*>(se))
+            se_visual->set_visual(visual);
     }
 
     if (split_copy)
@@ -240,7 +240,7 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
         alife->add_online(dyn, true);
         // The wire pose is the source's pivot; a split part already stands where it broke off.
         if (!split_copy)
-            s_pending_fixups.push_back({ se->ID, pos, quat, Device.dwFrame });
+            s_peer_level->pending_fixups.push_back({ se->ID, pos, quat, Device.dwFrame });
     }
 }
 
@@ -266,8 +266,8 @@ static bool try_link_existing_world_object(u32 host_id, const char* section)
 
 void xrr_on_world_object_online(u16 object_id)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    XrrHost* host = xrr_host();
+    if (!host) return;
 
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
@@ -276,13 +276,13 @@ void xrr_on_world_object_online(u16 object_id)
     CSE_ALifeDynamicObject* se = alife->objects().object(object_id, true);
     if (!xrr_is_world_object_se(se) || xrr_rows_carry_root(se)) return;
 
-    broadcast_world_object_spawn(se);
+    broadcast_world_object_spawn(*host, se);
 }
 
 void xrr_on_world_object_destroy(u16 object_id)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    XrrHost* host = xrr_host();
+    if (!host) return;
 
     // Before the level-unload guard and the channel filter: the se_object send state must
     // forget this id on every destroy path, or a stale crc suppresses a recycled id's first mutation.
@@ -291,7 +291,7 @@ void xrr_on_world_object_destroy(u16 object_id)
     // Level unload: no removes for the departing level's ids mid-transition.
     if (!g_pGameLevel) return;
 
-    mgr->phys_broadcast().on_object_destroyed(object_id);
+    host->net.phys_broadcast().on_object_destroyed(object_id);
 
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
@@ -299,17 +299,17 @@ void xrr_on_world_object_destroy(u16 object_id)
     CSE_Abstract* se = alife->objects().object(object_id, true);
     if (!xrr_is_world_object_se(se)) return;
 
-    broadcast_world_object_remove(object_id, XrrReach::World);
+    broadcast_world_object_remove(*host, object_id, XrrReach::World);
 }
 
 void xrr_on_world_object_offline(u16 object_id)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    XrrHost* host = xrr_host();
+    if (!host) return;
 
     if (!g_pGameLevel) return;
 
-    mgr->phys_broadcast().on_object_destroyed(object_id);
+    host->net.phys_broadcast().on_object_destroyed(object_id);
 
     // ALIFE_TELEPORT moves the peers' copy. Released, it would come back as an unsaved
     // WORLD_OBJECT_SPAWN copy that the peer's next transition autosave drops.
@@ -323,42 +323,43 @@ void xrr_on_world_object_offline(u16 object_id)
     CSE_ALifeDynamicObject* se = alife->objects().object(object_id, true);
     if (!xrr_is_world_object_se(se) || xrr_rows_carry_root(se)) return;
 
-    broadcast_world_object_remove(object_id, XrrReach::World);
+    broadcast_world_object_remove(*host, object_id, XrrReach::World);
 }
 
 // Per-frame deferred transform fixup (peer-side)
 
 static void apply_pending_fixups()
 {
-    if (s_pending_fixups.empty()) return;
+    xr_vector<PendingObjectFixup>& fixups = s_peer_level->pending_fixups;
+    if (fixups.empty()) return;
     const u32 now = Device.dwFrame;
 
-    auto w = s_pending_fixups.begin();
-    for (auto r = s_pending_fixups.begin(); r != s_pending_fixups.end(); ++r)
+    auto write = fixups.begin();
+    for (auto read = fixups.begin(); read != fixups.end(); ++read)
     {
-        if (now <= r->frame) { if (w != r) *w = std::move(*r); ++w; continue; }
+        if (now <= read->frame) { if (write != read) *write = std::move(*read); ++write; continue; }
 
-        CObject* obj = Level().Objects.net_Find(r->id);
+        CObject* obj = Level().Objects.net_Find(read->id);
         CPhysicsShellHolder* psh = obj ? smart_cast<CGameObject*>(obj)->cast_physics_shell_holder() : nullptr;
         if (psh && psh->PPhysicsShell() && psh->PHGetSyncItemsNumber() > 0)
         {
-            // r->pos is the pivot, so a BONE-space setter: SetGlTransformDynamic adds
+            // The pos is the pivot, so a BONE-space setter: SetGlTransformDynamic adds
             // mass_center itself. set_State and push_kinematic_snapshot take the
             // body COM and would land the shell off by mass_center.
-            Fmatrix m;
-            m.mk_xform(r->quat, r->pos);
-            psh->XFORM().set(m);
-            psh->PPhysicsShell()->SetGlTransformDynamic(m);
+            Fmatrix xform;
+            xform.mk_xform(read->quat, read->pos);
+            psh->XFORM().set(xform);
+            psh->PPhysicsShell()->SetGlTransformDynamic(xform);
             continue;
         }
 
-        if (now - r->frame <= 60)
+        if (now - read->frame <= 60)
         {
-            if (w != r) *w = std::move(*r);
-            ++w;
+            if (write != read) *write = std::move(*read);
+            ++write;
         }
     }
-    s_pending_fixups.erase(w, s_pending_fixups.end());
+    fixups.erase(write, fixups.end());
 }
 
 void xrr_world_objects_tick()
@@ -418,13 +419,6 @@ void xrr_handle_world_object_remove(XrrReader& rd)
         return;
     }
     release_local_object(static_cast<u16>(host_id));
-}
-
-// Reset
-
-void xrr_world_objects_clear()
-{
-    s_pending_fixups.clear();
 }
 
 // Debug

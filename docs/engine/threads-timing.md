@@ -229,7 +229,7 @@ main thread during the render and call no Lua. xrRazom registers nothing on `seq
 
 | Where | Hooks | State they touch |
 | --- | --- | --- |
-| `GameThread`, scheduler | `xrr_nearest_peer_dist_sq` (`shedule_Scale`); the `shedule_Update` gates `xrr_peer_world_live`, `xrr_is_remote_authored`, `xrr_server_entity_lost` (`CGameObject::shedule_Update`); the enemy checks `xrr_is_player_dummy`, `xrr_find_nearest_proxy`; monster ability and telekinesis sends; `xrr_on_npc_sound_play`; `xrr_on_zone_state_switch` for a zone that is not crowed | reads the peer views and `dummies()`; writes `s_host_grabs`, `XrrAiBroadcast::queue_edge` and the `phys_broadcast` marks, which the main thread drains |
+| `GameThread`, scheduler | `xrr_nearest_peer_dist_sq` (`shedule_Scale`); the `shedule_Update` gates `xrr_peer_world_live`, `xrr_is_remote_authored`, `xrr_server_entity_lost` (`CGameObject::shedule_Update`); the enemy checks `xrr_is_player_dummy`, `xrr_find_nearest_proxy`; monster ability and telekinesis sends; `xrr_on_npc_sound_play`; `xrr_on_zone_state_switch` for a zone that is not crowed | reads the peer views and `dummies()`; writes the host's telekinesis `grabs`, `XrrAiBroadcast::queue_edge` and the `phys_broadcast` marks, which the main thread drains |
 | `GameThread`, a-life tick | the switch gates `xrr_nearest_actor_distance`, `xrr_peer_blocks_online`, `xrr_peer_online_waits`; the switch edges `xrr_on_alife_npc_online` / `_offline`, `xrr_on_world_item_offline`, `xrr_on_world_object_offline`; `xrr_on_alife_squad_changed`, `xrr_on_alife_object_added`, `xrr_on_item_created_in_parent`, `xrr_on_alife_entity_release`, `xrr_lease_draw` | writes the creation-row and item-creation queues, the `ai_broadcast` and `phys_broadcast` maps and the task shadows, all drained or iterated on the main thread. The squad-row sets take `s_lock` (`sync/xrr_squad_rows.cpp`), because their seam also runs on the main thread |
 | `GameThread`, physics | `xrr_vehicle_is_kinematic` (`CCar::PhDataUpdate`), `xrr_is_peer_kinematic_prop` (`CPHCollisionDamageReceiver::CollisionHit`) | reads the car table and `phys_broadcast` |
 | the sender's thread | the local-server event hooks `xrr_on_world_item_destroy` / `_taken` / `_reject`, `xrr_on_world_object_destroy`, `xrr_note_avatar_item_reject`, `xrr_on_item_created_in_parent` (`Process_spawn`) | item-fact state, `phys_broadcast`, the item-creation queue |
@@ -253,7 +253,7 @@ Lua GC task starts.
 - Find its caller in the table first. A hook in `shedule_Update`, `shedule_Scale`, the a-life tick,
   physics, the local server's event processing or a luabind export can run on `GameThread`.
 - A hook on a worker may read session state and registries, and it may send. If main-thread code
-  iterates a container the hook writes (`run_frame_polls`, the host broadcasts), that container must be
+  iterates a container the hook writes (the frame polls, the host broadcasts), that container must be
   a queue the main thread drains, or be locked.
 - Nothing on `seqRender`, `seqFrameMT` or the bones thread may enter Lua: the Lua GC task overlaps them.
 - Add no function-static scratch to a send path. `XrrNetManager::ready_conns` already returns one
@@ -273,7 +273,7 @@ locked against `CalculateBonesThread`, so it can tear for a frame. `LL_GetTransf
 `UCalc_Mutex`.
 
 **xrRazom: the peer views are rebuilt on the main thread and read by two workers.**
-`XrrNetManager::refresh_peer_view_caches` (`net/xrr_net_manager.cpp`) refills the peer positions,
+`XrrNetManager::refresh_host_peer_views` (`net/xrr_net_manager.cpp`) refills the peer positions,
 facings and scope flags, then rebuilds the crow set. It runs from the top of `CActor::UpdateCL`, so in
 the middle of `Objects.Update`: NPCs updated before the actor use last frame's set. The crow set itself
 is read only on the main thread, from `UpdateCL`. The views are read on `GameThread` (`shedule_Scale`
@@ -398,12 +398,13 @@ VM. The loader can create shaders while the main thread does too, so `CResourceM
 and `_lua_Create` take `creationGuard`, as the generic renderer variant does.
 
 **xrRazom: the peer's load screen outlives the load; frames and workers run behind it.**
-`xrr_should_hold_load()` (`mirror/xrr_mirror_registry.cpp`) is the first statement of
+`xrr_should_hold_load()` (`net/xrr_net_level_change.cpp`) is the first statement of
 `CGamePersistent::game_loaded`. While it returns true, `m_intro_event` stays bound, so
 `load_screen_renderer.stop()` is skipped and the "press any key" prompt never appears, while
-`FrameMove` and `GameThread` run normally. It is true while `pending_world_sync` is set and
-`world_sync_ready()` is false, that is, until `JOIN_BULK_COMPLETE` has landed and the mirror spawn
-queue has drained. `XrrWorldEntry::reset_for_level` and the session-end reset clear it too. The hold
+`FrameMove` and `GameThread` run normally. It is true while the peer's entry phase is behind the load screen
+(`XrrWorldEntry::behind_load_screen()`) and `world_sync_ready()` is false, that is, until
+`JOIN_BULK_COMPLETE` has landed and the mirror spawn queue has drained. A `LOAD_LEVEL` or
+`SESSION_RESET` teardown and the session-end reset end it too. The hold
 has no timeout. Unlike the `g_loading_events`
 steps, it does not freeze `dwTimeGlobal`.
 

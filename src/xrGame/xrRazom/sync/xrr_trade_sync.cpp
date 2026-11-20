@@ -9,7 +9,9 @@
 #include "../ai/xrr_ai_broadcast.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lifetime.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_roles.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "Inventory_item.h"
@@ -30,48 +32,51 @@
 #include "xrServer_Objects_ALife.h"
 #include <unordered_map>
 
-// Open-pending flag
-static bool s_trade_open_pending = false;
-static u16  s_stock_pending_npc  = u16(-1);
-
 // A TTL, not a latch: the peer's stock solicit is what triggers the host's lazy
 // restock check, so a permanent latch would leave the trader stale forever.
 static constexpr u32 TRADER_SYNC_TTL_MS = 5000;
-static xr_map<u32, u32> s_synced_traders;   // host_id → stock-apply time
-
-static u32 s_stock_request_sent_ms = 0;
 static constexpr u32 STOCK_REQUEST_RETRY_MS = 5000;
 
-bool xrr_trade_is_open_pending()         { return s_trade_open_pending; }
-u16  xrr_trade_stock_pending_npc()       { return s_stock_pending_npc; }
-void xrr_trade_clear_stock_pending()     { s_stock_pending_npc = u16(-1); }
+struct PeerTradeLevelState
+{
+    bool trade_open_pending = false;
+    u16  stock_pending_npc  = u16(-1);
+    u32  stock_request_sent_ms = 0;
+    xr_map<u32, u32> synced_traders;   // host_id → stock-apply time
+    // Deferred trade UI open, from the frame polls, never inside the reply's dispatch.
+    // Items still landing fill the open window through the arrival refresh.
+    u16  pending_trade_npc  = u16(-1);
+};
+static XrrPerLevel<PeerTradeLevelState> s_peer_level;
+
+bool xrr_trade_is_open_pending()         { return s_peer_level->trade_open_pending; }
+u16  xrr_trade_stock_pending_npc()       { return s_peer_level->stock_pending_npc; }
+void xrr_trade_clear_stock_pending()     { s_peer_level->stock_pending_npc = u16(-1); }
 bool xrr_trade_is_synced(u32 host_id)
 {
-    auto it = s_synced_traders.find(host_id);
-    if (it == s_synced_traders.end()) return false;
+    xr_map<u32, u32>& synced = s_peer_level->synced_traders;
+    auto it = synced.find(host_id);
+    if (it == synced.end()) return false;
     if (Device.dwTimeGlobal - it->second < TRADER_SYNC_TTL_MS) return true;
-    s_synced_traders.erase(it);
+    synced.erase(it);
     return false;
 }
 
 // Deferred trade UI open
-// From the frame polls, never inside the reply's dispatch. Items still landing fill
-// the open window through the arrival refresh.
-static u16 s_pending_trade_npc = u16(-1);
 
-u16 xrr_trade_deferred_open_npc() { return s_pending_trade_npc; }
+u16 xrr_trade_deferred_open_npc() { return s_peer_level->pending_trade_npc; }
 
 void xrr_schedule_trade_open(u16 npc_id)
 {
-    s_pending_trade_npc = npc_id;
+    s_peer_level->pending_trade_npc = npc_id;
 }
 
 void xrr_tick_trade_open()
 {
-    if (s_pending_trade_npc == u16(-1)) return;
+    if (s_peer_level->pending_trade_npc == u16(-1)) return;
 
-    u16 npc_id = s_pending_trade_npc;
-    s_pending_trade_npc = u16(-1);
+    u16 npc_id = s_peer_level->pending_trade_npc;
+    s_peer_level->pending_trade_npc = u16(-1);
 
     if (!g_pGameLevel) return;
 
@@ -91,9 +96,9 @@ void xrr_tick_trade_open()
     if (!game_sp) return;
 
     Msg("[xrRazom] xrr_tick_trade_open: opening trade UI for npc=%u", npc_id);
-    s_trade_open_pending = true;
+    s_peer_level->trade_open_pending = true;
     game_sp->StartTrade(actor_owner, npc_owner);
-    s_trade_open_pending = false;
+    s_peer_level->trade_open_pending = false;
 }
 
 // Peer: the trader's ready reply
@@ -116,7 +121,7 @@ void xrr_trader_ready_arrived(u16 npc_id, u32 money, const char* cfg, size_t cfg
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    const bool open_ui = (s_stock_pending_npc == npc_id);
+    const bool open_ui = (s_peer_level->stock_pending_npc == npc_id);
     if (open_ui) xrr_trade_clear_stock_pending();
 
     // A static CAI_Trader is never mirror-registered but shares the host id too.
@@ -134,7 +139,7 @@ void xrr_trader_ready_arrived(u16 npc_id, u32 money, const char* cfg, size_t cfg
 
     apply_trader_profile(npc_id, cfg, cfg_len);
     owner->set_money(money, false);
-    s_synced_traders[npc_id] = Device.dwTimeGlobal;
+    s_peer_level->synced_traders[npc_id] = Device.dwTimeGlobal;
     if (open_ui)
         xrr_schedule_trade_open(npc_id);
 
@@ -153,20 +158,17 @@ static bool companion_item_hook(pcstr fn, u16 npc_id, u16 item_id, bool to_npc)
     lua_pushnumber(L, item_id);
     lua_pushboolean(L, to_npc);
     if (!xrr_lua_pcall(L, 3, 1, fn)) return true;
-    const bool r = lua_toboolean(L, -1) != 0;
+    const bool allowed = lua_toboolean(L, -1) != 0;
     lua_pop(L, 1);
-    return r;
+    return allowed;
 }
 
 // Host: process peer buy
 
-void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
+void xrr_host_process_buy(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& snap,
                           HSteamNetConnection buyer, u16 buyer_avatar_id)
 {
     if (!g_pGameLevel) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
 
     const u16 npc_id = static_cast<u16>(npc_host_id);
     CObject* obj = Level().Objects.net_Find(npc_id);
@@ -209,13 +211,10 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
 
 // Host: process peer sell
 
-void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
+void xrr_host_process_sell(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& snap,
                            HSteamNetConnection seller, u16 seller_avatar_id)
 {
     if (!g_pGameLevel) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
 
     const u16 npc_id = static_cast<u16>(npc_host_id);
     CObject* obj = Level().Objects.net_Find(npc_id);
@@ -282,13 +281,42 @@ bool xrr_is_trade_transfer(u16 item_id)
     return false;
 }
 
+// Outbound sends (peer → host)
+
+static void peer_request_trader_stock(XrrPeer& peer, u16 npc_id)
+{
+    Msg("[xrRazom] request_trader_stock: id=%u", u32(npc_id));
+
+    XrrWriter writer;
+    writer.w_u8(static_cast<u8>(XrrSnapKind::Npc));
+    // The caller's id, not the pending lock's: a lock can be re-pointed mid-request.
+    writer.w_u32(npc_id);
+    peer.net.send_to_host_reliable(XrrMsgType::CONTAINER_OPEN, writer.buf);
+}
+
+static void peer_send_trade_intent(XrrPeer& peer, u8 intent, u32 npc_host_id,
+                                   const XrrItemSnapshot& snap)
+{
+    XrrWriter writer;
+    writer.w_u8(intent);
+    writer.w_u32(npc_host_id);
+    snap.write(writer);
+    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+}
+
+void xrr_send_trader_buy(u32 npc_host_id, const XrrItemSnapshot& snap)
+{
+    if (XrrPeer* peer = xrr_peer())
+        peer_send_trade_intent(*peer, XRR_INTENT_BUY, npc_host_id, snap);
+}
+
 // Trade transfer notification
 
 void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
 {
     if (!g_pGameLevel) return;
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return;
+    XrrPeer* peer = xrr_peer();
+    if (!xrr_host() && !peer) return;
 
     CObject* from_obj = Level().Objects.net_Find(from_id);
     CObject* to_obj   = Level().Objects.net_Find(to_id);
@@ -333,12 +361,12 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
     const u32 npc_host_id = npc_id;
 
     // The host's own trade is stated by the ownership seam as ITEM_MOVE.
-    if (!mgr->is_host())
+    if (peer)
     {
         if (item_removed_from_npc)
-            xrr_send_trader_buy(npc_host_id, XrrItemSnapshot::matcher_of(itm));
+            peer_send_trade_intent(*peer, XRR_INTENT_BUY, npc_host_id, XrrItemSnapshot::matcher_of(itm));
         else
-            xrr_send_trader_sell(npc_host_id, XrrItemSnapshot::from_item(itm));
+            peer_send_trade_intent(*peer, XRR_INTENT_SELL, npc_host_id, XrrItemSnapshot::from_item(itm));
     }
 }
 
@@ -350,21 +378,21 @@ bool xrr_trade_request_stock_if_needed(u16 npc_id)
 {
     if (xrr_trade_is_open_pending()) return false;   // response-driven reopen in flight
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return false;
+    XrrPeer* peer = xrr_peer();
+    if (!peer) return false;
 
     xrr_note_open_partner(npc_id);
 
     if (xrr_trade_is_synced(npc_id)) return false;
 
     // Trade-button spam must not send duplicate requests.
-    if (s_stock_pending_npc == npc_id &&
-        Device.dwTimeGlobal - s_stock_request_sent_ms < STOCK_REQUEST_RETRY_MS)
+    if (s_peer_level->stock_pending_npc == npc_id &&
+        Device.dwTimeGlobal - s_peer_level->stock_request_sent_ms < STOCK_REQUEST_RETRY_MS)
         return true;
 
-    s_stock_pending_npc     = npc_id;
-    s_stock_request_sent_ms = Device.dwTimeGlobal;
-    xrr_request_trader_stock(npc_id);
+    s_peer_level->stock_pending_npc     = npc_id;
+    s_peer_level->stock_request_sent_ms = Device.dwTimeGlobal;
+    peer_request_trader_stock(*peer, npc_id);
     return true;
 }
 
@@ -373,55 +401,4 @@ void xrr_trade_open_after_lock(u16 npc_id)
     if (xrr_trade_request_stock_if_needed(npc_id))
         return;                              // the stock response opens the window
     xrr_schedule_trade_open(npc_id);
-}
-
-// Outbound sends (peer → host)
-
-void xrr_request_trader_stock(u16 npc_id)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host()) return;
-
-    Msg("[xrRazom] request_trader_stock: id=%u", u32(npc_id));
-
-    XrrWriter w;
-    w.w_u8(static_cast<u8>(XrrSnapKind::Npc));
-    // The caller's id, not the pending lock's: a lock can be re-pointed mid-request.
-    w.w_u32(npc_id);
-    mgr->send_to_host_reliable(XrrMsgType::CONTAINER_OPEN, w.buf);
-}
-
-void xrr_send_trader_buy(u32 npc_host_id, const XrrItemSnapshot& snap)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
-
-    XrrWriter w;
-    w.w_u8(XRR_INTENT_BUY);
-    w.w_u32(npc_host_id);
-    snap.write(w);
-    mgr->send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
-}
-
-void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
-
-    XrrWriter w;
-    w.w_u8(XRR_INTENT_SELL);
-    w.w_u32(npc_host_id);
-    snap.write(w);
-    mgr->send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
-}
-
-// Cleanup
-
-void xrr_trade_sync_clear()
-{
-    s_pending_trade_npc     = u16(-1);
-    s_trade_open_pending    = false;
-    s_stock_pending_npc     = u16(-1);
-    s_stock_request_sent_ms = 0;
-    s_synced_traders.clear();
 }

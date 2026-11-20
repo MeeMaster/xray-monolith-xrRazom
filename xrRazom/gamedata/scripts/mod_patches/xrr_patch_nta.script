@@ -12,9 +12,9 @@ local _applied = false
 -- save_state stores the table itself, so a scratch table hands back the live
 -- reference. Fetched per use: load_state swaps the table on save load.
 local function live_state(mod, key)
-    local t = {}
-    mod.save_state(t)
-    return t[key]
+    local scratch = {}
+    mod.save_state(scratch)
+    return scratch[key]
 end
 
 -- "No look direction"; must stay >= the engine's XRR_TP_NO_DIR.
@@ -24,10 +24,10 @@ local TP_NO_DIR = 1.0e10
 -- origin_obj (0 = whole level), so a far-away teammate is not dragged along.
 local function party_teleport(dest, origin_obj)
     if not origin_obj then return end
-    if XrrIsHosted() and get_console_cmd(1, "xrr_sync_teleport") then
-        local o = origin_obj:position()
+    if XrrHosting and get_console_cmd(1, "xrr_sync_teleport") then
+        local origin_pos = origin_obj:position()
         XrrPlayers():SendTeleportAll(dest.x, dest.y, dest.z, TP_NO_DIR,
-                                     o.x, o.y, o.z, origin_obj:game_vertex_id())
+                                     origin_pos.x, origin_pos.y, origin_pos.z, origin_obj:game_vertex_id())
     elseif db.actor and origin_obj:id() == db.actor:id() then
         nta_utils.teleport_visual()
         db.actor:set_actor_position(dest)
@@ -56,12 +56,10 @@ local function make_area_anchor()
 end
 
 local function install_party_range_helpers()
-    local orig_air = nta_utils.actor_in_range
-    if type(orig_air) == "function" then
-        nta_utils.actor_in_range = function(vec, dist)
-            if not XrrIsHosted() then return orig_air(vec, dist) end
+    if type(nta_utils.actor_in_range) == "function" then
+        xrr_wrap_host(nta_utils, "actor_in_range", function(orig, vec, dist)
             return xrr_patch_common.nearest_player_dist_sqr(vec) < dist * dist
-        end
+        end)
     else
         log("[xrRazom] NTA: nta_utils.actor_in_range missing — wrap skipped")
     end
@@ -70,7 +68,7 @@ local function install_party_range_helpers()
     if type(orig_eir) == "function" then
         nta_utils.entity_in_range = function(id, dist, vec)
             -- An explicit vec is not an actor check — original semantics.
-            if vec or not XrrIsHosted() then return orig_eir(id, dist, vec) end
+            if vec or not XrrHosting then return orig_eir(id, dist, vec) end
             local se_obj = alife_object(id)
             if not se_obj then return false end
             local npc = se_obj.commander_id and alife_object(se_obj:commander_id()) or se_obj
@@ -96,7 +94,7 @@ local function install_house_of_horrors()
     task_status_functor[fname] = function(tsk, task_id)
         local pre = tsk and tsk.stage
         orig(tsk, task_id)
-        if not (XrrIsHosted() and tsk and db.actor) then return end
+        if not (XrrHosting and tsk and db.actor) then return end
         if tsk.stage ~= pre then return end
 
         local st = live_state(hoh, "house_of_horrors_task_data")
@@ -126,67 +124,66 @@ end
 
 -- No Step Back / Hold the Ground: any player arms the wave trigger, and the
 -- defense holds while any player is still on the battleground.
-local function install_defense(s)
-    local mod = s.mod
-    local orig = task_status_functor[s.fname]
+local function install_defense(spec)
+    local mod = spec.mod
+    local orig = task_status_functor[spec.fname]
     if not (mod and type(orig) == "function") then
-        log("[xrRazom] NTA: " .. s.fname .. " missing — skipped")
+        log("[xrRazom] NTA: " .. spec.fname .. " missing — skipped")
         return
     end
     -- The mod's spawn points and area centres, read from its functor rather than
     -- copied as coordinates that rot.
     local spawn_points = xrr_patch_common.upvalue(orig, "spawn_points")
     local middle       = xrr_patch_common.upvalue(orig, "middle_of_battleground")
-    local zone_name    = s.zone_upv and xrr_patch_common.upvalue(orig, s.zone_upv)
-    local smart_name   = s.smart_upv and xrr_patch_common.upvalue(orig, s.smart_upv)
+    local zone_name    = spec.zone_upv and xrr_patch_common.upvalue(orig, spec.zone_upv)
+    local smart_name   = spec.smart_upv and xrr_patch_common.upvalue(orig, spec.smart_upv)
     if not (spawn_points and middle and (zone_name or smart_name)) then
-        log("[xrRazom] NTA: " .. s.fname .. " upvalues not found — skipped")
+        log("[xrRazom] NTA: " .. spec.fname .. " upvalues not found — skipped")
         return
     end
 
     local function trigger_pos()
         if zone_name then
-            local z = db.zone_by_name[zone_name]
-            return z and z:position()
+            local zone = db.zone_by_name[zone_name]
+            return zone and zone:position()
         end
         local se = SIMBOARD and SIMBOARD:get_smart_by_name(smart_name)
-        local o = se and level.object_by_id(se.id)
-        return o and o:position()
+        local obj = se and level.object_by_id(se.id)
+        return obj and obj:position()
     end
 
-    task_status_functor[s.fname] = function(tsk, task_id)
-        if not XrrIsHosted() then return orig(tsk, task_id) end
+    xrr_wrap_host(task_status_functor, spec.fname, function(orig, tsk, task_id)
         if not (db.actor and tsk) then return end
         local stage = tsk.stage
         local near = xrr_patch_common.nearest_player_dist_sqr
-        local st = live_state(mod, s.mdata)
+        local st = live_state(mod, spec.mdata)
 
         if stage == 0 then
             local pos = trigger_pos()
-            if nta_utils.actor_on_level(s.level) and pos
-                and near(pos) < s.trig_r * s.trig_r then
-                printf("[xrRazom][nta] %s: party trigger, stage 0 -> 1", s.fname)
-                mod.spawn(s.spawn_idx[1], spawn_points[s.spawn_idx[1]])
-                mod.spawn(s.spawn_idx[2], spawn_points[s.spawn_idx[2]])
-                xrr_with_news_broadcast(dynamic_news_helper.send_tip, game.translate_string(s.tip_start),
-                    game.translate_string(s.tip_name), nil, nil, s.tip_icon, nil, 'npc')
+            if nta_utils.actor_on_level(spec.level) and pos
+                and near(pos) < spec.trig_r * spec.trig_r then
+                printf("[xrRazom][nta] %s: party trigger, stage 0 -> 1", spec.fname)
+                mod.spawn(spec.spawn_idx[1], spawn_points[spec.spawn_idx[1]])
+                mod.spawn(spec.spawn_idx[2], spawn_points[spec.spawn_idx[2]])
+                xrr_with_news_broadcast(dynamic_news_helper.send_tip, game.translate_string(spec.tip_start),
+                    game.translate_string(spec.tip_name), nil, nil, spec.tip_icon, nil, 'npc')
                 tsk.stage = 1
             end
         end
 
         if stage == 1 then
-            if not nta_utils.actor_on_level(s.level)
-                or near(middle) > s.hold_r * s.hold_r then return 'fail' end
+            if not nta_utils.actor_on_level(spec.level)
+                or near(middle) > spec.hold_r * spec.hold_r then return 'fail' end
             if st and st.killed_squads == 10 then
-                CreateTimeEvent(0, s.tip_done, 2, function()
-                    xrr_with_news_broadcast(dynamic_news_helper.send_tip, game.translate_string(s.tip_done),
-                        game.translate_string(s.tip_name), nil, nil, s.tip_icon, nil, 'npc')
+                CreateTimeEvent(0, spec.tip_done, 2, function()
+                    xrr_with_news_broadcast(dynamic_news_helper.send_tip, game.translate_string(spec.tip_done),
+                        game.translate_string(spec.tip_name), nil, nil, spec.tip_icon, nil, 'npc')
                     return true
                 end)
                 tsk.stage = 2
             end
         end
-    end
+    end)
 end
 
 local function install_defense_twins()
@@ -230,7 +227,7 @@ local function install_big_game()
     task_status_functor[fname] = function(tsk, task_id)
         local pre = tsk and tsk.stage
         local ret = orig(tsk, task_id)
-        if not (XrrIsHosted() and tsk and db.actor) then return ret end
+        if not (XrrHosting and tsk and db.actor) then return ret end
         if pre == 0 and tsk.stage == 0 then
             local smart = SIMBOARD and SIMBOARD.smarts_by_names[smart_name]
             if smart and nta_utils.actor_on_level(nta_utils.levels.jupiter)
@@ -262,7 +259,7 @@ local function install_baba_yaga()
     -- `teleport` resolves through the module table at call time — redirect that.
     local orig_teleport = mod.teleport
     mod.teleport = function()
-        if XrrIsHosted() and db.actor then
+        if XrrHosting and db.actor then
             party_teleport(cfg.teleport_to_location.vector, db.actor)
         else
             orig_teleport()
@@ -272,8 +269,7 @@ local function install_baba_yaga()
     local anchor = make_area_anchor()
     local HUT_R = 35
 
-    task_status_functor[fname] = function(tsk, task_id)
-        if not XrrIsHosted() then return orig(tsk, task_id) end
+    xrr_wrap_host(task_status_functor, fname, function(orig, tsk, task_id)
         if not (db.actor and tsk) then return end
         local stage = tsk.stage
         local near = xrr_patch_common.nearest_player_dist_sqr
@@ -313,7 +309,7 @@ local function install_baba_yaga()
             anchor.tick(cfg.teleport_to_location.vector, cfg.teleport_to_location.vector, HUT_R)
             if not st.hag_id then tsk.stage = 3 end
         end
-    end
+    end)
 end
 
 -- Same db.actor teleports as Baba Yaga. The mod's own explosion loop stays inert
@@ -361,14 +357,13 @@ local function install_mirage()
             expl_particles:stop()
             expl_sound:stop()
             nta_utils.spawn_at_position("immediate_anomaly_explosion", pos, lvid, gvid, false)
-            local s = live_state(mod, "mirage_task_data")
-            if s and #s.enemy_ids ~= 0 then start_explosions() end
+            local task_data = live_state(mod, "mirage_task_data")
+            if task_data and #task_data.enemy_ids ~= 0 then start_explosions() end
             return true
         end)
     end
 
-    task_status_functor[fname] = function(tsk, task_id)
-        if not XrrIsHosted() then return orig(tsk, task_id) end
+    xrr_wrap_host(task_status_functor, fname, function(orig, tsk, task_id)
         if not (db.actor and tsk) then return end
         local stage = tsk.stage
         local near = xrr_patch_common.nearest_player_dist_sqr
@@ -428,7 +423,7 @@ local function install_mirage()
                 anchor.tick(cfg.teleport_activator_center_point, dest, cfg.teleport_activation_distance)
             end
         end
-    end
+    end)
 end
 
 -- The stash functor advances only when db.actor holds the quest item; any
@@ -444,7 +439,7 @@ local function install_stash_tasks()
 
     task_status_functor[fname] = function(tsk, task_id)
         local ret = orig(tsk, task_id)
-        if not (XrrIsHosted() and tsk and tsk.stage == 0) then return ret end
+        if not (XrrHosting and tsk and tsk.stage == 0) then return ret end
         local st = live_state(mod, "nta_stash_task_data")
         local entry = st and st[task_id]
         if entry and xrr_patch_common.player_holding(entry.target_id) then
@@ -472,7 +467,7 @@ local function install_intercept_artifact()
     task_status_functor[fname] = function(tsk, task_id)
         local pre = tsk and tsk.stage
         local ret = orig(tsk, task_id)
-        if not (XrrIsHosted() and tsk) then return ret end
+        if not (XrrHosting and tsk) then return ret end
         local st = live_state(mod, "nta_intercept_artifact_task_data")
         local entry = st and st[task_id]
         if not (entry and entry.stalker_id) then return ret end
@@ -531,12 +526,10 @@ local function install_skyfall()
     -- Stage 2 re-pins the dynamic heli to db.actor every tick. Re-pin the player it
     -- holds while that one stands and is still its enemy, else the nearest who does.
     local common = xrr_patch_common
-    local function huntable(combat, p)
-        return not common.player_downed(p:id()) and combat:is_enemy(p)
+    local function huntable(combat, player)
+        return not common.player_downed(player:id()) and combat:is_enemy(player)
     end
-    local orig_set_player_enemy = mod.set_player_enemy
-    mod.set_player_enemy = function()
-        if not XrrIsHosted() then return orig_set_player_enemy() end
+    xrr_wrap_host(mod, "set_player_enemy", function()
         local heli = mod.get_dynamic_heli()
         local bound = heli and heli:binded_object()
         local combat = bound and bound.st.combat
@@ -548,17 +541,17 @@ local function install_skyfall()
             local pos, best_d = heli:position()
             local players = common.alive_players()
             for i = 1, #players do
-                local p = players[i]
-                local d = p:position():distance_to_sqr(pos)
+                local player = players[i]
+                local dist = player:position():distance_to_sqr(pos)
                 -- heli_combat resolves its enemy through db.storage, which takes an avatar
                 -- only once the host's 1.5 s registration has run.
-                if db.storage[p:id()] and (not best_d or d < best_d) and huntable(combat, p) then
-                    target, best_d = p, d
+                if db.storage[player:id()] and (not best_d or dist < best_d) and huntable(combat, player) then
+                    target, best_d = player, dist
                 end
             end
         end
         if target then combat:set_enemy(target) end
-    end
+    end)
 
     local function blow_own_cover()
         if not mod.is_enemies_with_military() then own_goodwill_call(mod.blow_cover) end
@@ -569,8 +562,7 @@ local function install_skyfall()
     end)
 
     local hitters, hit_count = {}, 0
-    local function wrapped(obj, damage, direction, who, bone_id)
-        if not XrrIsHosted() then return orig(obj, damage, direction, who, bone_id) end
+    xrr_wrap_host(mod, "physic_object_on_hit_callback", function(orig, obj, damage, direction, who, bone_id)
         -- Before live_state, which builds a table: this runs on every physic object hit.
         if obj:section() ~= SKYFALL_HELI_SECTION then return end
         local st = live_state(mod, "skyfall_task_data")
@@ -595,24 +587,21 @@ local function install_skyfall()
         end
         local sec = who:section()
         if sec == "rpg_new_blow" or sec == "ied_new_blow" then mod.blow_static_heli() end
-    end
-    mod.physic_object_on_hit_callback = wrapped
+    end)
     UnregisterScriptCallback("physic_object_on_hit_callback", orig)
-    RegisterScriptCallback("physic_object_on_hit_callback", wrapped)
+    RegisterScriptCallback("physic_object_on_hit_callback", mod.physic_object_on_hit_callback)
 end
 
 -- The mod's spawn choke point: spawn_helper and mass_spawn_helper call it bare,
 -- so it resolves through the module table. Peer mirrors run [death] effects and
 -- before-hit too, and alife_create returns nil there.
 local function install_peer_spawn_guard()
-    local orig = nta_utils.spawn_at_position
-    if type(orig) ~= "function" then
+    if type(nta_utils.spawn_at_position) ~= "function" then
         log("[xrRazom] NTA: nta_utils.spawn_at_position missing — peer guard skipped")
         return
     end
-    nta_utils.spawn_at_position = function(...)
-        if XrrIsClient() then return nil end
-        return orig(...)
+    if XrrPeering then
+        nta_utils.spawn_at_position = function() return nil end
     end
 end
 
@@ -636,7 +625,7 @@ local function install_living_fire()
     -- the release, explosions and info.
     local function skip(shit)
         local finale = has_alife_info("the_living_fire_endgame_finale")
-        if XrrIsClient() then return finale end
+        if XrrPeering then return finale end
         local who = shit.draftsman
         if not (who and XrrPlayers():IsPlayerDummy(who:id())) then return false end
         if not finale then return true end
@@ -664,8 +653,7 @@ local function install_living_fire()
 
     -- The mod's sequence with a real death: set_health_ex(0) only downs a player
     -- in a session. Not every death rebuilds the VM, so the latch is cleared here.
-    mod.prometheus_kill_actor = function()
-        if not (XrrIsHosted() or XrrIsConnected()) then return orig_kill() end
+    xrr_wrap_session(mod, "prometheus_kill_actor", function(orig)
         nta_utils.spawn_attached_sound([[characters_voice\human\greh_1\fight\attack\attack_4]])
         CreateTimeEvent(0, "the_living_fire_prometheus_revenge", 2, function()
             local cfg = nta_utils.obj_position_to_spawn_config_partial(db.actor)
@@ -680,7 +668,7 @@ local function install_living_fire()
             end)
             return true
         end)
-    end
+    end)
 end
 
 local QUAKE_CAM_ID = 3   -- nta_utils' earthquake_cam_eff
@@ -696,7 +684,7 @@ local function install_living_fire_quake()
     end
     mod.earthquake_effect = function(...)
         orig(...)
-        if not XrrIsHosted() then return end
+        if not XrrHosting then return end
         local fx = xrr_patch_effects
         fx.relay_sound([[new_tasks_addon\blowout_boom_02_old]])
         fx.relay_sound([[new_tasks_addon\earthquake_old]])

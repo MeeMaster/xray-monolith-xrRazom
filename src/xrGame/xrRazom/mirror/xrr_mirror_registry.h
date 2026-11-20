@@ -14,6 +14,9 @@ class CSE_ALifeDynamicObject;
 struct XrrWriter;
 struct XrrReader;
 struct XrrHostRow;
+struct XrrHost;
+struct XrrPeer;
+class  XrrNetManager;
 
 // xrr_peer_world()'s lifetime: from the peer's a-life load to the removal of the
 // level's objects. The end also forgets every task shadow.
@@ -30,6 +33,9 @@ void xrr_task_shadow_forget(u16 id);
 // one, read from the object when it is online (its record's health can trail).
 bool xrr_host_creature_at(u16 id);
 bool xrr_live_host_creature_at(u16 id);
+
+// The record of a host squad on a peer, by class: any squad but a task shadow.
+bool xrr_is_host_squad_se(const CSE_Abstract* se);
 
 // True while a host-driven Die() runs for id: that death is not echoed back, and
 // every live check reads it as dead already.
@@ -112,11 +118,11 @@ struct PendingMirrorSpawn {
     u32       slots_wait_since_frame{ 0 };
 
     // write() derives npc_flags from host_id and ignores the member.
-    void write(XrrWriter& w) const;
+    void write(XrrWriter& writer) const;
     bool read(XrrReader& rd);       // false when the reader ran dry mid-record
 
     // The live state a creature's rows do not carry: yaw onward, minus the spawn fields.
-    void write_tail(XrrWriter& w) const;
+    void write_tail(XrrWriter& writer) const;
     bool read_tail(XrrReader& rd);
 };
 
@@ -184,9 +190,9 @@ struct PendingPeerGrenade {
     u32       since_frame{ 0 };
 };
 
-// Peer-side per-id state for mirror NPCs (weapon/torch sub-state, edge-detection
-// caches) and the per-tick deferred-action queues; no membership. Avatars use the
-// spawn, setup and weapon-arm queues; their own state is in the player module.
+// Peer-side state for mirror NPCs, no membership. Torch sub-state and edge caches are objects
+// state (end_objects calls clear()); the weapon tracking and the per-tick deferred-action
+// queues, avatars' too, are level state (end_level calls begin_level_teardown()).
 class MirrorRegistry
 {
 public:
@@ -203,7 +209,6 @@ public:
     // Non-dummy entries only: creates the CSE at the host id and registers it,
     // held offline. Never touches the spawn queue.
     MirrorClaim register_mirror(const PendingMirrorSpawn& entry);
-    // Drops the queues; the per-id state waits for clear(), after remove_objects.
     void begin_level_teardown();
     void clear();
     // Live or dead mirror, or avatar → its CObject, else nullptr; a wire id this
@@ -249,10 +254,12 @@ public:
     // Per-tick drains
     void drain_pending_slot_activations();
     void drain_pending_weapon_changes();
-    void drain_pending_grenades();
+    void drain_pending_grenades(XrrHost& host);
+    void drain_pending_grenades(XrrPeer& peer);
     using PlayerDummyCallback = std::function<void(u64 netid, u16 id)>;
-    void drain_pending_mirror_spawns(u64 inbound_source_netid, const PlayerDummyCallback& on_player_dummy);
-    void drain_pending_mirror_setups();
+    void drain_pending_mirror_spawns(XrrNetManager& net, u64 inbound_source_netid,
+                                     const PlayerDummyCallback& on_player_dummy);
+    void drain_pending_mirror_setups(XrrNetManager& net);
 
     // Edge-detection caches
     std::unordered_map<u16, u8>& last_flags()        { return m_last_flags; }
@@ -263,8 +270,8 @@ public:
     // Dispatch only. Newest wins for the id, avatar or not: the host releases an id
     // before re-minting it, and two stale entries would tear each other down every
     // drain. Registers a non-avatar entry's mirror; a Drop is not queued.
-    void enqueue_spawn  (PendingMirrorSpawn  e);
-    void enqueue_grenade(PendingPeerGrenade  e) { m_pending_grenades.push_back(std::move(e)); }
+    void enqueue_spawn  (PendingMirrorSpawn  entry);
+    void enqueue_grenade(PendingPeerGrenade  grenade) { m_pending_grenades.push_back(std::move(grenade)); }
 
     // Dispatch only, at an XRR_ONLINE_ROWS entry past its kind byte: creates the
     // creature's record from its rows, or refreshes the offline one kept since its
@@ -291,11 +298,15 @@ public:
 private:
     void put_out_npc_torch(u16 id);
 
+    // The role's own work on a thrown grenade's object runs in on_thrown.
+    void drain_grenades(const std::function<void(CObject* obj, u16 id)>& on_thrown,
+                        xr_vector<u16>& expired);
+
     void push_mirror_setup(const PendingMirrorSpawn& entry, u16 id, u64 inbound_netid);
     void set_script_anim(u16 id, pcstr name, u8 flags);
 
     // True when it switched the mirror online.
-    bool reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimulator* a, u64 inbound_netid);
+    bool reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimulator* alife, u64 inbound_netid);
 
     // A mirror, corpse or avatar is registered at the id.
     bool holds_id(u16 id) const;
@@ -304,15 +315,15 @@ private:
     // corpse under an alive entry.
     bool holds_entity(const PendingMirrorSpawn& entry) const;
     MirrorClaim claim_host_id(const PendingMirrorSpawn& entry);
-    CSE_Abstract* create_mirror_cse(const PendingMirrorSpawn& entry, CALifeSimulator* a);
+    CSE_Abstract* create_mirror_cse(const PendingMirrorSpawn& entry, CALifeSimulator* alife);
 
     // The pins, before register_object: on_register's mod hooks already see a
     // record that never goes online or into a save on its own.
     void adopt_row(CSE_ALifeDynamicObject* se);
     // Probes the id, evicts a non-own squatter, registers; a root is adopted first.
     // The reason on failure, which leaves obj unregistered.
-    pcstr register_row(CALifeSimulator* a, CSE_ALifeDynamicObject* obj, bool root);
-    void refresh_from_rows(CALifeSimulator* a, CSE_ALifeDynamicObject* rec,
+    pcstr register_row(CALifeSimulator* alife, CSE_ALifeDynamicObject* obj, bool root);
+    void refresh_from_rows(CALifeSimulator* alife, CSE_ALifeDynamicObject* rec,
                            const xr_vector<XrrHostRow>& rows, bool alive);
 
     void defer_weapon_change(u16 id, u8 slot, pcstr section);

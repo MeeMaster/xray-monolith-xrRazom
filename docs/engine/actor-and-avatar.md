@@ -54,7 +54,7 @@ normalises the control acceleration and applies `mass × pull_force` along it, s
 
 **xrRazom: the player push re-feeds its direction every tick, at a magnitude that lifts the cap.**
 The receiver stores the direction for `PUSH_RESIDUAL_MS` (`net/xrr_rpc_player_sync.cpp`).
-`xrr_player_sync_tick` re-applies it each tick at `PUSH_VEL_CAP` = 150, which lifts the cap to about
+`player_sync_tick` re-applies it each tick at `PUSH_VEL_CAP` = 150, which lifts the cap to about
 15 m/s (`player/xrr_player_sync.cpp`).
 
 ### Condition and clock jumps
@@ -124,7 +124,7 @@ Clear such file-local state from the mod's patch instead.
 restores it. So a one-shot death edge must ride `Die()`, never a `g_Alive()` poll. xrRazom sends the
 local player's `PLAYER_DIED` from two places:
 - `xrr_on_entity_die` (`sync/xrr_alife_send.cpp`, called from `CEntityAlive::Die`);
-- `xrr_player_sync_tick`, once `AlreadyDie()` latches (`xrr_player_sync_on_local_death`,
+- `player_sync_tick`, once `AlreadyDie()` latches (`xrr_player_sync_on_local_death`,
   `player/xrr_player_sync.cpp`).
 
 Death itself is a queued event; see [alife-objects-ids.md](alife-objects-ids.md#ownership-and-events).
@@ -157,7 +157,7 @@ is no way out of being downed.
 
 **xrRazom: a script cannot write the health of a remote-authored entity or a corpse.**
 `CScriptGameObject::SetHealth` (`script_game_object.cpp`) and `SetHealthEx` (`script_game_object4.cpp`)
-return early when `xrr_script_health_write_refused(id)` (`mirror/xrr_mirror_registry.cpp`) is true.
+return early when `xrr_script_health_write_refused(id)` (`sync/xrr_entity_release.cpp`) is true.
 It is true for an avatar on any machine, and for a mirror (alive or dead) on a peer. The refusal is
 logged at most once a second. The reason: the owner streams that health, and a positive write would
 revive a corpse.
@@ -200,7 +200,7 @@ in spawn or save data can stop it saving. The host clears `flCanSave` on the ava
 ### What the avatar carries
 
 **xrRazom: on the host, the avatar holds the peer's real, full inventory.**
-`xrr_materialize_avatar_inventory` (`sync/xrr_possession.cpp`) runs once the avatar is online after
+`host_materialize_avatar_inventory` (`sync/xrr_possession.cpp`) runs once the avatar is online after
 `CLIENT_READY` (queued by `handle_client_ready`, `net/xrr_rpc_join.cpp`). It reads PeerDb, xrRazom's
 persistent per-peer data:
 - It creates one entity per PeerDb `inventory` entry, at the id PeerDb records, with no slot filtering.
@@ -574,7 +574,7 @@ false or nil (`if (!funct(...)) return;`).
 - Only those two dispatchers are wrapped. `CActor__BeforeHitCallback` (`CActor::Hit`, `Actor.cpp`) is
   left out on purpose: a hit on an avatar never reaches it on the host, because `CXrrPeerAvatar::Hit`
   relays instead of calling the inherited `Hit`, and a PvP hit is applied on the victim's machine with
-  the victim as attacker (`xrr_handle_peer_actor_hit`), so a swap there would turn an external hit into
+  the victim as attacker (`xrr_handle_peer_actor_hit_up` / `_down`), so a swap there would turn an external hit into
   a self-hit. `CPseudoGigant__BeforeHitCallback` (`CPseudoGigant::on_threaten_execute`,
   `pseudo_gigant.cpp`) has the gigant as attacker by construction.
 - The install logs `[xrRazom][common] before-hit dispatch: peer hits judged as player hits`, or

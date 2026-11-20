@@ -5,6 +5,9 @@
 
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_lifetime.h"
+#include "../core/xrr_roles.h"
+#include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_net_manager.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_roster.h"
@@ -21,58 +24,52 @@
 namespace {
 
 // The owner is written by the host only; a peer's request carries 0 there.
-void write_mark(XrrWriter& w, const SMapMark& m)
+void write_mark(XrrWriter& writer, const SMapMark& mark)
 {
-    w.w_u32(m.id);
-    w.w_str(m.level.c_str());
-    w.w_vec3(m.pos);
-    w.w_u8(m.icon);
-    w.w_str(m.text.c_str());
-    w.w_u64(m.owner);
-    w.w_u32(m.argb);
+    writer.w_u32(mark.id);
+    writer.w_str(mark.level.c_str());
+    writer.w_vec3(mark.pos);
+    writer.w_u8(mark.icon);
+    writer.w_str(mark.text.c_str());
+    writer.w_u64(mark.owner);
+    writer.w_u32(mark.argb);
 }
 
-bool read_mark(XrrReader& rd, SMapMark& m)
+bool read_mark(XrrReader& rd, SMapMark& mark)
 {
-    m.id = rd.r_u32();
+    mark.id = rd.r_u32();
     const XrrStrView level = rd.r_str();
-    m.pos = rd.r_vec3();
-    m.icon = rd.r_u8();
+    mark.pos = rd.r_vec3();
+    mark.icon = rd.r_u8();
     const XrrStrView text = rd.r_str();
-    m.owner = rd.r_u64();
-    m.argb = rd.r_u32();
+    mark.owner = rd.r_u64();
+    mark.argb = rd.r_u32();
     if (!rd.good())
         return false;
-    m.level = xr_string(level.ptr, level.len).c_str();
-    m.text.assign(text.ptr, text.len);
+    mark.level = xr_string(level.ptr, level.len).c_str();
+    mark.text.assign(text.ptr, text.len);
     return true;
 }
 
 XrrWriter op_writer(XrrMapMarkOp op)
 {
-    XrrWriter w;
-    w.w_u8(u8(op));
-    return w;
+    XrrWriter writer;
+    writer.w_u8(u8(op));
+    return writer;
 }
 
-void host_handle_request(XrrMapMarkOp op, const SMapMark& m, HSteamNetConnection sender)
+void host_handle_request(const XrrUp& up, XrrMapMarkOp op, const SMapMark& mark)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    const u64 from = mgr->get_player_manager()->netid_by_conn(sender);
-    if (!from)
-    {
-        Msg("![xrRazom][MapMark] dropped: request from an unknown connection");
-        return;
-    }
+    const u64 from = up.sender;
 
     // The owner is whoever placed the mark; an edit keeps it.
     CMapMarkManager& marks = MapMarks();
     if (op == XrrMapMarkOp::REMOVE)
-        marks.remove(m.id);
-    else if (m.id == 0)
-        marks.add(m.level, m.pos, m.icon, m.text.c_str(), m.argb, from);
+        marks.remove(mark.id);
+    else if (mark.id == 0)
+        marks.add(mark.level, mark.pos, mark.icon, mark.text.c_str(), mark.argb, from);
     else
-        marks.change(m.id, m.icon, m.text.c_str(), m.argb);
+        marks.change(mark.id, mark.icon, mark.text.c_str(), mark.argb);
 }
 
 enum EFocusKind : u8 { FOCUS_NONE, FOCUS_TASK, FOCUS_MARK, FOCUS_OBJECT };
@@ -84,19 +81,32 @@ struct Focus
     shared_str task;
     u32 mark = 0;
     u16 object = 0;
-    bool operator==(const Focus& o) const
+    bool operator==(const Focus& other) const
     {
-        return kind == o.kind && task == o.task && mark == o.mark && object == o.object;
+        return kind == other.kind && task == other.task && mark == other.mark && object == other.object;
     }
 };
 
-// The other players' focus, by owner (0 = host).
+// The other players' focus, by owner (0 = host). Not declared: a peer clears it at a level
+// end and every role at a session end, each in its step.
 xr_map<u64, Focus> s_focus;
-// Owners with a marker on the map, and the arrows last published as (owner, colour).
-xr_vector<u64> s_shown;
-xr_vector<std::pair<u64, u32>> s_arrows;
-Focus s_sent;
-bool s_sent_valid = false;
+
+struct MapFocusSessionState
+{
+    // Owners with a marker on the map, and the arrows last published as (owner, colour).
+    xr_vector<u64> shown;
+    xr_vector<std::pair<u64, u32>> arrows;
+};
+XrrPerSession<MapFocusSessionState> s_session;
+
+// A world entry re-announces this player's focus: the last-sent value dies with the level.
+struct MapFocusLevelState
+{
+    Focus sent;
+    bool sent_valid = false;
+};
+XrrPerLevel<MapFocusLevelState> s_level;
+
 shared_str s_seen_task;
 u32 s_seen_mark = 0;
 u16 s_seen_object = 0;
@@ -105,43 +115,52 @@ u16 s_seen_object = 0;
 // main thread's frame update.
 Focus my_focus()
 {
-    Focus f;
-    if ((f.mark = MapMarks().selected()) != 0)
-        f.kind = FOCUS_MARK;
-    else if ((f.object = MapMarks().selected_object()) != 0)
-        f.kind = FOCUS_OBJECT;
+    Focus focus;
+    if ((focus.mark = MapMarks().selected()) != 0)
+        focus.kind = FOCUS_MARK;
+    else if ((focus.object = MapMarks().selected_object()) != 0)
+        focus.kind = FOCUS_OBJECT;
     else if (g_active_task_id.size())
     {
-        f.kind = FOCUS_TASK;
-        f.task = g_active_task_id;
+        focus.kind = FOCUS_TASK;
+        focus.task = g_active_task_id;
     }
-    return f;
+    return focus;
 }
 
-// A host sends to one joiner (to), or to every ready peer but `except`.
-void send_focus(XrrNetManager* mgr, u64 owner, const Focus& f, HSteamNetConnection to,
-                HSteamNetConnection except = k_HSteamNetConnection_Invalid)
+XrrWriter focus_writer(u64 owner, const Focus& focus)
 {
     string16 id;
-    xr_sprintf(id, "%u", f.kind == FOCUS_OBJECT ? u32(f.object) : f.mark);
-    XrrWriter w = op_writer(XrrMapMarkOp::FOCUS);
-    w.w_u64(owner);
-    w.w_u8(f.kind);
-    w.w_str(f.kind == FOCUS_MARK || f.kind == FOCUS_OBJECT ? id : f.task.c_str());
-    if (!mgr->is_host())
-        mgr->send_to_host_reliable(XrrMsgType::MAP_MARK, w.buf);
-    else if (to != k_HSteamNetConnection_Invalid)
-        mgr->send_rpc_to_conn(to, XrrMsgType::MAP_MARK, w.buf);
-    else
-        mgr->send_rpc_all_except(except, XrrMsgType::MAP_MARK, w.buf);
+    xr_sprintf(id, "%u", focus.kind == FOCUS_OBJECT ? u32(focus.object) : focus.mark);
+    XrrWriter writer = op_writer(XrrMapMarkOp::FOCUS);
+    writer.w_u64(owner);
+    writer.w_u8(focus.kind);
+    writer.w_str(focus.kind == FOCUS_MARK || focus.kind == FOCUS_OBJECT ? id : focus.task.c_str());
+    return writer;
 }
 
-void set_focus(u64 owner, const Focus& f)
+// To one joiner (to), or to every ready peer but `except`.
+void host_send_focus(XrrHost& host, u64 owner, const Focus& focus, HSteamNetConnection to,
+                     HSteamNetConnection except = k_HSteamNetConnection_Invalid)
 {
-    if (f.kind == FOCUS_NONE)
+    XrrWriter writer = focus_writer(owner, focus);
+    if (to != k_HSteamNetConnection_Invalid)
+        host.net.send_rpc_to_conn(to, XrrMsgType::MAP_MARK, writer.buf);
+    else
+        host.net.send_rpc_all_except(except, XrrMsgType::MAP_MARK, writer.buf);
+}
+
+void send_focus_up(XrrNetManager& net, u64 owner, const Focus& focus)
+{
+    net.send_to_host_reliable(XrrMsgType::MAP_MARK, focus_writer(owner, focus).buf);
+}
+
+void set_focus(u64 owner, const Focus& focus)
+{
+    if (focus.kind == FOCUS_NONE)
         s_focus.erase(owner);
     else
-        s_focus[owner] = f;
+        s_focus[owner] = focus;
 }
 
 const shared_str& focus_spot_type()
@@ -151,21 +170,21 @@ const shared_str& focus_spot_type()
 }
 
 // The target's level and position this frame: a task spot moves with its object.
-bool focus_target(const Focus& f, shared_str& level, Fvector& pos)
+bool focus_target(const Focus& focus, shared_str& level, Fvector& pos)
 {
-    if (f.kind == FOCUS_MARK)
+    if (focus.kind == FOCUS_MARK)
     {
-        const SMapMark* m = MapMarks().get(f.mark);
-        if (!m)
+        const SMapMark* mark = MapMarks().get(focus.mark);
+        if (!mark)
             return false;
-        level = m->level;
-        pos = m->pos;
+        level = mark->level;
+        pos = mark->pos;
         return true;
     }
-    if (f.kind == FOCUS_OBJECT)
-        return CMapMarkManager::object_point(f.object, level, pos);
-    CGameTask* t = Level().GameTaskManager().HasGameTask(f.task, true);
-    CMapLocation* ml = t ? t->LinkedMapLocation() : nullptr;
+    if (focus.kind == FOCUS_OBJECT)
+        return CMapMarkManager::object_point(focus.object, level, pos);
+    CGameTask* task = Level().GameTaskManager().HasGameTask(focus.task, true);
+    CMapLocation* ml = task ? task->LinkedMapLocation() : nullptr;
     if (!ml)
         return false;
     level = ml->GetLevelName();
@@ -174,20 +193,21 @@ bool focus_target(const Focus& f, shared_str& level, Fvector& pos)
 }
 
 // The player's own arrow and selection border already mark it.
-bool is_my_target(const Focus& f, bool mark_hides_task)
+bool is_my_target(const Focus& focus, bool mark_hides_task)
 {
-    if (f.kind == FOCUS_MARK)
-        return f.mark == MapMarks().selected();
-    if (f.kind == FOCUS_OBJECT)
-        return f.object == MapMarks().selected_object();
-    return !mark_hides_task && f.task == g_active_task_id;
+    if (focus.kind == FOCUS_MARK)
+        return focus.mark == MapMarks().selected();
+    if (focus.kind == FOCUS_OBJECT)
+        return focus.object == MapMarks().selected_object();
+    return !mark_hides_task && focus.task == g_active_task_id;
 }
 
 // One marker per other player, on its target: the selection frame and an arrow in its
 // colour. Two players on one target share one marker, the lower palette index's.
 void update_markers()
 {
-    if (s_focus.empty() && s_shown.empty())
+    MapFocusSessionState& session = *s_session;
+    if (s_focus.empty() && session.shown.empty())
         return;
 
     static xr_vector<std::pair<u8, u64>> order;
@@ -205,142 +225,171 @@ void update_markers()
     for (const auto& it : order)
     {
         const u64 owner = it.second;
-        const Focus& f = s_focus[owner];
+        const Focus& focus = s_focus[owner];
         const u32 color = xrr_player_color(owner);
         shared_str level;
         Fvector pos;
         const bool taken = std::any_of(shown.begin(), shown.end(),
-                                       [&f](u64 o) { return s_focus[o] == f; });
-        if (!color || taken || is_my_target(f, mark_hides_task) || !focus_target(f, level, pos))
+                                       [&focus](u64 shown_owner) { return s_focus[shown_owner] == focus; });
+        if (!color || taken || is_my_target(focus, mark_hides_task) || !focus_target(focus, level, pos))
             continue;
         shown.push_back(owner);
         arrows.emplace_back(owner, color);
 
-        CPointMapLocation* l = mm.GetPointLocation(CPointMapLocation::eFocus, owner);
-        if (!l)
-            l = mm.AddPointLocation(focus_spot_type(), CPointMapLocation::eFocus, owner, level, pos);
+        CPointMapLocation* location = mm.GetPointLocation(CPointMapLocation::eFocus, owner);
+        if (!location)
+            location = mm.AddPointLocation(focus_spot_type(), CPointMapLocation::eFocus, owner, level, pos);
         else
-            l->SetPoint(level, pos);
-        l->SetSpotColor(color);
+            location->SetPoint(level, pos);
+        location->SetSpotColor(color);
     }
-    for (u64 owner : s_shown)
+    for (u64 owner : session.shown)
         if (std::find(shown.begin(), shown.end(), owner) == shown.end())
             mm.RemovePointLocation(CPointMapLocation::eFocus, owner);
-    s_shown = shown;
+    session.shown = shown;
 
-    if (arrows == s_arrows)
+    if (arrows == session.arrows)
         return;
-    s_arrows = arrows;
+    session.arrows = arrows;
     xr_vector<SStickyPointer> entries;
-    for (const auto& a : arrows)
+    for (const auto& arrow : arrows)
     {
-        SStickyPointer p;
-        p.point_kind = CPointMapLocation::eFocus;
-        p.point_id = a.first;
-        p.rgb = a.second;
-        entries.push_back(p);
+        SStickyPointer pointer;
+        pointer.point_kind = CPointMapLocation::eFocus;
+        pointer.point_id = arrow.first;
+        pointer.rgb = arrow.second;
+        entries.push_back(pointer);
     }
     sticky_pointers::publish(sticky_pointers::eSourceParty, std::move(entries), false);
 }
 
-void receive_focus(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
+void host_relay_focus(XrrUp& up, const Focus& focus)
 {
-    const u64 wire_owner = rd.r_u64();
-    Focus f;
-    f.kind = rd.r_u8();
+    const u64 from = up.sender;
+    set_focus(from, focus);
+    host_send_focus(up.host, from, focus, k_HSteamNetConnection_Invalid, up.conn);
+}
+
+bool read_focus(XrrReader& rd, u64& wire_owner, Focus& focus)
+{
+    wire_owner = rd.r_u64();
+    focus.kind = rd.r_u8();
     const XrrStrView id = rd.r_str();
-    if (!rd.good() || f.kind > FOCUS_OBJECT)
-        return;
+    if (!rd.good() || focus.kind > FOCUS_OBJECT)
+        return false;
     const xr_string text(id.ptr, id.len);
-    if (f.kind == FOCUS_MARK)
-        f.mark = strtoul(text.c_str(), nullptr, 10);
-    else if (f.kind == FOCUS_OBJECT)
+    if (focus.kind == FOCUS_MARK)
+        focus.mark = strtoul(text.c_str(), nullptr, 10);
+    else if (focus.kind == FOCUS_OBJECT)
     {
         const unsigned long object = strtoul(text.c_str(), nullptr, 10);
         if (!object || object >= u16(-1))
-            return;
-        f.object = u16(object);
+            return false;
+        focus.object = u16(object);
     }
-    else if (f.kind == FOCUS_TASK)
-        f.task = text.c_str();
-
-    if (!mgr->is_host())
-    {
-        if (wire_owner != mgr->get_my_snetid())
-            set_focus(wire_owner, f);
-        return;
-    }
-    const u64 from = mgr->get_player_manager()->netid_by_conn(sender);
-    if (!from)
-        return;
-    set_focus(from, f);
-    send_focus(mgr, from, f, k_HSteamNetConnection_Invalid, sender);
+    else if (focus.kind == FOCUS_TASK)
+        focus.task = text.c_str();
+    return true;
 }
 
 } // namespace
 
-void xrr_map_mark_send_upsert(XrrNetManager* mgr, const SMapMark& m)
+static void host_send_upsert(XrrHost& host, const SMapMark& mark)
 {
-    XrrWriter w = op_writer(XrrMapMarkOp::UPSERT);
-    write_mark(w, m);
-    mgr->send_rpc_all(XrrMsgType::MAP_MARK, w.buf);
+    XrrWriter writer = op_writer(XrrMapMarkOp::UPSERT);
+    write_mark(writer, mark);
+    host.net.send_rpc_all(XrrMsgType::MAP_MARK, writer.buf);
 }
 
-void xrr_map_mark_send_remove(XrrNetManager* mgr, u32 id)
+static void host_send_remove(XrrHost& host, u32 id)
 {
-    XrrWriter w = op_writer(XrrMapMarkOp::REMOVE);
-    w.w_u32(id);
-    mgr->send_rpc_all(XrrMsgType::MAP_MARK, w.buf);
+    XrrWriter writer = op_writer(XrrMapMarkOp::REMOVE);
+    writer.w_u32(id);
+    host.net.send_rpc_all(XrrMsgType::MAP_MARK, writer.buf);
 }
 
 void xrr_map_mark_send_snapshot(XrrNetManager* mgr, HSteamNetConnection conn)
 {
     const CMapMarkManager& marks = MapMarks();
-    XrrWriter w = op_writer(XrrMapMarkOp::SNAPSHOT);
-    w.w_u32(marks.next_id());
-    w.w_u16(u16(marks.marks().size()));
+    XrrWriter writer = op_writer(XrrMapMarkOp::SNAPSHOT);
+    writer.w_u32(marks.next_id());
+    writer.w_u16(u16(marks.marks().size()));
     for (const auto& it : marks.marks())
-        write_mark(w, it.second);
-    mgr->send_rpc_to_conn(conn, XrrMsgType::MAP_MARK, w.buf);
+        write_mark(writer, it.second);
+    mgr->send_rpc_to_conn(conn, XrrMsgType::MAP_MARK, writer.buf);
 }
 
-void xrr_map_mark_send_request(XrrNetManager* mgr, const SMapMark& m, bool remove)
+// A new mark goes up with id 0.
+static void peer_send_request(XrrPeer& peer, const SMapMark& mark, bool remove)
 {
-    XrrWriter w = op_writer(remove ? XrrMapMarkOp::REMOVE : XrrMapMarkOp::UPSERT);
+    XrrWriter writer = op_writer(remove ? XrrMapMarkOp::REMOVE : XrrMapMarkOp::UPSERT);
     if (remove)
-        w.w_u32(m.id);
+        writer.w_u32(mark.id);
     else
     {
-        SMapMark req = m;
+        SMapMark req = mark;
         req.owner = 0;
-        write_mark(w, req);
+        write_mark(writer, req);
     }
-    mgr->send_to_host_reliable(XrrMsgType::MAP_MARK, w.buf);
+    peer.net.send_to_host_reliable(XrrMsgType::MAP_MARK, writer.buf);
 }
 
-void xrr_map_mark_receive(XrrReader& rd, HSteamNetConnection sender)
+void xrr_map_mark_receive(XrrUp& up)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr)
-        return;
-
+    XrrReader& rd = up.rd;
     const XrrMapMarkOp op = XrrMapMarkOp(rd.r_u8());
-    SMapMark m;
+    SMapMark mark;
     switch (op)
     {
     case XrrMapMarkOp::UPSERT:
-        if (!read_mark(rd, m))
+        if (!read_mark(rd, mark))
             return;
         break;
     case XrrMapMarkOp::REMOVE:
-        m.id = rd.r_u32();
+        mark.id = rd.r_u32();
         if (!rd.good())
             return;
         break;
+    case XrrMapMarkOp::FOCUS:
+    {
+        u64 wire_owner;
+        Focus focus;
+        if (read_focus(rd, wire_owner, focus))
+            host_relay_focus(up, focus);
+        return;
+    }
+    default:
+        Msg("![xrRazom][MapMark] unknown op %u", u32(op));
+        return;
+    }
+
+    host_handle_request(up, op, mark);
+}
+
+void xrr_map_mark_receive(XrrDown& down)
+{
+    XrrReader& rd = down.rd;
+    const XrrMapMarkOp op = XrrMapMarkOp(rd.r_u8());
+    switch (op)
+    {
+    case XrrMapMarkOp::UPSERT:
+    {
+        SMapMark mark;
+        if (!read_mark(rd, mark))
+            return;
+        MapMarks().apply_upsert(mark);
+        return;
+    }
+    case XrrMapMarkOp::REMOVE:
+    {
+        const u32 id = rd.r_u32();
+        if (!rd.good())
+            return;
+        MapMarks().apply_remove(id);
+        return;
+    }
     case XrrMapMarkOp::SNAPSHOT:
     {
-        if (mgr->is_host())
-            return;
         const u32 next_id = rd.r_u32();
         const u16 count = rd.r_u16();
         if (!rd.good() || count > CMapMarkManager::max_marks)
@@ -349,8 +398,8 @@ void xrr_map_mark_receive(XrrReader& rd, HSteamNetConnection sender)
             return;
         }
         xr_vector<SMapMark> board(count);
-        for (SMapMark& b : board)
-            if (!read_mark(rd, b))
+        for (SMapMark& record : board)
+            if (!read_mark(rd, record))
             {
                 Msg("![xrRazom][MapMark] SNAPSHOT dropped: malformed record");
                 return;
@@ -359,59 +408,85 @@ void xrr_map_mark_receive(XrrReader& rd, HSteamNetConnection sender)
         return;
     }
     case XrrMapMarkOp::FOCUS:
-        receive_focus(mgr, rd, sender);
+    {
+        u64 wire_owner;
+        Focus focus;
+        if (read_focus(rd, wire_owner, focus) && wire_owner != down.peer.net.get_my_snetid())
+            set_focus(wire_owner, focus);
         return;
+    }
     default:
         Msg("![xrRazom][MapMark] unknown op %u", u32(op));
         return;
     }
-
-    if (mgr->is_host())
-        host_handle_request(op, m, sender);
-    else if (op == XrrMapMarkOp::REMOVE)
-        MapMarks().apply_remove(m.id);
-    else
-        MapMarks().apply_upsert(m);
 }
 
-bool xrr_map_mark_forward(const SMapMark& m, bool remove)
+bool xrr_map_mark_forward(const SMapMark& mark, bool remove)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
+    XrrPeer* peer = xrr_peer();
     // Before the join completes the peer is still in its own world, whose board is its own.
-    if (!mgr || mgr->is_host() || !mgr->is_session_active() || !mgr->is_join_complete())
+    if (!peer || !peer->net.is_join_complete())
         return false;
-    xrr_map_mark_send_request(mgr, m, remove);
+    peer_send_request(*peer, mark, remove);
     return true;
 }
 
-void xrr_map_focus_update(XrrNetManager* mgr)
+// True with this player's focus when it differs from the last one sent.
+static bool take_changed_focus(Focus& mine)
 {
-    if (!g_pGameLevel || !mgr->is_session_active() || !mgr->is_join_complete())
-        return;
-
     const u32 mark = MapMarks().selected();
     const u16 object = MapMarks().selected_object();
-    if (!s_sent_valid || g_active_task_id != s_seen_task || mark != s_seen_mark || object != s_seen_object)
+    MapFocusLevelState& level = *s_level;
+    if (!level.sent_valid || g_active_task_id != s_seen_task || mark != s_seen_mark || object != s_seen_object)
     {
         s_seen_task = g_active_task_id;
         s_seen_mark = mark;
         s_seen_object = object;
-        const Focus mine = my_focus();
-        if (!s_sent_valid || !(mine == s_sent))
+        mine = my_focus();
+        if (!level.sent_valid || !(mine == level.sent))
         {
-            s_sent = mine;
-            s_sent_valid = true;
-            send_focus(mgr, 0, mine, k_HSteamNetConnection_Invalid);
+            level.sent = mine;
+            level.sent_valid = true;
+            return true;
         }
     }
+    return false;
+}
+
+void xrr_map_focus_host_update(XrrHost& host)
+{
+    if (!g_pGameLevel)
+        return;
+    Focus mine;
+    if (take_changed_focus(mine))
+        host_send_focus(host, 0, mine, k_HSteamNetConnection_Invalid);
+    update_markers();
+}
+
+void xrr_map_focus_peer_update(XrrPeer& peer)
+{
+    if (!g_pGameLevel)
+        return;
+    if (!peer.net.is_join_complete())
+        return;
+    Focus mine;
+    if (take_changed_focus(mine))
+        send_focus_up(peer.net, 0, mine);
     update_markers();
 }
 
 void xrr_map_focus_send_join(XrrNetManager* mgr, HSteamNetConnection conn)
 {
-    send_focus(mgr, 0, my_focus(), conn);
+    if (XrrHost* host = xrr_host())
+    {
+        host_send_focus(*host, 0, my_focus(), conn);
+        for (const auto& kv : s_focus)
+            host_send_focus(*host, kv.first, kv.second, conn);
+        return;
+    }
+    send_focus_up(*mgr, 0, my_focus());
     for (const auto& kv : s_focus)
-        send_focus(mgr, kv.first, kv.second, conn);
+        send_focus_up(*mgr, kv.first, kv.second);
 }
 
 void xrr_map_focus_on_peer_left(XrrNetManager* mgr, u64 netid)
@@ -419,37 +494,36 @@ void xrr_map_focus_on_peer_left(XrrNetManager* mgr, u64 netid)
     if (!s_focus.count(netid))
         return;
     set_focus(netid, Focus());
-    send_focus(mgr, netid, Focus(), k_HSteamNetConnection_Invalid);
+    if (XrrHost* host = xrr_host())
+        host_send_focus(*host, netid, Focus(), k_HSteamNetConnection_Invalid);
+    else
+        send_focus_up(*mgr, netid, Focus());
 }
 
 // A peer missed every FOCUS sent while it loaded; the host's join set rebuilds the table.
-void xrr_map_focus_on_world_entry()
+void xrr_map_focus_end_level()
 {
-    s_sent_valid = false;
     XrrNetManager* mgr = XrrNetManager::get();
     if (mgr && !mgr->is_host())
         s_focus.clear();
 }
 
-void xrr_map_focus_reset()
+void xrr_map_focus_end_session()
 {
     s_focus.clear();
-    s_sent_valid = false;
-    s_arrows.clear();
     if (g_pGameLevel)
-        for (u64 owner : s_shown)
+        for (u64 owner : s_session->shown)
             Level().MapManager().RemovePointLocation(CPointMapLocation::eFocus, owner);
-    s_shown.clear();
     sticky_pointers::publish(sticky_pointers::eSourceParty, {}, false);
 }
 
-void xrr_on_map_mark_applied(const SMapMark& m, bool removed)
+void xrr_on_map_mark_applied(const SMapMark& mark, bool removed)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->is_session_active())
+    XrrHost* host = xrr_host();
+    if (!host)
         return;
     if (removed)
-        xrr_map_mark_send_remove(mgr, m.id);
+        host_send_remove(*host, mark.id);
     else
-        xrr_map_mark_send_upsert(mgr, m);
+        host_send_upsert(*host, mark);
 }

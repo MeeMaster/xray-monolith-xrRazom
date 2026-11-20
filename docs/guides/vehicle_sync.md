@@ -42,9 +42,10 @@ machine (or the host, for a scripted turret) and replayed elsewhere at 10 Hz
 owns car guns. Both keep their messages in the `// Vehicles` and `// Mounted guns` sections of
 `net/xrr_msg_table.h`, with readers in `net/xrr_net_rpc.cpp`.
 
-`xrr_vehicle_tick` runs once per live frame from `XrrNetManager::update`, after `dispatch_pending`
-and `drain_mirror_queues`: seats first (`seat_tick`), then motion (`motion_tick`). It returns at once
-with no session. `xrr_mounted_gun_replay_tick` runs right after it.
+`xrr_vehicle_host_tick` / `xrr_vehicle_peer_tick` runs once per live frame from the manager's tick list
+for that role, after `dispatch_pending` and `drain_mirror_queues`: seats first (`host_seat_tick` /
+`peer_seat_tick`), then motion (`host_motion_tick` / `peer_motion_tick`). Neither runs with no
+session. `xrr_mounted_gun_replay_tick` runs right after it.
 
 Per-car state is a `VehicleNet` entry in `s_cars`, created by `xrr_vehicle_on_car_spawned` and erased
 by `xrr_vehicle_on_car_destroyed`. A joiner may hold an entry for a car that has not spawned yet
@@ -76,23 +77,23 @@ reports it. A peer's own attach or detach sends `VEHICLE_SEAT(car, my_netid or 0
 host. On the host every attach and detach, of its own actor or of an avatar it seated, is broadcast.
 A peer never reports a remote avatar's edge.
 
-`VEHICLE_SEAT` (`xrr_vehicle_seat_send`): `u16 car`, `u64 occupant` (0 = vacant, `u64(-1)` =
+`VEHICLE_SEAT` (`host_seat_send`, `peer_seat_send`): `u16 car`, `u64 occupant` (0 = vacant, `u64(-1)` =
 refused), `u8 seat` (0 = driver). Reliable. Peer → host for a claim or an exit; host → all for an
 edge; host → one connection for a refusal or a join.
 
 **Host on a claim** (`host_on_seat`):
 - A claim naming anyone but the sender is ignored.
-- A car that is absent but on the host's level (`car_on_this_level`) parks the claim in `s_wanted`
+- A car that is absent but on the host's level (`car_on_this_level`) parks the claim in `wanted`
   until it spawns.
 - An absent or destroyed car, or a seat number past `PassengerSeatCount()`, is refused
   (`refuse_seat`).
 - A seat held by someone else answers with that holder's netid to the claimant only, or a refusal
   when no netid resolves.
-- Otherwise `s_wanted[netid] = {car, seat}`, and `reconcile` seats the avatar.
+- Otherwise `wanted[netid] = {car, seat}`, and `reconcile` seats the avatar.
 
 **Peer on an edge** (`peer_on_seat`):
 - A refusal ejects the local actor only if it holds that car and seat, and remembers it in
-  `s_must_leave` so the eject retries. Nothing else changes.
+  `must_leave` so the eject retries. Nothing else changes.
 - Every other edge first clears that seat's wants (`forget_seat`). For a vacancy that is the whole
   effect: the avatar that sat there is no longer wanted, and `reconcile` takes it out. A vacancy
   never ejects the local actor, because a stale one can trail its own re-entry. An edge naming the
@@ -101,12 +102,12 @@ edge; host → one connection for a refusal or a join.
   seats every remote avatar. If the local actor holds that seat it lost the entry race and is
   ejected first.
 
-**`reconcile`** runs every tick for every avatar (`seat_tick`): a dead avatar wants nothing; a held
+**`reconcile`** runs every tick for every avatar (`reconcile_avatars`, from both seat ticks): a dead avatar wants nothing; a held
 seat that differs from the want is left (`CXrrPeerAvatar::leave_seat`); a free wanted seat is taken
 with `use_HolderEx(car, true, seat)`. The forced flag skips `EnterLocked`, the door and `Use`. This
 absorbs an avatar spawning after its edge and a failed entry, which simply retries next tick.
-`leave_lost_car` runs first and keeps ejecting the local actor while `s_must_leave` or a remote want
-names its own car and seat. `seat_tick` does nothing when nothing is wanted, seated or pending eject.
+`leave_lost_car` runs first and keeps ejecting the local actor while `must_leave` or a remote want
+names its own car and seat. The seat tick does nothing when nothing is wanted, seated or pending eject.
 
 Once a seat is held, a second entry is refused by vanilla on every machine: `CCar::attach_Actor`
 refuses when `Owner()` is set or the car is destroyed, and the F-use path in `Actor_Events.cpp`
@@ -204,9 +205,9 @@ completes. The exit velocity is `SeatExitVelocity(seat)`: the seat bone's point 
 passenger, vanilla `ExitVelocity` for the driver. Passengers leave through `detach_Passenger`,
 drivers through `detach_Actor`.
 
-**Sync deltas.** `s_wanted` holds `{car, seat}`; the host checks each seat with `SeatOccupant` and
+**Sync deltas.** `wanted` holds `{car, seat}`; the host checks each seat with `SeatOccupant` and
 refuses one the car lacks; a peer forgets or self-ejects per seat, not per car. Driver-only (seat 0):
-the driven car in `motion_tick`, the `VEHICLE_STATE` sender check, `xrr_vehicle_sender_drives`, the
+the driven car in the motion ticks, the `VEHICLE_STATE` sender check, `xrr_vehicle_sender_drives`, the
 authority hand-over, the steer pose, `xrr_local_actor_mans`, the gun sender, and
 `restore_seated_pose`'s steer clip. Any seat: the position-feed suppression and `XRR_MSTATE_SEATED`,
 the push skip, the teleport exception for a held car, the host's refusal to teleport an occupied
@@ -216,7 +217,7 @@ car, the parked-copy skip and `xrr_vehicle_held_by`.
 
 **Who simulates.** On a peer, every car is a replay copy except the one its local actor drives. On
 the host, only a car whose driver seat holds someone else (`Engaged()`) is a copy. Authority follows
-the driver seat alone; passengers change nothing (`motion_tick`).
+the driver seat alone; passengers change nothing (`host_motion_tick`, `peer_motion_tick`).
 
 **Freeze** (`freeze`): the scripted-freeze recipe, `Fix()` on every active element with each body's
 own mass put back over `Fix()`'s 1e8 kg, the `cbNCStatic` collide bit and `BlockBreaking()`, applied
@@ -330,7 +331,7 @@ car comes online (its own `RestoreEffect` ran before the entry existed). Each ti
 `VEHICLE_DAMAGE` per dirty car when it may send; the mark is cleared without sending for a dead or
 exploded car, or with no active peers.
 
-`VEHICLE_DAMAGE` (`xrr_vehicle_damage_send`): `u16 car`, `f32 health`, `u8 n` + `f32` per wheel (in
+`VEHICLE_DAMAGE` (`host_send_damage`): `u16 car`, `f32 health`, `u8 n` + `f32` per wheel (in
 `m_wheels_map` order), `u8 n` + `f32` per door (`m_doors` order). Reliable. Edges go to
 world-subscribed peers (`send_rpc_world`; it is in the world family, `is_world_family`); a join copy
 goes to the joiner only. Peers never send it.
@@ -402,26 +403,26 @@ Outside a session vanilla's shooter stays. A visual bullet still leaves its deca
 - Host on a peer's snapshot: stops at an entry naming a missing car or one the sender's avatar does
   not drive (`xrr_vehicle_sender_drives`) and relays nothing; entries before it are already
   applied. A peer only ever sends one entry. Otherwise it applies the entries it has no authority
-  over, records them in `s_replayed`, and relays the raw message to every other peer.
+  over, records them in `replayed`, and relays the raw message to every other peer.
 - Any receiver drops a snapshot that waited more than 1 s in the queue, so one queued through a load
   starts no phantom burst. Per entry it skips a missing car and a gun it has authority over; otherwise
   it activates the gun, sets the direction and the fire state. A firing entry stamps
-  `s_firing[id]`. Re-applying every snapshot is safe: `FireStart` sets `bWorking`, `FireEnd` clears
+  `firing[id]`. Re-applying every snapshot is safe: `FireStart` sets `bWorking`, `FireEnd` clears
   it.
 
 The copy's own `CCarWeapon::UpdateCL` makes everything else: barrel inertia, shot cadence, muzzle
 particles, light, tracers and sound.
 
 **Silence and hand-back** (`xrr_mounted_gun_replay_tick`, both sides, every live frame):
-- Host: a gun in `s_replayed` the host now has authority over (the peer driver left, or the host
+- Host: a gun in `replayed` the host now has authority over (the peer driver left, or the host
   took the seat) is deactivated and dropped, so the host's stream never carries the driver's last
   word.
 - Both: a replayed firing gun with no firing snapshot for 1 s, or one this machine now owns, gets
   one cease-fire and is forgotten. A replayed gun is never deactivated on a peer, so the barrel
   finishes turning to the last direction. This one rule covers a lost packet, a destroyed or offline
   host copy and a host that left; a late joiner is correct after one snapshot.
-- `xrr_mounted_gun_sync_reset` deactivates every replayed gun, cease-fires every firing one and
-  clears both sets, at level transition and session end.
+- `xrr_mounted_gun_end_level` deactivates every replayed gun and cease-fires every firing one, at
+  level transition and session end; both sets are `XrrPerLevel` state and reset after it.
 
 A scheme activates its gun the first time a gunner mans it and never deactivates it, so a turret
 manned once streams 11 B at 10 Hz for as long as it is online. The base game has seven such
@@ -476,8 +477,9 @@ to teleport an occupied car, any seat.
 **After the load** each occupant reattaches through the actor's saved `m_holderID`
 (`CActor::on_requested_spawn`, see [Saves](#saves)); a host claim on a car not yet online is parked
 until it spawns. The transition resets the module (`clear_level_sync_state`), as does session end:
-`xrr_vehicle_sync_reset` releases every frozen copy, so a solo game goes on with live cars, and
-clears wants and pending entries, keeping the saved seat note.
+`xrr_vehicle_end_level` releases every frozen copy, so a solo game goes on with live cars, and
+drops pending entries, keeping the saved seat note; the seat wants and flags are `XrrPerLevel`
+state and reset after it.
 
 **GAMMA.** Darkasleif's Cars Fixes and YACS eject the player in `on_before_level_changing`, raised
 only on the accepting machine. `xrr_patch_level_change_cars.script` wraps
@@ -566,8 +568,8 @@ failed driver-seat reattach of a standing actor has no fallback.
 - **Health is the host's; the fuse runs on the host only; peers apply levels with `HitEffect`, never
   `RestoreEffect`,** which replays every level's particles. Zero health is never applied from
   `VEHICLE_DAMAGE`. A car's death rides `EXPLOSIVE_EXPLODE`, not `DESTROYABLE_DESTROY`, whose
-  handler takes destroyable physics objects, breakables and lamps. The fuse gate is `!xrr_is_peer_session()`, not `xrr_is_host()`, because
-  `xrr_is_host()` is false in single-player once the manager exists.
+  handler takes destroyable physics objects, breakables and lamps. The fuse gate is `!xrr_is_peer_session()`, not `xrr_is_host_session()`, because
+  that is false in single-player.
 - **Doors and fuel are not replicated.** Doors are cosmetic and the forced attach bypasses `Use`. The
   engine never saves fuel (`m_fuel = m_fuel_tank` at every definition load), so a peer driver's burn
   has nothing to write back to.

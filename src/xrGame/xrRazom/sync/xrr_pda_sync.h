@@ -1,5 +1,6 @@
 #pragma once
 #include <steam/steamnetworkingtypes.h>
+#include "../core/xrr_roles.h"
 
 struct XrrWriter;
 struct JoinBulkChunker;
@@ -9,12 +10,13 @@ struct XrrNewsPart;
 namespace XrrPdaSync
 {
     void on_session_start(bool as_host);
+    // The peer's received stash spots.
     void on_session_end();
 
-    // Host world replaced mid-session: drops spot bookkeeping keyed by the old world's ids.
+    // Host save load: the log line only, after the world end.
     void on_world_reload();
 
-    void update();
+    void update(XrrPeer& peer);
 
     // Run before CMapManager sees the spot; no-ops inside a RemoteApplyScope.
     void on_lua_spot_added       (u16 id, pcstr spot_type, pcstr hint, bool serializable);
@@ -47,12 +49,12 @@ namespace XrrPdaSync
 
     bool is_sterrain_spot(pcstr spot_type);
 
-    void recv_delta_sterrain_add   (u32 srv_id, pcstr spot_type, pcstr hint);
+    void recv_delta_sterrain_add   (XrrNetManager& net, u32 srv_id, pcstr spot_type, pcstr hint);
     void recv_delta_sterrain_remove(u32 srv_id, pcstr spot_type);
 
-    void recv_join_sterrain        (pcstr spot_type, u32 srv_id, pcstr hint);
+    void recv_join_sterrain        (XrrNetManager& net, pcstr spot_type, u32 srv_id, pcstr hint);
 
-    void append_sterrain_to_join_bulk(JoinBulkChunker& c);
+    void append_sterrain_to_join_bulk(JoinBulkChunker& chunker);
 
     // Role markers (story-NPC location spots): the peer defers the apply until the
     // mirror is online, giving up after 30 s.
@@ -61,7 +63,7 @@ namespace XrrPdaSync
     void recv_delta_role_add   (u32 srv_id, pcstr spot_type);
     void recv_delta_role_remove(u32 srv_id, pcstr spot_type);
     void recv_join_role_marker (pcstr spot_type, u32 srv_id);
-    void append_role_to_join_bulk(JoinBulkChunker& c);
+    void append_role_to_join_bulk(JoinBulkChunker& chunker);
 
     // Always false on the host.
     bool role_spot_on_srv(u32 srv_id);
@@ -76,8 +78,9 @@ namespace XrrPdaSync
 
     // Peer: one stash spot from the join bulk or a live STASH_ADD.
     void recv_stash_add         (u32 host_id, pcstr spot, pcstr section, pcstr hint);
-    // sender_netid: the peer that emptied the stash, credited with the find on the host.
-    void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section, u64 sender_netid);
+    // sender_netid: the peer that emptied the stash, credited with the find.
+    void host_peer_emptied_stash(XrrHost& host, u32 host_id, pcstr spot, u64 sender_netid);
+    void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section);
 
     void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid);
 
@@ -92,17 +95,18 @@ namespace XrrPdaSync
 
     // Outbound sends
 
-    void send_sterrain_add   (u32 server_id, pcstr spot_type,
+    void send_sterrain_add   (XrrHost& host, u32 server_id, pcstr spot_type,
                               const xr_vector<XrrNewsPart>& hint_parts);
-    void send_sterrain_remove(u32 server_id, pcstr spot_type);
-    void send_role_add       (u32 server_id, pcstr spot_type);
-    void send_role_remove    (u32 server_id, pcstr spot_type);
+    void send_sterrain_remove(XrrHost& host, u32 server_id, pcstr spot_type);
+    void send_role_add       (XrrHost& host, u32 server_id, pcstr spot_type);
+    void send_role_remove    (XrrHost& host, u32 server_id, pcstr spot_type);
     // The hint travels as parts so the peer rebuilds it in its own locale.
-    void send_stash_add      (u32 server_id, pcstr spot_type, pcstr section,
+    void send_stash_add      (XrrHost& host, u32 server_id, pcstr spot_type, pcstr section,
                               float x, float y, float z, u32 lvid, u16 gvid,
                               const xr_vector<XrrNewsPart>& hint_parts);
-    void send_stash_remove   (u32 server_id, pcstr spot_type, pcstr item_section = nullptr);
-    void send_spot_hint      (u32 server_id, pcstr spot_type,
+    void send_stash_remove   (XrrHost& host, u32 server_id, pcstr spot_type,
+                              pcstr item_section = nullptr);
+    void send_spot_hint      (XrrHost& host, u32 server_id, pcstr spot_type,
                               const xr_vector<XrrNewsPart>& hint_parts);
     void send_peer_stash_remove(u32 host_id, pcstr spot_type);
     void send_peer_stash_deploy(pcstr section, float x, float y, float z,

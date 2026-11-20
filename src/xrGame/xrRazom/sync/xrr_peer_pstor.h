@@ -5,7 +5,10 @@
 struct lua_State;
 struct XrrWriter;
 class  XrrNetManager;
+struct XrrPeer;
 struct XrrReader;
+struct XrrUp;
+struct XrrDown;
 
 // Key → opaque PSTOR-codec bytes, as both PEER_PSTOR buckets store them.
 using XrrPstorByteMap = std::map<xr_string, xr_vector<u8>>;
@@ -29,15 +32,18 @@ struct XrrPstorCaps
 constexpr XrrPstorCaps XRR_PEER_PSTOR_CAPS{ XRR_PEER_PSTOR_KEY_MAX, XRR_PEER_PSTOR_VALUE_MAX,
                                             XRR_PEER_PSTOR_COUNT_MAX, XRR_PEER_PSTOR_TOTAL_MAX };
 
-void xrr_peer_pstor_tick(XrrNetManager* mgr, lua_State* L);
+void xrr_peer_pstor_tick(XrrPeer& peer, lua_State* L);
 
 // Peer: immediate report, for a clean leave while the link is still up.
 void xrr_peer_pstor_flush(XrrNetManager* mgr, lua_State* L, pcstr reason);
 
-// Peer: flush + disarm at level-transition start, m_data channel included.
-void xrr_peer_pstor_on_level_change(lua_State* L);
+// Peer: flush at level-transition start, m_data channel included; the world end
+// after it disarms both.
+void xrr_peer_pstor_on_level_change(XrrPeer& peer, lua_State* L);
 
-void xrr_peer_pstor_handle(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
+// Host: DELTA and MDATA. Peer: RESTORE and SNAPSHOT_END.
+void xrr_peer_pstor_handle(XrrUp& up);
+void xrr_peer_pstor_handle(XrrDown& down);
 
 // Host: always ends with a count==0 terminator, so the peer arms even on an empty bucket.
 void xrr_peer_pstor_send_restore(HSteamNetConnection conn, u64 netid);
@@ -46,11 +52,9 @@ void xrr_peer_pstor_send_restore(HSteamNetConnection conn, u64 netid);
 // survive, fields the host dropped are removed. Everything else plain-applies.
 bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrReader& rd);
 
-void xrr_peer_pstor_reset();
-
 // Shared by both PEER_PSTOR buckets
 
-void xrr_pstor_send_delta_chunk(XrrNetManager* mgr, XrrWriter& w, u16& count, u8 sub);
+void xrr_pstor_send_delta_chunk(XrrNetManager* mgr, XrrWriter& writer, u16& count, u8 sub);
 
 // Stores value under key unless a cap refuses it, keeping `total` (the sum of
 // map's values) current. Returns the refusing cap's name, or nullptr when stored.

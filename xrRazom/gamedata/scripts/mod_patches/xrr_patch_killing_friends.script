@@ -10,23 +10,23 @@
 ]]
 
 function on_game_start()
-    local m = grok_killing_friends_reduces_goodwill
-    if not m then return end
+    local killing_friends = grok_killing_friends_reduces_goodwill
+    if not killing_friends then return end
 
-    local orig = m.relation_kill_check
+    local orig = killing_friends.relation_kill_check
     if type(orig) ~= "function" then
         log("[xrRazom][killing_friends] INSTALL FAILED: relation_kill_check missing")
         return
     end
     local function wrapped(...)
-        if not (XrrIsClient() or XrrIsHosted()) then return orig(...) end
+        if not (XrrPeering or XrrHosting) then return orig(...) end
         XrrWorld():BeginOwnGoodwill()
         local ok, err = pcall(orig, ...)
         XrrWorld():EndOwnGoodwill()
         if not ok then error(err, 0) end
     end
     -- The registry keys on the function VALUE; the module-field write is inert.
-    m.relation_kill_check = wrapped
+    killing_friends.relation_kill_check = wrapped
     UnregisterScriptCallback("npc_on_death_callback", orig)
     RegisterScriptCallback("npc_on_death_callback", wrapped)
     log("[xrRazom][killing_friends] own-goodwill scope installed")

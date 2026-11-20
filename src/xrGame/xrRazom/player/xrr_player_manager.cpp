@@ -10,7 +10,10 @@
 #include "../sync/xrr_vehicle_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_dispatch_ctx.h"
+#include "../net/xrr_phase.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_roles.h"
 #include "xrr_peer_data.h"
 #include "Level.h"
 #include "Actor.h"
@@ -28,57 +31,81 @@ void XrrPlayerManager::add_peer(u64 netid, HSteamNetConnection conn, pcstr nickn
 void XrrPlayerManager::remove_peer(u64 netid)
 {
     auto it = std::find_if(m_peers.begin(), m_peers.end(),
-                           [netid](const PeerInfo& p) { return p.netid == netid; });
+                           [netid](const PeerInfo& info) { return info.netid == netid; });
     if (it != m_peers.end())
         m_peers.erase(it);
+}
 
-    clear_ready(netid);
-    clear_world(netid);
-    u32 dropped = 0;
-    end_report_discard(netid, dropped);
+XrrPlayerManager::PeerInfo* XrrPlayerManager::find(u64 netid)
+{
+    for (PeerInfo& info : m_peers)
+        if (info.netid == netid) return &info;
+    return nullptr;
+}
+
+const XrrPlayerManager::PeerInfo* XrrPlayerManager::find(u64 netid) const
+{
+    return const_cast<XrrPlayerManager*>(this)->find(netid);
+}
+
+static bool stage_ready(XrrPeerStage stage) { return stage == XrrPeerStage::Ready || stage == XrrPeerStage::Live; }
+static bool stage_live (XrrPeerStage stage) { return stage == XrrPeerStage::LiveUnready || stage == XrrPeerStage::Live; }
+
+void XrrPlayerManager::enter(PeerInfo& info, XrrPeerStage next, pcstr why)
+{
+    using Stage = XrrPeerStage;
+    static constexpr pcstr names[] = { "Joining", "Ready", "LiveUnready", "Live" };
+    static constexpr struct { Stage from, to; } legal_edges[] = {
+        { Stage::Joining,     Stage::Ready       },
+        { Stage::LiveUnready, Stage::Live        },
+        { Stage::Joining,     Stage::LiveUnready },
+        { Stage::Ready,       Stage::Live        },
+        { Stage::Ready,       Stage::Joining     },
+        { Stage::LiveUnready, Stage::Joining     },
+        { Stage::Live,        Stage::Joining     },
+    };
+    bool legal = false;
+    for (const auto& entry : legal_edges)
+        legal |= entry.from == info.stage && entry.to == next;
+    string64 machine;
+    xr_sprintf(machine, "peer %llu", info.netid);
+    xrr_phase_log(machine, names[(u8)info.stage], names[(u8)next], why, legal);
+    info.stage = next;
 }
 
 void XrrPlayerManager::rename_peer(u64 netid, pcstr new_nickname)
 {
     if (!new_nickname || !new_nickname[0]) return;
-    for (auto& p : m_peers)
-        if (p.netid == netid) { p.nickname = new_nickname; return; }
+    for (auto& info : m_peers)
+        if (info.netid == netid) { info.nickname = new_nickname; return; }
 }
 
 const xr_string& XrrPlayerManager::peer_nickname(u64 netid) const
 {
     static const xr_string none;
-    for (const auto& p : m_peers)
-        if (p.netid == netid) return p.nickname;
+    for (const auto& info : m_peers)
+        if (info.netid == netid) return info.nickname;
     return none;
 }
 
 xr_string XrrPlayerManager::peer_nickname_by_conn(HSteamNetConnection conn) const
 {
-    for (const auto& p : m_peers)
-        if (p.conn == conn) return p.nickname;
+    for (const auto& info : m_peers)
+        if (info.conn == conn) return info.nickname;
     return {};
 }
 
 u64 XrrPlayerManager::netid_by_conn(HSteamNetConnection conn) const
 {
-    for (const auto& p : m_peers)
-        if (p.conn == conn) return p.netid;
+    for (const auto& info : m_peers)
+        if (info.conn == conn) return info.netid;
     return 0;
-}
-
-bool XrrPlayerManager::sent_by(HSteamNetConnection conn, u64 claimed, pcstr what) const
-{
-    const u64 actual = netid_by_conn(conn);
-    if (actual && actual == claimed) return true;
-    Msg("![xrRazom] %s refused: names %llu, sent by %llu", what, claimed, actual);
-    return false;
 }
 
 HSteamNetConnection XrrPlayerManager::conn_by_netid(u64 netid) const
 {
-    for (const auto& p : m_peers)
-        if (p.netid == netid) return p.conn;
+    for (const auto& info : m_peers)
+        if (info.netid == netid) return info.conn;
     return k_HSteamNetConnection_Invalid;
 }
 
@@ -86,12 +113,14 @@ HSteamNetConnection XrrPlayerManager::conn_by_netid(u64 netid) const
 
 bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
 {
-    for (u64 id : m_ready_peers)
-        if (id == netid) return false;
+    PeerInfo* info = find(netid);
+    if (!info) return true;
+    if (stage_ready(info->stage)) return false;
 
-    m_ready_peers.push_back(netid);
+    enter(*info, info->stage == XrrPeerStage::LiveUnready ? XrrPeerStage::Live : XrrPeerStage::Ready,
+          "CLIENT_READY");
 
-    HSteamNetConnection conn = conn_by_netid(netid);
+    const HSteamNetConnection conn = info->conn;
     if (conn == k_HSteamNetConnection_Invalid) return true;
 
     // Phase A, drained ahead of the peer's dispatch gate. Actor-scoped state is
@@ -134,34 +163,30 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
 
 bool XrrPlayerManager::is_ready(u64 netid) const
 {
-    for (u64 id : m_ready_peers)
-        if (id == netid) return true;
-    return false;
+    const PeerInfo* info = find(netid);
+    return info && stage_ready(info->stage);
 }
 
 void XrrPlayerManager::mark_departing(u64 netid)
 {
-    for (PeerInfo& p : m_peers)
-        if (p.netid == netid) p.departing = true;
+    for (PeerInfo& info : m_peers)
+        if (info.netid == netid) info.departing = true;
 }
 
-void XrrPlayerManager::clear_ready(u64 netid)
+void XrrPlayerManager::clear_ready(u64 netid, pcstr why)
 {
-    auto it = std::find(m_ready_peers.begin(), m_ready_peers.end(), netid);
-    if (it != m_ready_peers.end())
-        m_ready_peers.erase(it);
-    auto lit = std::find(m_live_peers.begin(), m_live_peers.end(), netid);
-    if (lit != m_live_peers.end())
-        m_live_peers.erase(lit);
+    PeerInfo* info = find(netid);
+    if (info && info->stage != XrrPeerStage::Joining)
+        enter(*info, XrrPeerStage::Joining, why);
 }
 
 bool XrrPlayerManager::mark_ever_ready(u64 netid)
 {
-    for (auto& p : m_peers)
-        if (p.netid == netid)
+    for (auto& info : m_peers)
+        if (info.netid == netid)
         {
-            const bool first = !p.ever_ready;
-            p.ever_ready = true;
+            const bool first = !info.ever_ready;
+            info.ever_ready = true;
             return first;
         }
     return false;
@@ -169,111 +194,110 @@ bool XrrPlayerManager::mark_ever_ready(u64 netid)
 
 bool XrrPlayerManager::was_ever_ready(u64 netid) const
 {
-    for (const auto& p : m_peers)
-        if (p.netid == netid) return p.ever_ready;
+    for (const auto& info : m_peers)
+        if (info.netid == netid) return info.ever_ready;
     return false;
 }
 
 void XrrPlayerManager::subscribe_world(u64 netid)
 {
-    if (std::find(m_world_peers.begin(), m_world_peers.end(), netid) == m_world_peers.end())
-        m_world_peers.push_back(netid);
+    if (PeerInfo* info = find(netid)) info->world = true;
 }
 
 void XrrPlayerManager::clear_world(u64 netid)
 {
-    auto it = std::find(m_world_peers.begin(), m_world_peers.end(), netid);
-    if (it != m_world_peers.end())
-        m_world_peers.erase(it);
+    if (PeerInfo* info = find(netid)) info->world = false;
 }
 
 bool XrrPlayerManager::is_world_reachable(u64 netid) const
 {
-    if (is_ready(netid)) return true;
-    for (u64 id : m_world_peers)
-        if (id == netid) return true;
-    return false;
+    const PeerInfo* info = find(netid);
+    return info && (stage_ready(info->stage) || info->world);
 }
 
 void XrrPlayerManager::mark_live(u64 netid)
 {
-    if (!is_live(netid)) m_live_peers.push_back(netid);
+    PeerInfo* info = find(netid);
+    if (!info || stage_live(info->stage)) return;
+    if (info->stage == XrrPeerStage::Ready)
+        enter(*info, XrrPeerStage::Live, "PEER_LIVE");
+    else
+        enter(*info, XrrPeerStage::LiveUnready, "PEER_LIVE before CLIENT_READY");
 }
 
 bool XrrPlayerManager::is_live(u64 netid) const
 {
-    for (u64 id : m_live_peers)
-        if (id == netid) return true;
-    return false;
+    const PeerInfo* info = find(netid);
+    return info && stage_live(info->stage);
 }
 
 void XrrPlayerManager::begin_report_discard(u64 netid)
 {
-    if (!discards_reports(netid))
-        m_report_discard.push_back({ netid, 0 });
+    PeerInfo* info = find(netid);
+    if (!info || info->discarding) return;
+    info->discarding      = true;
+    info->discard_dropped = 0;
 }
 
 bool XrrPlayerManager::discards_reports(u64 netid) const
 {
-    for (const ReportDiscard& d : m_report_discard)
-        if (d.netid == netid) return true;
-    return false;
+    const PeerInfo* info = find(netid);
+    return info && info->discarding;
 }
 
 bool XrrPlayerManager::drop_report(u64 netid)
 {
-    for (ReportDiscard& d : m_report_discard)
-        if (d.netid == netid) { ++d.dropped; return true; }
-    return false;
+    PeerInfo* info = find(netid);
+    if (!info || !info->discarding) return false;
+    ++info->discard_dropped;
+    return true;
 }
 
 bool XrrPlayerManager::end_report_discard(u64 netid, u32& dropped)
 {
-    auto it = std::find_if(m_report_discard.begin(), m_report_discard.end(),
-                           [netid](const ReportDiscard& d) { return d.netid == netid; });
-    if (it == m_report_discard.end()) return false;
-    dropped = it->dropped;
-    m_report_discard.erase(it);
+    PeerInfo* info = find(netid);
+    if (!info || !info->discarding) return false;
+    dropped       = info->discard_dropped;
+    info->discarding = false;
     return true;
 }
 
 void XrrPlayerManager::reset()
 {
     m_peers.clear();
-    m_ready_peers.clear();
-    m_world_peers.clear();
-    m_live_peers.clear();
-    m_report_discard.clear();
 }
 
-PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn, u64* out_netid)
+PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender, u64* out_netid)
 {
     if (out_netid) *out_netid = 0;
-    if (!mgr) return nullptr;
-    const u64 netid = mgr->get_player_manager()->netid_by_conn(conn);
-    if (netid == 0) return nullptr;
-    if (mgr->get_player_manager()->drop_report(netid)) return nullptr;
-    if (out_netid) *out_netid = netid;
-    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-    return mgr->peer_db().find(nick.c_str());
+    if (host.net.get_player_manager()->drop_report(sender)) return nullptr;
+    if (out_netid) *out_netid = sender;
+    const xr_string nick = host.net.get_player_manager()->peer_nickname(sender);
+    return host.net.peer_db().find(nick.c_str());
+}
+
+bool xrr_sent_by(const XrrUp& up, u64 claimed, pcstr what)
+{
+    if (up.sender == claimed) return true;
+    Msg("![xrRazom] %s refused: names %llu, sent by %llu", what, claimed, up.sender);
+    return false;
 }
 
 PeerPlayerData* xrr_peer_data_for_proxy(u32 proxy_id)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return nullptr;
-    const u64 netid = mgr->dummies().peer_netid(proxy_id);
+    XrrHost* const host = xrr_host();
+    if (!host) return nullptr;
+    const u64 netid = host->net.dummies().peer_netid(proxy_id);
     if (netid == 0) return nullptr;
-    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-    return mgr->peer_db().find(nick.c_str());
+    const xr_string nick = host->net.get_player_manager()->peer_nickname(netid);
+    return host->net.peer_db().find(nick.c_str());
 }
 
 // Player positions
 
-static const XrrNetManager* hosting_in_level()
+static XrrHost* hosting_in_level()
 {
-    const XrrNetManager* mgr = XrrNetManager::get();
-    return (mgr && mgr->is_host() && g_pGameLevel) ? mgr : nullptr;
+    return g_pGameLevel ? xrr_host() : nullptr;
 }
 
 // visit(pos) returns false to stop; the result is false when it stopped.
@@ -300,33 +324,33 @@ static const CSpaceRestrictor* find_zone(u16 zone_id)
 
 static bool zone_contains(const CSpaceRestrictor* zone, const Fvector& pos)
 {
-    Fsphere s;
-    s.P = pos;
-    s.R = EPS_L;
-    return zone->inside(s);
+    Fsphere sphere;
+    sphere.P = pos;
+    sphere.R = EPS_L;
+    return zone->inside(sphere);
 }
 
 bool xrr_players_any_inside(u16 zone_id)
 {
-    const XrrNetManager* mgr = hosting_in_level();
-    if (!mgr) return false;
+    const XrrHost* host = hosting_in_level();
+    if (!host) return false;
     const CSpaceRestrictor* zone = find_zone(zone_id);
     if (!zone) return false;
 
-    return !visit_alive_players(mgr, [zone](const Fvector& p) { return !zone_contains(zone, p); });
+    return !visit_alive_players(&host->net, [zone](const Fvector& player_pos) { return !zone_contains(zone, player_pos); });
 }
 
 bool xrr_players_all_inside(u16 zone_id)
 {
-    const XrrNetManager* mgr = hosting_in_level();
-    if (!mgr) return false;
+    const XrrHost* host = hosting_in_level();
+    if (!host) return false;
     const CSpaceRestrictor* zone = find_zone(zone_id);
     if (!zone) return false;
 
     u32 alive = 0;
-    const bool none_outside = visit_alive_players(mgr, [zone, &alive](const Fvector& p) {
+    const bool none_outside = visit_alive_players(&host->net,[zone, &alive](const Fvector& player_pos) {
         ++alive;
-        return zone_contains(zone, p);
+        return zone_contains(zone, player_pos);
     });
     return none_outside && alive > 0;
 }
@@ -337,9 +361,9 @@ float xrr_players_nearest_dist_sq(const Fvector& pos)
     if (!g_pGameLevel) return best;
     const XrrNetManager* mgr = XrrNetManager::instance();
 
-    visit_alive_players(mgr, [&pos, &best](const Fvector& p) {
-        const float d = pos.distance_to_sqr(p);
-        if (d < best) best = d;
+    visit_alive_players(mgr, [&pos, &best](const Fvector& player_pos) {
+        const float dist_sq = pos.distance_to_sqr(player_pos);
+        if (dist_sq < best) best = dist_sq;
         return true;
     });
     return best;

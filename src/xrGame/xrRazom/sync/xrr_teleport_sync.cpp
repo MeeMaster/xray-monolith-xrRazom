@@ -3,7 +3,9 @@
 #include "xrr_teleport_sync.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lifetime.h"
 #include "../core/xrr_settings.h"
 #include "Actor.h"
 #include "../xrEngine/CameraBase.h"
@@ -14,28 +16,24 @@
 static constexpr u32   TELEPORT_DEDUP_MS   = 1500;  // ignore repeat applies to ~same dest
 static constexpr float TELEPORT_DEDUP_DIST = 2.0f;  // metres
 
-struct TeleportDedup
+// The last teleport applied here, for the dedup.
+struct TeleportSessionState
 {
-    Fvector dest{};
-    u32     ms{ 0 };
+    Fvector last_dest{};
+    u32     last_ms{ 0 };
 };
-static TeleportDedup s_dedup;
-
-void xrr_teleport_sync_reset()
-{
-    s_dedup = TeleportDedup{};
-}
+static XrrPerSession<TeleportSessionState> s_session;
 
 // Wire form — adjacent on purpose, read them as a diff.
 
-void XrrTeleportWire::write(XrrWriter& w) const
+void XrrTeleportWire::write(XrrWriter& writer) const
 {
-    w.w_vec3(dest);
-    w.w_f32(heading);
-    w.w_u8(has_dir ? 1 : 0);
-    w.w_vec3(origin);
-    w.w_u16(gvid);
-    w.w_f32(radius);
+    writer.w_vec3(dest);
+    writer.w_f32(heading);
+    writer.w_u8(has_dir ? 1 : 0);
+    writer.w_vec3(origin);
+    writer.w_u16(gvid);
+    writer.w_f32(radius);
 }
 
 bool XrrTeleportWire::read(XrrReader& rd)
@@ -58,9 +56,9 @@ void xrr_teleport_apply_filtered(const XrrTeleportWire& tp)
     CActor* actor = Actor();
     if (!actor) return;
 
-    const GameGraph::_GRAPH_ID n        = ai().game_graph().header().vertex_count();
+    const GameGraph::_GRAPH_ID vertex_count        = ai().game_graph().header().vertex_count();
     const u16                  my_gvid  = actor->ai_location().game_vertex_id();
-    if (gvid >= n || my_gvid >= n) return;
+    if (gvid >= vertex_count || my_gvid >= vertex_count) return;
     if (ai().game_graph().vertex(gvid)->level_id() !=
         ai().game_graph().vertex(my_gvid)->level_id())
         return;
@@ -71,11 +69,12 @@ void xrr_teleport_apply_filtered(const XrrTeleportWire& tp)
 
     // Absorbs info-portion re-fires: host and local logic can both reach the effect.
     const u32 now = Device.dwTimeGlobal;
-    if (s_dedup.ms != 0 && (now - s_dedup.ms) < TELEPORT_DEDUP_MS &&
-        s_dedup.dest.distance_to(dest) < TELEPORT_DEDUP_DIST)
+    TeleportSessionState& session = *s_session;
+    if (session.last_ms != 0 && (now - session.last_ms) < TELEPORT_DEDUP_MS &&
+        session.last_dest.distance_to(dest) < TELEPORT_DEDUP_DIST)
         return;
-    s_dedup.ms   = now;
-    s_dedup.dest = dest;
+    session.last_ms   = now;
+    session.last_dest = dest;
 
     // Spreads a stacked party; kept to ±0.5 m so a spot near a level changer
     // is not nudged across it.
@@ -87,18 +86,19 @@ void xrr_teleport_apply_filtered(const XrrTeleportWire& tp)
     Msg("[xrRazom][tp] applied dest=(%.1f,%.1f,%.1f)", dest.x, dest.y, dest.z);
 }
 
-void xrr_teleport_send_all(XrrNetManager* mgr, const Fvector& dest, float heading,
+void xrr_teleport_send_all(const Fvector& dest, float heading,
                            bool has_dir, const Fvector& origin, u16 gvid)
 {
-    if (!mgr->is_host()) return;
+    XrrHost* host = xrr_host();
+    if (!host) return;
     const XrrTeleportWire tp{ dest, heading, has_dir, origin, gvid,
                               float(g_xrr_teleport_radius) };
     // origin is the host's own position, so the radius gate passes for itself.
     xrr_teleport_apply_filtered(tp);
-    if (mgr->get_player_manager()->peers().empty()) return;
-    XrrWriter w;
-    tp.write(w);
-    mgr->send_rpc_all(XrrMsgType::TELEPORT_ALL, w.buf);
+    if (host->net.get_player_manager()->peers().empty()) return;
+    XrrWriter writer;
+    tp.write(writer);
+    host->net.send_rpc_all(XrrMsgType::TELEPORT_ALL, writer.buf);
     Msg("[xrRazom][tp] host TELEPORT_ALL dest=(%.1f,%.1f,%.1f) r=%.0f",
         dest.x, dest.y, dest.z, tp.radius);
 }
@@ -109,25 +109,24 @@ void xrr_teleport_send_request(XrrNetManager* mgr, const Fvector& dest, float he
     if (mgr->is_host()) return;
     const XrrTeleportWire tp{ dest, heading, has_dir, origin, gvid,
                               float(g_xrr_teleport_radius) };
-    XrrWriter w;
-    tp.write(w);
-    mgr->send_to_host_reliable(XrrMsgType::PEER_TELEPORT_REQUEST, w.buf);
+    XrrWriter writer;
+    tp.write(writer);
+    mgr->send_to_host_reliable(XrrMsgType::PEER_TELEPORT_REQUEST, writer.buf);
     Msg("[xrRazom][tp] peer PEER_TELEPORT_REQUEST dest=(%.1f,%.1f,%.1f) r=%.0f",
         dest.x, dest.y, dest.z, tp.radius);
 }
 
-void xrr_teleport_handle_request(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
+void xrr_teleport_handle_request(XrrUp& up)
 {
-    if (!mgr->is_host()) return;
     XrrTeleportWire tp;
-    if (!tp.read(rd)) return;
+    if (!tp.read(up.rd)) return;
 
     // The peer's overlay can lag the host's switch (a console flip pushes nothing).
     if (!xrr_setting(XRR_SET_SYNC_TELEPORT))
     {
-        XrrWriter w;
-        tp.write(w);
-        XrrRpcDispatcher::send_reliable(sender, XrrMsgType::TELEPORT_ALL, w.buf);
+        XrrWriter writer;
+        tp.write(writer);
+        XrrRpcDispatcher::send_reliable(up.conn, XrrMsgType::TELEPORT_ALL, writer.buf);
         Msg("[xrRazom][tp] PEER_TELEPORT_REQUEST: sync teleport is off on the host — requester moves alone");
         return;
     }
@@ -136,7 +135,7 @@ void xrr_teleport_handle_request(XrrNetManager* mgr, XrrReader& rd, HSteamNetCon
     xrr_teleport_apply_filtered(tp);
 
     // The originator is included: it skipped its local move and waits for this echo.
-    XrrWriter w;
-    tp.write(w);
-    mgr->send_rpc_all(XrrMsgType::TELEPORT_ALL, w.buf);
+    XrrWriter writer;
+    tp.write(writer);
+    up.host.net.send_rpc_all(XrrMsgType::TELEPORT_ALL, writer.buf);
 }

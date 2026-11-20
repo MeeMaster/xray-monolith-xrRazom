@@ -2,6 +2,7 @@
 #include <steam/steam_api_common.h>
 #include <steam/isteamnetworkingsockets.h>
 #include "xrCore/_stl_extensions.h"
+#include "../core/xrr_roles.h"
 
 // NPC interaction lock: one player at a time talks or trades with an NPC; the
 // host arbitrates.
@@ -21,8 +22,6 @@ void xrr_host_force_unlock_npc(u32 npc_host_id);
 // Every frame: auto-releases stale locks.
 void xrr_npc_lock_tick();
 
-void xrr_npc_lock_clear();
-
 // What the holder opened the lock FOR: a dialog's lock must outlive a trade
 // window nested inside it (closing trade mid-conversation leaves you still talking).
 enum XrrLockPurpose : u8 { XRR_LOCK_TALK, XRR_LOCK_TRADE };
@@ -31,7 +30,6 @@ enum XrrLockPurpose : u8 { XRR_LOCK_TALK, XRR_LOCK_TRADE };
 // The peer has one interaction at a time, so "pending" doubles as "held": the
 // entry survives the grant and is what the unlock later names.
 
-void xrr_request_npc_lock(u16 npc_id, XrrLockPurpose purpose = XRR_LOCK_TALK);
 void xrr_send_npc_unlock(u32 npc_host_id);
 u32  xrr_pending_npc_lock_host_id();
 XrrLockPurpose xrr_pending_npc_lock_purpose();
@@ -51,11 +49,11 @@ enum XrrNpcFlag : u8
     XRR_NPC_TRADER   = 1 << 1,   // the NPC's logic section has a `trade` line
 };
 
-void xrr_npc_flags_set(u16 npc_id, bool talkable, bool trader);  // host: Lua-fed, sends on change
+void xrr_npc_flags_set(XrrHost& host, u16 npc_id, bool talkable, bool trader);  // Lua-fed, sends on change
 u8   xrr_npc_flags_get(u16 npc_id);                 // host: snapshot writers (default: talkable)
 void xrr_npc_flags_forget(u16 npc_id);              // host: entity released (NOT offlined — flags outlive that)
 void xrr_npc_flags_apply(u16 npc_id, u8 flags);     // peer: inbound edge / spawn entry
-bool xrr_npc_is_trader(u16 npc_id);
+bool xrr_npc_is_trader(XrrPeer& peer, u16 npc_id);
 
 // Trade takes the same lock without a dialog, at CUIGameSP::StartTrade.
 
@@ -73,7 +71,8 @@ void xrr_trade_lock_granted();
 
 // Every frame: reclaims a trade lock whose window neither opened nor is coming;
 // Anomaly's Lua trade window can be vetoed without ever appearing.
-void xrr_trade_lock_tick();
+void xrr_host_trade_lock_tick(XrrHost& host);
+void xrr_peer_trade_lock_tick(XrrPeer& peer);
 
 // Host: forget a trade lock we no longer hold (the timeout force-released it),
 // so the eventual window close cannot release whoever inherited the NPC.

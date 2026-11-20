@@ -32,8 +32,6 @@ bool xrr_se_data_ready();
 // Host: whether a capture would carry the declared m_data set. CLIENT_READY
 // waits on it; after 30 s it reads true and the join goes without riders.
 bool xrr_item_mdata_ready();
-// Session end and level change: the next hold gets its own 30 s.
-void xrr_item_mdata_hold_reset();
 
 // Set while re-storing REMOTE state, so the se_save_var dirty-mark wrap does
 // not voice it back at the sender.
@@ -45,5 +43,5 @@ bool xrr_se_apply_in_progress();
 void xrr_mint_parts_on_look(u16 item_id);
 
 // w_u8(has) [w_u16(len) bytes]?
-void xrr_write_se_blob_field(XrrWriter& w, const xr_vector<u8>& blob);
+void xrr_write_se_blob_field(XrrWriter& writer, const xr_vector<u8>& blob);
 bool xrr_read_se_blob_field(XrrReader& rd, xr_vector<u8>& out);   // false on overrun

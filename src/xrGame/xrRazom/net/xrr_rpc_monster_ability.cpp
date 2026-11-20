@@ -4,7 +4,9 @@
 #include "../sync/xrr_telekinesis_sync.h"
 #include "xrr_net_manager.h"
 #include "xrr_net_rpc.h"
+#include "xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lifetime.h"
 #include "Level.h"
 #include "Actor.h"
 #include "Actor_Flags.h"
@@ -52,12 +54,12 @@ struct XrrMonsterAbilityWire
         return fx;
     }
 
-    void write(XrrWriter& w) const
+    void write(XrrWriter& writer) const
     {
-        w.w_u16(source);
-        w.w_u8(effect_type);
-        w.w_f32(param1);
-        w.w_vec3(dir);
+        writer.w_u16(source);
+        writer.w_u8(effect_type);
+        writer.w_f32(param1);
+        writer.w_vec3(dir);
     }
 
     bool read(XrrReader& rd)
@@ -70,6 +72,19 @@ struct XrrMonsterAbilityWire
     }
 };
 
+static void send_effect_to_avatar(XrrNetManager& net, u32 proxy_host_id, u32 source_host_id,
+                                  u8 effect_type, float param1,
+                                  float dir_x, float dir_y, float dir_z)
+{
+    u64 peer_netid = net.dummies().peer_netid(proxy_host_id);
+    if (peer_netid == 0) return;
+
+    XrrWriter writer;
+    XrrMonsterAbilityWire::from(source_host_id, effect_type,
+                                param1, dir_x, dir_y, dir_z).write(writer);
+    net.send_rpc_to(peer_netid, XrrMsgType::MONSTER_ABILITY_EFFECT, writer.buf);
+}
+
 void xrr_send_monster_ability_effect(u32 proxy_host_id,
                                      u32 source_host_id,
                                      u8  effect_type,
@@ -78,14 +93,17 @@ void xrr_send_monster_ability_effect(u32 proxy_host_id,
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
+    send_effect_to_avatar(*mgr, proxy_host_id, source_host_id, effect_type,
+                          param1, dir_x, dir_y, dir_z);
+}
 
-    u64 peer_netid = mgr->dummies().peer_netid(proxy_host_id);
-    if (peer_netid == 0) return;
-
-    XrrWriter w;
+static void host_broadcast_effect(XrrHost& host, u32 source_host_id, u8 effect_type,
+                                  float param1, float dir_x, float dir_y, float dir_z)
+{
+    XrrWriter writer;
     XrrMonsterAbilityWire::from(source_host_id, effect_type,
-                                param1, dir_x, dir_y, dir_z).write(w);
-    mgr->send_rpc_to(peer_netid, XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
+                                param1, dir_x, dir_y, dir_z).write(writer);
+    host.net.send_rpc_all(XrrMsgType::MONSTER_ABILITY_EFFECT, writer.buf);
 }
 
 void xrr_broadcast_monster_ability_effect(u32 source_host_id,
@@ -93,14 +111,8 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
                                           float param1,
                                           float dir_x, float dir_y, float dir_z)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    // Session gate: is_host() is true in solo, and solo must not broadcast.
-    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
-
-    XrrWriter w;
-    XrrMonsterAbilityWire::from(source_host_id, effect_type,
-                                param1, dir_x, dir_y, dir_z).write(w);
-    mgr->send_rpc_all(XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
+    if (XrrHost* host = xrr_host())
+        host_broadcast_effect(*host, source_host_id, effect_type, param1, dir_x, dir_y, dir_z);
 }
 
 // Avatars are kept out of the stomp's object blast, so this is their only stomp.
@@ -109,23 +121,23 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
 void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
                               float kick_damage, float dist_max, u16 target_id)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->is_session_active() || !g_pGameLevel) return;
+    XrrHost* host = xrr_host();
+    if (!host || !g_pGameLevel) return;
 
     // Ahead of the hits on the same reliable channel: a player in the air still hears it.
-    xrr_broadcast_monster_ability_effect(gigant_id, ME_STOMP_FX, 0.f, 0.f, 0.f, 0.f);
+    host_broadcast_effect(*host, gigant_id, ME_STOMP_FX, 0.f, 0.f, 0.f, 0.f);
 
-    for (const u32 proxy_id : mgr->dummies().ids())
+    for (const u32 proxy_id : host->net.dummies().ids())
     {
         CObject* avatar = Level().Objects.net_Find(static_cast<u16>(proxy_id));
         if (!avatar) continue;
 
-        const float d = avatar->Position().distance_to(pos);
-        if (d >= dist_max && proxy_id != target_id) continue;
+        const float dist = avatar->Position().distance_to(pos);
+        if (dist >= dist_max && proxy_id != target_id) continue;
 
-        float hv = kick_damage - kick_damage * d / dist_max;
+        float hv = kick_damage - kick_damage * dist / dist_max;
         clamp(hv, 0.f, 1.f);
-        xrr_send_monster_ability_effect(proxy_id, gigant_id, ME_STOMP_HIT, hv, 0.f, 0.f, 0.f);
+        send_effect_to_avatar(host->net, proxy_id, gigant_id, ME_STOMP_HIT, hv, 0.f, 0.f, 0.f);
     }
 }
 
@@ -135,6 +147,7 @@ void xrr_send_polter_detection(u16 source_host_id, u16 proxy_host_id, float fact
                                     ME_POLTER_DETECT, factor, 0.f, 0.f, 0.f);
 }
 
+// Not declared: the objects step reads them to undo the HUD, camera and input blocks.
 static bool s_psy_hit_active  = false;
 static bool s_vampire_active  = false;
 
@@ -151,7 +164,20 @@ struct GraviWaveState
     u32      last_time;
 };
 
-static xr_vector<GraviWaveState> s_active_waves;
+struct TimedParticle
+{
+    CParticlesObject* ps;
+    u32               destroy_time;
+};
+
+struct PeerMonsterAbilityObjectsState
+{
+    xr_vector<GraviWaveState> active_waves;
+    // Raw pointers, dropped at the reset, never destroyed: remove_objects() has
+    // already destroyed every particle created here (remove_on_game_load).
+    xr_vector<TimedParticle> timed_particles;
+};
+static XrrPerObjects<PeerMonsterAbilityObjectsState> s_peer_objects;
 
 // `to` is vanilla's target_pos, already lifted 0.5 m. The wave itself is
 // host-simulated; this draws only its particle trail.
@@ -177,17 +203,10 @@ static void launch_gravi_wave(CBurer& burer, const Fvector& to)
     ws.next_particle_dist = 0.f;
     ws.particle           = burer.particle_gravi_wave;
     ws.last_time          = Device.dwTimeGlobal;
-    s_active_waves.push_back(ws);
+    s_peer_objects->active_waves.push_back(ws);
 }
 
-struct TimedParticle
-{
-    CParticlesObject* ps;
-    u32               destroy_time;
-};
-
-static xr_vector<TimedParticle> s_timed_particles;
-
+// Freed by xrr_monster_ability_release_sounds, not declared: a default value leaks the sound.
 static ref_sound s_tube_start;
 static ref_sound s_tube_pull;
 static ref_sound s_tube_hit_left;
@@ -225,11 +244,11 @@ static void cleanup_psy_hit()
 
     Actor()->Cameras().RemoveCamEffector(eCEControllerPsyHit);
 
-    NET_Packet P;
-    Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
-    P.w_u16(INV_STATE_BLOCK_ALL);
-    P.w_u8(u8(false));
-    Actor()->u_EventSend(P);
+    NET_Packet packet;
+    Actor()->u_EventGen(packet, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
+    packet.w_u16(INV_STATE_BLOCK_ALL);
+    packet.w_u8(u8(false));
+    Actor()->u_EventSend(packet);
 }
 
 static void cleanup_vampire()
@@ -244,27 +263,26 @@ static void cleanup_vampire()
 
     Actor()->Cameras().RemoveCamEffector(eCEVampire);
 
-    NET_Packet P;
-    Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
-    P.w_u16(INV_STATE_BLOCK_ALL);
-    P.w_u8(u8(false));
-    Actor()->u_EventSend(P);
+    NET_Packet packet;
+    Actor()->u_EventGen(packet, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
+    packet.w_u16(INV_STATE_BLOCK_ALL);
+    packet.w_u8(u8(false));
+    Actor()->u_EventSend(packet);
 }
 
-void xrr_apply_monster_ability_effect(XrrReader& rd)
+void xrr_apply_monster_ability_effect(XrrDown& down)
 {
     if (!Actor() || !Actor()->g_Alive()) return;
 
     XrrMonsterAbilityWire fx;
-    if (!fx.read(rd)) return;
+    if (!fx.read(down.rd)) return;
 
     switch (fx.effect_type)
     {
     case ME_GRAVI_WAVE:
     {
         // Broadcast at launch; the hit, if any, arrives as ME_GRAVI_HIT.
-        XrrNetManager* mgr = XrrNetManager::get();
-        CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
+        CObject* src = down.peer.net.mirrors().resolve_obj(fx.source);
         if (CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr)
             launch_gravi_wave(*burer, fx.dir);
         break;
@@ -282,11 +300,11 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
     {
         s_psy_hit_active = true;
 
-        NET_Packet P;
-        Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
-        P.w_u16(INV_STATE_BLOCK_ALL);
-        P.w_u8(u8(true));
-        Actor()->u_EventSend(P);
+        NET_Packet packet;
+        Actor()->u_EventGen(packet, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
+        packet.w_u16(INV_STATE_BLOCK_ALL);
+        packet.w_u8(u8(true));
+        Actor()->u_EventSend(packet);
 
         // dir carries the controller position.
         Fvector src_pos  = Actor()->cam_Active()->vPosition;
@@ -316,9 +334,9 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         Fvector impulse_dir;
         impulse_dir.sub(src_pos, tgt_pos);
         impulse_dir.normalize();
-        float h, p;
-        impulse_dir.getHP(h, p);
-        impulse_dir.setHP(h, p + PI_DIV_3);
+        float heading, pitch;
+        impulse_dir.getHP(heading, pitch);
+        impulse_dir.setHP(heading, pitch + PI_DIV_3);
         if (auto* phys = Actor()->character_physics_support())
             if (auto* mc = phys->movement())
                 mc->ApplyImpulse(impulse_dir, Actor()->GetMass() * 530.f);
@@ -342,29 +360,25 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
     {
         s_vampire_active = true;
 
-        NET_Packet P;
-        Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
-        P.w_u16(INV_STATE_BLOCK_ALL);
-        P.w_u8(u8(true));
-        Actor()->u_EventSend(P);
+        NET_Packet packet;
+        Actor()->u_EventGen(packet, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
+        packet.w_u16(INV_STATE_BLOCK_ALL);
+        packet.w_u8(u8(true));
+        Actor()->u_EventSend(packet);
 
         HUD().SetRenderable(false);
         Actor()->set_inventory_disabled(true);
 
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (mgr)
+        CObject* src = down.peer.net.mirrors().resolve_obj(fx.source);
+        CAI_Bloodsucker* bs = src ? smart_cast<CAI_Bloodsucker*>(src) : nullptr;
+        if (bs)
         {
-            CObject* src = mgr->mirrors().resolve_obj(fx.source);
-            CAI_Bloodsucker* bs = src ? smart_cast<CAI_Bloodsucker*>(src) : nullptr;
-            if (bs)
-            {
-                Fvector bs_head = get_head_position(bs);
-                Fvector actor_head = get_head_position(Actor());
-                Actor()->Cameras().AddCamEffector(
-                    xr_new<CVampireCameraEffector>(6.0f, bs_head, actor_head));
-                Actor()->Cameras().AddPPEffector(
-                    xr_new<CVampirePPEffector>(bs->pp_vampire_effector, 6.0f));
-            }
+            Fvector bs_head = get_head_position(bs);
+            Fvector actor_head = get_head_position(Actor());
+            Actor()->Cameras().AddCamEffector(
+                xr_new<CVampireCameraEffector>(6.0f, bs_head, actor_head));
+            Actor()->Cameras().AddPPEffector(
+                xr_new<CVampirePPEffector>(bs->pp_vampire_effector, 6.0f));
         }
         break;
     }
@@ -375,34 +389,26 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
     case ME_GRAVI_PREPARE:
     {
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (mgr)
+        CObject* src = down.peer.net.mirrors().resolve_obj(fx.source);
+        CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
+        if (burer && burer->particle_gravi_prepare)
         {
-            CObject* src = mgr->mirrors().resolve_obj(fx.source);
-            CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
-            if (burer && burer->particle_gravi_prepare)
-            {
-                Actor()->CParticlesPlayer::StartParticles(
-                    burer->particle_gravi_prepare,
-                    Fvector().set(0.0f, 0.1f, 0.0f),
-                    Actor()->ID());
-            }
+            Actor()->CParticlesPlayer::StartParticles(
+                burer->particle_gravi_prepare,
+                Fvector().set(0.0f, 0.1f, 0.0f),
+                Actor()->ID());
         }
         break;
     }
 
     case ME_GRAVI_PREPARE_END:
     {
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (mgr)
+        CObject* src = down.peer.net.mirrors().resolve_obj(fx.source);
+        CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
+        if (burer && burer->particle_gravi_prepare)
         {
-            CObject* src = mgr->mirrors().resolve_obj(fx.source);
-            CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
-            if (burer && burer->particle_gravi_prepare)
-            {
-                Actor()->CParticlesPlayer::StopParticles(
-                    burer->particle_gravi_prepare, BI_NONE, true);
-            }
+            Actor()->CParticlesPlayer::StopParticles(
+                burer->particle_gravi_prepare, BI_NONE, true);
         }
         break;
     }
@@ -410,18 +416,15 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
     case ME_CONTROL_HIT:
     {
         // control_hit()'s local-actor FX, with params read off the local mirror.
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (!mgr) break;
-
-        CObject* src = mgr->mirrors().resolve_obj(fx.source);
+        CObject* src = down.peer.net.mirrors().resolve_obj(fx.source);
         CController* ctrl = src ? smart_cast<CController*>(src) : nullptr;
         if (!ctrl) break;
 
-        const SAttackEffector& e = ctrl->xrr_control_hit_effector();
+        const SAttackEffector& effector = ctrl->xrr_control_hit_effector();
         Actor()->Cameras().AddCamEffector(xr_new<CMonsterEffectorHit>(
-            e.ce_time, e.ce_amplitude, e.ce_period_number, e.ce_power));
+            effector.ce_time, effector.ce_amplitude, effector.ce_period_number, effector.ce_power));
         Actor()->Cameras().AddPPEffector(xr_new<CMonsterEffector>(
-            e.ppi, e.time, e.time_attack, e.time_release));
+            effector.ppi, effector.time, effector.time_attack, effector.time_release));
 
         Fvector pos = Actor()->Position();
         pos.y += 1.5f;
@@ -449,8 +452,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
     {
         // The mirror's own callback (CBurer::StaminaHit) judges the drop by this
         // actor's weapon and stamina, and the drop syncs like any other.
-        XrrNetManager* mgr = XrrNetManager::get();
-        CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
+        CObject* src = down.peer.net.mirrors().resolve_obj(fx.source);
         CBaseMonster* monster = src ? smart_cast<CBaseMonster*>(src) : nullptr;
         if (anti_aim_ability* anti_aim = monster ? monster->get_anti_aim() : nullptr)
             anti_aim->xrr_hit_local_actor();
@@ -459,8 +461,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
     case ME_STOMP_FX:
     {
-        XrrNetManager* mgr = XrrNetManager::get();
-        CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
+        CObject* src = down.peer.net.mirrors().resolve_obj(fx.source);
         if (CPseudoGigant* gigant = src ? smart_cast<CPseudoGigant*>(src) : nullptr)
             gigant->play_stomp_fx();
         break;
@@ -474,8 +475,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         float hv = fx.param1;
         clamp(hv, 0.f, 1.f);
 
-        XrrNetManager* mgr = XrrNetManager::get();
-        CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
+        CObject* src = down.peer.net.mirrors().resolve_obj(fx.source);
         if (CPseudoGigant* gigant = src ? smart_cast<CPseudoGigant*>(src) : nullptr)
         {
             gigant->stomp_player(actor, hv);
@@ -508,22 +508,16 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         LPCSTR fire_particle = nullptr;
         LPCSTR prep_particle = nullptr;
         u32 fire_duration = 6000;
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (mgr)
+        if (CObject* src = down.peer.net.mirrors().resolve_obj(fx.source))
         {
-            CObject* src = mgr->mirrors().resolve_obj(fx.source);
-            if (src)
-            {
-                LPCSTR sect = src->cNameSect().c_str();
-                if (pSettings->line_exist(sect, "flame_particles_fire"))
-                    fire_particle = pSettings->r_string(sect, "flame_particles_fire");
-                if (pSettings->line_exist(sect, "flame_particles_prepare"))
-                    prep_particle = pSettings->r_string(sect, "flame_particles_prepare");
-                if (pSettings->line_exist(sect, "flame_fire_time_delay"))
-                    fire_duration = pSettings->r_u32(sect, "flame_fire_time_delay") +
-                                    pSettings->r_u32(sect, "flame_fire_time_play");
-
-            }
+            LPCSTR sect = src->cNameSect().c_str();
+            if (pSettings->line_exist(sect, "flame_particles_fire"))
+                fire_particle = pSettings->r_string(sect, "flame_particles_fire");
+            if (pSettings->line_exist(sect, "flame_particles_prepare"))
+                prep_particle = pSettings->r_string(sect, "flame_particles_prepare");
+            if (pSettings->line_exist(sect, "flame_fire_time_delay"))
+                fire_duration = pSettings->r_u32(sect, "flame_fire_time_delay") +
+                                pSettings->r_u32(sect, "flame_fire_time_play");
         }
 
         Fmatrix xf;
@@ -546,7 +540,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
             TimedParticle tp;
             tp.ps = ps;
             tp.destroy_time = Device.dwTimeGlobal + fire_duration;
-            s_timed_particles.push_back(tp);
+            s_peer_objects->timed_particles.push_back(tp);
         }
         break;
     }
@@ -557,16 +551,11 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         // The host's spot, never the mirror's: an invisible poltergeist's
         // m_current_position differs from its streamed Position().
         Fvector pos = { fx.param1, fx.dir.x, fx.dir.y };
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (mgr)
+        if (CObject* src = down.peer.net.mirrors().resolve_obj(fx.source))
         {
-            CObject* src = mgr->mirrors().resolve_obj(fx.source);
-            if (src)
-            {
-                LPCSTR sect = src->cNameSect().c_str();
-                if (pSettings->line_exist(sect, "Particles_Death"))
-                    death_particle = pSettings->r_string(sect, "Particles_Death");
-            }
+            LPCSTR sect = src->cNameSect().c_str();
+            if (pSettings->line_exist(sect, "Particles_Death"))
+                death_particle = pSettings->r_string(sect, "Particles_Death");
         }
 
         if (death_particle)
@@ -587,13 +576,9 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
     case ME_POLTER_DETECT:
     {
         // The mirror never self-accumulates detection: it is AI-gated.
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (mgr)
-        {
-            CObject* src = mgr->mirrors().resolve_obj(fx.source);
-            if (CPoltergeist* polter = smart_cast<CPoltergeist*>(src))
-                polter->xrr_set_detection_factor(fx.param1);
-        }
+        CObject* src = down.peer.net.mirrors().resolve_obj(fx.source);
+        if (CPoltergeist* polter = smart_cast<CPoltergeist*>(src))
+            polter->xrr_set_detection_factor(fx.param1);
         break;
     }
 
@@ -606,10 +591,12 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 void xrr_tick_gravi_waves()
 {
     u32 now = Device.dwTimeGlobal;
+    xr_vector<GraviWaveState>& active_waves = s_peer_objects->active_waves;
+    xr_vector<TimedParticle>& timed_particles = s_peer_objects->timed_particles;
 
-    for (int i = static_cast<int>(s_active_waves.size()) - 1; i >= 0; --i)
+    for (int i = static_cast<int>(active_waves.size()) - 1; i >= 0; --i)
     {
-        GraviWaveState& ws = s_active_waves[i];
+        GraviWaveState& ws = active_waves[i];
         u32 dt = now - ws.last_time;
         if (dt == 0) continue;
         ws.last_time = now;
@@ -619,13 +606,13 @@ void xrr_tick_gravi_waves()
 
         while (ws.next_particle_dist <= ws.cur_dist && ws.next_particle_dist <= ws.total_dist)
         {
-            Fvector p;
-            p.mad(ws.from, ws.dir, ws.next_particle_dist);
+            Fvector point;
+            point.mad(ws.from, ws.dir, ws.next_particle_dist);
             Fmatrix xf;
             xf.identity();
             xf.k.set(ws.dir);
             Fvector::generate_orthonormal_basis_normalized(xf.k, xf.j, xf.i);
-            xf.translate_over(p);
+            xf.translate_over(point);
             CParticlesObject* ps = Particles::Details::Create(*ws.particle, TRUE).get();
             ps->SetXFORM(xf);
             ps->Play(false);
@@ -634,35 +621,31 @@ void xrr_tick_gravi_waves()
 
         if (ws.cur_dist >= ws.total_dist)
         {
-            s_active_waves.erase(s_active_waves.begin() + i);
+            active_waves.erase(active_waves.begin() + i);
         }
     }
 
-    for (int j = static_cast<int>(s_timed_particles.size()) - 1; j >= 0; --j)
+    for (int particle_index = static_cast<int>(timed_particles.size()) - 1; particle_index >= 0; --particle_index)
     {
-        if (now >= s_timed_particles[j].destroy_time)
+        if (now >= timed_particles[particle_index].destroy_time)
         {
-            Particles::Details::Destroy(s_timed_particles[j].ps);
-            s_timed_particles.erase(s_timed_particles.begin() + j);
+            Particles::Details::Destroy(timed_particles[particle_index].ps);
+            timed_particles.erase(timed_particles.begin() + particle_index);
         }
     }
 }
 
-void xrr_cleanup_monster_ability_effects()
+void xrr_monster_ability_end_objects()
 {
     cleanup_psy_hit();
     cleanup_vampire();
-    s_active_waves.clear();
-    // Drop, never Destroy: at level teardown remove_objects() has already
-    // destroyed every particle we created (remove_on_game_load).
-    s_timed_particles.clear();
     xrr_tele_cleanup_peer_effects();
 }
 
 void xrr_monster_ability_release_sounds()
 {
-    for (ref_sound* s : { &s_tube_start, &s_tube_pull, &s_tube_hit_left, &s_tube_hit_right })
-        if (s->_p) s->destroy();
+    for (ref_sound* sound : { &s_tube_start, &s_tube_pull, &s_tube_hit_left, &s_tube_hit_right })
+        if (sound->_p) sound->destroy();
 }
 
 void xrr_on_vampire_start(u16 target_id, u16 source_id)

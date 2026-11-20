@@ -1,8 +1,9 @@
 #pragma once
 #include <steam/steamnetworkingtypes.h>
 
-struct XrrReader;
-class  XrrNetManager;
+struct XrrUp;
+struct XrrDown;
+struct XrrHost;
 
 // Below this, skip the re-apply: re-teleporting a settled prop to the same pose
 // every frame slides a rider standing on it.
@@ -23,7 +24,7 @@ struct XrrMotionGate
     bool        has_hk{ false };
 
     // At 10 Hz, not per frame: slow motion never crosses a per-frame threshold.
-    void housekeep(u32 now, const Fvector& pos, const Fquaternion& q);
+    void housekeep(u32 now, const Fvector& pos, const Fquaternion& quat);
     bool active(u32 now) const { return now - last_moved_ms <= SETTLE_MS; }
     // While active, an unsettled sample under the channel's dead band.
     bool slow_due(u32 now, u32 since_sent_ms) const
@@ -76,13 +77,13 @@ struct KinObjectState
 
 // Drops a duplicate or reordered stamp. A settled snapshot is a keep-alive, never
 // a send-interval sample.
-void xrr_kin_push(KinObjectState& s, u32 stamp, bool settled,
+void xrr_kin_push(KinObjectState& state, u32 stamp, bool settled,
                   const Fvector& pos, const Fquaternion& quat);
 
-// Needs s.count >= 1. Samples the ring a slewed delay behind clock_now, in the
+// Needs state.count >= 1. Samples the ring a slewed delay behind clock_now, in the
 // stamps' clock. lin_vel is the rate of the segment under the sample, or of the
 // one that led into a held end; returns true while holding an end.
-bool xrr_kin_sample(KinObjectState& s, u32 clock_now, u32 dt_ms,
+bool xrr_kin_sample(KinObjectState& state, u32 clock_now, u32 dt_ms,
                     Fvector& pos, Fquaternion& quat, Fvector& lin_vel);
 
 class XrrPhysBroadcast
@@ -90,7 +91,7 @@ class XrrPhysBroadcast
 public:
     XrrPhysBroadcast() = default;
 
-    void on_host_tick(u32 dt_ms, XrrNetManager* mgr);
+    void on_host_tick(XrrHost& host, u32 dt_ms);
     void on_peer_tick(u32 dt_ms);
     void mark_interesting(u16 object_id);
     void mark_explosion_area(const Fvector& center, float radius);
@@ -129,7 +130,7 @@ private:
 void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
                          const Fvector& dir, float impulse, u16 bone_id);
 void xrr_mark_phys_explosion(const Fvector& center, float radius);
-void xrr_physics_sync_reset();
+void xrr_physics_end_level();
 
 // A copy moved by replayed transforms (a host prop on a peer, a car another machine
 // drives): its contacts are not a crash, and its damage is the authority's to deal.
@@ -137,5 +138,6 @@ bool xrr_is_peer_kinematic_prop(u16 id);
 
 // Runtime handlers (called from dispatch)
 
-void xrr_handle_phys_state_bulk(XrrReader& rd);
-void xrr_handle_phys_impulse(XrrReader& rd, HSteamNetConnection sender);
+void xrr_handle_phys_state_bulk(XrrDown& down);
+void xrr_handle_phys_impulse(XrrUp& up);
+void xrr_handle_phys_impulse(XrrDown& down);

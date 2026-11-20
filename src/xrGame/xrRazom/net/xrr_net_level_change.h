@@ -6,6 +6,8 @@
 struct PeerPlayerData;
 struct XrrReader;
 class  XrrNetManager;
+struct XrrHost;
+struct XrrPeer;
 
 // The host level transition and the world (re)load seam.
 
@@ -39,7 +41,7 @@ void xrr_level_send_show_start(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
 
 // Host, before M_LOAD_GAME / M_RELOAD_GAME: a DETACH-only LOAD_LEVEL to peers in
 // the save's sidecar, SESSION_RESET (reason=1) to the rest.
-void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name);
+void xrr_level_on_host_save_load(pcstr save_name);
 
 // Must run after the load: the bundle mints against the loaded world's generator.
 void xrr_level_flush_save_load_notify(XrrNetManager* mgr);
@@ -47,15 +49,15 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr);
 // The single PeerDb (re)load point; PeerDb lifetime == world lifetime.
 void xrr_level_on_alife_load(XrrNetManager* mgr, pcstr game_name, bool loaded_from_save);
 
-void xrr_level_send_peer_request(XrrNetManager* mgr, u16 gvid, u32 lvid,
+void xrr_level_send_peer_request(XrrPeer& peer, u16 gvid, u32 lvid,
                                  const Fvector& pos, const Fvector& angles);
 
 // True when accepted. Only the "another peer still loading" refusal is reported
-// back to `requester`.
-bool xrr_level_handle_peer_request(XrrNetManager* mgr, u16 gvid, u32 lvid,
+// back to `requester_netid`.
+bool xrr_level_handle_peer_request(XrrHost& host, u16 gvid, u32 lvid,
                                    const Fvector& pos, const Fvector& angles,
-                                   HSteamNetConnection requester);
+                                   u64 requester_netid);
 
 // True while a peer with a character is not yet live; yields its nickname.
 // Peers still on the faction screen never block.
-bool xrr_level_any_peer_in_flight(XrrNetManager* mgr, xr_string& out_nick);
+bool xrr_level_any_peer_in_flight(XrrHost& host, xr_string& out_nick);

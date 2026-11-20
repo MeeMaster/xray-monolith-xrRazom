@@ -6,9 +6,11 @@
 #include <steam/isteamnetworkingsockets.h>
 
 struct XrrReader;
+struct XrrDown;
 struct XrrItemSnapshot;
 struct PeerInventoryItem;
 struct lua_State;
+struct XrrHost;
 
 // One slot per id: the latest schedule wins.
 void xrr_schedule_container_refresh(u16 box_id, u32 delay_ms = 400);
@@ -43,12 +45,9 @@ constexpr u8 XRR_READY_NONEMPTY = 0x02;  // Box: the host's box held an item at 
 
 // Outbound sends
 
-// kind: 0 = box, 1 = corpse.
-void xrr_request_container_contents(u16 id, u8 kind = 0);
-
 void xrr_send_container_ready(HSteamNetConnection peer_conn, XrrSnapKind kind, u16 id);
 
-void xrr_receive_container_ready(lua_State* L, XrrReader& rd);
+void xrr_receive_container_ready(XrrDown& down);
 
 // Deferred box / corpse reply (host-side): waits for the open's creations to go
 // out. poll (treasure): also for the box to grow past pending_new's baseline.
@@ -59,7 +58,7 @@ void xrr_tick_deferred_box_send();
 
 // Deferred trader reply (host-side): sent once the trader's inventory converges.
 void xrr_schedule_trader_ready(u16 npc_id, HSteamNetConnection requester);
-void xrr_tick_deferred_trader_ready();
+void xrr_tick_deferred_trader_ready(XrrHost& host);
 
 // No creation still queued for the NPC, and its client inventory lists exactly
 // its server-side item children. offender: the first item that disagrees,
@@ -70,7 +69,6 @@ bool xrr_npc_inventory_converged(u16 npc_id, u16* offender = nullptr);
 
 void xrr_mark_container_synced(u16 box_id);
 bool xrr_is_container_synced(u16 box_id);
-void xrr_clear_synced_containers();
 
 // Peer: the container or trader whose panel this machine opened last. An item that
 // comes online inside it refreshes that panel.

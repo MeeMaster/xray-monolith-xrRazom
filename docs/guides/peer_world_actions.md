@@ -351,7 +351,7 @@ binder does tick, which is how vanilla's corpse-loot callback still registers.
    - Stalkers fall out on `cast_base_monster`. Their use callback is registered on the peer (at
      `net_spawn`), and running it on the host would open the host's talk or loot window.
 2. **Host:** `xrr_handle_peer_npc_use` refuses a payload netid that is not the sending connection's
-   (`XrrPlayerManager::sent_by`, as `PEER_NPC_HIT` does), refuses id 0 (the host's actor), resolves
+   (`xrr_sent_by`, as `PEER_NPC_HIT` does), refuses id 0 (the host's actor), resolves
    the avatar and refuses it when dead or downed (`xrr_wounded_is_netid`), re-checks alive and monster
    on its own copy of the target, and calls `target->use(proxy)`. Whatever callback
    the host's binder installed runs with the avatar as `who_use`: vanilla `use_kick` or a mod's
@@ -424,7 +424,7 @@ own stash frequencies (`RF_stashes`), and quest targets (`RF_targets`) would nev
    `actor_on_item_take` and `xrr_on_peer_item_take`), and drops targets whose object is gone. It does
    not clear on any reparent: a fate-task target may sit in a corpse.
 
-The host half runs only when `XrrIsHosted()`. The peer half (applying `RF_BIND`, the 2 s
+The host half runs only when `XrrHosting`. The peer half (applying `RF_BIND`, the 2 s
 reconcile) runs on peers.
 
 ## Decisions that stand

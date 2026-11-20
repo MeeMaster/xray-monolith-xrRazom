@@ -4,6 +4,8 @@
 #include "xrr_world_seed.h"
 #include "xrr_world_rows.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../net/xrr_net_manager.h"
+#include "../mirror/xrr_mirror_registry.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -39,9 +41,9 @@ namespace
 
     void rel_roll()
     {
-        const u32 f = Device.dwFrame;
-        if (s_rel_frame == f) return;
-        if (s_rel_frame + 1 == f)
+        const u32 frame = Device.dwFrame;
+        if (s_rel_frame == frame) return;
+        if (s_rel_frame + 1 == frame)
         {
             s_rel_prev.swap(s_rel_now);
             s_rel_now.clear();
@@ -51,7 +53,7 @@ namespace
             s_rel_prev.clear();           // a gap: nothing is in flight any more
             s_rel_now.clear();
         }
-        s_rel_frame = f;
+        s_rel_frame = frame;
     }
 }
 
@@ -102,25 +104,39 @@ bool xrr_peer_online_waits(u16 id)
     return false;
 }
 
+bool xrr_peer_blocks_online(u16 id)
+{
+    XrrPeer* peer = xrr_peer();
+    if (!peer)
+        return false;
+    // Corpses too: the host never re-onlines what it still has online, so a
+    // corpse the peer offlined by distance has no other way back.
+    if (xrr_host_creature_at(id))
+        return false;
+    if (peer->net.dummies().is_dummy(id))
+        return false;
+    return true;
+}
+
 // The server half first: a hash probe, where a-life is a tree lookup. An offline
 // switch leaves xrServer but keeps the a-life record, so that is no loss.
-bool xrr_server_entity_lost(const CObject* o)
+bool xrr_server_entity_lost(const CObject* obj)
 {
     if (!g_pGameLevel || !xrr_session_active()) return false;
-    const u16 id = o->ID();
+    const u16 id = obj->ID();
     const CSE_Abstract* se = Level().Server ? Level().Server->ID_to_entity(id) : nullptr;
     if (!se && ai().get_alife())
         se = ai().alife().objects().object(id, true);
     if (!se) return Level().Server || ai().get_alife();
-    return se->s_name != o->cNameSect();
+    return se->s_name != obj->cNameSect();
 }
 
 CObject* xrr_live_object(u16 id)
 {
     if (!g_pGameLevel) return nullptr;
-    CObject* o = Level().Objects.net_Find(id);
-    if (!o || o->getDestroy() || xrr_server_entity_lost(o)) return nullptr;
-    return o;
+    CObject* obj = Level().Objects.net_Find(id);
+    if (!obj || obj->getDestroy() || xrr_server_entity_lost(obj)) return nullptr;
+    return obj;
 }
 
 // Peer-side release/destroy ownership gate
@@ -134,11 +150,11 @@ namespace
 
     void blk_roll()
     {
-        const u32 f = Device.dwFrame;
-        if (s_blk_frame == f) return;
+        const u32 frame = Device.dwFrame;
+        if (s_blk_frame == frame) return;
         if (s_blk_count > BLK_NAMED)
             Msg("![xrRazom][release] ... %u further blocks that frame", s_blk_count - BLK_NAMED);
-        s_blk_frame = f;
+        s_blk_frame = frame;
         s_blk_count = 0;
     }
 
@@ -179,6 +195,19 @@ bool xrr_script_ammo_write_refused(u16 id)
     return true;
 }
 
+bool xrr_script_health_write_refused(u16 id)
+{
+    if (!xrr_is_remote_authored_or_corpse(g_pGameLevel ? Level().Objects.net_Find(id) : nullptr))
+        return false;
+    static u32 s_last_ms = 0;
+    if (Device.dwTimeGlobal - s_last_ms >= 1000)
+    {
+        s_last_ms = Device.dwTimeGlobal;
+        Msg("[xrRazom] script health write on %u refused: its health is streamed from the owner", id);
+    }
+    return true;
+}
+
 bool xrr_peer_release_blocked_se(CSE_Abstract* se, const char* what)
 {
     if (!xrr_is_peer_session()) return false;
@@ -199,14 +228,49 @@ bool xrr_peer_release_blocked(u16 id, const char* what)
     return xrr_peer_release_blocked_se(xrr_server_entity(id), what);
 }
 
+// Client-side alife-spawn gate. A VM restart doesn't reset this static, so the
+// gate also checks for a live peer session.
+static bool s_client_create_gate = false;
+
+void xrr_set_client_alife_create_gate(bool armed)
+{
+    s_client_create_gate = armed;
+}
+
+// A mod's new-game initializer creates by the hundred in one frame: name the
+// first few, count the rest.
+static constexpr u32 CREATE_BLK_NAMED = 3;
+static u32 s_create_blk_frame = 0;
+static u32 s_create_blk_count = 0;
+
+bool xrr_client_alife_create_blocked(const char* what)
+{
+    if (!s_client_create_gate) return false;
+    XrrPeer* peer = xrr_peer();
+    if (!peer) return false;
+    if (peer->net.peer_chain_window()) return false;
+
+    if (s_create_blk_frame != Device.dwFrame)
+    {
+        if (s_create_blk_count > CREATE_BLK_NAMED)
+            Msg("!XRR: ... %u further alife() creates blocked that frame",
+                s_create_blk_count - CREATE_BLK_NAMED);
+        s_create_blk_frame = Device.dwFrame;
+        s_create_blk_count = 0;
+    }
+    if (++s_create_blk_count <= CREATE_BLK_NAMED)
+        Msg("!XRR: alife():%s blocked on client", what ? what : "create");
+    return true;
+}
+
 static void send_destroy_event(u16 id)
 {
-    NET_Packet P;
-    P.w_begin(M_EVENT);
-    P.w_u32(Level().timeServer());
-    P.w_u16(GE_DESTROY);
-    P.w_u16(id);
-    Level().Send(P, net_flags(TRUE, TRUE));
+    NET_Packet packet;
+    packet.w_begin(M_EVENT);
+    packet.w_u32(Level().timeServer());
+    packet.w_u16(GE_DESTROY);
+    packet.w_u16(id);
+    Level().Send(packet, net_flags(TRUE, TRUE));
 }
 
 void xrr_release_entity(u16 id)
@@ -228,7 +292,7 @@ void xrr_release_entity(u16 id)
             {
                 // Before the send: its reject clears ID_Parent to 0xFFFF before
                 // CALifeSimulatorBase::release's copy of this hook can read it.
-                if (!xrr_is_host())
+                if (xrr_is_peer_session())
                     xrr_on_alife_actor_item_release(id, se->ID_Parent);
 
                 send_destroy_event(id);
@@ -293,13 +357,13 @@ void xrr_destroy_client_object(u16 id)
         CObject* parent = obj->H_Parent();
         if (parent)
         {
-            NET_Packet R;
-            R.w_begin(M_EVENT);
-            R.w_u32(Level().timeServer());
-            R.w_u16(GE_OWNERSHIP_REJECT);
-            R.w_u16(parent->ID());
-            R.w_u16(id);
-            Level().Send(R, net_flags(TRUE, TRUE));
+            NET_Packet packet;
+            packet.w_begin(M_EVENT);
+            packet.w_u32(Level().timeServer());
+            packet.w_u16(GE_OWNERSHIP_REJECT);
+            packet.w_u16(parent->ID());
+            packet.w_u16(id);
+            Level().Send(packet, net_flags(TRUE, TRUE));
         }
         send_destroy_event(id);
         return;
@@ -326,8 +390,8 @@ void xrr_destroy_client_object(u16 id)
     if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj))
     {
         const xr_vector<CAttachableItem*> attached = owner->attached_objects();
-        for (CAttachableItem* a : attached)
-            owner->detach(&a->item());
+        for (CAttachableItem* attachable : attached)
+            owner->detach(&attachable->item());
     }
 
     obj->setVisible(FALSE);

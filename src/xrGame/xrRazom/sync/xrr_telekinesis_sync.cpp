@@ -6,6 +6,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lifetime.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "PhysicsShellHolder.h"
@@ -19,7 +20,13 @@
 #include "ParticlesPlayer.h"
 #include "../../xrphysics/icolisiondamageinfo.h"
 
-static xr_hash_map<u16, TeleGrabEntry>  s_host_grabs;
+struct HostTeleLevelState
+{
+    xr_hash_map<u16, TeleGrabEntry> grabs;
+};
+static XrrPerLevel<HostTeleLevelState> s_host_level;
+
+// Emptied by xrr_tele_cleanup_peer_effects, not declared: a default value leaves the effects running.
 static xr_hash_map<u16, TelePeerEntry>  s_peer_grabs;
 
 static CPhysicsShellHolder* resolve_psh(u16 id)
@@ -43,12 +50,12 @@ struct XrrTeleGrabWire
     u8    monster_type{ 0 };
     float height      { 0.f };
 
-    void write(XrrWriter& w) const
+    void write(XrrWriter& writer) const
     {
-        w.w_u16(object);
-        w.w_u16(monster);
-        w.w_u8(monster_type);
-        w.w_f32(height);
+        writer.w_u16(object);
+        writer.w_u16(monster);
+        writer.w_u8(monster_type);
+        writer.w_f32(height);
     }
 
     bool read(XrrReader& rd)
@@ -60,54 +67,55 @@ struct XrrTeleGrabWire
         return rd.good();
     }
 
-    static XrrTeleGrabWire of(u16 object_id, const TeleGrabEntry& e)
+    static XrrTeleGrabWire of(u16 object_id, const TeleGrabEntry& entry)
     {
-        XrrTeleGrabWire g;
-        g.object       = object_id;
-        g.monster      = e.monster_id;
-        g.monster_type = e.monster_type;
-        g.height       = e.target_height;
-        return g;
+        XrrTeleGrabWire grab;
+        grab.object       = object_id;
+        grab.monster      = entry.monster_id;
+        grab.monster_type = entry.monster_type;
+        grab.height       = entry.target_height;
+        return grab;
     }
 };
 
-static void send_tele_grab_msg(XrrNetManager* mgr, const XrrTeleGrabWire& g)
+static void send_tele_grab_msg(XrrHost& host, const XrrTeleGrabWire& grab)
 {
-    XrrWriter w;
-    g.write(w);
-    mgr->send_rpc_all(XrrMsgType::TELE_GRAB, w.buf);
+    XrrWriter writer;
+    grab.write(writer);
+    host.net.send_rpc_all(XrrMsgType::TELE_GRAB, writer.buf);
 }
 
-static void send_tele_grab_to(HSteamNetConnection conn, const XrrTeleGrabWire& g)
+static void send_tele_grab_to(HSteamNetConnection conn, const XrrTeleGrabWire& grab)
 {
-    XrrWriter w;
-    g.write(w);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TELE_GRAB, w.buf);
+    XrrWriter writer;
+    grab.write(writer);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TELE_GRAB, writer.buf);
 }
 
 // fire_mode: 0 = passive drop, 1 = throw; a throw arms the peer's collision-hit override.
-static void send_tele_release_msg(XrrNetManager* mgr, u16 object_id, u8 fire_mode)
+// Takes the manager, not XrrHost&: the host tick that also sends it hands over only a manager.
+static void send_tele_release_msg(XrrNetManager& net, u16 object_id, u8 fire_mode)
 {
-    XrrWriter w;
-    w.w_u16(object_id);
-    w.w_u8(fire_mode);
-    mgr->send_rpc_all(XrrMsgType::TELE_RELEASE, w.buf);
+    XrrWriter writer;
+    writer.w_u16(object_id);
+    writer.w_u8(fire_mode);
+    net.send_rpc_all(XrrMsgType::TELE_RELEASE, writer.buf);
 }
 
 // Host API
 
 void xrr_tele_on_activate(u16 monster_id, u16 object_id, u8 monster_type, float height)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    XrrHost* host = xrr_host();
+    if (!host || !host->net.has_active_peers()) return;
 
-    TeleGrabEntry& held = s_host_grabs[object_id];
+    TeleGrabEntry& held = s_host_level->grabs[object_id];
     held.monster_id    = monster_id;
     held.monster_type  = monster_type;
     held.target_height = height;
 
-    send_tele_grab_msg(mgr, XrrTeleGrabWire::of(object_id, held));
-    mgr->phys_broadcast().mark_interesting(object_id);
+    send_tele_grab_msg(*host, XrrTeleGrabWire::of(object_id, held));
+    host->net.phys_broadcast().mark_interesting(object_id);
 }
 
 void xrr_tele_on_fire_t(u16 monster_id, u16 object_id,
@@ -115,28 +123,29 @@ void xrr_tele_on_fire_t(u16 monster_id, u16 object_id,
 {
     (void)tx; (void)ty; (void)tz; (void)fire_time;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    XrrHost* host = xrr_host();
+    if (!host || !host->net.has_active_peers()) return;
 
-    s_host_grabs.erase(object_id);
-    send_tele_release_msg(mgr, object_id, 1);
+    s_host_level->grabs.erase(object_id);
+    send_tele_release_msg(host->net, object_id, 1);
 }
 
 void xrr_tele_on_deactivate(u16 monster_id)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    XrrHost* host = xrr_host();
+    if (!host || !host->net.has_active_peers()) return;
 
+    xr_hash_map<u16, TeleGrabEntry>& grabs = s_host_level->grabs;
     xr_vector<u16> to_release;
-    for (const auto& kv : s_host_grabs)
+    for (const auto& kv : grabs)
     {
         if (kv.second.monster_id == monster_id)
             to_release.push_back(kv.first);
     }
     for (u16 oid : to_release)
     {
-        send_tele_release_msg(mgr, oid, 0);
-        s_host_grabs.erase(oid);
+        send_tele_release_msg(host->net, oid, 0);
+        grabs.erase(oid);
     }
 }
 
@@ -144,10 +153,11 @@ void xrr_tele_on_deactivate(u16 monster_id)
 
 void xrr_tele_host_tick(XrrNetManager* mgr)
 {
-    if (s_host_grabs.empty()) return;
+    xr_hash_map<u16, TeleGrabEntry>& grabs = s_host_level->grabs;
+    if (grabs.empty()) return;
 
     xr_vector<u16> stale;
-    for (const auto& kv : s_host_grabs)
+    for (const auto& kv : grabs)
     {
         u16 oid = kv.first;
         u16 mid = kv.second.monster_id;
@@ -180,19 +190,19 @@ void xrr_tele_host_tick(XrrNetManager* mgr)
 
     for (u16 oid : stale)
     {
-        send_tele_release_msg(mgr, oid, 0);
-        s_host_grabs.erase(oid);
+        send_tele_release_msg(*mgr, oid, 0);
+        grabs.erase(oid);
     }
 }
 
 bool xrr_tele_is_grabbed(u16 object_id)
 {
-    return s_host_grabs.count(object_id) > 0;
+    return s_host_level->grabs.count(object_id) > 0;
 }
 
 void xrr_tele_mark_grabbed_interesting(XrrNetManager* mgr)
 {
-    for (const auto& kv : s_host_grabs)
+    for (const auto& kv : s_host_level->grabs)
         mgr->phys_broadcast().mark_interesting(kv.first);
 }
 
@@ -273,22 +283,22 @@ static void peer_stop_effects(u16 id, const TelePeerEntry& entry)
 
 void xrr_handle_tele_grab(XrrReader& rd)
 {
-    XrrTeleGrabWire g;
-    if (!g.read(rd)) return;
+    XrrTeleGrabWire grab;
+    if (!grab.read(rd)) return;
 
     // No body-state writes, here or on release: waking the body lets peer ODE fight
     // the PHYS_STATE_BULK playback.
-    CPhysicsShellHolder* psh = resolve_psh(g.object);
+    CPhysicsShellHolder* psh = resolve_psh(grab.object);
     if (!psh) return;
 
-    const u16 monster_mirror = xrr_host_creature_at(g.monster) ? g.monster : u16(-1);
+    const u16 monster_mirror = xrr_host_creature_at(grab.monster) ? grab.monster : u16(-1);
 
     TelePeerEntry entry = {};
     entry.monster_mirror_id = monster_mirror;
-    entry.monster_type      = g.monster_type;
+    entry.monster_type      = grab.monster_type;
     entry.effects_active    = false;
 
-    if (g.monster_type == 0 && monster_mirror != u16(-1))
+    if (grab.monster_type == 0 && monster_mirror != u16(-1))
     {
         CObject* mon = Level().Objects.net_Find(monster_mirror);
         CBurer* burer = mon ? smart_cast<CBurer*>(mon) : nullptr;
@@ -304,7 +314,7 @@ void xrr_handle_tele_grab(XrrReader& rd)
         }
     }
 
-    s_peer_grabs[g.object] = entry;
+    s_peer_grabs[grab.object] = entry;
 }
 
 void xrr_handle_tele_release(XrrReader& rd)
@@ -346,12 +356,6 @@ void xrr_handle_tele_release(XrrReader& rd)
 
 // Lifecycle
 
-void xrr_tele_reset()
-{
-    xrr_tele_cleanup_peer_effects();
-    s_host_grabs.clear();
-}
-
 void xrr_tele_cleanup_peer_effects()
 {
     for (const auto& kv : s_peer_grabs)
@@ -363,6 +367,6 @@ void xrr_tele_cleanup_peer_effects()
 
 void xrr_send_join_tele_objects(HSteamNetConnection conn, u64 netid)
 {
-    for (const auto& kv : s_host_grabs)
+    for (const auto& kv : s_host_level->grabs)
         send_tele_grab_to(conn, XrrTeleGrabWire::of(kv.first, kv.second));
 }

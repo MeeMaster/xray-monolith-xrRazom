@@ -5,6 +5,7 @@
 #include "../ai/xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
@@ -134,22 +135,22 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
             {
                 const u32 base_ts = (timestamp_ms > COMPRESS_WINDOW_MS)
                     ? timestamp_ms - COMPRESS_WINDOW_MS : 0;
-                const size_t n = mon->NET.size();
-                for (size_t i = 0; i < n; ++i)
+                const size_t count = mon->NET.size();
+                for (size_t i = 0; i < count; ++i)
                     mon->NET[i].dwTimeStamp = base_ts + static_cast<u32>(i);
             }
             else
                 timestamp_ms = mon->NET.back().dwTimeStamp + 1;
         }
 
-        CCustomMonster::net_update N;
-        N.dwTimeStamp   = timestamp_ms;
-        N.p_pos         = (mask & AI_POS)    ? pos          : (has_prev ? mon->NET.back().p_pos          : mon->Position());
-        N.o_model       = (mask & AI_YAW)    ? body_yaw     : (has_prev ? mon->NET.back().o_model        : 0.f);
-        N.o_torso.yaw   = (mask & AI_AIM)    ? torso_yaw    : (has_prev ? mon->NET.back().o_torso.yaw    : 0.f);
-        N.o_torso.pitch = (mask & AI_AIM)    ? torso_pitch  : (has_prev ? mon->NET.back().o_torso.pitch  : 0.f);
-        N.o_torso.roll  = 0.f;
-        N.fHealth       = (mask & AI_HEALTH) ? health       : (has_prev ? mon->NET.back().fHealth        : mon->GetfHealth());
+        CCustomMonster::net_update update;
+        update.dwTimeStamp   = timestamp_ms;
+        update.p_pos         = (mask & AI_POS)    ? pos          : (has_prev ? mon->NET.back().p_pos          : mon->Position());
+        update.o_model       = (mask & AI_YAW)    ? body_yaw     : (has_prev ? mon->NET.back().o_model        : 0.f);
+        update.o_torso.yaw   = (mask & AI_AIM)    ? torso_yaw    : (has_prev ? mon->NET.back().o_torso.yaw    : 0.f);
+        update.o_torso.pitch = (mask & AI_AIM)    ? torso_pitch  : (has_prev ? mon->NET.back().o_torso.pitch  : 0.f);
+        update.o_torso.roll  = 0.f;
+        update.fHealth       = (mask & AI_HEALTH) ? health       : (has_prev ? mon->NET.back().fHealth        : mon->GetfHealth());
 
         static const float TELEPORT_THRESH_M    = 1.f;
         static const u32   TIME_GAP_THRESH_MS   = 200;
@@ -165,7 +166,7 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
             for (auto& entry : mon->NET)
             {
                 const u32 ts_keep = entry.dwTimeStamp;
-                entry = N;
+                entry = update;
                 entry.dwTimeStamp = ts_keep;
             }
         }
@@ -173,14 +174,14 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
         {
             const u32 base_ts = (timestamp_ms > COMPRESS_WINDOW_MS)
                 ? timestamp_ms - COMPRESS_WINDOW_MS : 0;
-            const size_t n = mon->NET.size();
-            for (size_t i = 0; i < n; ++i)
+            const size_t count = mon->NET.size();
+            for (size_t i = 0; i < count; ++i)
                 mon->NET[i].dwTimeStamp = base_ts + static_cast<u32>(i);
         }
 
         if (!mon->NET.empty() && static_cast<u32>(mon->NET.size()) >= NET_DEQUE_MAX)
             mon->NET.pop_front();
-        mon->NET.push_back(N);
+        mon->NET.push_back(update);
     }
     else if ((mask & AI_HEALTH) && !mon->NET.empty())
     {
@@ -200,15 +201,15 @@ void xrr_mirror_follow_capsule(CCustomMonster* mon)
     const auto& net = mon->NET;
     if (net.size() >= 2)
     {
-        const auto& a = net[net.size() - 2];
-        const auto& b = net.back();
+        const auto& from = net[net.size() - 2];
+        const auto& to = net.back();
         CPHCharacter* ch = mc->PHCharacter();
-        if (ch && b.dwTimeStamp > a.dwTimeStamp)
+        if (ch && to.dwTimeStamp > from.dwTimeStamp)
         {
-            Fvector v;
-            v.sub(b.p_pos, a.p_pos).mul(1000.f / float(b.dwTimeStamp - a.dwTimeStamp));
-            ch->SetMaximumVelocity(_sqrt(v.x * v.x + v.z * v.z));
-            ch->SetAcceleration(Fvector().set(v.x * 10.f, 0.f, v.z * 10.f));  // |accel| = 10 × max speed
+            Fvector velocity;
+            velocity.sub(to.p_pos, from.p_pos).mul(1000.f / float(to.dwTimeStamp - from.dwTimeStamp));
+            ch->SetMaximumVelocity(_sqrt(velocity.x * velocity.x + velocity.z * velocity.z));
+            ch->SetAcceleration(Fvector().set(velocity.x * 10.f, 0.f, velocity.z * 10.f));  // |accel| = 10 × max speed
         }
     }
     mc->EnableCharacter();
@@ -217,13 +218,56 @@ void xrr_mirror_follow_capsule(CCustomMonster* mon)
     mc->SetPosition(mon->Position());
 }
 
+void xrr_mirror_monster_resnap(CBaseMonster* monster)
+{
+    Fvector saved_pos = monster->Position();
+    if (!monster->animation_movement_controlled() && monster->m_update_rotation_on_frame)
+    {
+        monster->XFORM().rotateY(monster->NET_Last.o_model);
+        Fmatrix torso_pitch;
+        torso_pitch.setHPB(0.f, -monster->NET_Last.o_torso.pitch, 0.f);
+        monster->XFORM().mulB_43(torso_pitch);
+    }
+    monster->XFORM().translate_over(saved_pos);
+
+    xrr_mirror_follow_capsule(monster);
+}
+
+void xrr_mirror_turn_animation(CControlAnimationBase* control, CBaseMonster* monster)
+{
+    const u8 cur_ts = monster->xrr_turn_sync;
+    const int motion_before = (int)control->cur_anim_info().get_motion();
+    if (cur_ts == 1)
+        monster->SetTurnAnimation(true);
+    else if (cur_ts == 2)
+        monster->SetTurnAnimation(false);
+    const int motion_after = (int)control->cur_anim_info().get_motion();
+
+    // Diagnostic: the host's turn did not change the motion.
+    if (cur_ts != 0 && motion_before == motion_after)
+    {
+        static std::unordered_map<u32, u32> s_last_log;
+        const u32 oid = (u32)monster->ID();
+        const u32 now = Device.dwFrame;
+        const u32 last = s_last_log.count(oid) ? s_last_log[oid] : 0;
+        if (now - last >= 30)
+        {
+            s_last_log[oid] = now;
+            Msg("[xrRazom][turn-NOOP] id=%u frame=%u sync=%u motion=%d "
+                "override=%d (SetCurAnim didn't change motion)",
+                oid, now, (unsigned)cur_ts,
+                motion_before, (int)control->get_override_animation());
+        }
+    }
+}
+
 void apply_strapped_mode(CAI_Stalker* st, u8 flags)
 {
-    CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
-    if (!w) return;
+    CWeapon* weapon = smart_cast<CWeapon*>(st->inventory().ActiveItem());
+    if (!weapon) return;
     // CObjectHandler::weapon_bones THROW3s on a non-strappable weapon sent to the back bones.
-    const bool want_strap = (flags & FLAG_STRAPPED) != 0 && w->can_be_strapped();
-    w->strapped_mode(want_strap);
+    const bool want_strap = (flags & FLAG_STRAPPED) != 0 && weapon->can_be_strapped();
+    weapon->strapped_mode(want_strap);
 }
 
 // Replay bullets are damage-free (SendHitAllowed refuses a remote-authored shooter);
@@ -231,27 +275,27 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags)
 void fire_mirror_shells(XrrNetManager* mgr, CInventoryOwner* st, u8 shells)
 {
     if (shells == 0) return;
-    CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem());
-    if (!w) return;  // knife / missile / no weapon — those never emit OnShot on the host
+    CWeaponMagazined* weapon = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem());
+    if (!weapon) return;  // knife / missile / no weapon — those never emit OnShot on the host
 
     // The mirror's GOAP reload is dead and state_Fire halts on an empty magazine;
     // a bunched backlog would otherwise run dry and drop shots.
     mgr->mirrors().refill_weapon(st, /*force=*/true);
 
-    if (w->IsWorking())
+    if (weapon->IsWorking())
     {
         // state_Fire emits at most one shell per frame; restarting the burst
         // (CMD_STOP + SetQueueSize) would drop the queued-but-unemitted ones.
-        w->SetQueueSize(w->GetQueueSize() + static_cast<int>(shells));
+        weapon->SetQueueSize(weapon->GetQueueSize() + static_cast<int>(shells));
     }
     else
     {
         // FireStart bails on eReload.
-        if (w->GetState() == CWeapon::eReload)
-            w->SetState(CWeapon::eIdle);
+        if (weapon->GetState() == CWeapon::eReload)
+            weapon->SetState(CWeapon::eIdle);
         st->inventory().Action(kWPN_FIRE, CMD_STOP);
-        w->ForceReadyToFire();
-        w->SetQueueSize(static_cast<int>(shells));
+        weapon->ForceReadyToFire();
+        weapon->SetQueueSize(static_cast<int>(shells));
         st->inventory().Action(kWPN_FIRE, CMD_START);
     }
 }
@@ -260,8 +304,8 @@ bool xrr_dummy_is_scoped(CObject* dummy)
 {
     auto* iown = smart_cast<CInventoryOwner*>(dummy);
     if (!iown) return false;
-    auto* w = smart_cast<CWeapon*>(iown->inventory().ActiveItem());
-    return w && w->IsZoomed();
+    auto* weapon = smart_cast<CWeapon*>(iown->inventory().ActiveItem());
+    return weapon && weapon->IsZoomed();
 }
 
 // Knife and reload edges only: bullets arrive on NPC_SHOTS.
@@ -283,8 +327,8 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 id)
         }
         else if (was_firing && !now_firing)
         {
-            u32 s = knife->GetState();
-            if (s == CWeapon::eFire || s == CWeapon::eFire2)
+            u32 state = knife->GetState();
+            if (state == CWeapon::eFire || state == CWeapon::eFire2)
                 knife->SwitchState(CWeapon::eIdle);
         }
     }
@@ -293,12 +337,12 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 id)
     bool now_reloading = (flags & FLAG_RELOAD) != 0;
     if (!was_reloading && now_reloading)
     {
-        if (CMissile* m = smart_cast<CMissile*>(st->inventory().ActiveItem()))
+        if (CMissile* missile = smart_cast<CMissile*>(st->inventory().ActiveItem()))
         {
-            u32 cur = m->GetState();
+            u32 cur = missile->GetState();
             if (cur != CMissile::eIdle)
-                m->OnStateSwitch(CMissile::eIdle, cur);
-            m->OnStateSwitch(CMissile::eThrowStart, CMissile::eIdle);
+                missile->OnStateSwitch(CMissile::eIdle, cur);
+            missile->OnStateSwitch(CMissile::eThrowStart, CMissile::eIdle);
             st->animation().torso().make_inactual();
         }
         else
@@ -314,12 +358,12 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 id)
     }
     else if (was_reloading && !now_reloading)
     {
-        if (CMissile* m = smart_cast<CMissile*>(st->inventory().ActiveItem()))
+        if (CMissile* missile = smart_cast<CMissile*>(st->inventory().ActiveItem()))
         {
-            u32 ms = m->GetState();
+            u32 ms = missile->GetState();
             if (ms == CMissile::eReady || ms == CMissile::eThrowStart)
             {
-                m->OnStateSwitch(CMissile::eIdle, ms);
+                missile->OnStateSwitch(CMissile::eIdle, ms);
                 st->animation().torso().make_inactual();
             }
         }
@@ -492,19 +536,14 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
     apply_monster_locomotion(bm, vtier, /*clear_override=*/ !in_ability);
 }
 
-// Null for an id that is not our mirror or not online: callers drop the message.
-static CObject* xrr_resolve_mirror_obj(XrrNetManager* mgr, u16 id)
+void xrr_handle_stalker_planner_edge(XrrDown& down)
 {
-    return mgr ? mgr->mirrors().resolve_obj(id) : nullptr;
-}
-
-void xrr_handle_stalker_planner_edge(XrrReader& rd)
-{
+    XrrReader& rd = down.rd;
     u16 npc_id        = rd.r_u16();
     u8  planner_state = rd.r_u8();
     if (!rd.good()) return;
 
-    CObject* obj = xrr_resolve_mirror_obj(XrrNetManager::get(), npc_id);
+    CObject* obj = down.peer.net.mirrors().resolve_obj(npc_id);
     if (!obj) return;
 
     CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
@@ -519,21 +558,21 @@ static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 wea
 
     auto* st = smart_cast<CAI_Stalker*>(mon);
     if (!st) return;
-    CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
-    if (!w) return;
+    CWeapon* weapon = smart_cast<CWeapon*>(st->inventory().ActiveItem());
+    if (!weapon) return;
 
     if (weapon_state == CWeapon::eReload)
     {
         // Raw writes for the torso animation selector, not SwitchState: the weapon's
         // own reload machine would finish at once on the force-filled magazine.
         // Cost: switch2_Reload never runs, so the mirror plays no reload sound.
-        w->SetState(CWeapon::eReload);
-        w->SetReloadState(weapon_substate);
+        weapon->SetState(CWeapon::eReload);
+        weapon->SetReloadState(weapon_substate);
     }
     else if (weapon_state != CWeapon::eIdle)
     {
-        if (static_cast<u32>(w->GetState()) != static_cast<u32>(weapon_state))
-            w->SwitchState(weapon_state);
+        if (static_cast<u32>(weapon->GetState()) != static_cast<u32>(weapon_state))
+            weapon->SwitchState(weapon_state);
     }
 }
 
@@ -560,10 +599,11 @@ CObject* xrr_resolve_aim_target(u16 host_id)
     return Level().Objects.net_Find(host_id);
 }
 
-void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
+void xrr_apply_npc_state_bulk(XrrDown& down)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
+    XrrNetManager* const mgr = &down.peer.net;
+    XrrReader& rd = down.rd;
+    if (!g_pGameLevel) return;
 
     u32 server_tick = rd.r_u32();
     u32 host_ms     = rd.r_u32();   // host timeServer at sample time
@@ -735,10 +775,11 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
     }
 }
 
-void xrr_apply_npc_shots(XrrReader& rd)
+void xrr_apply_npc_shots(XrrDown& down)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
+    XrrNetManager* const mgr = &down.peer.net;
+    XrrReader& rd = down.rd;
+    if (!g_pGameLevel) return;
 
     u16 count = rd.r_u16();
     for (u16 i = 0; i < count; ++i)
@@ -747,7 +788,7 @@ void xrr_apply_npc_shots(XrrReader& rd)
         u8  shells = rd.r_u8();
         if (!rd.good()) return;
 
-        CObject* obj = xrr_resolve_mirror_obj(mgr, npc_id);
+        CObject* obj = mgr->mirrors().resolve_obj(npc_id);
         if (!obj) continue;
 
         CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
@@ -767,10 +808,11 @@ void xrr_mirror_add_script_anim(CAI_Stalker* st, pcstr anim, bool hand_usage, bo
     st->animation().add_script_animation(anim, hand_usage, use_movement_ctrl);
 }
 
-void xrr_apply_npc_script_anim(XrrReader& rd)
+void xrr_apply_npc_script_anim(XrrDown& down)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
+    XrrNetManager* const mgr = &down.peer.net;
+    XrrReader& rd = down.rd;
+    if (!g_pGameLevel) return;
 
     u16 npc_id   = rd.r_u16();
     u8  flags    = rd.r_u8();
@@ -781,7 +823,7 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
 
     mgr->mirrors().note_script_anim(npc_id, anim_name, flags);
 
-    CObject* obj = xrr_resolve_mirror_obj(mgr, npc_id);
+    CObject* obj = mgr->mirrors().resolve_obj(npc_id);
     if (!obj) return;
 
     CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
@@ -807,9 +849,9 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
         IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(st->Visual());
         if (sa)
         {
-            MotionID m = sa->ID_Cycle_Safe(anim_name);
-            if (m)
-                sa->PlayCycle(m, (BOOL)mix_in_or_hand);
+            MotionID motion = sa->ID_Cycle_Safe(anim_name);
+            if (motion)
+                sa->PlayCycle(motion, (BOOL)mix_in_or_hand);
         }
     }
 }
@@ -818,14 +860,13 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
 
 void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    // is_host() is true in solo.
-    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
-    XrrWriter w;
-    w.w_u16(host_id);
-    w.w_u8(action);
-    w.w_u8(arg);
-    mgr->ai_broadcast().queue_edge(XrrMsgType::MONSTER_CONTROL_EDGE, w.buf);
+    XrrHost* host = xrr_host();
+    if (!host) return;
+    XrrWriter writer;
+    writer.w_u16(host_id);
+    writer.w_u8(action);
+    writer.w_u8(arg);
+    host->net.ai_broadcast().queue_edge(*host, XrrMsgType::MONSTER_CONTROL_EDGE, writer.buf);
 }
 
 void xrr_send_monster_jump_ground      (u16 id) { xrr_send_monster_control_edge(id, MCE_JUMP_GROUND); }
@@ -838,14 +879,15 @@ void xrr_send_zombie_fake_death_end    (u16 id) { xrr_send_monster_control_edge(
 
 // Each falling edge checks its control still owns eControlAnimation, so a duplicate
 // or late edge cannot end a control that a fresh BEGIN started.
-void xrr_handle_monster_control_edge(XrrReader& rd)
+void xrr_handle_monster_control_edge(XrrDown& down)
 {
+    XrrReader& rd = down.rd;
     const u16 npc_id = rd.r_u16();
     const u8  action = rd.r_u8();
     const u8  arg    = rd.r_u8();
     if (!rd.good()) return;
 
-    CObject* obj = xrr_resolve_mirror_obj(XrrNetManager::get(), npc_id);
+    CObject* obj = down.peer.net.mirrors().resolve_obj(npc_id);
     if (!obj) return;
 
     switch (action)

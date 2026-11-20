@@ -2,6 +2,10 @@
 #include <steam/steamnetworkingtypes.h>
 
 struct XrrReader;
+struct XrrUp;
+struct XrrDown;
+struct XrrHost;
+struct XrrPeer;
 class  XrrNetManager;
 
 // Car occupancy and motion. Every machine attaches its own actor through vanilla at
@@ -10,23 +14,20 @@ class  XrrNetManager;
 // holds its seat, or refused it, ejects itself.
 // The machine whose actor drives a car simulates it; the host simulates the ones nobody
 // drives. Every other copy is frozen and replays that machine's VEHICLE_STATE stream.
+// Health lives on the host, which sends a car's healths on every damage level reached.
 
-// conn Invalid: a peer sends to the host, the host to every peer. seat 0 = the driver's.
-void xrr_vehicle_seat_send(XrrNetManager* mgr, HSteamNetConnection conn, u16 car_id, u64 occupant, u8 seat);
-
-// Health lives on the host: it sends a car's healths on every damage level reached, and
-// each copy applies the levels they reach.
 class CCar;
-// conn Invalid: to every peer.
-void xrr_vehicle_damage_send(XrrNetManager* mgr, HSteamNetConnection conn, CCar* car);
 
-void xrr_handle_vehicle_seat(XrrReader& rd, HSteamNetConnection sender);
-void xrr_handle_vehicle_state(XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw);
+void xrr_handle_vehicle_seat(XrrUp& up);
+void xrr_handle_vehicle_seat(XrrDown& down);
+void xrr_handle_vehicle_state(XrrUp& up);
+void xrr_handle_vehicle_state(XrrDown& down);
 void xrr_handle_vehicle_damage(XrrReader& rd);
 
-// Both sides, every live frame: seats and unseats avatars to match the last edges,
+// Every live frame: seats and unseats avatars to match the last edges,
 // keeps each car's authority, plays the frozen copies back and streams the rest.
-void xrr_vehicle_tick(XrrNetManager* mgr);
+void xrr_vehicle_host_tick(XrrHost& host);
+void xrr_vehicle_peer_tick(XrrPeer& peer);
 
 // Each car's pose and damage, then who sits where.
 void xrr_vehicle_send_join(HSteamNetConnection conn);
@@ -43,7 +44,7 @@ void xrr_vehicle_note_saved_seat(u16& car_id, u8& seat);
 // Host save load: the seat its sidecar holds, seat 0 = none.
 void xrr_vehicle_resume_saved_seat(u16 car_id, u8 seat);
 
-// Host: the player on that connection has its avatar in the car's driver seat.
-bool xrr_vehicle_sender_drives(XrrNetManager* mgr, HSteamNetConnection sender, CCar* car);
+// The sender's avatar is in the car's driver seat.
+bool xrr_vehicle_sender_drives(XrrHost& host, u64 sender, CCar* car);
 
-void xrr_vehicle_sync_reset();
+void xrr_vehicle_end_level();

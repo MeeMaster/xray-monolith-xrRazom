@@ -84,7 +84,7 @@ From Lua, `XrrPlayers():IsPlayerDummy(id)` takes the local object id: pass `obj:
 All rows are in the "Player sync" section of `net/xrr_msg_table.h`. Most receivers are in
 `net/xrr_rpc_player_sync.cpp`, which hands each message to `player/xrr_peer_avatar.cpp`. The senders
 are spread out: `player/xrr_player_sync.cpp` (state, equipment, death, push),
-`net/xrr_rpc_player_sync.cpp` (weapon edges, gestures), `XrrNetManager::flush_actor_shots` (shots),
+`net/xrr_rpc_player_sync.cpp` (weapon edges, gestures), `XrrNetManager::take_actor_shots` (shots),
 `sync/xrr_grenade_send.cpp` (throws), `net/xrr_rpc_npc_hit.cpp` (avatar hits, both ways) and
 `net/xrr_item_intent_send.cpp` (item intents).
 
@@ -373,7 +373,7 @@ visibly affected; the PDA pose comes from the device machine.
 ### The outfit change
 
 **Changing outfit plays Leer's `xrr_leer_outfit` as a torso overlay.** The sender
-(`xrr_player_sync_poll_equipped`) sends it with `xrr_player_send_anim_torso_item` (flag `0x10`, the
+(`poll_equipped` in `player/xrr_player_sync.cpp`) sends it with `xrr_player_send_anim_torso_item` (flag `0x10`, the
 clip's duration) on an outfit change that is not a resync, while alive and not seated. The own body
 plays it from `CCustomOutfit::OnMoveToSlot` / `OnMoveToRuck` → `xrr_on_outfit_worn_changed`, solo too,
 unless a join restore is pending or the actor is seated or dead: it resets the local phased gesture and
@@ -535,8 +535,8 @@ world loads normally.
 at default values (rank 15, empty statistics) before the host's restore arrives. A report sent then
 would ship those defaults over PeerDb. So each reporter disarms when it sees a new `CActor`, and the
 restore's seed re-arms it; either arrival order converges. The actor pointer is not enough on its own,
-because the allocator can reuse the old address; the session reset disarms too
-(`xrr_peer_report_session_reset`). That is why the restore is sent even when empty: it is what arms a
+because the allocator can reuse the old address; the session end disarms too (the reporters are
+session state, `PeerReportSessionState`). That is why the restore is sent even when empty: it is what arms a
 first-time joiner.
 
 **A clean session end sends each report's last window.** `XrrNetManager::send_final_peer_reports`
@@ -947,8 +947,9 @@ cancels the gesture.
   console and pause stay live, as in a dialogue. It applies in first and third person.
 - **At 3 s** it sends `RESCUE_REQUEST` and waits up to 5 s for the answer; one request per hold.
 
-**The owner grants** (`owner_handle_rescue_request`) if it is wounded and `!AlreadyDie()` (not
-`g_Alive()`: a mod's absolute write can leave health below zero until the next tick). It raises health
+**The owner grants** (`owner_grants_rescue`) if it is wounded and `!AlreadyDie()` (not
+`g_Alive()`: a mod's absolute write can leave health below zero until the next tick). Once the answer
+is sent it (`owner_apply_rescue_answer`) raises health
 to `REVIVE_HP` if lower, clears wounds (else the bleed eats the revive), caps radiation at
 `REVIVE_RAD`, calls `ApplyItemEffects(sect)` when the section is not empty, and exits with `RESCUED`.
 The rescuer (`rescuer_handle_result`) accepts a result only from the target it last asked
@@ -971,7 +972,7 @@ if none is left; `xrr_wounded.on_rescue_granted(sect)` then removes the section 
 
 The host forwards a request or a result to the addressee's netid unless it is the addressee itself
 (`xrr_wounded_handle_msg`). It first refuses one whose sender field (the request's rescuer, the
-result's target) is not the sending connection's netid (`sent_by`), so a peer can only speak for
+result's target) is not the sending connection's netid (`xrr_sent_by`), so a peer can only speak for
 itself. `ENTER` and `EXIT` are news only: each machine shows a toast
 (`st_xrr_news_down`, `_rescued`, `_recovered`; a died exit is left to the death news), echo-guarded on
 its own netid. A lost edge costs a toast, never state.

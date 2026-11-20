@@ -10,6 +10,7 @@
 #include "xrr_host_transition.h"
 #include "xrr_world_entry.h"
 #include "xrr_net_level_change.h"
+#include "xrr_phase.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../player/xrr_peer_data.h"
@@ -46,8 +47,8 @@
 
 static XrrWorldEntry s_world_entry;
 
-XrrWorldEntry& xrr_world_entry()  { return s_world_entry; }
-void xrr_world_entry_reset()      { s_world_entry.reset(); }
+XrrWorldEntry& xrr_world_entry()    { return s_world_entry; }
+void xrr_world_entry_end_session()  { s_world_entry.reset(); }
 
 void XrrWorldEntry::reset()
 {
@@ -58,24 +59,62 @@ void XrrWorldEntry::reset()
     m_join_died     = false;
     m_join_health   = 1.f;     // else a later SOLO new game spawns at this session's health
     m_join_relocated = false;  // an unconsumed arm must not seed a later SOLO load
-    m_join_complete = false;
     // A queued rejoin never booted, so its latch would misreport the next solo
     // new game's fake_start as a lost session.
     if (m_pending_auto_rejoin) m_coop_boot_latch = false;
     m_pending_auto_rejoin     = false;  // else host-quit during a queued rejoin boots an unwanted new game
-    m_own_pstor_kept          = false;
+    m_boot_shape              = XrrBootShape::Fresh;
     m_pending_clock_ms        = 0;      // a SOLO world must not inherit a dead session's clock
     m_await_bundle_since      = 0;
     m_await_bundle            = false;
     m_await_group             = false;
     m_pending_show_connecting = false;
-    m_pending_world_sync      = false;
-    m_join_bulk_received      = false;
-    m_boot_in_flight          = false;
+    enter(XrrEntryPhase::Idle, "session end");
     // Kept once booted: m_coop_boot_latch (it reports a mid-boot end_session),
     // m_host_auto_attempted (no re-host after a disconnect) and m_shroud_on.
     m_deferred_load_level.clear();
     m_held_actor_state.clear();
+}
+
+void XrrWorldEntry::enter(XrrEntryPhase next, pcstr why)
+{
+    if (next == m_phase) return;
+    using Phase = XrrEntryPhase;
+    static constexpr pcstr names[] = { "Idle", "Booting", "Superseded", "Resetting", "Hold",
+                                       "HoldJoined", "HoldBulk", "Live", "LiveUnjoined" };
+    static constexpr struct { Phase from, to; } legal_edges[] = {
+        { Phase::Idle,         Phase::Booting      }, { Phase::Idle,       Phase::Superseded   },
+        { Phase::Idle,         Phase::LiveUnjoined },
+        { Phase::Booting,      Phase::Hold         }, { Phase::Booting,    Phase::Superseded   },
+        { Phase::Booting,      Phase::Resetting    }, { Phase::Booting,    Phase::Idle         },
+        { Phase::Superseded,   Phase::Idle         }, { Phase::Superseded, Phase::LiveUnjoined },
+        { Phase::Resetting,    Phase::LiveUnjoined }, { Phase::Resetting,  Phase::Idle         },
+        { Phase::Hold,         Phase::HoldJoined   }, { Phase::Hold,       Phase::Booting      },
+        { Phase::Hold,         Phase::LiveUnjoined }, { Phase::Hold,       Phase::Idle         },
+        { Phase::HoldJoined,   Phase::HoldBulk     }, { Phase::HoldJoined, Phase::LiveUnjoined },
+        { Phase::HoldJoined,   Phase::Idle         },
+        { Phase::HoldBulk,     Phase::Live         }, { Phase::HoldBulk,   Phase::LiveUnjoined },
+        { Phase::HoldBulk,     Phase::Idle         },
+        { Phase::Live,         Phase::LiveUnjoined }, { Phase::Live,       Phase::Idle         },
+        // A queued rejoin outlives a late first update of the dying world, whose hold a
+        // JOIN_PRE_COMPLETE or JOIN_BULK_COMPLETE can advance before the menu consumes it.
+        { Phase::HoldJoined,   Phase::Booting      }, { Phase::HoldBulk,   Phase::Booting      },
+        { Phase::Live,         Phase::Booting      },
+        { Phase::LiveUnjoined, Phase::Booting      }, { Phase::LiveUnjoined, Phase::Live       },
+        { Phase::LiveUnjoined, Phase::Resetting    }, { Phase::LiveUnjoined, Phase::Idle       },
+    };
+    bool legal = false;
+    for (const auto& edge : legal_edges)
+        legal |= edge.from == m_phase && edge.to == next;
+    static constexpr pcstr shape_names[] = { "Fresh", "ChangeLevel", "Rejoin" };
+    string64 to;
+    if (next == Phase::Booting)
+        xr_sprintf(to, "Booting/%s%s", shape_names[(u8)m_boot_shape],
+                   m_pending_auto_rejoin ? ", rejoin queued" : "");
+    else
+        xr_strcpy(to, names[(u8)next]);
+    xrr_phase_log("entry", names[(u8)m_phase], to, why, legal);
+    m_phase = next;
 }
 
 // Spans the host's whole save load, which on GAMMA routinely runs past 30 s;
@@ -126,9 +165,9 @@ static bool xrr_peer_suppress_condlist_info()
     lua_State* L = ai().script_engine().lua();
     if (!L) return false;
     lua_getglobal(L, "xrr_suppress_condlist_info_sync");
-    const bool v = lua_toboolean(L, -1) != 0;
+    const bool suppressed = lua_toboolean(L, -1) != 0;
     lua_pop(L, 1);
-    return v;
+    return suppressed;
 }
 
 // Permanent tracing: a give/disable applied with the talk window open rebuilds
@@ -161,37 +200,37 @@ static void xrr_infoportion_diag_event(pcstr name, bool inbound, bool is_disable
 
     const u32 now  = Device.dwTimeGlobal;
     const bool talk = infop_talk_menu_shown();
-    InfoPDiagRec& r = s_records[shared_str(name)];
+    InfoPDiagRec& record = s_records[shared_str(name)];
 
-    if (now - r.win_start > 10000)
+    if (now - record.win_start > 10000)
     {
-        if (r.win_events > r.win_logged)
+        if (record.win_events > record.win_logged)
             Msg("[xrRazom] InfoP %s: +%u more in last 10s (log rate-limited)",
-                name, u32(r.win_events - r.win_logged));
-        r.win_start  = now;
-        r.win_events = 0;
-        r.win_logged = 0;
+                name, u32(record.win_events - record.win_logged));
+        record.win_start  = now;
+        record.win_events = 0;
+        record.win_logged = 0;
     }
-    ++r.win_events;
-    if (r.win_logged < (talk ? u16(10) : u16(3)))
+    ++record.win_events;
+    if (record.win_logged < (talk ? u16(10) : u16(3)))
     {
-        ++r.win_logged;
+        ++record.win_logged;
         Msg("[xrRazom] InfoP %s %c%s%s", inbound ? "recv" : "send",
             is_disable ? '-' : '+', name, talk ? " [talk-open]" : "");
     }
 
-    if (now - r.osc_start > 5000)
+    if (now - record.osc_start > 5000)
     {
-        r.osc_start  = now;
-        r.osc_events = 0;
+        record.osc_start  = now;
+        record.osc_events = 0;
     }
-    ++r.osc_events;
-    if (r.osc_events >= 4 && now >= r.osc_mute_until)
+    ++record.osc_events;
+    if (record.osc_events >= 4 && now >= record.osc_mute_until)
     {
         Msg("! [xrRazom] INFO-PORTION OSCILLATION: %s - %u events in 5s; "
             "dialog-click-breaking churn, candidate for BlockInfoPortion or state alignment",
-            name, u32(r.osc_events));
-        r.osc_mute_until = now + 60000;
+            name, u32(record.osc_events));
+        record.osc_mute_until = now + 60000;
     }
 }
 
@@ -207,10 +246,10 @@ static void send_info_portion(XrrNetManager* mgr, pcstr name,
     if (!mgr->is_host() && xrr_peer_suppress_condlist_info()) return;
     if (originator == k_HSteamNetConnection_Invalid)
         xrr_infoportion_diag_event(name, /*inbound=*/false, /*is_disable=*/false);
-    XrrWriter w;
-    w.w_u16(1);
-    w.w_str(name);
-    mgr->route_any_to_any(XrrMsgType::JOIN_INFO_PORTIONS, w.buf, originator,
+    XrrWriter writer;
+    writer.w_u16(1);
+    writer.w_str(name);
+    mgr->route_any_to_any(XrrMsgType::JOIN_INFO_PORTIONS, writer.buf, originator,
                           /*include_joining=*/true);
 }
 
@@ -223,10 +262,10 @@ static void send_info_portion_disabled(XrrNetManager* mgr, pcstr name,
     if (!mgr->is_host() && xrr_peer_suppress_condlist_info()) return;
     if (originator == k_HSteamNetConnection_Invalid)
         xrr_infoportion_diag_event(name, /*inbound=*/false, /*is_disable=*/true);
-    XrrWriter w;
-    w.w_u16(1);
-    w.w_str(name);
-    mgr->route_any_to_any(XrrMsgType::INFO_PORTION_DISABLE, w.buf, originator,
+    XrrWriter writer;
+    writer.w_u16(1);
+    writer.w_str(name);
+    mgr->route_any_to_any(XrrMsgType::INFO_PORTION_DISABLE, writer.buf, originator,
                           /*include_joining=*/true);
 }
 
@@ -242,15 +281,14 @@ void xrr_on_actor_info_portion_disabled(const char* info_id)
         send_info_portion_disabled(mgr, info_id);
 }
 
-// Returns (applied, count). sender == Invalid is the join bulk: never re-broadcast.
+// Returns (applied, count); names gets every name read. The views point into the
+// inbound packet, valid for this dispatch.
 static std::pair<u16, u16>
 handle_info_portion_payload(XrrReader& rd, lua_State* L,
                             const char* method_name,
-                            HSteamNetConnection sender,
-                            bool is_disable)
+                            bool is_disable,
+                            xr_vector<XrrStrView>& names)
 {
-    auto* mgr = XrrNetManager::get();
-
     lua_getglobal(L, "db");
     lua_getfield(L, -1, "actor");
     lua_remove(L, -2);                                   // stack: actor
@@ -264,10 +302,6 @@ handle_info_portion_payload(XrrReader& rd, lua_State* L,
     }
 
     const u16 count = rd.r_u16();
-
-    // Re-broadcast only after the apply scope ends. The views point into the
-    // inbound packet, valid for this dispatch.
-    xr_vector<XrrStrView> names;
     names.reserve(count);
 
     u16 applied = 0;
@@ -298,42 +332,66 @@ handle_info_portion_payload(XrrReader& rd, lua_State* L,
         xrr_infoportion_diag_event(diag_buf, /*inbound=*/true, is_disable);
     }
 
-    if (mgr && mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
-    {
-        for (const auto& n : names)
-        {
-            char buf[256];
-            xrr_copy_strview(buf, n);
-            if (is_disable)
-                send_info_portion_disabled(mgr, buf, sender);
-            else
-                send_info_portion(mgr, buf, sender);
-        }
-    }
-
     return { applied, count };
 }
 
-static void handle_join_info_portions(XrrReader& rd, lua_State* L,
-                                      HSteamNetConnection sender)
+// Runs after the apply scope has ended: the senders are muted inside it.
+static void host_rebroadcast_info_portions(XrrUp& up, const xr_vector<XrrStrView>& names,
+                                           bool is_disable)
 {
-    const auto r = handle_info_portion_payload(rd, L, "give_info_portion",
-                                               sender, /*is_disable=*/false);
-    if (r.second > 1)
-        Msg("[xrRazom] JoinInfoPortions: applied %u/%u", r.first, r.second);
+    for (const auto& name : names)
+    {
+        char buf[256];
+        xrr_copy_strview(buf, name);
+        if (is_disable)
+            send_info_portion_disabled(&up.host.net, buf, up.conn);
+        else
+            send_info_portion(&up.host.net, buf, up.conn);
+    }
 }
 
-static void handle_info_portion_disabled(XrrReader& rd, lua_State* L,
-                                         HSteamNetConnection sender)
+static void handle_join_info_portions(XrrUp& up)
 {
-    const auto r = handle_info_portion_payload(rd, L, "disable_info_portion",
-                                               sender, /*is_disable=*/true);
-    if (r.second > 1)
-        Msg("[xrRazom] InfoPortionDisable: applied %u/%u", r.first, r.second);
+    xr_vector<XrrStrView> names;
+    const auto result = handle_info_portion_payload(up.rd, up.L, "give_info_portion",
+                                               /*is_disable=*/false, names);
+    host_rebroadcast_info_portions(up, names, /*is_disable=*/false);
+    if (result.second > 1)
+        Msg("[xrRazom] JoinInfoPortions: applied %u/%u", result.first, result.second);
 }
 
-static void handle_join_actor_pstor(XrrReader& rd, lua_State* L)
+static void handle_join_info_portions(XrrDown& down)
 {
+    xr_vector<XrrStrView> names;
+    const auto result = handle_info_portion_payload(down.rd, down.L, "give_info_portion",
+                                               /*is_disable=*/false, names);
+    if (result.second > 1)
+        Msg("[xrRazom] JoinInfoPortions: applied %u/%u", result.first, result.second);
+}
+
+static void handle_info_portion_disabled(XrrUp& up)
+{
+    xr_vector<XrrStrView> names;
+    const auto result = handle_info_portion_payload(up.rd, up.L, "disable_info_portion",
+                                               /*is_disable=*/true, names);
+    host_rebroadcast_info_portions(up, names, /*is_disable=*/true);
+    if (result.second > 1)
+        Msg("[xrRazom] InfoPortionDisable: applied %u/%u", result.first, result.second);
+}
+
+static void handle_info_portion_disabled(XrrDown& down)
+{
+    xr_vector<XrrStrView> names;
+    const auto result = handle_info_portion_payload(down.rd, down.L, "disable_info_portion",
+                                               /*is_disable=*/true, names);
+    if (result.second > 1)
+        Msg("[xrRazom] InfoPortionDisable: applied %u/%u", result.first, result.second);
+}
+
+static void handle_join_actor_pstor(XrrDown& down)
+{
+    lua_State* L  = down.L;
+    XrrReader& rd = down.rd;
     const u16 count = rd.r_u16();
     u16 applied = 0;
     for (u16 i = 0; i < count && rd.good(); ++i)
@@ -410,13 +468,13 @@ static bool lua_change_level(lua_State* L, float x, float y, float z, float yaw,
 // Join message handlers
 
 // Stashes everything CLevel::xrr_net_start_world consumes.
-static void handle_world_create(XrrReader& rd)
+static void handle_world_create(XrrDown& down)
 {
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host()) return;
+    XrrNetManager* const mgr = &down.peer.net;
+    XrrReader& rd = down.rd;
 
     // With no build in flight, a stash left behind would be swept into the next world.
-    if (!xrr_world_entry().boot_in_flight())
+    if (!xrr_world_entry().booting())
     {
         Msg("! [xrRazom] WORLD_CREATE | no world build in flight — discarded");
         return;
@@ -477,7 +535,7 @@ static void handle_world_create(XrrReader& rd)
     }
 
     // A gear-less transition ends here; good() would still be true.
-    if (rd.ok && rd.p < rd.end)
+    if (rd.ok && rd.cursor < rd.end)
     {
         u32 money      = rd.r_u32();
         u16 item_count = rd.r_u16();
@@ -489,12 +547,12 @@ static void handle_world_create(XrrReader& rd)
             it.read_entry(rd);
             inv.push_back(std::move(it));
         }
-        XrrStrView a = rd.r_str();
-        XrrStrView w = rd.r_str();
-        const xr_string armor_sec(a.ptr, a.len), weapon_sec(w.ptr, w.len);
+        XrrStrView armor = rd.r_str();
+        XrrStrView weapon = rd.r_str();
+        const xr_string armor_sec(armor.ptr, armor.len), weapon_sec(weapon.ptr, weapon.len);
         const u8 equip_slot = rd.r_u8();
-        XrrStrView h = rd.r_str();
-        const xr_string helmet_sec(h.ptr, h.len);
+        XrrStrView helmet = rd.r_str();
+        const xr_string helmet_sec(helmet.ptr, helmet.len);
 
         xr_string pending_qs[4];
         for (int i = 0; i < 4; ++i)
@@ -524,11 +582,11 @@ static void handle_world_create(XrrReader& rd)
     xrr_world_entry().clear_await_bundle();
 }
 
-static void handle_load_level(lua_State* L, XrrReader& rd)
+static void handle_load_level(XrrDown& down)
 {
-    // Host → peer only: on the host it would issue a disconnect.
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host()) return;
+    XrrNetManager* const mgr = &down.peer.net;
+    lua_State* L  = down.L;
+    XrrReader& rd = down.rd;
 
     XrrStrView level_name = rd.r_str();
     u32        lvid       = rd.r_u32();
@@ -557,21 +615,21 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         Msg("! [xrRazom] LOAD_LEVEL | the gear restore is still pending — "
             "money and slots will not survive it");
 
-    mgr->reset_level_state();
+    // Every boot that expects a bundle starts here, so an id-space latch or a
+    // world cut left by a boot that failed before its world step dies here too.
+    mgr->end_world("level transition", "LOAD_LEVEL");
+    xrr_world_entry().enter(xrr_world_entry().booting() ? XrrEntryPhase::Resetting
+                            : mgr->is_game_loaded()     ? XrrEntryPhase::LiveUnjoined
+                                                        : XrrEntryPhase::Idle, "LOAD_LEVEL teardown");
 
     // Held messages describe the world this one replaces, which the snapshot
     // behind it covers; a union snapshot could not undo a held give.
     xrr_world_entry().drop_held_actor_state("LOAD_LEVEL");
 
-    // Every boot that expects a bundle starts here, so an id-space latch or a
-    // world cut left by a boot that failed before its world step dies here too.
-    xrr::idspace::peer_reset_world_ids_latch();
-    xrr::worldrows::peer_reset("LOAD_LEVEL");
-
     // Every LOAD_LEVEL has a WORLD_CREATE and an actor-state group behind it;
     // the one branch that builds no world disarms this below.
     xrr_world_entry().arm_await_bundle();
-    xrr_world_entry().set_own_pstor_kept(false);
+    xrr_world_entry().set_boot_shape(XrrBootShape::Fresh);
 
     XrrPdaSync::invalidate_stale_stash_anchors();
     // Registry entries are kept: the host resyncs them delta-only on re-ready.
@@ -598,14 +656,15 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         mgr->set_game_loaded(false);
         mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
         mgr->set_host_directed_level_change(true);
+        xrr_world_entry().set_boot_shape(XrrBootShape::Rejoin);
         xrr_world_entry().set_pending_auto_rejoin(true);
-        xrr_world_entry().arm_boot_in_flight();
         xrr_world_entry().arm_coop_boot_latch();
         xrr::worldrows::peer_arm_expected();
         // The queued backlog describes the world this message discards.
         xrr_msg_queue_drop_preceding(false);
 
-        xrr_world_entry().set_pending_world_sync(true);
+        xrr_world_entry().enter(XrrEntryPhase::Booting, same_level ? "LOAD_LEVEL: same-level reload"
+                                                                   : "LOAD_LEVEL: save load");
         Msg("[xrRazom] LOAD_LEVEL | %s — disconnect + fresh rejoin, "
             "load-screen hold armed  game_loaded=%d",
             same_level ? "same-level reload" : "save load (cross-level)",
@@ -613,13 +672,15 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     }
     else if (!was_in_game && !mgr->is_game_loaded())
     {
-        xrr_world_entry().set_pending_world_sync(true);
+        // Superseded with a rejoin queued: the hold is armed, but no boot of its own.
+        xrr_world_entry().enter(xrr_world_entry().auto_rejoin_pending() ? XrrEntryPhase::Superseded
+                                                                        : XrrEntryPhase::Booting,
+                                "LOAD_LEVEL: new game");
         xrr::worldrows::peer_arm_expected();
         // A queued auto-rejoin boots in this same menu tick; a second StartGame
         // would start a second level boot and trip R_ASSERT(0 == g_pGameLevel).
         if (!xrr_world_entry().auto_rejoin_pending())
         {
-            xrr_world_entry().arm_boot_in_flight();
             xrr_world_entry().arm_coop_boot_latch();
             try_start_game(L);
         }
@@ -630,15 +691,14 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     {
         // The RESTORE was minted before this peer's level-change flush reached
         // the host; a refused ChangeLevel keeps the live pstor, which is newer too.
-        xrr_world_entry().set_own_pstor_kept(true);
+        xrr_world_entry().set_boot_shape(XrrBootShape::ChangeLevel);
         if (lua_change_level(L, x, y, z, yaw, lvid, gvid))
         {
             // Only after the call returned: a refused one leaves the peer
             // playing this world.
             mgr->set_game_loaded(false);
-            xrr_world_entry().set_pending_world_sync(true);
             // No coop-boot latch: a ChangeLevel from a live world never ends at fake_start.
-            xrr_world_entry().arm_boot_in_flight();
+            xrr_world_entry().enter(XrrEntryPhase::Booting, "LOAD_LEVEL: ChangeLevel");
             // The reload keeps this world: its deltas still apply, after it.
             xrr_msg_queue_drop_preceding(true);
             Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
@@ -669,8 +729,10 @@ static void write_game_mode_config(lua_State* L, u8 flags)
     Msg("[xrRazom] SHOW_START | wrote game_mode_flags=0x%02X to axr_main.config", flags);
 }
 
-static void handle_show_start(lua_State* L, XrrReader& rd)
+static void handle_show_start(XrrDown& down)
 {
+    lua_State* L  = down.L;
+    XrrReader& rd = down.rd;
     XrrStrView level_name = rd.r_str();
     u32        lvid       = rd.r_u32();
     u32        gvid       = rd.r_u32();
@@ -685,13 +747,10 @@ static void handle_show_start(lua_State* L, XrrReader& rd)
         (int)level_name.len, level_name.ptr, lvid, gvid, game_flags, eco_tier);
 
     xr_string level_str(level_name.ptr, level_name.len);
-    if (auto* mgr = XrrNetManager::get())
-    {
-        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, 0.f);
-        xrr_world_entry().set_join_health(1.f);
-        // Before try_show_faction_ui: the loadout dialog reads it while constructing.
-        xrr_world_entry().set_host_eco_tier(eco_tier);
-    }
+    down.peer.net.pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, 0.f);
+    xrr_world_entry().set_join_health(1.f);
+    // Before try_show_faction_ui: the loadout dialog reads it while constructing.
+    xrr_world_entry().set_host_eco_tier(eco_tier);
 
     write_game_mode_config(L, game_flags);
     try_show_faction_ui(L);
@@ -700,32 +759,33 @@ static void handle_show_start(lua_State* L, XrrReader& rd)
 void xrr_join_send_character_select(XrrNetManager* mgr, pcstr faction, u32 money,
                                     const xr_vector<PeerInventoryItem>& items)
 {
-    XrrWriter w;
-    w.w_u64(mgr->get_my_snetid());
-    w.w_str(faction ? faction : "stalker");
-    w.w_u32(money);
-    w.w_u16(static_cast<u16>(items.size()));
+    XrrWriter writer;
+    writer.w_u64(mgr->get_my_snetid());
+    writer.w_str(faction ? faction : "stalker");
+    writer.w_u32(money);
+    writer.w_u16(static_cast<u16>(items.size()));
     for (const auto& it : items)
     {
-        w.w_str(it.section.c_str());
-        w.w_u16(it.count);
+        writer.w_str(it.section.c_str());
+        writer.w_u16(it.count);
     }
-    mgr->send_to_host_reliable(XrrMsgType::PEER_CHARACTER_SELECT, w.buf);
+    mgr->send_to_host_reliable(XrrMsgType::PEER_CHARACTER_SELECT, writer.buf);
     Msg("[xrRazom] Sent PEER_CHARACTER_SELECT: faction=%s money=%u items=%u",
         faction ? faction : "stalker", money, (u32)items.size());
 }
 
 // Replies with LOAD_LEVEL, the reconnect path: the peer runs no vanilla new-game
 // character setup.
-static void handle_peer_character_select(lua_State* L, XrrReader& rd)
+static void handle_peer_character_select(XrrUp& up)
 {
+    lua_State* L  = up.L;
+    XrrReader& rd = up.rd;
     u64        snetid  = rd.r_u64();
     XrrStrView faction = rd.r_str();
     u32        money   = rd.r_u32();
     u16        count   = rd.r_u16();
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
+    XrrNetManager* const mgr = &up.host.net;
 
     CActor* host_actor = Actor();
     if (!g_pGameLevel || !host_actor)
@@ -806,13 +866,13 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
 
 // A peer never runs vanilla's new-game equipment step (xrr_patch_client stubs
 // it), so starter items a mod adds there are granted to the avatar from here.
-static void fire_peer_new_character(lua_State* L, XrrNetManager* mgr, u64 netid)
+static void fire_peer_new_character(XrrHost& host, lua_State* L, u64 netid)
 {
-    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-    PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+    const xr_string nick = host.net.get_player_manager()->peer_nickname(netid);
+    PeerPlayerData* pd = host.net.peer_db().find(nick.c_str());
     if (!pd || !pd->fresh_character) return;
 
-    const u16 avatar_id = mgr->dummies().avatar_id(netid);
+    const u16 avatar_id = host.net.dummies().avatar_id(netid);
     if (avatar_id == u16(-1)) return;   // the flag waits for the next world entry's PEER_LIVE
     pd->fresh_character = false;
 
@@ -821,8 +881,10 @@ static void fire_peer_new_character(lua_State* L, XrrNetManager* mgr, u64 netid)
         Msg("![xrRazom] xrr_host_on_peer_new_character missing/failed for '%s'", nick.c_str());
 }
 
-static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
+static void handle_join_task_bulk(XrrDown& down)
 {
+    lua_State* L  = down.L;
+    XrrReader& rd = down.rd;
     u16 count = rd.r_u16();
     for (u16 i = 0; i < count; ++i)
     {
@@ -845,11 +907,11 @@ static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
     }
 }
 
-static void handle_join_map_spots(lua_State* L, XrrReader& rd)
+static void handle_join_map_spots(XrrDown& down)
 {
+    XrrReader& rd = down.rd;
     u16 count = rd.r_u16();
     Msg("[xrRazom][PDA] JOIN_MAP_SPOTS recv: count=%u", count);
-    (void)L;
     char spot_buf[128];
     for (u16 i = 0; i < count; ++i)
     {
@@ -860,7 +922,7 @@ static void handle_join_map_spots(lua_State* L, XrrReader& rd)
         const xr_string hint = XrrNewsI18n::rebuild(hint_parts);  // this locale
         xrr_copy_strview(spot_buf, spot_type);
         if (XrrPdaSync::is_sterrain_spot(spot_buf))
-            XrrPdaSync::recv_join_sterrain(spot_buf, server_id, hint.c_str());
+            XrrPdaSync::recv_join_sterrain(down.peer.net,spot_buf, server_id, hint.c_str());
         else if (XrrPdaSync::is_role_spot(spot_buf))
             XrrPdaSync::recv_join_role_marker(spot_buf, server_id);
         else
@@ -868,8 +930,9 @@ static void handle_join_map_spots(lua_State* L, XrrReader& rd)
     }
 }
 
-static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
+static void handle_join_stash_spots(XrrDown& down)
 {
+    XrrReader& rd = down.rd;
     u16 count = rd.r_u16();
     Msg("[xrRazom][PDA] JOIN_STASH_SPOTS recv: count=%u", count);
     char spot_buf[128], sec_buf[128];
@@ -888,40 +951,44 @@ static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
     }
 }
 
-void xrr_join_resync_difficulty(XrrNetManager* mgr)
+void xrr_join_resync_difficulty()
 {
-    if (!mgr->is_host() || !mgr->is_session_active()) return;
-    lua_State* const L = mgr->lua_state();
+    XrrHost* host = xrr_host();
+    if (!host) return;
+    lua_State* const L = host->net.lua_state();
     if (!L) return;
-    XrrPlayerManager* players = mgr->get_player_manager();
-    for (const auto& p : players->peers())
-        if (players->is_ready(p.netid))
-            XrrJoinSync::difficulty(p.conn, p.netid, L);
+    XrrPlayerManager* players = host->net.get_player_manager();
+    for (const auto& info : players->peers())
+        if (players->is_ready(info.netid))
+            XrrJoinSync::difficulty(info.conn, info.netid, L);
 }
 
-static void handle_join_difficulty(lua_State* L, XrrReader& rd)
+static void handle_join_difficulty(XrrDown& down)
 {
-    pstor_read_value(rd, L);  // diff_game table
-    pstor_read_value(rd, L);  // diff_eco table
-    pstor_read_value(rd, L);  // trader_buy_condition_override (number or nil)
-    xrr_lua_call_safe(L, "OnJoinDifficulty", 3);
+    pstor_read_value(down.rd, down.L);  // diff_game table
+    pstor_read_value(down.rd, down.L);  // diff_eco table
+    pstor_read_value(down.rd, down.L);  // trader_buy_condition_override (number or nil)
+    xrr_lua_call_safe(down.L, "OnJoinDifficulty", 3);
 }
 
-static void handle_join_interactables(XrrReader& rd)
+static void handle_join_interactables(XrrDown& down)
 {
+    XrrReader& rd = down.rd;
     u16 count = rd.r_u16();
     for (u16 i = 0; i < count; ++i)
     {
         u16  obj_id = rd.r_u16();
-        u8   t      = rd.r_u8();
+        u8   kind   = rd.r_u8();
         bool on     = rd.r_bool();
         if (!rd.good()) break;
-        if (t == 0) xrr_world_apply_campfire(obj_id, on);
+        if (kind == 0) xrr_world_apply_campfire(obj_id, on);
     }
 }
 
-static void handle_client_ready(lua_State* L, XrrReader& rd)
+static void handle_client_ready(XrrUp& up)
 {
+    lua_State* L  = up.L;
+    XrrReader& rd = up.rd;
     u64        snetid  = rd.r_u64();
     XrrStrView visual  = rd.r_str();
     XrrStrView faction = rd.r_str();
@@ -935,8 +1002,9 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     s32        reputation = rd.r_s32();
     s32        rank       = rd.r_s32();
 
-    auto* mgr = XrrNetManager::get();
-    if (!mgr) return;
+    if (!xrr_sent_by(up, snetid, "CLIENT_READY")) return;
+
+    XrrNetManager* const mgr = &up.host.net;
 
     // Checked here, not via sync_join_all: the lease grant below must never
     // re-fire for a duplicate.
@@ -944,7 +1012,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         return;
 
     // A peer that finished building another level's world is sent back to ours.
-    CActor* host_actor = mgr->is_host() ? Actor() : nullptr;
+    CActor* host_actor = Actor();
     if (host_actor && g_pGameLevel)
     {
         const CGameGraph::CVertex* gv =
@@ -963,7 +1031,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
             {
                 xrr_host_transition().note_redirect(snetid);
                 // Not live until the redirected world is: the barrier must hold for it.
-                mgr->get_player_manager()->clear_ready(snetid);
+                mgr->get_player_manager()->clear_ready(snetid, "redirect");
                 Msg("! [xrRazom] CLIENT_READY from '%s' on level '%s' but host is on '%s' "
                     "— redirect #%u", rnick.c_str(), peer_level, host_level, (u32)tries + 1);
 
@@ -1052,8 +1120,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         weapon_sec.c_str(), u32(slot), int(is_returning));
 
     // The creatures go before the avatar, and both before Lua's own join work.
-    xrr_proxy_emit_join_sync_to(mgr, snetid);
-    xrr_proxy_spawn(mgr, snetid, nick.c_str(), visual_sec.c_str(), effective_faction.c_str(),
+    xrr_proxy_emit_join_sync_to(snetid);
+    xrr_proxy_spawn(snetid, nick.c_str(), visual_sec.c_str(), effective_faction.c_str(),
                     weapon_sec.c_str(), slot, x, y, z, lvid, gvid);
 
     // Kept in C++: the host's Lua VM is rebuilt at every world entry.
@@ -1081,30 +1149,33 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
 }
 
 // Ends Phase A and marks the join complete; it is itself held behind the peer's first update.
-static void handle_join_pre_complete(lua_State* L, XrrReader& /*rd*/)
+static void handle_join_pre_complete(XrrDown& down)
 {
-    auto* mgr = XrrNetManager::get();
     Msg("[xrRazom] JOIN_PRE_COMPLETE received  game_loaded=%d  level=%s",
-        mgr ? (int)mgr->is_game_loaded() : -1,
+        (int)down.peer.net.is_game_loaded(),
         g_pGameLevel ? Level().name().c_str() : "none");
-    if (mgr)
-        xrr_world_entry().mark_join_complete();
-    xrr_lua_call_safe(L, "OnJoinPreComplete", 0);
+    XrrWorldEntry& entry = xrr_world_entry();
+    if (!entry.joined())
+        entry.enter(entry.behind_load_screen() ? XrrEntryPhase::HoldJoined : XrrEntryPhase::Live,
+                    "JOIN_PRE_COMPLETE");
+    xrr_lua_call_safe(down.L, "OnJoinPreComplete", 0);
 }
 
 // With a drained mirror-spawn queue, releases the load-screen hold.
-static void handle_join_bulk_complete(lua_State* /*L*/, XrrReader& /*rd*/)
+static void handle_join_bulk_complete(XrrDown& down)
 {
-    auto* mgr = XrrNetManager::get();
+    XrrWorldEntry& entry = xrr_world_entry();
     Msg("[xrRazom] JOIN_BULK_COMPLETE received  pending_world_sync=%d  has_pending_spawns=%d",
-        mgr ? (int)xrr_world_entry().pending_world_sync() : -1,
-        mgr ? (int)mgr->mirrors().has_pending_spawns() : -1);
-    if (!mgr) return;
-    xrr_world_entry().mark_join_bulk_received();
+        (int)entry.behind_load_screen(),
+        (int)down.peer.net.mirrors().has_pending_spawns());
+    // Outside a boot (a refused ChangeLevel, a SESSION_RESET) it is a stale one, ignored.
+    if (!entry.bulk_landed() && (entry.behind_load_screen() || entry.booting()))
+        entry.enter(XrrEntryPhase::HoldBulk, "JOIN_BULK_COMPLETE");
 }
 
-static void handle_join_torrid_zones(XrrReader& rd)
+static void handle_join_torrid_zones(XrrDown& down)
 {
+    XrrReader& rd = down.rd;
     if (!g_pGameLevel) return;
 
     // The host's phases are as of its send; this is the arrival on the
@@ -1118,7 +1189,7 @@ static void handle_join_torrid_zones(XrrReader& rd)
     for (u16 i = 0; i < count; ++i)
     {
         const u16 object_id = rd.r_u16();
-        const float t       = rd.r_f32();
+        const float host_phase  = rd.r_f32();
         const u8 flags      = rd.r_u8();
         if (!rd.good()) break;
 
@@ -1137,16 +1208,16 @@ static void handle_join_torrid_zones(XrrReader& rd)
         // dispatch that fell on.
         const u32 anim_time = tz->animator_time() ? tz->animator_time() : Device.dwTimeGlobal;
         const s32 shift_ms  = s32(anim_time - recv_time);
-        const float local_t = XrrJoinSync::torrid_phase_shifted(anim, t, shift_ms);
+        const float local_t = XrrJoinSync::torrid_phase_shifted(anim, host_phase, shift_ms);
 
         anim->Seek(local_t);
         anim->Update(0.f);
         tz->XFORM().set(anim->XFORM());
         ++applied;
 
-        const SAnimParams& p = anim->anim_param();
+        const SAnimParams& params = anim->anim_param();
         Msg("[xrRazom] JOIN_TORRID_ZONES: id=%u host %.2fs %+d ms -> %.2fs of a %.2fs loop",
-            u32(object_id), t, shift_ms, local_t, p.max_t - p.min_t);
+            u32(object_id), host_phase, shift_ms, local_t, params.max_t - params.min_t);
     }
 
     Msg("[xrRazom] JOIN_TORRID_ZONES: %u/%u applied (%u ms since arrival)",
@@ -1155,9 +1226,9 @@ static void handle_join_torrid_zones(XrrReader& rd)
 
 void xrr_join_notify_transition_pending(XrrNetManager* mgr, HSteamNetConnection originator)
 {
-    XrrWriter w;
-    w.w_u8(XRR_TRANSITION_NOTICE_PENDING);
-    mgr->route_any_to_any(XrrMsgType::TRANSITION_PENDING, w.buf, originator);
+    XrrWriter writer;
+    writer.w_u8(XRR_TRANSITION_NOTICE_PENDING);
+    mgr->route_any_to_any(XrrMsgType::TRANSITION_PENDING, writer.buf, originator);
     // So on_host_level_change does not announce this transition a second time.
     xrr_host_transition().mark_notice_sent();
 }
@@ -1165,160 +1236,108 @@ void xrr_join_notify_transition_pending(XrrNetManager* mgr, HSteamNetConnection 
 // No latch to touch: the abort that follows clears it.
 void xrr_join_notify_transition_cancel(XrrNetManager* mgr)
 {
-    XrrWriter w;
-    w.w_u8(XRR_TRANSITION_NOTICE_CANCEL);
-    mgr->route_any_to_any(XrrMsgType::TRANSITION_PENDING, w.buf, k_HSteamNetConnection_Invalid);
+    XrrWriter writer;
+    writer.w_u8(XRR_TRANSITION_NOTICE_CANCEL);
+    mgr->route_any_to_any(XrrMsgType::TRANSITION_PENDING, writer.buf, k_HSteamNetConnection_Invalid);
 }
 
-bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender)
+static void handle_peer_live(XrrUp& up)
+{
+    up.host.net.get_player_manager()->mark_live(up.sender);
+    Msg("[xrRazom] HOST: peer %llu is live — transitions and save loads no longer wait on it",
+        up.sender);
+    fire_peer_new_character(up.host, up.L, up.sender);
+    xrr_level_music_send_current(&up.host.net, up.conn);
+}
+
+static void handle_peer_level_request(XrrUp& up)
+{
+    XrrReader& rd = up.rd;
+    u16     gvid = rd.r_u16();
+    u32     lvid = rd.r_u32();
+    const Fvector pos    = rd.r_vec3();
+    const Fvector angles = rd.r_vec3();
+    if (!rd.good()) return;
+    if (xrr_level_handle_peer_request(up.host, gvid, lvid, pos, angles, up.sender))
+    {
+        // Not to the requester: its LOAD_LEVEL is already out, so the
+        // notice would land after its reload and leave a stuck fade.
+        xrr_join_notify_transition_pending(&up.host.net, up.conn);
+        xrr_lua_call_safe(up.L, "OnTransitionPending", 0);
+    }
+}
+
+// A cancel only travels host -> peer, so the host takes only PENDING.
+static void handle_transition_pending(XrrUp& up)
+{
+    const u8 notice = up.rd.r_u8();
+    if (!up.rd.good()) return;
+    if (notice == XRR_TRANSITION_NOTICE_CANCEL)
+    {
+        Msg("![xrRazom][RPC] %s sub %u has no case on the %s — dropped",
+            "TRANSITION_PENDING", (u32)notice, "host");
+        return;
+    }
+    xrr_join_notify_transition_pending(&up.host.net, up.conn);
+    xrr_lua_call_safe(up.L, "OnTransitionPending", 0);
+}
+
+static void handle_transition_pending(XrrDown& down)
+{
+    const u8 notice = down.rd.r_u8();
+    if (!down.rd.good()) return;
+    if (notice == XRR_TRANSITION_NOTICE_CANCEL)
+        xrr_lua_call_safe(down.L, "OnTransitionCancel", 0);
+    else
+        xrr_lua_call_safe(down.L, "OnTransitionPending", 0);
+}
+
+bool xrr_dispatch_join_up(XrrMsgType type, XrrUp& up)
+{
+    switch (type)
+    {
+    case XrrMsgType::PEER_CHARACTER_SELECT: handle_peer_character_select(up); return true;
+    case XrrMsgType::JOIN_INFO_PORTIONS:    handle_join_info_portions(up); return true;
+    case XrrMsgType::INFO_PORTION_DISABLE:  handle_info_portion_disabled(up); return true;
+    case XrrMsgType::CLIENT_READY:          handle_client_ready(up); return true;
+    case XrrMsgType::PEER_LIVE:             handle_peer_live(up); return true;
+    case XrrMsgType::PEER_LEVEL_REQUEST:    handle_peer_level_request(up); return true;
+    case XrrMsgType::TRANSITION_PENDING:    handle_transition_pending(up); return true;
+    default: return false;
+    }
+}
+
+bool xrr_dispatch_join_down(XrrMsgType type, XrrDown& down)
 {
     switch (type)
     {
     case XrrMsgType::LOAD_LEVEL:
         // Last own-pstor flush before the transition tears the VM down.
-        xrr_peer_pstor_on_level_change(L);
-        handle_load_level(L, rd);
+        xrr_peer_pstor_on_level_change(down.peer, down.L);
+        handle_load_level(down);
         return true;
-
-    case XrrMsgType::SHOW_START:
-        handle_show_start(L, rd);
-        return true;
-
-    case XrrMsgType::PEER_CHARACTER_SELECT:
-        handle_peer_character_select(L, rd);
-        return true;
-
-    case XrrMsgType::JOIN_TASK_BULK:
-        handle_join_task_bulk(L, rd);
-        return true;
-
-    case XrrMsgType::JOIN_MAP_SPOTS:
-        handle_join_map_spots(L, rd);
-        return true;
-
-    case XrrMsgType::JOIN_SQUAD_REGISTRY:
-        XrrSquadSync::recv_join_chunk(rd);
-        return true;
-
+    case XrrMsgType::SHOW_START:             handle_show_start(down); return true;
+    case XrrMsgType::JOIN_TASK_BULK:         handle_join_task_bulk(down); return true;
+    case XrrMsgType::JOIN_MAP_SPOTS:         handle_join_map_spots(down); return true;
+    case XrrMsgType::JOIN_SQUAD_REGISTRY:    XrrSquadSync::recv_join_chunk(down.rd); return true;
     case XrrMsgType::WORLD_ROWS:
-        xrr::worldrows::peer_handle(rd, GetTickCount() - xrr_msg_queue_wait_ms());
+        xrr::worldrows::peer_handle(down.rd, GetTickCount() - xrr_msg_queue_wait_ms());
         return true;
-
-    case XrrMsgType::JOIN_STASH_SPOTS:
-        handle_join_stash_spots(L, rd);
-        return true;
-
-    case XrrMsgType::JOIN_DIFFICULTY:
-        handle_join_difficulty(L, rd);
-        return true;
-
-    case XrrMsgType::JOIN_INTERACTABLES:
-        handle_join_interactables(rd);
-        return true;
-
-    case XrrMsgType::JOIN_INFO_PORTIONS:
-        handle_join_info_portions(rd, L, sender);
-        return true;
-
-    case XrrMsgType::INFO_PORTION_DISABLE:
-        handle_info_portion_disabled(rd, L, sender);
-        return true;
-
-    case XrrMsgType::JOIN_ACTOR_PSTOR:
-        handle_join_actor_pstor(rd, L);
-        return true;
-
-    case XrrMsgType::WORLD_CREATE:
-        handle_world_create(rd);
-        return true;
-
-    case XrrMsgType::CLIENT_READY:
-        handle_client_ready(L, rd);
-        return true;
-
-    case XrrMsgType::PEER_LIVE:
-        if (auto* mgr = XrrNetManager::get(); mgr && mgr->is_host())
-        {
-            const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-            if (netid)
-            {
-                mgr->get_player_manager()->mark_live(netid);
-                Msg("[xrRazom] HOST: peer %llu is live — transitions and save loads no longer wait on it",
-                    netid);
-                fire_peer_new_character(L, mgr, netid);
-                xrr_level_music_send_current(mgr, sender);
-            }
-        }
-        return true;
-
-    case XrrMsgType::JOIN_PRE_COMPLETE:
-        handle_join_pre_complete(L, rd);
-        return true;
-
-    case XrrMsgType::JOIN_BULK_COMPLETE:
-        handle_join_bulk_complete(L, rd);
-        return true;
-
-    case XrrMsgType::JOIN_DESTROYED_OBJECTS:
-        xrr_handle_join_destroyed_objects(rd);
-        return true;
-
-    case XrrMsgType::PEER_LEVEL_REQUEST:
-        {
-            u16     gvid = rd.r_u16();
-            u32     lvid = rd.r_u32();
-            const Fvector pos    = rd.r_vec3();
-            const Fvector angles = rd.r_vec3();
-            if (!rd.good()) return true;
-            if (auto* mgr = XrrNetManager::get())
-            {
-                if (xrr_level_handle_peer_request(mgr, gvid, lvid, pos, angles, sender))
-                {
-                    // Not to the requester: its LOAD_LEVEL is already out, so the
-                    // notice would land after its reload and leave a stuck fade.
-                    xrr_join_notify_transition_pending(mgr, sender);
-                    xrr_lua_call_safe(L, "OnTransitionPending", 0);
-                }
-            }
-        }
-        return true;
-
-    case XrrMsgType::TRANSITION_PENDING:
-        {
-            const u8 notice = rd.r_u8();
-            if (!rd.good()) return true;
-            if (auto* mgr = XrrNetManager::get())
-            {
-                // A cancel only travels host -> peer, so it is never relayed.
-                if (notice == XRR_TRANSITION_NOTICE_CANCEL)
-                {
-                    xrr_lua_call_safe(L, "OnTransitionCancel", 0);
-                    return true;
-                }
-                if (mgr->is_host())
-                    xrr_join_notify_transition_pending(mgr, sender);
-                xrr_lua_call_safe(L, "OnTransitionPending", 0);
-            }
-        }
-        return true;
-
-    case XrrMsgType::JOIN_TORRID_ZONES:
-        handle_join_torrid_zones(rd);
-        return true;
-
-    case XrrMsgType::JOIN_ACHIEVEMENTS:
-        XrrAchievementSync::handle_join_bulk(rd, L);
-        return true;
-
-    case XrrMsgType::JOIN_ROUTES:
-        XrrRouteSync::handle_join_bulk(rd, L);
-        return true;
-
-    case XrrMsgType::JOIN_ENCYCLOPEDIA:
-        XrrEncyclopediaSync::handle_join_bulk(rd, L);
-        return true;
-
-    default:
-        return false;
+    case XrrMsgType::JOIN_STASH_SPOTS:       handle_join_stash_spots(down); return true;
+    case XrrMsgType::JOIN_DIFFICULTY:        handle_join_difficulty(down); return true;
+    case XrrMsgType::JOIN_INTERACTABLES:     handle_join_interactables(down); return true;
+    case XrrMsgType::JOIN_INFO_PORTIONS:     handle_join_info_portions(down); return true;
+    case XrrMsgType::INFO_PORTION_DISABLE:   handle_info_portion_disabled(down); return true;
+    case XrrMsgType::JOIN_ACTOR_PSTOR:       handle_join_actor_pstor(down); return true;
+    case XrrMsgType::WORLD_CREATE:           handle_world_create(down); return true;
+    case XrrMsgType::JOIN_PRE_COMPLETE:      handle_join_pre_complete(down); return true;
+    case XrrMsgType::JOIN_BULK_COMPLETE:     handle_join_bulk_complete(down); return true;
+    case XrrMsgType::JOIN_DESTROYED_OBJECTS: xrr_handle_join_destroyed_objects(down.rd); return true;
+    case XrrMsgType::TRANSITION_PENDING:     handle_transition_pending(down); return true;
+    case XrrMsgType::JOIN_TORRID_ZONES:      handle_join_torrid_zones(down); return true;
+    case XrrMsgType::JOIN_ACHIEVEMENTS:      XrrAchievementSync::handle_join_bulk(down.rd, down.L); return true;
+    case XrrMsgType::JOIN_ROUTES:            XrrRouteSync::handle_join_bulk(down.rd, down.L); return true;
+    case XrrMsgType::JOIN_ENCYCLOPEDIA:      XrrEncyclopediaSync::handle_join_bulk(down.rd, down.L); return true;
+    default: return false;
     }
 }

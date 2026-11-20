@@ -80,9 +80,9 @@ end
 local function apply_host()
     local orig = game_setup.try_spawn_world_item
     game_setup.try_spawn_world_item = function(...)
-        local r = orig(...)
+        local result = orig(...)
         bake_pending()
-        return r
+        return result
     end
     RegisterScriptCallback("actor_on_first_update", bake_pending)
 end
@@ -97,6 +97,6 @@ function on_game_start()
     end
     RegisterScriptCallback("xrr_on_peer_item_take", on_peer_item_take)
     -- Solo play keeps the mod's deferred roll; a peer's world items are the host's.
-    if XrrIsClient() or not XrrWillHost() then return end
+    if XrrPeering or not XrrWillHost() then return end
     apply_host()
 end

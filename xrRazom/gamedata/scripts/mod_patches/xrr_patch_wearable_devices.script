@@ -97,10 +97,10 @@ end
 
 local function target_pos_of(target_id)
     if target_id == MARK_TARGET_ID then
-        for _, p in ipairs(sticky_pointers.list()) do
-            if p.source == "mark" then
-                if not p.gvid then return nil end
-                return wd_compass.get_global_pos(p.pos, p.gvid), p.gvid
+        for _, pointer in ipairs(sticky_pointers.list()) do
+            if pointer.source == "mark" then
+                if not pointer.gvid then return nil end
+                return wd_compass.get_global_pos(pointer.pos, pointer.gvid), pointer.gvid
             end
         end
         return nil
@@ -210,7 +210,7 @@ function on_game_start()
     for _, key in ipairs(KEYS) do
         xrr_peer_mdata.register(key)
     end
-    if XrrIsConnected() then
+    if XrrPeering then
         RegisterScriptCallback("actor_on_update", refresh_peer_mdata)
     end
     RegisterScriptCallback("actor_on_update", update_worn_light)
