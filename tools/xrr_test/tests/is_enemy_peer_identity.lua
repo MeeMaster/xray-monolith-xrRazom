@@ -104,6 +104,8 @@ return {
 
         -- Hostile to both players for the length of one synchronous sweep, then restored,
         -- so every stalker's verdict comes from the rules rather than from relations.
+        -- no_memory: vanilla drops an enemy unperceived for 60 s, and a stalker that never
+        -- perceived the host has memory_time 0, so that rule would judge the process age.
         local total, differ, host_true, peer_true, with_cond = 0, 0, 0, 0, 0
         for i = 1, 65534 do
             local object = level.object_by_id(i)
@@ -112,8 +114,8 @@ return {
                 local gw_host, gw_peer = object:goodwill(db.actor), object:goodwill(av)
                 object:force_set_goodwill(-5000, db.actor)
                 object:force_set_goodwill(-5000, av)
-                local on_host = xr_combat_ignore.is_enemy(object, db.actor) and true or false
-                local on_peer = xr_combat_ignore.is_enemy(object, av) and true or false
+                local on_host = xr_combat_ignore.is_enemy(object, db.actor, true) and true or false
+                local on_peer = xr_combat_ignore.is_enemy(object, av, true) and true or false
                 object:force_set_goodwill(gw_host, db.actor)
                 object:force_set_goodwill(gw_peer, av)
                 local st = db.storage[i] and db.storage[i].overrides

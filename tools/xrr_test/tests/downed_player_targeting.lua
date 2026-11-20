@@ -7,6 +7,9 @@
 local PHASE = "xrr_t_phase"   -- host -> peer: "down" | "end"
 local STATE = "xrr_t_state"   -- peer -> host: "downed"
 local HELD_HP = 0.08          -- under XRR_WND_ENTER_T, above death
+local FAR_M   = 60            -- the host's distance from the downed peer for the lone-dog check
+-- A script hit with no bone keeps BI_NONE, and CEntity::Hit then skips HitSignal: no hit memory.
+local HIT_BONE = "bip01_spine"
 
 -- alife_release does nothing for a creature with no squad, as in vanilla, and both the
 -- dogs and the stalker here are spawned without one.
@@ -50,7 +53,25 @@ local function hit_from_host(obj)
     hit_data.power = 0.01
     hit_data.impulse = 1
     hit_data.direction = vector():sub(obj:position(), db.actor:position()):normalize()
+    hit_data:bone(HIT_BONE)
     obj:hit(hit_data)
+end
+
+-- vertex_in_direction stops at the navmesh edge, so each hop takes the best of eight directions.
+local function move_away_from(t, anchor)
+    for _ = 1, 6 do
+        if db.actor:position():distance_to(anchor) >= FAR_M then return end
+        local best, best_distance
+        for k = 0, 7 do
+            local angle = k * math.pi / 4
+            local dir = vector():set(math.cos(angle), 0, math.sin(angle))
+            local pos = level.vertex_position(level.vertex_in_direction(db.actor:level_vertex_id(), dir, 50))
+            local distance = pos:distance_to(anchor)
+            if not best_distance or distance > best_distance then best, best_distance = pos, distance end
+        end
+        db.actor:set_actor_position(best)
+        t.wait(0.5)
+    end
 end
 
 local function target_of(obj, stalker)
@@ -68,10 +89,11 @@ return {
         t.cmd("g_god off")
         t.cmd("xrr_rescue 1")
         local players = XrrPlayers()
-        local nick, av, idx
+        local nick, av, idx, home
         local spawned = {}
         t.defer(function()
             for _, id in ipairs(spawned) do release(id) end
+            if home then db.actor:set_actor_position(home) end
             if nick then
                 players:SetPeerVarOf(nick, PHASE, "")
                 players:SetPeerVarOf(nick, STATE, "")
@@ -90,7 +112,8 @@ return {
 
         local function refill() if db.actor:alive() then db.actor:set_health_ex(1) end end
         -- want = an id to reach; avoid = an id the target must settle off (any other is fine).
-        local function watch(obj, stalker, want, avoid, sec, what)
+        -- premise: when given and false at a miss, the miss is logged instead of judged.
+        local function watch(obj, stalker, want, avoid, sec, what, premise)
             local stop, got = time_global() + sec * 1000, nil
             while time_global() < stop do
                 refill()
@@ -99,7 +122,12 @@ return {
                 t.wait(0.1)
             end
             local ok = (want and got == want) or (avoid and got ~= nil and got ~= avoid)
-            t.check(ok, what, string.format("target %s (host 0, peer %d)", tostring(got), av:id()))
+            local detail = string.format("target %s (host 0, peer %d)", tostring(got), av:id())
+            if not ok and premise and not premise() then
+                t.log(what .. ": not judged, its premise does not hold: " .. detail)
+            else
+                t.check(ok, what, detail)
+            end
         end
 
         -- Mutant 3 m from the downed avatar; the host is further but hits it.
@@ -117,15 +145,17 @@ return {
         watch(st, true, nil, av:id(), 15, "stalker: takes another enemy over the downed peer")
         release(st_se.id)
 
-        -- Alone: the peer stands, walks off from the host, shoots a fresh dog (relayed, so the
-        -- dog knows it the way a fight would) and goes down again. The dog must stay on it.
+        -- Alone: the peer stands, the host walks off, the peer shoots a fresh dog (relayed, so
+        -- the dog knows it the way a fight would) and goes down again. The dog must stay on it,
+        -- unless it perceived the host anyway: then the downed peer is skipped by design.
         release(dog_se.id)
         local function phase(name)
             players:SetPeerVarOf(nick, PHASE, name)
             t.wait_until(function() return players:GetPeerVarOf(nick, STATE) == name end, 60, "peer " .. name)
         end
         phase("up")
-        phase("far")
+        home = db.actor:position()
+        move_away_from(t, av:position())
         t.log(string.format("host now %.0f m from the peer", db.actor:position():distance_to(av:position())))
         local lone_se = spawn_beside("dog_weak", av)
         local lone = wait_online(t, lone_se, "the second dog", spawned)
@@ -133,7 +163,8 @@ return {
         phase("hit:" .. lone_se.id)
         players:SetPeerVarOf(nick, PHASE, "down")
         t.wait_until(function() return players:IsPeerWoundedAt(idx) end, 30, "the peer downed again")
-        watch(lone, false, av:id(), nil, 20, "dog: a lone downed peer is still its target")
+        watch(lone, false, av:id(), nil, 20, "dog: a lone downed peer is still its target",
+              function() return lone:memory_time(db.actor) == 0 end)
         release(lone_se.id)
         players:SetPeerVarOf(nick, PHASE, "end")
         t.wait_until(function() return not players:IsPeerWoundedAt(idx) end, 30, "the peer back up")
@@ -166,13 +197,6 @@ return {
                 db.actor:set_health_ex(1)
                 t.wait_until(function() return not players:IsLocalWounded() end, 20, "up again")
                 players:SetPeerVar(STATE, "up")
-            elseif ph == "far" and players:GetPeerVar(STATE) ~= "far" then
-                for _ = 1, 4 do
-                    local vertex = level.vertex_in_direction(db.actor:level_vertex_id(), db.actor:direction(), 100)
-                    db.actor:set_actor_position(level.vertex_position(vertex))
-                    t.wait(0.5)
-                end
-                players:SetPeerVar(STATE, "far")
             elseif ph:find("^hit:") and players:GetPeerVar(STATE) ~= ph then
                 local dog = level.object_by_id(tonumber(ph:sub(5)))
                 if dog then
@@ -182,6 +206,7 @@ return {
                     hit_data.power = 0.01
                     hit_data.impulse = 1
                     hit_data.direction = vector():sub(dog:position(), db.actor:position()):normalize()
+                    hit_data:bone(HIT_BONE)
                     dog:hit(hit_data)
                 end
                 t.check(dog ~= nil, "the dog's mirror is here to shoot")

@@ -97,13 +97,18 @@ return {
                 return (pos.x - sx) * dx + (pos.z - sz) * dz
             end
             -- Samples every frame until a second after the host reports the walk over.
-            local best, worst_back, backs, settle_until = along(), 0, 0, nil
+            -- Judged per frame, where a stale sample would land. Drift from the furthest point is
+            -- only logged: prediction overshoots when the host stops dead, then eases back.
+            local best = along()
+            local prev, worst_back, backs, worst_drift, settle_until = best, 0, 0, 0, nil
             t.wait_until(function()
                 local offset = along()
-                if best - offset > BACKSTEP_M then
+                if prev - offset > BACKSTEP_M then
                     backs = backs + 1
-                    worst_back = math.max(worst_back, best - offset)
+                    worst_back = math.max(worst_back, prev - offset)
                 end
+                prev = offset
+                worst_drift = math.max(worst_drift, best - offset)
                 best = math.max(best, offset)
                 if not settle_until and players:GetPeerVar(PHASE) == "walked" then
                     settle_until = time_global() + 1000
@@ -111,6 +116,7 @@ return {
                 return settle_until ~= nil and time_global() >= settle_until
             end, 90, "the host's walk to end")
             t.check(best > MIN_WALK_M, "the host's avatar walked on the peer", string.format("%.1f m", best))
+            t.log(string.format("worst drift back from the furthest point: %.2f m", worst_drift))
             t.check(backs == 0, "the host's avatar never stepped back under reorder",
                     string.format("%d step-backs, worst %.2f m", backs, worst_back))
             players:SetPeerVar(ACK, "walked")

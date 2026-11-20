@@ -78,8 +78,10 @@ return {
         end
 
         -- Whether the AI engages on its own is not this test's business: drive the
-        -- callback the engine raises for a perceived enemy.
+        -- callback the engine raises for a perceived enemy, after making it perceived.
+        -- is_enemy drops an enemy that has not been in memory for 60 s.
         local fighter = obj(members[1])
+        fighter:make_object_visible_somewhen(obj(avatar))
         t.check(not xr_conditions.is_enemy_fighting_actor(fighter, actor),
             "fight: not fighting a player before the callback")
         local engaged = xr_combat_ignore.action_process_enemy.enemy_callback({}, fighter, obj(avatar))
