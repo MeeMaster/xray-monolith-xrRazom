@@ -20,6 +20,8 @@ enum class XrrDir : u8 { UP, DOWN, ANY };
 // Hash of the slot table's row order, carried in HELLO.
 u32 xrr_msg_table_fingerprint();
 
+extern int g_xrr_rpc_stats;
+
 // Reason byte for TIME_ADVANCE_REQUEST — debounce key + log tag.
 enum XrrTimeAdvanceReason : u8
 {

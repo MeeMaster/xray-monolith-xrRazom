@@ -284,6 +284,7 @@
   <ItemGroup>
     <!-- core/ -->
     <ClInclude Include="core\xrr_buf.h" />
+    <ClCompile Include="core\xrr_console_commands.cpp" />
     <ClInclude Include="core\xrr_emission_wire.h" />
     <ClInclude Include="core\xrr_engine_bridge.h" />
     <ClInclude Include="core\xrr_gns_version.h" />

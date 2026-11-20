@@ -46,7 +46,8 @@ One line per folder; `ls` it for the current files. The named files are the anch
 
 - **core/**: engine bridge, serialisation, Lua glue. `xrr_engine_bridge.h` (the engine's only view of
   xrRazom), `xrr_buf.h` (`XrrWriter` / `XrrReader`), `xrr_lua_call.h` (`u64`-safe Lua helpers),
-  `xrr_settings.h` (the co-op settings, which are engine console variables).
+  `xrr_settings.h` (the co-op settings, which are engine console variables), `xrr_console_commands.cpp`
+  (every `xrr_*` console command, registered from the engine's `CCC_RegisterCommands`).
 - **net/**: transport and RPC. `xrr_msg_table.h` (one row per message), `xrr_net_rpc.h` (`XrrMsgType`,
   `AiStateMask`, `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (the `dispatch_typed` chain and the residual
   handlers), `xrr_net_manager.*` (`XrrNetManager`), `xrr_transport.*` (the Steam SDK or standalone GNS),
@@ -84,11 +85,20 @@ One line per folder; `ls` it for the current files. The named files are the anch
 
 ## The engine boundary
 
-Engine files include `core/xrr_engine_bridge.h` and nothing else of xrRazom. The deliberate exception is
-`xrEngine/x_ray.cpp`, which also includes two declaration-only boot headers, `net/xrr_net_init.h`
-(`xrr_net_global_init` / `xrr_net_global_shutdown`) and `net/xrr_steam.h`, each commented as a
-non-bridge include. No engine file includes `net/xrr_net_manager.h`, and inside xrRazom only `.cpp` files
-include it, never a header.
+Engine files include `core/xrr_engine_bridge.h` and nothing else of xrRazom. Two deliberate exceptions,
+each commented as a non-bridge include: `xrEngine/x_ray.cpp` also includes two declaration-only boot
+headers, `net/xrr_net_init.h` (`xrr_net_global_init` / `xrr_net_global_shutdown`) and `net/xrr_steam.h`;
+`xrServerEntities/object_factory_register.cpp` includes `player/xrr_peer_avatar.h`, because its `ADD`
+row needs the complete `CXrrPeerAvatar` type. No engine file includes `net/xrr_net_manager.h`, and inside
+xrRazom only `.cpp` files include it, never a header.
+
+**A widely included engine header declares its one bridge function itself** instead of including the
+bridge, so a bridge edit does not recompile everything that header reaches: `xrServer.h`
+(`xrr_lease_draw`), `CustomMonster_inline.h` (`xrr_peer_world`; `CustomMonster.h` ends by including it),
+`stalker_animation_manager_impl.h` (`xrr_peer_world_live`), `monster_state_attack_inline.h` and
+`bloodsucker_vampire_inline.h` (`xrr_is_player_dummy`), and `xrEngine/device.cpp`
+(`xrr_session_active`). Each copy must stay equal to the bridge's line: a changed parameter list fails
+the link, a changed return type alone does not.
 
 Every injection point is a free function declared in the bridge, apart from the few `xrr_`-named helpers
 an engine file defines for itself (the file-static `xrr_add_peer_bone_spatials` in
@@ -676,7 +686,7 @@ xrRazom's scripts are in `xrRazom/gamedata/scripts/`; `ls` it for the set. The a
 - `xrr_callbacks.script`: lifecycle callbacks such as `actor_on_first_update`.
 - `xrr_net_client.script` / `xrr_net_server.script`: peer-side and host-side RPC handlers.
 - `modxml_xrr_options.script`: the Settings → xrRazom Co-op pages and the keybind group. The settings are
-  engine console variables (`core/xrr_settings.h`, registered in `console_commands.cpp`), not Lua state:
+  engine console variables (`core/xrr_settings.h`, registered in `core/xrr_console_commands.cpp`), not Lua state:
   read one with `get_console_cmd`, write one with `exec_console_cmd` and `cfg_save`.
 - `xrr_menu.script`: the main-menu host and join UI, patched onto vanilla's `ui_main_menu.script`.
 - `xrr_patch_*.script`: per-domain patches of vanilla scripts; patches of third-party mods are in
@@ -788,7 +798,7 @@ retired the machinery it superseded.
 - Both readers would have stayed on the wire.
 - Host and peer would have had to agree on the flag, and bugs would hide in how the two models interact.
 - The rollback unit is `git revert`. No legacy toggle exists in `core/xrr_settings.h` or
-  `console_commands.cpp`.
+  `core/xrr_console_commands.cpp`.
 
 **A move is behaviour-neutral.** A migration commit changes no wire and no Lua surface, and carries no fix
 along: a migration that is also a fix is neither. Review it as a diff under a stated transform. Where a moved

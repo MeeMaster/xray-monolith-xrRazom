@@ -46,6 +46,10 @@ void xrr_handle_npc_community_change(XrrReader& rd);
 void xrr_snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd);
 void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd);
 
+// XrrOwnGoodwillScope's halves, for a script-held scope.
+void xrr_own_goodwill_enter();
+void xrr_own_goodwill_leave();
+
 // A peer's community-goodwill write toward its own actor. Shared goes onto the
 // host actor (and from there to every peer); own goes to the sender alone.
 void xrr_handle_peer_goodwill(XrrUp& up);

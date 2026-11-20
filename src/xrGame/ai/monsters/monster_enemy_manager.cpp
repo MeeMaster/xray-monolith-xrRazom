@@ -292,22 +292,11 @@ bool CMonsterEnemyManager::is_faced(const CEntityAlive* object0, const CEntityAl
 	return (false);
 }
 
-// xrRazom: declared in xrr_engine_bridge.h; a Bar-arena monster fight's walk-in phase.
-bool xrr_arena_walkin_active()
-{
-	const CActor* a = Actor();
-	if (!a)
-		return false;
-	static const shared_str s_spawn = "bar_arena_spawn_monstr";
-	static const shared_str s_ready = "bar_arena_monstr_ready";
-	return a->HasInfo(s_spawn) && !a->HasInfo(s_ready);
-}
-
 bool CMonsterEnemyManager::is_enemy(const CEntityAlive* obj)
 {
 	// xrRazom: during the walk-in an avatar, unlike the player behind the arena door, can
 	// lure the monster out of the pit, and bar_arena_monstr_ready then never fires.
-	if (obj && xrr_is_player_dummy(obj->ID()) && xrr_arena_walkin_active())
+	if (obj && xrr_arena_walkin_ignores(obj->ID()))
 		return false;
 	return ((monster->g_Team() != obj->g_Team()) && monster->is_relation_enemy(obj) && obj->g_Alive());
 }

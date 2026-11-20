@@ -86,7 +86,7 @@ bool CEnemyManager::useful(const CEntityAlive* entity_alive) const
 	// xrRazom: during a Bar-arena monster-fight walk-in the monster would chase a
 	// peer proxy out of the pit and never start the fight; vanilla relies on the
 	// player being out of reach behind the arena door. Stalkers use xr_combat_ignore.
-	if (!m_stalker && xrr_is_player_dummy(entity_alive->ID()) && xrr_arena_walkin_active())
+	if (!m_stalker && xrr_arena_walkin_ignores(entity_alive->ID()))
 		return (false);
 
 	if ((m_object->ID() == entity_alive->ID()) || !m_object->is_relation_enemy(entity_alive))

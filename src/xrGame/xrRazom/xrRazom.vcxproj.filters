@@ -28,6 +28,9 @@
     <ClInclude Include="core\xrr_buf.h">
       <Filter>core</Filter>
     </ClInclude>
+    <ClCompile Include="core\xrr_console_commands.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClInclude Include="core\xrr_emission_wire.h">
       <Filter>core</Filter>
     </ClInclude>

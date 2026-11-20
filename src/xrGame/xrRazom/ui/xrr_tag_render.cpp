@@ -5,6 +5,8 @@
 #include "xrRazom/core/xrr_lifetime.h"
 #include "xrRazom/net/xrr_net_manager.h"
 #include "xrRazom/sync/xrr_tag_sync.h"
+#include "xrRazom/sync/xrr_wounded.h"
+#include "xrRazom/sync/xrr_chat.h"
 
 #include "xrRazom/mirror/xrr_mirror_registry.h"
 
@@ -141,7 +143,7 @@ u32 tag_alpha(float px, float py, float aim_fade)
 
 } // namespace
 
-void xrr_render_tags()
+static void xrr_render_tags()
 {
     PROF_EVENT("xrr::tags");
     const xr_vector<XrrTag>& tags = xrr_tags();
@@ -211,6 +213,13 @@ void xrr_render_tags()
             pFont->Out(px, py + 2.f + line_h, "%s", dist_buf);
         }
     }
+}
+
+void xrr_render_hud()
+{
+    xrr_render_tags();
+    xrr_render_wounded();
+    xrr_render_chat();
 }
 
 void xrr_tag_render_destroy()

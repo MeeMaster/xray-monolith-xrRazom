@@ -293,9 +293,7 @@ void CHUDManager::RenderUI()
 	if (true /*|| psHUD_Flags.is(HUD_DRAW | HUD_DRAW_RT)*/)
 	{
 		HitMarker.Render();
-		xrr_render_tags();	// xrRazom: co-op ping/tag markers (no-op outside a session)
-		xrr_render_wounded();	// xrRazom: wounded hint + hold-to-rescue prompt/ring (no-op when neither applies)
-		xrr_render_chat();	// xrRazom: co-op text chat overlay (no-op outside a session)
+		xrr_render_hud();	// xrRazom: co-op tags, wounded prompt and chat
 		if (pUIGame)
 		{
 			xrCriticalSectionGuard guard(&ui_lock);

@@ -267,7 +267,7 @@ bool xrr_relocate_join_actor(CSE_ALifeCreatureActor* actor)
 // Split from xrr_relocate_join_actor: health rides WORLD_CREATE, which lands only in
 // the boot hold after the connect. Seeded on the CSE because net_Spawn's reinit()
 // runs before SetfHealth.
-void xrr_seed_join_health()
+static void xrr_seed_join_health()
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !ai().get_alife()) return;
@@ -424,7 +424,7 @@ XrrBootHold xrr_boot_hold()
     return XRR_BOOT_WAIT;
 }
 
-void xrr_apply_world_create()
+static void xrr_apply_world_create()
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
@@ -461,6 +461,12 @@ void xrr_apply_world_create()
 
     if (!mgr->pending_restore().has_pending()) return;
     mgr->pending_restore().inject_at_world_create();
+}
+
+void xrr_apply_join_world()
+{
+    xrr_seed_join_health();
+    xrr_apply_world_create();
 }
 
 void XrrNetManager::end_level(pcstr level_reason)
@@ -652,7 +658,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     Msg("[xrRazom] Host level change: broadcast done, state reset for %s.", level_name);
 }
 
-bool xrr_block_host_save_load()
+static bool xrr_block_host_save_load()
 {
     XrrHost* const host = xrr_host();
     if (!host)
@@ -1003,10 +1009,19 @@ bool xrr_should_hold_load()
     return true;
 }
 
-void xrr_on_host_save_load(const char* save_name)
+static void xrr_on_host_save_load(const char* save_name)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (mgr) xrr_level_on_host_save_load(save_name);
+}
+
+bool xrr_host_save_load_refused(const char* save_name)
+{
+    if (xrr_block_host_save_load())
+        return true;
+    if (save_name && xr_strlen(save_name))
+        xrr_on_host_save_load(save_name);
+    return false;
 }
 
 void xrr_broadcast_game_saved(const char* save_name)

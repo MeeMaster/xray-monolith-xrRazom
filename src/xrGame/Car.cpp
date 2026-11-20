@@ -341,8 +341,7 @@ void CCar::net_Destroy()
 	DBgClearPlots();
 #endif
 
-	if (m_car_weapon) xrr_on_car_weapon_destroy(ID()); // xrRazom
-	xrr_vehicle_on_car_destroyed(ID()); // xrRazom
+	xrr_on_car_destroyed(ID(), m_car_weapon != nullptr); // xrRazom
 
 #ifdef CAR_NEW
 	StopEngine();

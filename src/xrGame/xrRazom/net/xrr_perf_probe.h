@@ -4,6 +4,10 @@
 // Main-thread only. Adds what the engine's rs_stats lacks: frame-time stutter
 // detection and a logged capture of the engine's frame/think/render timers.
 
+extern int g_xrr_perf_probe;
+// 0 = relative threshold only.
+extern int g_xrr_perf_stutter_ms;
+
 // Call first thing in XrrNetManager::update().
 void xrr_probe_frame();
 

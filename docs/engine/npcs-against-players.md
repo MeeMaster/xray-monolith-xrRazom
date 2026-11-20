@@ -65,7 +65,7 @@ nothing calls the wrappers.
 in `evaluate` and `enemy_inertia` matches it (the extra `xrr_is_player_dummy` test in `enemy_inertia`
 is redundant). The 900 term therefore reads the avatar's own vision, built on the host
 ([below](#what-the-avatar-sees)). `useful` refuses an avatar to a monster during the Bar arena walk-in
-(`xrr_arena_walkin_active`).
+(`xrr_arena_walkin_ignores`).
 
 ### Holding and switching targets
 

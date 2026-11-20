@@ -56,7 +56,7 @@ Engine hooks, declared in `core/xrr_engine_bridge.h`:
 | Engine site | Hook | Notes |
 |---|---|---|
 | `CCar::net_Spawn` | `xrr_vehicle_on_car_spawned` (at the end), `xrr_on_car_weapon_spawn` (where the `CCarWeapon` is created) | every car, session or not; the vehicle hook resets the entry and returns with no session |
-| start of `CCar::net_Destroy` | `xrr_vehicle_on_car_destroyed`, `xrr_on_car_weapon_destroy` | runs before the occupant eject, so the detach hook finds no live entry; also forgets pending seat wants for the id |
+| start of `CCar::net_Destroy` | `xrr_on_car_destroyed`: `xrr_on_car_weapon_destroy` for a car with a weapon, then `xrr_vehicle_on_car_destroyed` | runs before the occupant eject, so the detach hook finds no live entry; also forgets pending seat wants for the id |
 | `CCar::ApplyDamage`, `CCar::SWheel::ApplyDamage`, `CCar::SDoor::ApplyDamage` | `xrr_vehicle_on_car_damage` | host only; marks an existing entry dirty |
 | end of `CActor::on_vehicle_attached` / `CActor::detach_Vehicle` | `xrr_on_vehicle_attached` / `xrr_on_vehicle_detached` | filtered to `cast_car()`, so stationary guns are untouched |
 | `CCar::PhDataUpdate` | `xrr_vehicle_is_kinematic` | skips `UpdatePower` and the stall check on a frozen copy, whose still wheels would floor the rpm and shift down |

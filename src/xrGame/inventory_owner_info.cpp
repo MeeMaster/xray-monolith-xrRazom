@@ -125,15 +125,8 @@ void CInventoryOwner::TransferInfo(shared_str info_id, bool add_info) const
 
 	// xrRazom: broadcast from this synchronous apply only, not from OnReceiveInfo:
 	// the GE_INFO_TRANSFER replay a frame later runs outside the remote-apply guard.
-	if (had_info != add_info && smart_cast<const CActor*>(this))
-	{
-		if (add_info)
-			xrr_on_actor_info_portion(info_id.c_str());
-		else
-			xrr_on_actor_info_portion_disabled(info_id.c_str());
-	}
-	else if (had_info != add_info)
-		xrr_on_npc_info_portion(pThisObject->ID(), info_id.c_str(), add_info);
+	if (had_info != add_info)
+		xrr_on_info_changed(pThisObject->ID(), smart_cast<const CActor*>(this) != nullptr, info_id.c_str(), add_info);
 }
 
 bool CInventoryOwner::HasInfo(shared_str info_id) const

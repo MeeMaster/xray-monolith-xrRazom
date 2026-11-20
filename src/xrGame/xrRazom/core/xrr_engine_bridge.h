@@ -3,13 +3,10 @@
 // Thin bridge between vanilla engine code and xrRazom networking.
 // Engine files include only this header — they see no xrRazom internals.
 
-// Call from TransferInfo's synchronous apply, not from the GE_INFO_TRANSFER replay.
-void xrr_on_actor_info_portion(const char* info_id);
-
-void xrr_on_actor_info_portion_disabled(const char* info_id);
-
-// Same seam for a non-actor owner; host-only, npcx_ names only.
-void xrr_on_npc_info_portion(u16 id, const char* info_id, bool add);
+// Call from TransferInfo's synchronous apply, not from the GE_INFO_TRANSFER replay,
+// only when the owner's state really changed. A non-actor owner's change is host-only,
+// npcx_ names only.
+void xrr_on_info_changed(u16 owner_id, bool is_actor, const char* info_id, bool add);
 
 // Peer: a mirror's npcx_ infos are the host's, so a local write is dropped.
 bool xrr_npc_info_write_blocked(u16 id, const char* info_id);
@@ -85,24 +82,20 @@ void xrr_on_community_goodwill_written(int community, u16 to, int value, bool is
 
 // Held across ChangeCommunityGoodwill's inner Set, so that Set does not report
 // itself as an absolute write.
-void xrr_change_goodwill_enter();
-void xrr_change_goodwill_leave();
 struct XrrCommunityGoodwillChangeScope
 {
-    XrrCommunityGoodwillChangeScope()  { xrr_change_goodwill_enter(); }
-    ~XrrCommunityGoodwillChangeScope() { xrr_change_goodwill_leave(); }
+    XrrCommunityGoodwillChangeScope();
+    ~XrrCommunityGoodwillChangeScope();
     XrrCommunityGoodwillChangeScope(const XrrCommunityGoodwillChangeScope&) = delete;
     XrrCommunityGoodwillChangeScope& operator=(const XrrCommunityGoodwillChangeScope&) = delete;
 };
 
 // Community-goodwill writes toward the actor inside this scope are the acting
 // player's own and are not shared with the other players. Nests.
-void xrr_own_goodwill_enter();
-void xrr_own_goodwill_leave();
 struct XrrOwnGoodwillScope
 {
-    XrrOwnGoodwillScope()  { xrr_own_goodwill_enter(); }
-    ~XrrOwnGoodwillScope() { xrr_own_goodwill_leave(); }
+    XrrOwnGoodwillScope();
+    ~XrrOwnGoodwillScope();
     XrrOwnGoodwillScope(const XrrOwnGoodwillScope&) = delete;
     XrrOwnGoodwillScope& operator=(const XrrOwnGoodwillScope&) = delete;
 };
@@ -122,7 +115,8 @@ bool xrr_corpse_drag_release();
 
 bool xrr_relay_mirror_npc_use(CGameObject* target);
 
-bool xrr_arena_walkin_active();
+// An avatar during a Bar-arena monster fight's walk-in.
+bool xrr_arena_walkin_ignores(u16 id);
 
 // grenade_id is the host's m_fake_missile id (the flying CGrenade), which peers adopt.
 void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section);
@@ -149,12 +143,6 @@ class CMissile;
 bool xrr_missile_relay_actor_throw(CMissile* missile);
 
 void xrr_on_missile_destroy(u16 id);
-
-void xrr_on_vampire_start(u16 target_id, u16 source_id);
-void xrr_on_vampire_end(u16 target_id, u16 source_id);
-
-// factor is 0..1; proxy_host_id is the receiving peer's avatar.
-void xrr_send_polter_detection(u16 source_host_id, u16 proxy_host_id, float factor);
 
 class CEntityAlive;
 // nullptr when no proxy is in range or no session.
@@ -190,27 +178,8 @@ bool xrr_peer_wants_crow_id(u16 id);
 
 void xrr_stat_sched_bubble_hit();
 
-#include "xrr_settings.h"
-
-extern int g_xrr_rpc_stats;
-
-// Dev-only, host: the world-row codec (XrrRowsCodec), and one chunk index the
-// next cut skips (-1 = none), for the incomplete-cut test.
-extern int g_xrr_rows_codec;
-extern int g_xrr_rows_drop_chunk;
-
-extern int g_xrr_pstor_dump_dropped;
-
-// "xrr_net_sim <lag_ms> [loss_pct] [reorder_pct] [reorder_ms]"; empty prints, "off" clears.
-void xrr_net_sim_cmd(const char* args);
-
-extern int g_xrr_perf_probe;
-// 0 = relative threshold only.
-extern int g_xrr_perf_stutter_ms;
-
-extern int g_xrr_phase_assert;
-
-extern int g_xrr_player_sync_ms;
+// From CCC_RegisterCommands, ahead of the user.ltx replay.
+void xrr_register_console_commands();
 
 // fwd is unit-length in XZ, zero when facing is unknown. Mirrors XrrNetManager::PeerView.
 struct XrrPeerAnchor { Fvector pos; Fvector fwd; bool scoped; };
@@ -365,23 +334,17 @@ void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
 // broadcast order is the applied order.
 void xrr_on_zone_state_switch(CGameObject* zone, u8 old_state, u8 new_state);
 
-// `taken` fires BEFORE Process_event_ownership writes the new parent. `destroy`
-// takes the pre-destroy parent: ID_Parent already reads 0xffff by then.
-void xrr_on_world_item_reject (u16 item_id, u16 parent_id);
-void xrr_on_world_item_taken  (u16 item_id, u16 new_parent);
-void xrr_on_world_item_offline(u16 item_id);
-void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy);
+void xrr_on_server_item_reject(u16 item_id, u16 parent_id);
+// Fires BEFORE Process_event_ownership writes the new parent.
+void xrr_on_world_item_taken(u16 item_id, u16 new_parent);
+// Takes the pre-destroy parent: ID_Parent already reads 0xffff by then.
+void xrr_on_server_object_destroy(u16 object_id, u16 parent_at_destroy);
 
 class CPhysicsShell;
 void xrr_on_item_shell_frozen(CPhysicsShell* shell, bool frozen);
 
-// Call each beside the matching item hook above; the item hooks do not chain here.
-void xrr_on_world_object_offline(u16 object_id);
-void xrr_on_world_object_destroy(u16 object_id);
-void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id);
-
-// The a-life offline switch for creatures; items use xrr_on_world_item_offline.
-void xrr_on_alife_npc_offline(u16 id);
+// The a-life offline switch, for every object: items, world objects and creatures.
+void xrr_on_alife_object_offline(u16 id);
 // The a-life online switch, after the creature's children came online with it.
 void xrr_on_alife_npc_online(u16 id);
 // A squad's online flag or membership changed; a-life or main thread.
@@ -404,7 +367,6 @@ void xrr_on_heli_explode(CHelicopter* heli);
 
 // Mounted gun sync: every online car that has a weapon, in every role.
 void xrr_on_car_weapon_spawn(u16 id);
-void xrr_on_car_weapon_destroy(u16 id);
 
 class CHolderCustom;
 // A car's driver only: its passengers neither aim the gun nor simulate the car.
@@ -426,7 +388,7 @@ int xrr_saved_vehicle_seat(CActor* actor, u16 car_id);
 class CCar;
 void xrr_vehicle_on_car_spawned(CCar* car);
 // Every car's net_Destroy: no avatar may wait for that id any longer.
-void xrr_vehicle_on_car_destroyed(u16 id);
+void xrr_on_car_destroyed(u16 id, bool has_weapon);
 // Every damage level a car, wheel or door reaches. Host only; the peers get the healths.
 void xrr_vehicle_on_car_damage(u16 car_id);
 // This machine replays the car: its contacts are not its own crash, and its rpm and gear
@@ -475,13 +437,10 @@ class CSE_ALifeCreatureActor;
 // setup_current_level() reads its vertex. True if it relocated the actor.
 bool xrr_relocate_join_actor(CSE_ALifeCreatureActor* actor);
 
-// Call from CLevel::xrr_net_start_world, before xrr_apply_world_create and SLS_Default.
-void xrr_seed_join_health();
-
-// Call right after xrr_seed_join_health, still before SLS_Default: applies what
-// WORLD_CREATE stashed — clock, world modes, m_data, and the gear as offline
-// children so add_online brings it up with the actor.
-void xrr_apply_world_create();
+// Call from CLevel::xrr_net_start_world, before SLS_Default: seeds the join health,
+// then applies what WORLD_CREATE stashed — clock, world modes, m_data, and the gear
+// as offline children so add_online brings it up with the actor.
+void xrr_apply_join_world();
 
 // Carried in the AI_FLAGS `slot` byte, which monsters do not use. One at a time.
 // Values are wire codes: never renumber.
@@ -712,18 +671,15 @@ XrrBootHold xrr_await_world_cut();
 // actor's spawn, prepare the id space, move the clock, arm the build flag. No-op
 // unless a peer build holds a complete cut.
 void xrr_peer_build_begin(xr_vector<u16>& spawns);   // ALife::_SPAWN_ID
-// spawn_new_objects(), after spawn_new_spawns: register the host's rows.
-void xrr_peer_build_rows();
-// spawn_new_objects(), after xrr_peer_build_rows.
+// spawn_new_objects(), after spawn_new_spawns: registers the host's rows, then
+// closes the build.
 void xrr_peer_build_end();
 // True between begin and end: the [spawn] and trader supply paths create nothing.
 bool xrr_peer_world_build_active();
 
-// Call before M_LOAD_GAME / M_RELOAD_GAME processing begins.
-void xrr_on_host_save_load(const char* save_name);
-
-// True = refuse this save load; call before xrr_on_host_save_load.
-bool xrr_block_host_save_load();
+// Call before M_LOAD_GAME / M_RELOAD_GAME processing begins. True = refuse this
+// save load; otherwise a non-empty save_name is noted as the host's load.
+bool xrr_host_save_load_refused(const char* save_name);
 
 void xrr_broadcast_game_saved(const char* save_name);
 
@@ -775,25 +731,21 @@ void xrr_send_npc_script_anim_clear(u16 npc_id);
 // nullptr when nothing wears the id.
 CObject* xrr_resolve_aim_target(u16 host_id);
 
-// Player-proxy nameplates
-// Call right after Game().OnRender(): the head-bone projection must use the
-// Device.mFullTransform the world was drawn with.
-void xrr_render_nameplates();
-
-// Same CLevel::OnRender slot as the nameplates.
-void xrr_render_net_health();
+// Player-proxy nameplates, then the connection-health warning. Call right after
+// Game().OnRender(): the head-bone projection must use the Device.mFullTransform
+// the world was drawn with.
+void xrr_render_world_overlays();
 
 // Co-op ping/tag
 void xrr_tag_keypress();
 // The tag key on the PDA map: object_id 0xFFFF pings the point.
 void xrr_tag_place_from_map(const char* level_name, const Fvector& pos, u16 object_id);
 
-// Call from CHUDManager::RenderUI: the quads need the UI render phase.
-void xrr_render_tags();
+// Tags, the wounded HUD, then the chat. Call from CHUDManager::RenderUI: the quads
+// need the UI render phase.
+void xrr_render_hud();
 
 // Co-op text chat
-void xrr_render_chat();
-
 void xrr_chat_toggle_input();
 
 // Wounded / rescue-teammate
@@ -846,17 +798,9 @@ bool xrr_is_player_downed(const CEntityAlive* entity);
 // Call last in cam_Update's HUD-FOV block; returns fov unchanged outside a hold.
 float xrr_wounded_rescue_hud_fov(CActor* actor, float fov);
 
-// "xrr_wounded_debug <on|off|enter|exit>"
-void xrr_wounded_debug_cmd(const char* args);
-
-// "xrr_goto <object id>": stands the local actor at an object, to compare it by eye.
-void xrr_goto_cmd(const char* args);
-
 // Peer: a ground item the last cut built on this level, never online since, whose
 // client_data a failed switch-online must not clear. False on the host.
 bool xrr_peer_keeps_row_client_data(u16 id);
-
-void xrr_render_wounded();
 
 // A loose gamedata install has no per-file layering, so one message_box.xml wins
 // whole; xrRazom's "msg_box_xrr_" templates get their own file. Others unchanged.

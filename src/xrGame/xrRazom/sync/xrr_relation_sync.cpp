@@ -191,11 +191,14 @@ void xrr_debug_goodwill_write(u16 from, u16 to, int goodwill, const char* src)
 // Community goodwill toward a player: a write toward the host actor is shared
 // with every peer unless own; one toward a peer's actor goes up as PEER_GOODWILL.
 
-void xrr_change_goodwill_enter() { ++s_change_depth; }
-void xrr_change_goodwill_leave() { --s_change_depth; }
+XrrCommunityGoodwillChangeScope::XrrCommunityGoodwillChangeScope()  { ++s_change_depth; }
+XrrCommunityGoodwillChangeScope::~XrrCommunityGoodwillChangeScope() { --s_change_depth; }
 
 void xrr_own_goodwill_enter() { ++s_own_depth; }
 void xrr_own_goodwill_leave() { --s_own_depth; }
+
+XrrOwnGoodwillScope::XrrOwnGoodwillScope()  { xrr_own_goodwill_enter(); }
+XrrOwnGoodwillScope::~XrrOwnGoodwillScope() { xrr_own_goodwill_leave(); }
 
 static void write_community_goodwill(int community, u16 to, s32 value, bool is_delta)
 {

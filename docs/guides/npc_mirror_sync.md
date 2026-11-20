@@ -775,8 +775,9 @@ Companionship is the `npcx_is_companion` info on the NPC. `NPC_INFO_PORTION` rep
 (`is_npcx`), host → peers: `u16 n`, then per entry `u16 id, u8 add, str name`. Deltas and the snapshot
 share one shape.
 
-- **Host.** `CInventoryOwner::TransferInfo` (`inventory_owner_info.cpp`) calls `xrr_on_npc_info_portion`
-  when an NPC's info actually changes (`had_info != add_info`) and the owner is not a `CActor`. It sends
+- **Host.** `CInventoryOwner::TransferInfo` (`inventory_owner_info.cpp`) calls `xrr_on_info_changed`
+  when an NPC's info actually changes (`had_info != add_info`), and that calls `xrr_on_npc_info_portion`
+  when the owner is not a `CActor`. It sends
   only with active peers (`send_rpc_all_incl_joining`).
 - **Join snapshot.** `XrrNpcInfoSync::send_snapshot` is called from `xrr_send_actor_snapshot`, right
   behind `WORLD_CREATE` on the same reliable stream (`xrr_level_send_world_create`). It is chunked, and

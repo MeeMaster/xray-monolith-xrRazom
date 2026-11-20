@@ -1337,8 +1337,7 @@ void CLevel::OnRender()
 	if (!game)
 		return;
 	Game().OnRender();
-	xrr_render_nameplates();
-	xrr_render_net_health();
+	xrr_render_world_overlays();
 	BulletManager().Render();
 
 	if (Device.m_SecondViewport.IsSVPFrame())

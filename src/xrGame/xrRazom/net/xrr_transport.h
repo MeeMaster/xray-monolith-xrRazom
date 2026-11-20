@@ -34,6 +34,9 @@ namespace xrr::transport
     ISteamNetworkingMessages* messages();
 }
 
+// "xrr_net_sim <lag_ms> [loss_pct] [reorder_pct] [reorder_ms]"; empty prints, "off" clears.
+void xrr_net_sim_cmd(const char* args);
+
 // Other xrGame TUs define only STEAMAPI and get Valve's own inline accessors;
 // emitting these there too would collide (ODR).
 #if defined(STEAMNETWORKINGSOCKETS_STEAMAPI) && defined(STEAMNETWORKINGSOCKETS_STANDALONELIB)

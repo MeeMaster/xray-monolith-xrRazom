@@ -20,6 +20,11 @@ enum XrrRowsCodec : u8
     // and corrupts its own heap on x64.
 };
 
+// Dev-only, host: the world-row codec (XrrRowsCodec), and one chunk index the
+// next cut skips (-1 = none), for the incomplete-cut test.
+extern int g_xrr_rows_codec;
+extern int g_xrr_rows_drop_chunk;
+
 // Host: one cut for one peer. False after a failed send, which has already
 // closed the connection: nothing more may go to it.
 bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid);
@@ -59,6 +64,9 @@ struct XrrWorldRowsBatch
 
 // The peer's owned-row and kept-data sets.
 void xrr_world_rows_end_session();
+
+// Peer, inside the build window: registers the host's rows.
+void xrr_peer_build_rows();
 
 // Peer: a parentless non-item the last build registered from a host row. Such an
 // entity is the host's, like any static; the set lives across cross-level reloads.

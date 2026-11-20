@@ -148,8 +148,7 @@ bool CLevel::xrr_net_start_world()
 	{
 		// The join target is seeded inside net_start2's connect (xrr_relocate_join_actor),
 		// where the level-geometry load reads it; only the health waits for the hold.
-		xrr_seed_join_health();      // host-authoritative join health onto the actor's CSE
-		xrr_apply_world_create();    // the host's WORLD_CREATE data (must precede SLS_Default)
+		xrr_apply_join_world();      // the host's join health and WORLD_CREATE data (must precede SLS_Default)
 		Server->SLS_Default();
 		map_data.m_name = Server->level_name(m_caServerOptions);
 		if (!g_dedicated_server)

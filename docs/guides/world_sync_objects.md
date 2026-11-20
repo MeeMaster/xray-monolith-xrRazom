@@ -131,7 +131,7 @@ join pump starts the newer boot. A ChangeLevel reload, which builds nothing, pro
 
 Vanilla `CALifeUpdateManager::new_game` runs unchanged. Bridge calls around vanilla's
 `spawn_new_spawns` in `CALifeSurgeManager::spawn_new_objects` (`alife_surge_manager.cpp`) change what
-it builds; `xrr_peer_build_end` closes the window after step 3:
+it builds; `xrr_peer_build_end` runs step 3, then closes the window:
 
 1. **`xrr_peer_build_begin`** (`sync/xrr_alife_send.cpp`) keeps only the creature spawn points, which on
    a fresh world means the actor. It prepares the lease (`peer_prepare_world_ids`). It moves the a-life

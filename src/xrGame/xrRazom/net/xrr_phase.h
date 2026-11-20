@@ -5,5 +5,7 @@
 // table, checks an edge itself and reports it here; an illegal edge is reported as an error,
 // then asserted under xrr_phase_assert. The caller takes the edge either way.
 
+extern int g_xrr_phase_assert;
+
 // machine carries the subject when there is one ("peer <netid>").
 void xrr_phase_log(pcstr machine, pcstr from, pcstr to, pcstr why, bool legal);

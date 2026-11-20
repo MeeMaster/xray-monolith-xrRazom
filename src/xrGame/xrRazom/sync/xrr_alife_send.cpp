@@ -376,7 +376,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 // the bubble, where peer-side distance offlining would strand a frozen mirror.
 // The class test is on the entity: a creature whose client spawn antifreeze still
 // holds has no object yet, but its online already went out.
-void xrr_on_alife_npc_offline(u16 id)
+static void xrr_on_alife_npc_offline(u16 id)
 {
     XrrHost* host = xrr_host();
     if (!host) return;
@@ -389,6 +389,25 @@ void xrr_on_alife_npc_offline(u16 id)
 
     host->net.ai_broadcast().prune_entity(static_cast<u32>(id));
     send_entity_offline(*host, static_cast<u32>(id));
+}
+
+void xrr_on_alife_object_offline(u16 id)
+{
+    xrr_on_world_item_offline(id);
+    xrr_on_world_object_offline(id);
+    xrr_on_alife_npc_offline(id);
+}
+
+void xrr_on_server_object_destroy(u16 object_id, u16 parent_at_destroy)
+{
+    xrr_on_world_item_destroy(object_id, parent_at_destroy);
+    xrr_on_world_object_destroy(object_id);
+}
+
+void xrr_on_server_item_reject(u16 item_id, u16 parent_id)
+{
+    xrr_on_world_item_reject(item_id, parent_id);
+    xrr_note_avatar_item_reject(item_id, parent_id);
 }
 
 // Runs on the a-life thread with mtALife, as the offline edge does; it never
@@ -504,6 +523,7 @@ void xrr_peer_build_begin(xr_vector<ALife::_SPAWN_ID>& spawns)
 
 void xrr_peer_build_end()
 {
+    xrr_peer_build_rows();
     s_build_active = false;
 }
 

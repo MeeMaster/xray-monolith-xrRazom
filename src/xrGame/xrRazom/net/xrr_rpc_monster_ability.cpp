@@ -141,12 +141,6 @@ void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
     }
 }
 
-void xrr_send_polter_detection(u16 source_host_id, u16 proxy_host_id, float factor)
-{
-    xrr_send_monster_ability_effect(u32(proxy_host_id), u32(source_host_id),
-                                    ME_POLTER_DETECT, factor, 0.f, 0.f, 0.f);
-}
-
 // Not declared: the objects step reads them to undo the HUD, camera and input blocks.
 static bool s_psy_hit_active  = false;
 static bool s_vampire_active  = false;
@@ -646,14 +640,4 @@ void xrr_monster_ability_release_sounds()
 {
     for (ref_sound* sound : { &s_tube_start, &s_tube_pull, &s_tube_hit_left, &s_tube_hit_right })
         if (sound->_p) sound->destroy();
-}
-
-void xrr_on_vampire_start(u16 target_id, u16 source_id)
-{
-    xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_START, 0.f, 0.f, 0.f, 0.f);
-}
-
-void xrr_on_vampire_end(u16 target_id, u16 source_id)
-{
-    xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_END, 0.f, 0.f, 0.f, 0.f);
 }

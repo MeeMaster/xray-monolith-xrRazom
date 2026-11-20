@@ -1,10 +1,8 @@
 #pragma once
 
-// Engine-owned store for xrRazom's player-facing options. Each is a console
-// variable persisted in user.ltx, which execUserScript replays before the
-// device, main menu or Lua VM exist; the initialisers in xrr_settings.cpp are
-// the only defaults anywhere. Included by xrr_engine_bridge.h, so it declares
-// nothing beyond an enum, externs and inline predicates over xrCore types.
+// xrRazom's player-facing options. Each is a console variable persisted in
+// user.ltx, which execUserScript replays before the device, main menu or Lua VM
+// exist; the initialisers in xrr_settings.cpp are the only defaults anywhere.
 
 // A bool option MUST be registered as CCC_Mask: UIOptions sends "on"/"off",
 // which CCC_Integer would atoi() to 0.

@@ -21,3 +21,6 @@ namespace xrr::nethealth
     // Hides the warning only; detection and stall log dumps keep running.
     void set_show(bool on);
 }
+
+// CLevel::OnRender's slot, beside the nameplates.
+void xrr_render_net_health();
