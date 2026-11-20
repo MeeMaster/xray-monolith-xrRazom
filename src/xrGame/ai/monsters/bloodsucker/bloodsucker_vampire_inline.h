@@ -4,7 +4,9 @@
 #include "../states/state_hide_from_point.h"
 #include "bloodsucker_vampire_approach.h"
 #include "bloodsucker_vampire_hide.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"
+
+// xrRazom: a bare declaration keeps this header free of xrRazom includes.
+bool xrr_is_player_dummy(u16 id);
 
 #define TEMPLATE_SPECIALIZATION template <\
 	typename _Object\

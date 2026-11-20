@@ -1,6 +1,7 @@
 #pragma once
 
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_peer_world
+// xrRazom: a bare declaration, so CustomMonster.h's includers do not get the bridge.
+bool xrr_peer_world();
 
 IC bool CCustomMonster::angle_lerp_bounds(float& a, float b, float c, float d)
 {

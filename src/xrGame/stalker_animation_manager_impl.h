@@ -9,8 +9,11 @@
 #pragma once
 
 #include "CharacterPhysicsSupport.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
 #include "object_handler_planner.h"
+
+// xrRazom: a bare declaration keeps this header free of xrRazom includes.
+class CEntity;
+bool xrr_peer_world_live(const CEntity* entity);
 
 IC CStalkerAnimationManager::EBodyState CStalkerAnimationManager::body_state() const
 {
