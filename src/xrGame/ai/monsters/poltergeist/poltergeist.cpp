@@ -18,7 +18,8 @@
 #include "../../../actor_memory.h"
 #include "../../../visual_memory_manager.h"
 #include "ActorEffector.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 #include "../../../ActorCondition.h"
 
 void SetActorVisibility(u16 who, float value);
@@ -353,7 +354,7 @@ void CPoltergeist::send_proxy_detection()
 	// Nearest proxy changed (or cleared): clear the tint on the peer we were feeding.
 	if (m_det_proxy_sent_id != u16(-1) && m_det_proxy_sent_id != pid)
 	{
-		xrr_send_polter_detection(ID(), m_det_proxy_sent_id, 0.f);
+		xrr_send_monster_ability_effect(u32(m_det_proxy_sent_id), u32(ID()), ME_POLTER_DETECT, 0.f, 0.f, 0.f, 0.f);
 		m_det_proxy_sent_id     = u16(-1);
 		m_det_proxy_sent_factor = -1.f;
 	}
@@ -367,7 +368,7 @@ void CPoltergeist::send_proxy_detection()
 
 	if ((big_change && min_iv) || zero_edge)
 	{
-		xrr_send_polter_detection(ID(), pid, factor);
+		xrr_send_monster_ability_effect(u32(pid), u32(ID()), ME_POLTER_DETECT, factor, 0.f, 0.f, 0.f);
 		m_det_proxy_sent_id     = pid;
 		m_det_proxy_sent_factor = factor;
 		m_det_proxy_sent_time   = now;

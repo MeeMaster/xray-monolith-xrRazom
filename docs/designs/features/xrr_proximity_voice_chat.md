@@ -168,7 +168,7 @@ in stages 1–3 changes an existing message or `HELLO`, so no bump anywhere.
 
 Per active speaker, per direction: 25 packets/s × (135 B + ~48 B UDP/IP/GNS) ≈ 4.6 kB/s
 (≈ 37 kbit/s). Lobby is host + up to 4 peers (`xrr_max_players` 1..4,
-`console_commands.cpp:2685`).
+`core/xrr_console_commands.cpp`).
 
 | Case | Rate |
 |---|---|
@@ -281,7 +281,7 @@ ALC_CAPTURE_DEVICE_SPECIFIER)` (`alc.h:151`), a NUL-separated list like the rend
 
 ### 3.6 Settings and strings
 
-Console variables (`core/xrr_settings.h`, registered in `console_commands.cpp:2681-2699`;
+Console variables (`core/xrr_settings.h`, registered in `core/xrr_console_commands.cpp`;
 bools are `CCC_XrrMask` per the header's rule at `xrr_settings.h:17-19`):
 
 | Variable | Kind | Default | Where |
@@ -320,8 +320,9 @@ Change (engine, each with its guard):
 | `xrSound/Sound.h`, `SoundRender_Core.h`, `SoundRender_CoreA.cpp:349,422,531` | device generation counter + accessor | counter only |
 | `xrGame/xr_level_controller.h/.cpp` | bind row | unbound by default |
 | `xrGame/Level_input.cpp:163,575` | two PTT edge calls | action compare + session no-op inside the bridge |
-| `xrGame/console_commands.cpp` | four registrations | settings only |
-| `xrRazom/core/xrr_engine_bridge.h`, `xrr_settings.h/.cpp` | `xrr_voice_ptt`, flags, externs, defaults | |
+| `xrRazom/core/xrr_console_commands.cpp` | four registrations | settings only |
+| `xrRazom/bridge/xrr_bridge_player.h` | `xrr_voice_ptt` | |
+| `xrRazom/core/xrr_settings.h/.cpp` | flags, externs, defaults | |
 | `xrRazom/net/xrr_msg_table.h:133` | the row | |
 | `xrRazom/net/xrr_rpc_player_sync.cpp:1353` | dispatch case | |
 | `xrRazom/net/xrr_net_rpc.cpp:1166-1190` | budget-exempt, never coalesced | dispatcher-internal |

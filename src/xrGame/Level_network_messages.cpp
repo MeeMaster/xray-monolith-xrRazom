@@ -16,7 +16,7 @@
 #include "file_transfer.h"
 #include "message_filter.h"
 #include "../xrphysics/iphworld.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 
 extern LPCSTR map_ver_string;
 extern string_path g_last_saved_game;
@@ -342,11 +342,8 @@ void CLevel::ClientReceive()
 					}
 
 					// xrRazom: refuse the load while a peer is still loading in.
-					if (xrr_block_host_save_load())
+					if (xrr_host_save_load_refused(load_name))
 						break;
-
-					if (load_name && xr_strlen(load_name))
-						xrr_on_host_save_load(load_name);
 
 					if (m_type == M_LOAD_GAME && xr_strlen(saved_name) && ai().get_alife())
 					{

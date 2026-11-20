@@ -47,6 +47,7 @@
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_wounded.h"
+#include "../sync/xrr_relation_sync.h"
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"

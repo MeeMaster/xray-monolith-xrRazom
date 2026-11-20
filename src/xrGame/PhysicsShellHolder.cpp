@@ -18,7 +18,8 @@
 #include "characterphysicssupport.h"
 #include "phmovementcontrol.h"
 #include "physics_shell_animated.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 #include "Entity.h"
 #include "inventory_item.h"
 #include "phcollisiondamagereceiver.h"

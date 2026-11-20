@@ -8,7 +8,8 @@
 
 #include "../control_animation_base.h"
 #include "../control_movement_base.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"   // xrRazom: fake-death edge relay
+#include "../../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 #ifdef _DEBUG
 #include <dinput.h>

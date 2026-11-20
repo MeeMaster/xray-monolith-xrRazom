@@ -72,9 +72,10 @@ actor lacks `drx_sl_start_news` and `IsStoryMode()` is true.
 
 **xrRazom: the actor's info portions replicate both ways.** Every machine's actor sends its own gives
 and disables, and every other machine applies them. It is not host-authoritative. The path:
-1. `CInventoryOwner::TransferInfo` (`inventory_owner_info.cpp`) calls `xrr_on_actor_info_portion` on a
-   give and `xrr_on_actor_info_portion_disabled` on a disable. It does so only when the owner is a
-   `CActor` and the state really changed. An NPC's change goes to `xrr_on_npc_info_portion` instead.
+1. `CInventoryOwner::TransferInfo` (`inventory_owner_info.cpp`) calls `xrr_on_info_changed` only when
+   the state really changed. For a `CActor` owner that calls `xrr_on_actor_info_portion` on a give and
+   `xrr_on_actor_info_portion_disabled` on a disable. An NPC's change goes to `xrr_on_npc_info_portion`
+   instead.
 2. `send_info_portion` / `send_info_portion_disabled` (`net/xrr_rpc_join.cpp`) send one name through
    `route_any_to_any`. A peer sends to the host; the host sends to every peer.
 3. The receiver applies it with `db.actor:give_info_portion` or `disable_info_portion`

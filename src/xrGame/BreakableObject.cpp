@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "BreakableObject.h"
 #include "xrserver_objects_alife.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 #include "../xrphysics/IPHStaticGeomShell.h"
 #include "../xrphysics/PhysicsShell.h"
 //#include "../xrphysics/extendedgeom.h"

@@ -20,7 +20,8 @@
 #include "game_object_space.h"
 #include "material_manager.h"
 #include "game_base_space.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 #define SMALL_ENTITY_RADIUS		0.6f
 #define BLOOD_MARKS_SECT		"bloody_marks"

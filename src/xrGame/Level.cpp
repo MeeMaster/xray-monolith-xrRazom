@@ -1,5 +1,6 @@
 #include "pch_script.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
 #include "xrEngine/FDemoRecord.h"
 #include "xrEngine/FDemoPlay.h"
 #include "xrEngine/Environment.h"
@@ -1337,8 +1338,7 @@ void CLevel::OnRender()
 	if (!game)
 		return;
 	Game().OnRender();
-	xrr_render_nameplates();
-	xrr_render_net_health();
+	xrr_render_world_overlays();
 	BulletManager().Render();
 
 	if (Device.m_SecondViewport.IsSVPFrame())

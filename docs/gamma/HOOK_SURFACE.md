@@ -347,7 +347,7 @@ callbacks, `NPCsLookAtActor`) is in
 [§ which predicate](../engine/mirror-npcs.md#which-predicate-a-site-asks); the avatar's side in
 [actor-and-avatar.md](../engine/actor-and-avatar.md#how-vanilla-code-and-lua-see-the-avatar).
 
-Engine files with xrRazom injection points include `xrRazom/core/xrr_engine_bridge.h`; a GAMMA
+Engine files with xrRazom injection points include `xrRazom/bridge/xrr_bridge_<area>.h` headers; a GAMMA
 engine-feature diff must keep those calls.
 
 ## Triaging a new mod

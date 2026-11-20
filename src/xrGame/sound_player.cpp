@@ -20,7 +20,8 @@
 #include "profiler.h"
 #include "sound_collection_storage.h"
 #include "object_broker.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 
 CSoundPlayer::CSoundPlayer(CObject* object)

@@ -536,7 +536,7 @@ Two details:
 
 ### The host's save load
 
-`xrr_on_host_save_load` → `xrr_level_on_host_save_load` (`net/xrr_net_level_change.cpp`) runs on
+`xrr_host_save_load_refused` → `xrr_on_host_save_load` → `xrr_level_on_host_save_load` (`net/xrr_net_level_change.cpp`) runs on
 every host load:
 1. It arms the host menu block (`xrr_arm_host_menu_block`). See below.
 2. It reads PeerDb from the save's sidecar.
@@ -646,7 +646,7 @@ host's save holds no peer avatar; PeerDb is the player's record.
 ### xrRazom's own settings
 
 **xrRazom's options are engine console variables.** `core/xrr_settings.h` owns them, and
-`console_commands.cpp` registers them. They persist in `user.ltx`, which `execUserScript` replays
+`core/xrr_console_commands.cpp` registers them. They persist in `user.ltx`, which `execUserScript` replays
 before the device, the menu or the Lua VM exist. The Settings → xrRazom Co-op pages
 (`modxml_xrr_options.script`) read them with `get_console_cmd` and write them with
 `exec_console_cmd` + `cfg_save`. Rules:
@@ -657,7 +657,7 @@ before the device, the menu or the Lua VM exist. The Settings → xrRazom Co-op 
   video, sound and control settings.
 
 There are 21 of them: `xrr_player_name` (`CCC_XrrPlayerName`), 15 `CCC_XrrMask` bits and five `CCC_Integer`,
-registered in `CCC_RegisterCommands`; defaults are the initialisers in `core/xrr_settings.cpp`. The
+registered by `xrr_register_console_commands`, which the engine's `CCC_RegisterCommands` calls; defaults are the initialisers in `core/xrr_settings.cpp`. The
 `XrrNetManager` constructor seeds the nickname from `xrr_player_name` and calls
 `xrr_settings_apply_all()`, because a fresh install has no `user.ltx` line to replay.
 

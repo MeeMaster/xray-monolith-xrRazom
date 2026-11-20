@@ -36,7 +36,7 @@ MCM's `ui_mcm.script` copies this code.
 
 **xrRazom: its settings are console variables, not MCM options,** because base Anomaly has no MCM (it
 is a third-party mod, `3rd party mods/MCM/`). They are owned by `core/xrr_settings.h` and registered in
-`console_commands.cpp`.
+`core/xrr_console_commands.cpp` (`xrr_register_console_commands`, called from `CCC_RegisterCommands`).
 
 **Vanilla: a console-backed row has a single store (`user.ltx`) only if it has `cmd` and `curr` and no
 `def`.**
@@ -67,7 +67,7 @@ row, and `user.ltx` replays every variable at startup. An action hung directly o
 therefore fires on each of those.
 
 **xrRazom: boolean settings use `CCC_XrrMask`, which acts only on a change.** `CCC_XrrMask`
-(`console_commands.cpp`) compares the bit before and after `CCC_Mask::Execute` and calls
+(`core/xrr_console_commands.cpp`) compares the bit before and after `CCC_Mask::Execute` and calls
 `xrr_settings_on_flag_changed` only when it changed. A `user.ltx` value that differs from the compiled
 default is a change too, so the startup replay fires it once. `CCC_XrrPlayerName` does the same for the
 name; numeric settings are plain `CCC_Integer`. The page is `modxml_xrr_options.script`; it builds its

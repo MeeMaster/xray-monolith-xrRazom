@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_vehicle_sync.h"
 #include "xrr_physics_sync.h"
+#include "xrr_mounted_gun_sync.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_dispatch_ctx.h"
@@ -1243,10 +1244,16 @@ int xrr_saved_vehicle_seat(CActor* actor, u16 car_id)
 }
 
 // Only a destroy forgets a car: a peer may still be waiting for one that has not spawned.
-void xrr_vehicle_on_car_destroyed(u16 id)
+static void xrr_vehicle_on_car_destroyed(u16 id)
 {
     forget_car(id);
     s_cars.erase(id);
+}
+
+void xrr_on_car_destroyed(u16 id, bool has_weapon)
+{
+    if (has_weapon) xrr_on_car_weapon_destroy(id);
+    xrr_vehicle_on_car_destroyed(id);
 }
 
 // A spawn's own RestoreEffect finds no spawned entry yet; xrr_vehicle_on_car_spawned marks it.

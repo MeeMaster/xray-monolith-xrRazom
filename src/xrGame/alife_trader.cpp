@@ -11,7 +11,7 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 void CSE_ALifeTrader::spawn_supplies()
 {

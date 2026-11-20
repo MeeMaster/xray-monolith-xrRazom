@@ -13,7 +13,7 @@
 #include "script_callback_ex.h"
 #include "profiler.h"
 #include "stalker_movement_manager_smart_cover.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "Inventory.h"
 
 void CStalkerAnimationManager::play_delayed_callbacks()

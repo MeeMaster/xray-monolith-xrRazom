@@ -14,7 +14,7 @@
 #include "stalker_movement_manager_smart_cover.h"
 
 #include "CharacterPhysicsSupport.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 // TODO:
 // stalker animation manager consists of 5 independent managers,

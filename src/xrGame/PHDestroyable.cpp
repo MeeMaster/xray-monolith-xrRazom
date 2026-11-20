@@ -21,7 +21,7 @@
 #endif
 
 #include "../Include/xrRender/Kinematics.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_session_active / xrr_is_host gates
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 /*
 [impulse_transition_to_parts]

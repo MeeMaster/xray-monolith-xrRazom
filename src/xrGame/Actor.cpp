@@ -31,7 +31,12 @@
 #include "../xrEngine/xr_input.h"
 //
 #include "Actor.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_vehicles.h"  // xrRazom
 #include "ActorAnimation.h"
 #include "actor_anim_defs.h"
 #include "HudItem.h"

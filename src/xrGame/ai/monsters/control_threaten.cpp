@@ -4,7 +4,7 @@
 #include "control_animation_base.h"
 #include "control_direction_base.h"
 #include "control_movement_base.h"
-#include "../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 void CControlThreaten::reinit()
 {

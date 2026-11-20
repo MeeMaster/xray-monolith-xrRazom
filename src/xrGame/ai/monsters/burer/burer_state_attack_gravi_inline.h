@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 template <typename Object>
 CStateBurerAttackGravi<Object>::CStateBurerAttackGravi(Object* obj) : inherited(obj), m_action()

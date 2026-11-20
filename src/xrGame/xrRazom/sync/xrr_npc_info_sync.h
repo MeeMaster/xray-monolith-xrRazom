@@ -8,6 +8,10 @@ class  CGameObject;
 // Host → peer replication of NPC info portions under the npcx_ prefix: the
 // companion flag and every companion order. Mirrors run no logic, so without it
 // a peer's companion UIs and dialog preconditions see nothing.
+
+// Host: a non-actor owner's info change; npcx_ names only.
+void xrr_on_npc_info_portion(u16 id, const char* info_id, bool add);
+
 namespace XrrNpcInfoSync
 {
     // Join snapshot, sent behind LOAD_LEVEL with the actor snapshot.

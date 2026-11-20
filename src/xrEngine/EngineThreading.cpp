@@ -9,7 +9,7 @@
 #include "Render.h"
 #include "Irenderable.h"
 #include "../../Include/xrRender/Kinematics.h"
-#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_peer_anchors
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 #include <unordered_set>
 
 // xrRazom: must cover the peer crow wedge (XRR_PEER_CROW_*): a crowed NPC without bones

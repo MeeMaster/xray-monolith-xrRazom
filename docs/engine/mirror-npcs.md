@@ -47,7 +47,7 @@ covers its AI, callbacks and presentation.
 ### What a mirror still runs
 
 **xrRazom: a live mirror's AI is cut in C++, at three places.** The predicates are in
-`core/xrr_engine_bridge.h`; creature-class code uses `xrr_peer_world()` or `xrr_peer_world_live(this)`,
+`bridge/xrr_bridge_core.h`; creature-class code uses `xrr_peer_world()` or `xrr_peer_world_live(this)`,
 generic code `xrr_is_npc_mirror` / `xrr_is_remote_authored`.
 1. `CCustomMonster::shedule_Update` (`CustomMonster.cpp`) returns for `xrr_peer_world_live(this)` right
    after trimming the `NET` queue. `CBaseMonster::shedule_Update` calls that version first, then
@@ -346,11 +346,11 @@ skipped on the mirror.
 next frame's `SelectAnimation` overwrites the clip. Replay the com instead, as above.
 
 **xrRazom: a sticky ability byte and one-shot effects ride separately.**
-- `MonsterAbility` (`core/xrr_engine_bridge.h`) is a per-mutant byte carried in the `AI_FLAGS` `slot`
+- `MonsterAbility` (`bridge/xrr_bridge_creatures.h`) is a per-mutant byte carried in the `AI_FLAGS` `slot`
   field, which monsters do not otherwise use. It holds one ability at a time (burer shield and
   telekinesis, poltergeist flame, attack on the run, …).
 - One-shot effects on the peer's actor ride `MONSTER_ABILITY_EFFECT` with an `effect_type` sub-action
-  (`MonsterEffectType`, `core/xrr_engine_bridge.h`): gravi prepare start and end, hit, and wave (`ME_GRAVI_WAVE` goes to every peer); psy start and
+  (`MonsterEffectType`, `bridge/xrr_bridge_creatures.h`): gravi prepare start and end, hit, and wave (`ME_GRAVI_WAVE` goes to every peer); psy start and
   end; vampire start and end; stomp FX (`ME_STOMP_FX`, to every peer) and hit; poltergeist flame, death and detect; the controller's psy
   shock replayed on the victim peer (`ME_CONTROL_HIT`, from `CController::control_hit`, with
   `xrr_control_hit_effector` / `xrr_control_hit_sound`); its power hit (`ME_CONTROL_POWER_HIT`,

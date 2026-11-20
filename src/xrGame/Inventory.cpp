@@ -19,7 +19,7 @@
 #include "xrmessages.h"
 #include "xr_level_controller.h"
 #include "level.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 #include "ai_space.h"
 #include "entitycondition.h"
 #include "game_base_space.h"

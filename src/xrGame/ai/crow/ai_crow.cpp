@@ -15,7 +15,7 @@
 #include "../../../Include/xrRender/Kinematics.h"
 #include "../../../Include/xrRender/KinematicsAnimated.h"
 #include "../../actor.h"
-#include "../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 #include "script_callback_ex.h"
 #include "game_object_space.h"
 #include "script_game_object.h"

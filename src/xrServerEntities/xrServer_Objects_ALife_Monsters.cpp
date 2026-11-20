@@ -11,7 +11,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "object_broker.h"
 #include "alife_human_brain.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
 #include "clsid_game.h"
 
 

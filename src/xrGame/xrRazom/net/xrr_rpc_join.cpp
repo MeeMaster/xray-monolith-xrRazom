@@ -33,6 +33,7 @@
 #include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_world_rows.h"
 #include "../sync/xrr_world_modes.h"
+#include "../sync/xrr_npc_info_sync.h"
 #include "Level.h"
 #include "actor_defs.h"
 #include "Actor.h"
@@ -269,16 +270,29 @@ static void send_info_portion_disabled(XrrNetManager* mgr, pcstr name,
                           /*include_joining=*/true);
 }
 
-void xrr_on_actor_info_portion(const char* info_id)
+static void xrr_on_actor_info_portion(const char* info_id)
 {
     if (auto* mgr = XrrNetManager::get())
         send_info_portion(mgr, info_id);
 }
 
-void xrr_on_actor_info_portion_disabled(const char* info_id)
+static void xrr_on_actor_info_portion_disabled(const char* info_id)
 {
     if (auto* mgr = XrrNetManager::get())
         send_info_portion_disabled(mgr, info_id);
+}
+
+void xrr_on_info_changed(u16 owner_id, bool is_actor, const char* info_id, bool add)
+{
+    if (is_actor)
+    {
+        if (add)
+            xrr_on_actor_info_portion(info_id);
+        else
+            xrr_on_actor_info_portion_disabled(info_id);
+    }
+    else
+        xrr_on_npc_info_portion(owner_id, info_id, add);
 }
 
 // Returns (applied, count); names gets every name read. The views point into the

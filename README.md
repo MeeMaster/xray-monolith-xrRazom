@@ -155,7 +155,7 @@ Related scripts:
 | `compressor/` | Upstream's `xrCompress` packer, used to pack optional mods into `.db0` archives |
 
 Engine files outside `src/xrGame/xrRazom/` are edited too, in three kinds:
-co-op hooks gated on the `xrr_engine_bridge.h` predicates, engine fixes, and engine features.
+co-op hooks gated on the `bridge/xrr_bridge_core.h` predicates, engine fixes, and engine features.
 Every ungated change is listed in
 [docs/engine/upstream-divergence.md](docs/engine/upstream-divergence.md).
 

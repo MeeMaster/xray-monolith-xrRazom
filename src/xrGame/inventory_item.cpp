@@ -22,7 +22,7 @@
 #include "Actor.h"
 #include "../xrEngine/CameraBase.h"
 #include "string_table.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 #include "../Include/xrRender/Kinematics.h"
 #include "ai_object_location.h"
 #include "object_broker.h"

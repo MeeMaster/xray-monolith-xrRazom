@@ -4,7 +4,7 @@
 
 #include "physics_element_scripted.h"
 #include "physics_joint_scripted.h"
-#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_on_item_shell_frozen
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 using namespace luabind;
 

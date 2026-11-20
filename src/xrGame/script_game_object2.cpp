@@ -40,7 +40,9 @@
 #include "Inventory.h"
 #include "InventoryOwner.h"
 #include "CharacterPhysicsSupport.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 #ifdef PROJECTOR_NEW
 #include "searchlight.h"

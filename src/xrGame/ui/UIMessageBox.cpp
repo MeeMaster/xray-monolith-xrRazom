@@ -5,7 +5,7 @@
 #include "UIEditBox.h"
 #include "UICheckButton.h"
 #include "../string_table.h"
-#include "../xrRazom/core/xrr_engine_bridge.h"
+#include "../xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
 
 CUIMessageBox::CUIMessageBox()
 {

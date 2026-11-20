@@ -16,7 +16,7 @@
 #include "xrserver.h"
 #include "ai_space.h"
 #include "level_graph.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 #ifdef DEBUG
 #	include "level.h"
@@ -90,9 +90,7 @@ void CALifeSwitchManager::remove_online(CSE_ALifeDynamicObject* object, bool upd
 			m_saved_chidren.end()
 		);
 
-		xrr_on_world_item_offline(object->ID);
-		xrr_on_world_object_offline(object->ID);
-		xrr_on_alife_npc_offline(object->ID);
+		xrr_on_alife_object_offline(object->ID);
 		server().Perform_destroy(object, net_flags(TRUE,TRUE));
 		VERIFY(object->children.empty());
 

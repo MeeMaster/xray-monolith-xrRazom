@@ -819,7 +819,7 @@ How it is done (`xrr_patch_common.script` unless stated):
 - **The walk-in.** Arena monsters are hostile by community, and a monster is not an inventory owner,
   so no Lua goodwill call can make it ignore an avatar. During the walk-in (`bar_arena_spawn_monstr`
   given, `bar_arena_monstr_ready` not yet) the engine's two enemy gates skip avatars
-  (`xrr_arena_walkin_active`, `CMonsterEnemyManager::is_enemy`, `CEnemyManager::useful`). Otherwise the
+  (`xrr_arena_walkin_ignores`, `CMonsterEnemyManager::is_enemy`, `CEnemyManager::useful`). Otherwise the
   monster chases the free-moving avatar out of the pit and never reaches its waypoint.
 - **Gear ownership.** Vanilla's `bar_arena_teleport_2` empties the whole gear box onto whoever exits.
   The wrap records the ids each machine deposits and restores only those. The record is persisted for

@@ -9,7 +9,7 @@
 #include "../../detail_path_manager.h"
 #include "monster_velocity_space.h"
 #include "control_path_builder_base.h"
-#include "../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 // DEBUG purpose only
 char* dbg_anim_name_table[] = {

@@ -39,7 +39,8 @@
 
 #include "controller_psy_hit.h"
 #include "../monster_cover_manager.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom: peer-dummy psy-shock relay
+#include "../../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 //#include "controller_psy_aura.h"
 
 #ifdef _DEBUG

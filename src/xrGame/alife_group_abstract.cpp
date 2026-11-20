@@ -16,7 +16,7 @@
 #include "alife_graph_registry.h"
 #include "game_level_cross_table.h"
 #include "level_graph.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 void CSE_ALifeGroupAbstract::switch_online()
 {

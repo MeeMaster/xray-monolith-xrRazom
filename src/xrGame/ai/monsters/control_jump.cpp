@@ -2,7 +2,7 @@
 #include "control_jump.h"
 #include "BaseMonster/base_monster.h"
 #include "control_manager.h"
-#include "../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 #include "../../PHMovementControl.h"
 #include "../../../Include/xrRender/KinematicsAnimated.h"
 #include "../../detail_path_manager.h"

@@ -21,7 +21,7 @@
 #include "clsid_game.h"
 #include "weaponpistol.h"
 #include "HUDManager.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_player_dummy (ParentIsLocalActor)
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 ENGINE_API extern float psHUD_FOV_def;
 int g_nearwall = NW_FOV;

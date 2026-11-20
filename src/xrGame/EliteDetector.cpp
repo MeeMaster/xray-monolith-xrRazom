@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "EliteDetector.h"
 #include "player_hud.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 #include "../Include/xrRender/UIRender.h"
 #include "ui/UIXmlInit.h"
 #include "ui/xrUIXmlParser.h"

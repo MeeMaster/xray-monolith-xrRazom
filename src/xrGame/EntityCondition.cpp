@@ -12,7 +12,7 @@
 #include "object_broker.h"
 #include "ActorHelmet.h"
 #include "ActorBackpack.h"
-#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: wounded bleed scale
+#include "xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
 
 // demonized: add lua callback before hit but after calculations
 #include "script_hit.h"

@@ -23,7 +23,7 @@
 #include "WeaponKnife.h"
 #include "WeaponBinoculars.h"
 #include "Pda.h"
-#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: wounded crawl and local gesture overrides
+#include "xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
 
 // xrRazom: relaxed stance motions, the _1 siblings of the ready _0 set (norm_idle_1,
 // norm_torso_0_idle_1, ...). ID_Cycle_Safe: a visual whose OMF lacks a clip keeps

@@ -10,7 +10,7 @@
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrphysics/MathUtils.h"
 #include "game_object_space.h"
-#include "xrRazom/core/xrr_engine_bridge.h" // xrRazom
+#include "xrRazom/bridge/xrr_bridge_vehicles.h"  // xrRazom
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 bool CCar::DoorHit(float P, s16 element, ALife::EHitType hit_type)
 {

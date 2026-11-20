@@ -20,7 +20,7 @@
 #include "graph_engine.h"
 #include "xrserver.h"
 #include "alife_human_brain.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 using namespace ALife;
 
@@ -71,7 +71,6 @@ void CALifeSurgeManager::spawn_new_objects()
 	spawns().fill_new_spawns(m_temp_spawns, time_manager().game_time(), m_temp_spawned_objects);
 	xrr_peer_build_begin(m_temp_spawns);   // xrRazom: a peer keeps only its actor's spawn
 	spawn_new_spawns();
-	xrr_peer_build_rows();                 // xrRazom: the rest of a peer's world is the host's rows
-	xrr_peer_build_end();                  // xrRazom
+	xrr_peer_build_end();                  // xrRazom: the rest of a peer's world is the host's rows
 	VERIFY(graph().actor());
 }

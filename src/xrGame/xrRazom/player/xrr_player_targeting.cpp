@@ -74,6 +74,21 @@ bool xrr_any_player_sees(const CGameObject* obj)
     return false;
 }
 
+static bool arena_walkin_active()
+{
+    const CActor* actor = Actor();
+    if (!actor)
+        return false;
+    static const shared_str s_spawn = "bar_arena_spawn_monstr";
+    static const shared_str s_ready = "bar_arena_monstr_ready";
+    return actor->HasInfo(s_spawn) && !actor->HasInfo(s_ready);
+}
+
+bool xrr_arena_walkin_ignores(u16 id)
+{
+    return xrr_is_player_dummy(id) && arena_walkin_active();
+}
+
 void xrr_add_avatar_enemies(CMonsterEnemyMemory* memory, CBaseMonster* monster, float feel_enemy_max_distance)
 {
     u16 dummy_ids[16];

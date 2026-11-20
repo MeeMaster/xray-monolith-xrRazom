@@ -74,8 +74,9 @@ it out (`xrr_client_slots_clear`). See [the online drain](guides/world_sync_crea
 loads a save. The peer drops its world and rejoins fresh: a new cut, gear rebuilt from PeerDb. See
 [the host's save load](guides/session_lifecycle.md#the-hosts-save-load).
 
-**Engine bridge** — `core/xrr_engine_bridge.h`, the only xrRazom header engine files include, bar two
-declaration-only boot headers in `x_ray.cpp`. It declares the free functions engine code calls
+**Engine bridge** — the `bridge/xrr_bridge_<area>.h` headers, the only xrRazom headers engine files
+include, bar two declaration-only boot headers in `x_ray.cpp` and the avatar class in
+`object_factory_register.cpp`; `core/xrr_engine_bridge.h` includes them all for xrRazom's own files. It declares the free functions engine code calls
 (`xrr_is_host_session()`, `xrr_peer_world()`, `xrr_is_npc_mirror()`, the `xrr_on_*` hooks …), each of which
 returns at once without a peer session. See [the engine boundary](guides/code_architecture.md#the-engine-boundary).
 

@@ -8,7 +8,7 @@
 #include "UIInventoryUtilities.h"
 #include "../map_spot.h"
 #include "../map_location.h"
-#include "../xrRazom/core/xrr_engine_bridge.h"
+#include "../xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
 
 #include "UIFixedScrollBar.h"
 #include "UIFrameWindow.h"

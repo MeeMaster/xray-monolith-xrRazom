@@ -17,7 +17,8 @@
 #include "psy_dog_state_manager.h"
 #include "../../../alife_object_registry.h"
 #include "../../../../xrServerEntities/xrserver_objects_alife_monsters.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 CPsyDog::CPsyDog()
 {

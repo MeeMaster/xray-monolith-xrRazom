@@ -10,7 +10,7 @@
 #include "pch_script.h"
 
 #include "script_engine_export.h"
-#include "../xrGame/xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "../xrGame/xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 
 #include "PHSimpleCalls.h"
 #include "eatable_item.h"

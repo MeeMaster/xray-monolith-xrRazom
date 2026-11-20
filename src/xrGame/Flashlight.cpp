@@ -10,7 +10,7 @@
 #include "../xrengine/xr_collide_form.h"
 #include "Level.h"
 #include "Actor.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 CFlashlight::CFlashlight()
 {

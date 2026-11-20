@@ -45,6 +45,8 @@ namespace XrrJoinSync
     bool xrr_task_is_local(pcstr task_id);
 }
 
+extern int g_xrr_pstor_dump_dropped;
+
 // Sent right behind LOAD_LEVEL; the peer holds it and replays it ahead of every
 // actor_on_first_update reader. Needs a live host actor: a caller without one
 // marks the group owed instead.

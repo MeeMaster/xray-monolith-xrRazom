@@ -27,7 +27,7 @@ because nothing else in single-player ever corrects it.
 
 ## Peer release-gate ownership
 
-`xrr_peer_release_blocked_se` (`core/xrr_engine_bridge.h`) decides whether a
+`xrr_peer_release_blocked_se` (`bridge/xrr_bridge_world.h`) decides whether a
 Lua-facing release on a peer targets something the host owns:
 
 | `ID_Parent` | host-owned? | why |

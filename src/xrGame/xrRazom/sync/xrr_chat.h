@@ -16,6 +16,9 @@ struct XrrChatLine
 // Oldest first.
 xr_vector<XrrChatLine>& xrr_chat_lines();
 
+// The chat overlay, in the UI render phase.
+void xrr_render_chat();
+
 void xrr_chat_send(const char* text);
 
 // Parse + apply an inbound PLAYER_CHAT payload.  Returns false on a malformed

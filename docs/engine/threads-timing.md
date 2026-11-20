@@ -173,7 +173,8 @@ example, the nameplate toggle:
 1. The console variable changes on the main thread; `xrr_settings_on_flag_changed`
    (`core/xrr_settings.cpp`) calls `xrr_nameplates_set_show`.
 2. That stores `s_show_names`, a `std::atomic<bool>` (`ui/xrr_nameplates.cpp`).
-3. `xrr_render_nameplates`, called from `CLevel::OnRender`, reads only the atomic.
+3. `xrr_render_nameplates`, called from `CLevel::OnRender` through `xrr_render_world_overlays`, reads
+   only the atomic.
 
 Do not "fix" a render-path Lua read with a mutex: the worker's Lua work would stall the render instead.
 
@@ -225,14 +226,14 @@ main thread during the render and call no Lua. xrRazom registers nothing on `seq
 `seqParallel` or `seqRender` itself.
 
 **xrRazom: these hooks run off the main thread.** The list covers everything in
-`core/xrr_engine_bridge.h` that a worker can reach.
+the `bridge/` headers that a worker can reach.
 
 | Where | Hooks | State they touch |
 | --- | --- | --- |
 | `GameThread`, scheduler | `xrr_nearest_peer_dist_sq` (`shedule_Scale`); the `shedule_Update` gates `xrr_peer_world_live`, `xrr_is_remote_authored`, `xrr_server_entity_lost` (`CGameObject::shedule_Update`); the enemy checks `xrr_is_player_dummy`, `xrr_find_nearest_proxy`; monster ability and telekinesis sends; `xrr_on_npc_sound_play`; `xrr_on_zone_state_switch` for a zone that is not crowed | reads the peer views and `dummies()`; writes the host's telekinesis `grabs`, `XrrAiBroadcast::queue_edge` and the `phys_broadcast` marks, which the main thread drains |
-| `GameThread`, a-life tick | the switch gates `xrr_nearest_actor_distance`, `xrr_peer_blocks_online`, `xrr_peer_online_waits`; the switch edges `xrr_on_alife_npc_online` / `_offline`, `xrr_on_world_item_offline`, `xrr_on_world_object_offline`; `xrr_on_alife_squad_changed`, `xrr_on_alife_object_added`, `xrr_on_item_created_in_parent`, `xrr_on_alife_entity_release`, `xrr_lease_draw` | writes the creation-row and item-creation queues, the `ai_broadcast` and `phys_broadcast` maps and the task shadows, all drained or iterated on the main thread. The squad-row sets take `s_lock` (`sync/xrr_squad_rows.cpp`), because their seam also runs on the main thread |
+| `GameThread`, a-life tick | the switch gates `xrr_nearest_actor_distance`, `xrr_peer_blocks_online`, `xrr_peer_online_waits`; the switch edges `xrr_on_alife_npc_online` and `xrr_on_alife_object_offline` (`xrr_on_world_item_offline`, `xrr_on_world_object_offline`, `xrr_on_alife_npc_offline`); `xrr_on_alife_squad_changed`, `xrr_on_alife_object_added`, `xrr_on_item_created_in_parent`, `xrr_on_alife_entity_release`, `xrr_lease_draw` | writes the creation-row and item-creation queues, the `ai_broadcast` and `phys_broadcast` maps and the task shadows, all drained or iterated on the main thread. The squad-row sets take `s_lock` (`sync/xrr_squad_rows.cpp`), because their seam also runs on the main thread |
 | `GameThread`, physics | `xrr_vehicle_is_kinematic` (`CCar::PhDataUpdate`), `xrr_is_peer_kinematic_prop` (`CPHCollisionDamageReceiver::CollisionHit`) | reads the car table and `phys_broadcast` |
-| the sender's thread | the local-server event hooks `xrr_on_world_item_destroy` / `_taken` / `_reject`, `xrr_on_world_object_destroy`, `xrr_note_avatar_item_reject`, `xrr_on_item_created_in_parent` (`Process_spawn`) | item-fact state, `phys_broadcast`, the item-creation queue |
+| the sender's thread | the local-server event hooks `xrr_on_server_object_destroy` (`xrr_on_world_item_destroy`, `xrr_on_world_object_destroy`), `xrr_on_server_item_reject` (`xrr_on_world_item_reject`, `xrr_note_avatar_item_reject`), `xrr_on_world_item_taken`, `xrr_on_item_created_in_parent` (`Process_spawn`) | item-fact state, `phys_broadcast`, the item-creation queue |
 | `CalculateBonesThread` | `xrr_peer_anchors` | reads the peer views |
 | the link's poll thread | `xrr_send_hello` | see [networking.md](networking.md#network-threads) |
 | the caller's thread | every luabind-exported hook: the gated `alife()` thunks (`alife_simulator_script.cpp`), map spots and time (`level_script.cpp`), `script_game_object*.cpp`, `TransferInfo`, `relation_registry.cpp`, `stalker_animation_script.cpp` | NPC binders and the a-life tick's scripted `update()` call them on `GameThread` |
@@ -378,7 +379,7 @@ before `setup_current_level()`. It writes the pending join's game vertex, level 
 yaw onto the actor, and clears the pending join and the `host_directed_level_change` flag. The pending
 join is an `XrrNetManager` member set by `handle_load_level` / `handle_show_start`, so it survives the
 Lua VM restart of the boot; with none, the call does nothing. Health rides `WORLD_CREATE` and is seeded
-later, by `xrr_seed_join_health` from `CLevel::xrr_net_start_world`. If the seed never applied and the
+later, by `xrr_seed_join_health` from `CLevel::xrr_net_start_world` (through `xrr_apply_join_world`). If the seed never applied and the
 actor spawns on `fake_start`, `on_local_actor_net_spawned` sends `CLIENT_READY` anyway and the host
 redirects the peer ([networking.md](networking.md#gates-around-a-transition)). Route every level change
 through the seed; do not add a reload.

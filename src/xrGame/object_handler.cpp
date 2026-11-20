@@ -21,7 +21,7 @@
 #include "../Include/xrRender/Kinematics.h"
 #include "memory_manager.h"
 #include "enemy_manager.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "ai_object_location.h"
 #include "profiler.h"
 #include "stalker_animation_manager.h"

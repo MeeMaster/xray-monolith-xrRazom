@@ -10,6 +10,8 @@ struct XrrPeer;
 // streams it to the host, which relays it; the host streams every other active gun.
 // Each copy's own CCarWeapon turns the barrel and fires visual-only bullets.
 
+void xrr_on_car_weapon_destroy(u16 id);
+
 void xrr_mounted_gun_host_tick(XrrHost& host, u32 dt_ms);
 // Peer: the gun of the car the local actor holds.
 void xrr_mounted_gun_peer_tick(XrrPeer& peer, u32 dt_ms);

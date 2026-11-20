@@ -38,7 +38,7 @@ void CSightManager::SetPointLookAngles(const Fvector& tPosition, float& yaw, flo
 
 #include "actor.h"
 #include "../xrEngine/CameraBase.h"
-#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_is_remote_actor
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 bool CSightManager::aim_target(Fvector& my_position, Fvector& aim_target, const CGameObject* object) const
 {

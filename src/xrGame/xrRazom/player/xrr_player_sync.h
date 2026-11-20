@@ -113,6 +113,9 @@ bool xrr_resolve_avatar_weapon_view(CActor* actor, xr_string& weapon_sec, u8& sl
 // item is one the avatar never holds.
 u8 xrr_avatar_hand_slot(CActor* actor);
 
+// PLAYER_STATE send period, ms.
+extern int g_xrr_player_sync_ms;
+
 void xrr_player_sync_host_tick(XrrHost& host);
 void xrr_player_sync_peer_tick(XrrPeer& peer);
 

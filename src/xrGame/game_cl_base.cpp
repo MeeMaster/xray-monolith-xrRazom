@@ -12,7 +12,7 @@
 #include "string_table.h"
 #include "game_cl_base_weapon_usage_statistic.h"
 #include "game_sv_mp_vote_flags.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: routed ground pickup
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 EGameIDs ParseStringToGameType(LPCSTR str);
 LPCSTR GameTypeToString(EGameIDs gt, bool bShort);

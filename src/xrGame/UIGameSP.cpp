@@ -22,7 +22,7 @@
 #include "ui/UIMessageBox.h"
 
 #include "Inventory.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 
 CUIGameSP::CUIGameSP()

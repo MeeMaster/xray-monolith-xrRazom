@@ -4,7 +4,7 @@
 #include "../../../actor.h"
 #include "../../../../xrEngine/CameraBase.h"
 #include "../../../HudManager.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 #define TEMPLATE_SPECIALIZATION template <\
 	typename _Object\
@@ -35,7 +35,7 @@ void CStateBloodsuckerVampireExecuteAbstract::initialize()
 	{
 		const CEntityAlive* enemy = object->EnemyMan.get_enemy();
 		if (enemy)
-			xrr_on_vampire_start(enemy->ID(), object->ID());
+			xrr_send_monster_ability_effect(u32(enemy->ID()), u32(object->ID()), ME_VAMPIRE_START, 0.f, 0.f, 0.f, 0.f);
 	}
 	else
 	{
@@ -144,7 +144,7 @@ void CStateBloodsuckerVampireExecuteAbstract::cleanup()
 	{
 		const CEntityAlive* enemy = object->EnemyMan.get_enemy();
 		if (enemy)
-			xrr_on_vampire_end(enemy->ID(), object->ID());
+			xrr_send_monster_ability_effect(u32(enemy->ID()), u32(object->ID()), ME_VAMPIRE_END, 0.f, 0.f, 0.f, 0.f);
 	}
 	else
 	{
@@ -216,7 +216,7 @@ bool CStateBloodsuckerVampireExecuteAbstract::check_start_conditions()
 		return false;
 
 	// xrRazom: any player, the current enemy first. An avatar takes the proxy path
-	// (xrr_on_vampire_start to its owner): the local-actor path's initialize()/cleanup()
+	// (ME_VAMPIRE_START to its owner): the local-actor path's initialize()/cleanup()
 	// hijack the host's own input, HUD and inventory.
 	const CEntityAlive* enemy = object->EnemyMan.get_enemy();
 	if (!smart_cast<const CActor*>(enemy))

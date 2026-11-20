@@ -28,7 +28,8 @@
 #include "../../../alife_object_registry.h"
 #include "../../../../xrCore/_vector3d_ext.h"
 #include "../../../../xrServerEntities/xrServer_Objects_Alife_Monsters.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 using namespace MonsterSpace;
 using namespace MonsterSound;

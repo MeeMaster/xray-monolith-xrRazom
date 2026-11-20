@@ -12,7 +12,8 @@
 #include "../xrEngine/LightAnimLibrary.h"
 //#include "physicscommon.h"
 #include "ui_base.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_vehicles.h"  // xrRazom
 //50fps fixed
 float STEP = 0.02f;
 

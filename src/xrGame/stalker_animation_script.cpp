@@ -13,7 +13,7 @@
 #include "game_object_space.h"
 #include "script_callback_ex.h"
 #include "ai_space.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 void CStalkerAnimationManager::script_play_callback(CBlend* blend)
 {

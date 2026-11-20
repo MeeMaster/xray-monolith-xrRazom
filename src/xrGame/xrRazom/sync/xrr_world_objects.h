@@ -23,3 +23,6 @@ void xrr_handle_world_object_remove(XrrReader& rd);
 
 // Every frame: applies the deferred spawn transforms.
 void xrr_world_objects_tick();
+
+// "xrr_goto <object id>": stands the local actor at an object, to compare it by eye.
+void xrr_goto_cmd(const char* args);

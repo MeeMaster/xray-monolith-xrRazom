@@ -5,6 +5,7 @@
 #include "xrRazom/core/xrr_lifetime.h"
 #include "xrRazom/net/xrr_net_manager.h"
 #include "xrRazom/ui/xrr_nameplates.h"
+#include "xrRazom/net/xrr_net_health.h"
 
 #include "Level.h"
 #include "entity_alive.h"
@@ -85,7 +86,7 @@ bool project_head(CObject* obj, IKinematics* kinematics, u16 head_bone,
 
 } // namespace
 
-void xrr_render_nameplates()
+static void xrr_render_nameplates()
 {
     PROF_EVENT("xrr::nameplates");
     XrrNetManager* mgr = XrrNetManager::get();
@@ -145,6 +146,12 @@ void xrr_render_nameplates()
         pFont->SetColor(DIST_COLOR);
         pFont->Out(x, y + line_h, "%s", dist_buf);
     }
+}
+
+void xrr_render_world_overlays()
+{
+    xrr_render_nameplates();
+    xrr_render_net_health();
 }
 
 void xrr_nameplates_set_show(bool on)

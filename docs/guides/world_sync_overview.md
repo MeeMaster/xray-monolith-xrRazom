@@ -115,7 +115,7 @@ avatar. The peer's own Lua release of a host-owned object is refused. Ground ite
 reason is in the [objects guide's decisions](world_sync_objects.md#decisions-that-stand)).
 
 **Solo play and a host without peers are unchanged.** Every engine edit is a bridge call
-(`core/xrr_engine_bridge.h`), and each one returns at once without a peer session.
+(the `bridge/` headers), and each one returns at once without a peer session.
 
 ## A join, end to end
 

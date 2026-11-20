@@ -8,7 +8,8 @@
 
 #include "../xrphysics/PhysicsShell.h"
 #include "entity.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_remote_authored_or_corpse_at, xrr_on_explosive_exploded, xrr_is_peer_explosion
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 //#include "PSObject.h"
 #include "ParticlesObject.h"
 

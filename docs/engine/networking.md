@@ -209,8 +209,8 @@ one is, three gates refuse, all in `net/xrr_net_level_change.cpp`
 - `xrr_level_change_refused` refuses a host `change_level` and queues a "waiting" notice. It also
   retracts a transition notice already sent and aborts the host transition. The refusal is not
   queued, so a refused scripted `change_level_now` is lost.
-- `xrr_block_host_save_load` refuses a host save load and queues a "waiting" notice; its caller then
-  skips the load.
+- `xrr_block_host_save_load` refuses a host save load and queues a "waiting" notice; through
+  `xrr_host_save_load_refused`, `CLevel::ClientReceive` then skips the load.
 - `xrr_level_handle_peer_request` refuses a peer's `PEER_LEVEL_REQUEST` and answers the requester
   with `PEER_SCREEN_MSG` kind 2.
 
@@ -485,7 +485,7 @@ xrr predicate is conjoined to it:
 - There are no MP update-rate knobs: `register_mp_console_commands()` is commented out in
   `console_commands.cpp`, and `psNET_ServerUpdate` is read only past `xrServer::SendUpdatesToAll`'s
   single early return. The avatar rate is xrRazom's own `xrr_player_sync_ms` (`g_xrr_player_sync_ms`,
-  `console_commands.cpp`).
+  `core/xrr_console_commands.cpp`).
 - There is no vanilla auto-select on pickup: `CActor::SelectBestWeapon` (`Actor_Weapon.cpp`) returns
   under the guard. The dead-parent take refusal (`xrServer_process_event_ownership.cpp`) is MP-only.
 

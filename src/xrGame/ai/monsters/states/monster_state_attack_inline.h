@@ -1,7 +1,6 @@
 #pragma once
 
 #include "monster_state_attack_melee.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_player_dummy
 #include "monster_state_attack_run.h"
 #include "monster_state_attack_run_attack.h"
 #include "monster_state_attack_on_run.h"
@@ -15,6 +14,9 @@
 #include "../ai_monster_squad_manager.h"
 
 #include "../../../actor.h"
+
+// xrRazom: a bare declaration keeps this header free of xrRazom includes.
+bool xrr_is_player_dummy(u16 id);
 
 #define TEMPLATE_SPECIALIZATION template <\
 	typename _Object\

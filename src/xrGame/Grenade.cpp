@@ -11,7 +11,7 @@
 #include "game_cl_base.h"
 #include "xrserver_objects_alife.h"
 #include "script_game_object.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 #ifdef EXPLOSIVE_CHANGE
 #include "../xrEngine/GameMtlLib.h"

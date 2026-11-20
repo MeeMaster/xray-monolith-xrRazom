@@ -6,7 +6,7 @@
 #include "game_object_space.h"
 #include "doors_door.h"
 #include "doors.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
 
 
 

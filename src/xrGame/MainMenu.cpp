@@ -25,7 +25,8 @@
 #pragma comment(lib, "shell32.lib")
 
 #include "object_broker.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 
 #include "account_manager.h"
 #include "login_manager.h"

@@ -21,7 +21,9 @@
 #	include "phdebug.h"
 #endif
 
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 #define PLAYING_ANIM_TIME 10000
 

@@ -16,7 +16,7 @@
 #include "../xrEngine/IGame_Persistent.h"
 
 #include "artefact_activation.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 #include "ai_space.h"
 #include "patrol_path.h"

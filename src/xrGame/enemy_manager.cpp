@@ -26,7 +26,9 @@
 #include "movement_manager.h"
 #include "agent_manager.h"
 #include "agent_enemy_manager.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
 
 u32 ENEMY_INERTIA_TIME_TO_SOMEBODY = 3000;
 u32 ENEMY_INERTIA_TIME_TO_ACTOR = 0;
@@ -86,7 +88,7 @@ bool CEnemyManager::useful(const CEntityAlive* entity_alive) const
 	// xrRazom: during a Bar-arena monster-fight walk-in the monster would chase a
 	// peer proxy out of the pit and never start the fight; vanilla relies on the
 	// player being out of reach behind the arena door. Stalkers use xr_combat_ignore.
-	if (!m_stalker && xrr_is_player_dummy(entity_alive->ID()) && xrr_arena_walkin_active())
+	if (!m_stalker && xrr_arena_walkin_ignores(entity_alive->ID()))
 		return (false);
 
 	if ((m_object->ID() == entity_alive->ID()) || !m_object->is_relation_enemy(entity_alive))

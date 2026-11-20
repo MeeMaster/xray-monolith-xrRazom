@@ -15,7 +15,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "script_engine.h"
 
-#include "xrRazom/core/xrr_engine_bridge.h" // xrRazom: proxy personal-goodwill fallback
+#include "xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
 
 
 //////////////////////////////////////////////////////////////////////////
