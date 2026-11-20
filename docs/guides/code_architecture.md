@@ -49,7 +49,7 @@ One line per folder; `ls` it for the current files. The named files are the anch
   `xrr_settings.h` (the co-op settings, which are engine console variables), `xrr_console_commands.cpp`
   (every `xrr_*` console command, registered from the engine's `CCC_RegisterCommands`).
 - **bridge/**: the bridge's declarations, one `xrr_bridge_<area>.h` per area (`core` predicates,
-  `creatures`, `world`, `items`, `social`, `session`, `player`, `vehicles`), each includable alone.
+  `creatures`, `world`, `items`, `social`, `session`, `player`, `vehicles`), each includable alone after `stdafx.h`.
 - **net/**: transport and RPC. `xrr_msg_table.h` (one row per message), `xrr_net_rpc.h` (`XrrMsgType`,
   `AiStateMask`, `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (the `dispatch_typed` chain and the residual
   handlers), `xrr_net_manager.*` (`XrrNetManager`), `xrr_transport.*` (the Steam SDK or standalone GNS),
@@ -88,7 +88,8 @@ One line per folder; `ls` it for the current files. The named files are the anch
 ## The engine boundary
 
 Engine files include the `bridge/xrr_bridge_<area>.h` headers, only the areas they call, and nothing
-else of xrRazom. The headers are declaration-only and each stands alone: `core` (the predicates),
+else of xrRazom. The headers are declaration-only and each stands alone after `stdafx.h`, which
+supplies the engine types they name: `core` (the predicates),
 `creatures`, `world`, `items`, `social`, `session`, `player`, `vehicles`. `core/xrr_engine_bridge.h`
 includes all eight and is for xrRazom's own files; an engine file that included it would recompile on
 every bridge edit. A new bridge function goes into the header of its area, and its engine caller adds
@@ -104,8 +105,8 @@ bridge, so a bridge edit does not recompile everything that header reaches: `xrS
 (`xrr_lease_draw`), `CustomMonster_inline.h` (`xrr_peer_world`; `CustomMonster.h` ends by including it),
 `stalker_animation_manager_impl.h` (`xrr_peer_world_live`), `monster_state_attack_inline.h` and
 `bloodsucker_vampire_inline.h` (`xrr_is_player_dummy`), and `xrEngine/device.cpp`
-(`xrr_session_active`). Each copy must stay equal to the bridge's line: a changed parameter list fails
-the link, a changed return type alone does not.
+(`xrr_session_active`). Each copy must stay equal to the bridge's line. A copy that drifts fails the
+link, because MSVC's decorated names carry the parameters and the return type.
 
 Every injection point is a free function declared in the bridge, apart from the few `xrr_`-named helpers
 an engine file defines for itself (the file-static `xrr_add_peer_bone_spatials` in

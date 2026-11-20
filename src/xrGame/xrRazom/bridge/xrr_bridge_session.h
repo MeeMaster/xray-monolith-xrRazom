@@ -3,6 +3,8 @@
 // Session: the frame tick and script registration, level change and join, the boot
 // hold, save / load, time authority, weather FX and the load-time script rewrite.
 
+#include <string>
+
 class CSE_ALifeObject;
 struct lua_State;
 
@@ -117,7 +119,6 @@ void xrr_on_weather_fx_started(pcstr name);
 
 // Load-time source rewrites from $game_config$\xrr_rewrites\*.ltx; no-ops
 // without that folder.
-#include <string>
 // True with the rewritten source in `out`.
 bool xrr_rewrite_script_source(const char* ns_name, const char* src, size_t len, std::string& out);
 // Call after the package library opens.

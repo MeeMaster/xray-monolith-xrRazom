@@ -321,7 +321,7 @@ Change (engine, each with its guard):
 | `xrGame/xr_level_controller.h/.cpp` | bind row | unbound by default |
 | `xrGame/Level_input.cpp:163,575` | two PTT edge calls | action compare + session no-op inside the bridge |
 | `xrRazom/core/xrr_console_commands.cpp` | four registrations | settings only |
-| `xrRazom/core/xrr_engine_bridge.h` | `xrr_voice_ptt` | |
+| `xrRazom/bridge/xrr_bridge_player.h` | `xrr_voice_ptt` | |
 | `xrRazom/core/xrr_settings.h/.cpp` | flags, externs, defaults | |
 | `xrRazom/net/xrr_msg_table.h:133` | the row | |
 | `xrRazom/net/xrr_rpc_player_sync.cpp:1353` | dispatch case | |
