@@ -15,7 +15,7 @@
 #include "../../../ai_space.h"
 #include "../../../ai_object_location.h"
 #include "../../../actor.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_player_dummy (aggressive jump vs peer)
+#include "../../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 #ifdef _DEBUG
 #	include <dinput.h>

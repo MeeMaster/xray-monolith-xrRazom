@@ -10,7 +10,7 @@
 #include "xrServer_Objects_ALife.h"
 #include "alife_simulator.h"
 #include "xrServer_Objects_ALife_Items.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 void CSE_ALifeObject::spawn_supplies()
 {

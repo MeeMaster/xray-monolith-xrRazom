@@ -17,7 +17,7 @@
 #include "../InventoryBox.h"
 #include "../string_table.h"
 #include "../ai/monsters/BaseMonster/base_monster.h"
-#include "../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "../xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 void move_item_from_to(u16 from_id, u16 to_id, u16 what_id)
 {

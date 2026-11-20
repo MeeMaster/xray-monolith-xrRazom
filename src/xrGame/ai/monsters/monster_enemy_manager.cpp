@@ -7,7 +7,8 @@
 #include "../../visual_memory_manager.h"
 #include "../../actor.h"
 #include "../../actor_memory.h"
-#include "../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 CMonsterEnemyManager::CMonsterEnemyManager()
 {

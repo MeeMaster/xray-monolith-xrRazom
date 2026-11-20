@@ -16,7 +16,7 @@
 #include "file_transfer.h"
 #include "message_filter.h"
 #include "../xrphysics/iphworld.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 
 extern LPCSTR map_ver_string;
 extern string_path g_last_saved_game;

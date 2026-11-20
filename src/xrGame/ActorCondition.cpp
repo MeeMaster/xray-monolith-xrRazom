@@ -21,7 +21,7 @@
 #include "UIGameCustom.h"
 #include "ui/UIMainIngameWnd.h"
 #include "ui/UIStatic.h"
-#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: wounded co-op seams
+#include "xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
 
 #define MAX_SATIETY					1.0f
 #define START_SATIETY				0.5f

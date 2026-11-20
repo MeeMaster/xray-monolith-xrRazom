@@ -11,7 +11,8 @@
 #include "ai_monster_squad_manager.h"
 #include "../../Actor.h"
 #include "../../actor_memory.h"
-#include "../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
+#include "../../xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
 #include "../../Level.h"
 
 CMonsterEnemyMemory::CMonsterEnemyMemory()

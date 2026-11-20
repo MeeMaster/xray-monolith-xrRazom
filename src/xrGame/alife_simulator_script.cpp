@@ -8,7 +8,8 @@
 
 #include "pch_script.h"
 #include "alife_simulator.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 #include "ai_space.h"
 #include "alife_object_registry.h"
 #include "alife_story_registry.h"

@@ -15,7 +15,7 @@
 #include "game_cl_mp.h"
 #include "reward_event_generator.h"
 #include "../Layers/xrRender/xrRender_console.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 #define FLAME_TIME 0.05f
 

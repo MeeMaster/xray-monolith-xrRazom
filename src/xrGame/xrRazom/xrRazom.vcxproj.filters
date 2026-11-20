@@ -4,6 +4,9 @@
     <Filter Include="core">
       <UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}</UniqueIdentifier>
     </Filter>
+    <Filter Include="bridge">
+      <UniqueIdentifier>{3E8B5C21-7D4F-4A96-B0E2-9C61F5A7D843}</UniqueIdentifier>
+    </Filter>
     <Filter Include="net">
       <UniqueIdentifier>{B2C3D4E5-F6A7-8901-BCDE-F12345678901}</UniqueIdentifier>
     </Filter>
@@ -75,6 +78,31 @@
     </ClCompile>
     <ClInclude Include="core\xrr_settings.h">
       <Filter>core</Filter>
+    </ClInclude>
+    <!-- bridge/ -->
+    <ClInclude Include="bridge\xrr_bridge_core.h">
+      <Filter>bridge</Filter>
+    </ClInclude>
+    <ClInclude Include="bridge\xrr_bridge_creatures.h">
+      <Filter>bridge</Filter>
+    </ClInclude>
+    <ClInclude Include="bridge\xrr_bridge_items.h">
+      <Filter>bridge</Filter>
+    </ClInclude>
+    <ClInclude Include="bridge\xrr_bridge_player.h">
+      <Filter>bridge</Filter>
+    </ClInclude>
+    <ClInclude Include="bridge\xrr_bridge_session.h">
+      <Filter>bridge</Filter>
+    </ClInclude>
+    <ClInclude Include="bridge\xrr_bridge_social.h">
+      <Filter>bridge</Filter>
+    </ClInclude>
+    <ClInclude Include="bridge\xrr_bridge_vehicles.h">
+      <Filter>bridge</Filter>
+    </ClInclude>
+    <ClInclude Include="bridge\xrr_bridge_world.h">
+      <Filter>bridge</Filter>
     </ClInclude>
     <!-- net/ -->
     <ClCompile Include="net\xrr_host_clock.cpp">

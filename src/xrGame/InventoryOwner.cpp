@@ -27,7 +27,7 @@
 #include "CustomOutfit.h"
 #include "Bolt.h"
 #include "string_table.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "map_manager.h"
 
 CInventoryOwner::CInventoryOwner()

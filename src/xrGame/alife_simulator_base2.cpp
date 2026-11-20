@@ -12,7 +12,7 @@
 #include "alife_registry_wrappers.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "alife_graph_registry.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 #include "alife_object_registry.h"
 #include "alife_story_registry.h"
 #include "alife_schedule_registry.h"

@@ -5,7 +5,9 @@
 #include "pch_script.h"
 #include "script_game_object.h"
 #include "script_game_object_impl.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
 #include "InventoryOwner.h"
 #include "Pda.h"
 #include "xrMessages.h"

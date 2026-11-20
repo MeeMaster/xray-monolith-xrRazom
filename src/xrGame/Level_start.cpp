@@ -13,7 +13,7 @@
 #include "string_table.h"
 #include "UIGameCustom.h"
 #include "ui/UICDkey.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 
 int g_cl_save_demo = 0;
 extern XRCORE_API bool g_allow_heap_min;

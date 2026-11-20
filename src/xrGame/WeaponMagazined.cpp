@@ -22,7 +22,7 @@
 #include "script_game_object.h"
 #include "player_hud.h"
 #include "HudSound.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 #include "../build_config_defines.h"
 #include "WeaponRG6.h"

@@ -3,7 +3,7 @@
 #include "xrserver_objects.h"
 #include "xrserver_objects_alife_monsters.h"
 #include "xrServer_svclient_validation.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 void ReplaceOwnershipHeader(NET_Packet& P)
 {

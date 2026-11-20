@@ -12,7 +12,8 @@
 #include "level_graph.h"
 #include "script_engine.h"
 #include "GameTaskDefs.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
 
 using namespace luabind;
 

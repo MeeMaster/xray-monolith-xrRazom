@@ -226,7 +226,7 @@ main thread during the render and call no Lua. xrRazom registers nothing on `seq
 `seqParallel` or `seqRender` itself.
 
 **xrRazom: these hooks run off the main thread.** The list covers everything in
-`core/xrr_engine_bridge.h` that a worker can reach.
+the `bridge/` headers that a worker can reach.
 
 | Where | Hooks | State they touch |
 | --- | --- | --- |

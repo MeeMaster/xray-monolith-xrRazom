@@ -13,7 +13,7 @@
 #include "../xrEngine/xr_collide_form.h"
 #include "script_callback_ex.h"
 #include "game_object_space.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 #ifdef DEBUG
 #	include "level.h"

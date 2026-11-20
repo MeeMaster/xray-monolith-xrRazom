@@ -10,7 +10,8 @@
 #include "CameraFirstEye.h"
 
 #include "ActorEffector.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 
 #include "../xrphysics/iPHWorld.h"
 #include "../xrphysics/actorcameracollision.h"

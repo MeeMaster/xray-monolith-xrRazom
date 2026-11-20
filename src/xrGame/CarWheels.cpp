@@ -9,7 +9,7 @@
 #include "car.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrphysics/ExtendedGeom.h"
-#include "xrRazom/core/xrr_engine_bridge.h" // xrRazom
+#include "xrRazom/bridge/xrr_bridge_vehicles.h"  // xrRazom
 
 CCar::SWheel::SWheelCollisionParams::SWheelCollisionParams()
 {

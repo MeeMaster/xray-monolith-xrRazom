@@ -10,7 +10,7 @@
 #include "script_storage.h"
 #include "script_thread.h"
 #include "../xrCore/mezz_stringbuffer.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 #include <stdarg.h>
 #include <unordered_map>
 #include <set>

@@ -300,6 +300,15 @@
     <ClInclude Include="core\xrr_script_rewrite.h" />
     <ClCompile Include="core\xrr_settings.cpp" />
     <ClInclude Include="core\xrr_settings.h" />
+    <!-- bridge/ -->
+    <ClInclude Include="bridge\xrr_bridge_core.h" />
+    <ClInclude Include="bridge\xrr_bridge_creatures.h" />
+    <ClInclude Include="bridge\xrr_bridge_items.h" />
+    <ClInclude Include="bridge\xrr_bridge_player.h" />
+    <ClInclude Include="bridge\xrr_bridge_session.h" />
+    <ClInclude Include="bridge\xrr_bridge_social.h" />
+    <ClInclude Include="bridge\xrr_bridge_vehicles.h" />
+    <ClInclude Include="bridge\xrr_bridge_world.h" />
     <!-- net/ -->
     <ClCompile Include="net\xrr_host_clock.cpp" />
     <ClCompile Include="net\xrr_info_filter.cpp" />

@@ -6,7 +6,8 @@
 #include "../../../../xrPhysics/icolisiondamageinfo.h"
 #include "inventory_item.h"
 #include "Artefact.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 CPolterTele::CPolterTele(CPoltergeist* polter) : inherited(polter), m_pmt_object_collision_damage(0.5f)
 {

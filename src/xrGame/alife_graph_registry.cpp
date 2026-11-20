@@ -10,7 +10,7 @@
 #include "alife_graph_registry.h"
 #include "../xrEngine/x_ray.h"
 #include "level.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_relocate_join_actor
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 using namespace ALife;
 

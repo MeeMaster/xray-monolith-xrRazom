@@ -7,7 +7,7 @@
 #include "game_cl_base.h"
 #include "ai_space.h"
 #include "alife_object_registry.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 xr_string xrServer::ent_name_safe(u16 eid)
 {

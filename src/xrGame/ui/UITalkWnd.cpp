@@ -19,7 +19,7 @@
 #include "../../xrEngine/cameraBase.h"
 #include "UIXmlInit.h"
 #include "UI3tButton.h"
-#include "../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "../xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
 
 CUITalkWnd::CUITalkWnd()
 {

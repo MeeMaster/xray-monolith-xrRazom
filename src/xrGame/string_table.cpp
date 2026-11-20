@@ -6,7 +6,8 @@
 #include "..\..\xrEngine\x_ray.h"
 #include "MainMenu.h"
 #include "UIGameCustom.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
 #include <regex>
 
 STRING_TABLE_DATA* CStringTable::pData = NULL;

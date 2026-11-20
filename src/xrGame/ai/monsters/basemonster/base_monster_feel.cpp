@@ -25,7 +25,7 @@
 #include "profiler.h"
 #include "../../../ActorEffector.h"
 #include "../../../../xrEngine/CameraBase.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 void CBaseMonster::feel_sound_new(CObject* who, int eType, CSound_UserDataPtr user_data, const Fvector& Position,
                                   float power)

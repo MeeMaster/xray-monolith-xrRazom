@@ -4,7 +4,7 @@
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrEngine/LightAnimLibrary.h"
 #include "player_hud.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 CSimpleDetector::CSimpleDetector(void)
 {

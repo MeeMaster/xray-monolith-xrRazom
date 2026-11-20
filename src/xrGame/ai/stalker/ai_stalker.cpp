@@ -61,7 +61,9 @@
 #include "smart_cover_animation_planner.h"
 #include "smart_cover_planner_target_selector.h"
 #include "../../../xrEngine/CameraBase.h"
-#include "../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
+#include "../../xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 #ifdef DEBUG
 #	include "../../alife_simulator.h"

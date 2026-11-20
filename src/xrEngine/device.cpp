@@ -18,7 +18,7 @@
 
 #include "x_ray.h"
 #include "discord\discord.h"
-bool xrr_session_active();          // xrRazom: defined in xrGame, declared in xrr_engine_bridge.h
+bool xrr_session_active();          // xrRazom: defined in xrGame, declared in bridge/xrr_bridge_core.h
 #include "render.h"
 #include "renderdoc_integration.h"
 #include <chrono>

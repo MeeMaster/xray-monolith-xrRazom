@@ -529,7 +529,7 @@ How a mirror replays a control com is in
 
 ### The ability byte
 
-`MonsterAbility` (`core/xrr_engine_bridge.h`). On the host, `derive_monster_ability`
+`MonsterAbility` (`bridge/xrr_bridge_creatures.h`). On the host, `derive_monster_ability`
 (`ai/xrr_ai_broadcast.cpp`) takes `CBaseMonster::xrr_ability` when an ability's own code set it, and
 otherwise polls the monster. On the peer, `apply_monster_ability` (`mirror/xrr_mirror_apply.cpp`)
 re-asserts the matching override animation on every sample that carries the ability.
@@ -552,7 +552,7 @@ machine's `set_override_animation`, which this byte already carries.
 ### Effects on the peer's actor
 
 `MONSTER_ABILITY_EFFECT` is `XrrMonsterAbilityWire` (`net/xrr_rpc_monster_ability.cpp`): the source
-monster, an `effect_type` sub-action (`MonsterEffectType`, `core/xrr_engine_bridge.h`), one float and
+monster, an `effect_type` sub-action (`MonsterEffectType`, `bridge/xrr_bridge_creatures.h`), one float and
 one vector whose meaning depends on the sub-action. The peer reads per-monster parameters (particles,
 sounds, durations) from the mirror's own section, not from the wire.
 

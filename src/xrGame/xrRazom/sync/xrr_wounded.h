@@ -2,7 +2,7 @@
 
 // Wounded / rescue-teammate state. Owner-authoritative: each machine owns its own
 // actor's wounded state, rescue grants included; everything remote is presentation.
-// Engine seams reach this module only through xrr_engine_bridge.h.
+// Engine seams reach this module only through bridge/xrr_bridge_player.h.
 
 #include "../core/xrr_buf.h"
 #include "../net/xrr_net_rpc.h"

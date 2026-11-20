@@ -19,7 +19,7 @@
 #include "InventoryOwner.h"
 #include "UIGameCustom.h"
 #include "ui/UIActorMenu.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 CEatableItem::CEatableItem()
 {

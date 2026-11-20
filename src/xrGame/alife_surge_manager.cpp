@@ -20,7 +20,7 @@
 #include "graph_engine.h"
 #include "xrserver.h"
 #include "alife_human_brain.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 using namespace ALife;
 

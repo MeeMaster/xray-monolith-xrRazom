@@ -13,7 +13,7 @@
 #include "../../../level_debug.h"
 #include "../../../ActorCondition.h"
 #include "../../../HudManager.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 void CControllerPsyHit::load(LPCSTR section)
 {

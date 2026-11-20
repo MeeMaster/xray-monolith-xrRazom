@@ -13,7 +13,7 @@
 #include "memory_manager.h"
 #include "enemy_manager.h"
 
-#include "xrRazom/core/xrr_engine_bridge.h" // xrRazom: own-scope for the cascade's goodwill
+#include "xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
 
 struct SAttackGoodwillStorage
 {

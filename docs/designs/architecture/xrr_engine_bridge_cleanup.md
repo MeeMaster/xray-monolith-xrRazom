@@ -828,8 +828,13 @@ include by a bridge-declared creator function (one more bridge function, one few
 
 These override the sections above where they differ.
 
-- **Scope: A0, the merges and deletes, the console unit** (Q1 (c) without the cut, Q6 four headers).
-  The cut by area (section 2, option C) is decided only after those, if they are not enough.
+- **Scope: A0, the merges and deletes, the console unit, then the cut by area** (Q1 (c), Q2 (C), Q6 four
+  headers). The first three did not make the header navigable, which was the complaint, so the cut
+  followed.
+- **The cut has eight headers, not nine.** The console externs and commands had left the bridge by then,
+  so `xrr_register_console_commands` sits in `xrr_bridge_session.h`. The headers are in
+  `src/xrGame/xrRazom/bridge/`; `core/xrr_engine_bridge.h` includes them all and only xrRazom's files
+  include it.
 - **What the track buys, and what it does not.** The function count barely moves (254 to about 232):
   it is what 500 call sites in 362 engine functions need. The gains are the rebuild reach (365 to about
   148 engine translation units for four lines), the console block out of an upstream function, and one
@@ -851,6 +856,6 @@ These override the sections above where they differ.
   [the engine boundary](../../guides/code_architecture.md#the-engine-boundary).
 
 **Built †** (type-checked with `check-cpp.ps1`; not linked, not run): A0, M1-M11, D1, O1, I1, and the
-console unit. **Open:** the two `-Force` builds with a `base_pass` run each; by eye, the HUD overlays and
-nameplates, the Bar arena walk-in with a peer, and `xrr_*` console commands and settings surviving a
-restart; then the decision on the cut.
+console unit, the cut. **Open:** a `-Force` build with a `base_pass` run; by eye, the HUD overlays and
+nameplates, the Bar arena walk-in with a peer, `xrr_*` console commands and settings surviving a
+restart, and an actor info portion given on the host reaching a peer.

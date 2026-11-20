@@ -42,7 +42,8 @@
 #include "../../../../xrServerEntities/script_engine.h"
 
 #include "../anti_aim_ability.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 #include "script_hit.h"
 #include "../../xrServerEntities/script_engine.h"

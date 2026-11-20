@@ -9,7 +9,7 @@
 //#include "Physics.h"
 #include "xrMessages.h"
 #include "CharacterPhysicsSupport.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_peer_kinematic_prop
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 void CPHCollisionDamageReceiver::BoneInsert(u16 id, float k)
 {

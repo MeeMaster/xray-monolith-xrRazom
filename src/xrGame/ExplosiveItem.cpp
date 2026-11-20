@@ -10,7 +10,7 @@
 #include "stdafx.h"
 #include "../../script_game_object.h"
 #include "ExplosiveItem.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 
 CExplosiveItem::CExplosiveItem(void)

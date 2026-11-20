@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "xrServer.h"
 #include "xrserver_objects.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_on_item_created_in_parent
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 #ifdef DEBUG
 #	include "xrserver_objects_alife_items.h"

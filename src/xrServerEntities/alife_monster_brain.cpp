@@ -24,7 +24,7 @@
 #	include "alife_smart_terrain_registry.h"
 #	include "alife_time_manager.h"
 #	include "date_time.h"
-#	include "xrRazom/core/xrr_engine_bridge.h"
+#	include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #	ifdef DEBUG
 #		include "level.h"
 #		include "map_location.h"

@@ -6,7 +6,7 @@
 #include "pch_script.h"
 #include "InventoryOwner.h"
 #include "Actor.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
 #include "GameObject.h"
 #include "xrMessages.h"
 #include "ai_space.h"

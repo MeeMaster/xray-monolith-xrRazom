@@ -13,7 +13,7 @@
 #include "script_callback_ex.h"
 #include "script_game_object.h"
 #include "../xrphysics/PhysicsShell.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 #ifdef DEBUG
 #include "../xrphysics/IPHWorld.h"
 //#include "PHWorld.h"

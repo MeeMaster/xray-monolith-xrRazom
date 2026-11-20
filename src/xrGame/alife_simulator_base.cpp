@@ -10,7 +10,8 @@
 #include "alife_simulator_base.h"
 #include "alife_simulator_header.h"
 #include "map_marks.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 #include "alife_time_manager.h"
 #include "alife_spawn_registry.h"
 #include "alife_object_registry.h"

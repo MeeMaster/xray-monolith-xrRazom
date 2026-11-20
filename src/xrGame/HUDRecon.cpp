@@ -30,7 +30,7 @@
 #include "inventory.h"
 
 #include <ai/monsters/poltergeist/poltergeist.h>
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 u32 C_DEFAULT D3DCOLOR_RGBA(0xff, 0xff, 0xff, 0x80);
 u32 C_ON_ENEMY D3DCOLOR_RGBA(0xff, 0, 0, 0x80);

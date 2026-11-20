@@ -4,7 +4,7 @@
 #include "xrMessages.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "Level.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_peer_session
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 void
 CHelicopter::BoneMGunCallbackX(CBoneInstance* B)

@@ -11,7 +11,7 @@
 #include "actor.h"
 #include "../xrEngine/camerabase.h"
 #include "gamepersistent.h"
-#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_is_remote_actor
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 CActorMemory::CActorMemory(CActor* actor) :
 	inherited(

@@ -51,7 +51,8 @@ Per-car state is a `VehicleNet` entry in `s_cars`, created by `xrr_vehicle_on_ca
 by `xrr_vehicle_on_car_destroyed`. A joiner may hold an entry for a car that has not spawned yet
 (see [Join](#join)).
 
-Engine hooks, declared in `core/xrr_engine_bridge.h`:
+Engine hooks, declared in `bridge/xrr_bridge_vehicles.h` (`xrr_is_peer_kinematic_prop` in
+`bridge/xrr_bridge_world.h`):
 
 | Engine site | Hook | Notes |
 |---|---|---|

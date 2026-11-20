@@ -34,7 +34,7 @@
 #include "../xrEngine/XR_IOConsole.h"
 #include "ui\UIProgressBar.h"
 #include "player_hud.h"
-#include "../xrRazom/core/xrr_engine_bridge.h"
+#include "../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 
 u32 g_pda_info_state = 0;
 

@@ -44,10 +44,12 @@ world. The inbound path is a chain of plain switches, not a registry.
 
 One line per folder; `ls` it for the current files. The named files are the anchors worth knowing.
 
-- **core/**: engine bridge, serialisation, Lua glue. `xrr_engine_bridge.h` (the engine's only view of
-  xrRazom), `xrr_buf.h` (`XrrWriter` / `XrrReader`), `xrr_lua_call.h` (`u64`-safe Lua helpers),
+- **core/**: serialisation, Lua glue. `xrr_engine_bridge.h` (every `bridge/` header at once, for
+  xrRazom's own files), `xrr_buf.h` (`XrrWriter` / `XrrReader`), `xrr_lua_call.h` (`u64`-safe Lua helpers),
   `xrr_settings.h` (the co-op settings, which are engine console variables), `xrr_console_commands.cpp`
   (every `xrr_*` console command, registered from the engine's `CCC_RegisterCommands`).
+- **bridge/**: the bridge's declarations, one `xrr_bridge_<area>.h` per area (`core` predicates,
+  `creatures`, `world`, `items`, `social`, `session`, `player`, `vehicles`), each includable alone.
 - **net/**: transport and RPC. `xrr_msg_table.h` (one row per message), `xrr_net_rpc.h` (`XrrMsgType`,
   `AiStateMask`, `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (the `dispatch_typed` chain and the residual
   handlers), `xrr_net_manager.*` (`XrrNetManager`), `xrr_transport.*` (the Steam SDK or standalone GNS),
@@ -85,8 +87,13 @@ One line per folder; `ls` it for the current files. The named files are the anch
 
 ## The engine boundary
 
-Engine files include `core/xrr_engine_bridge.h` and nothing else of xrRazom. Two deliberate exceptions,
-each commented as a non-bridge include: `xrEngine/x_ray.cpp` also includes two declaration-only boot
+Engine files include the `bridge/xrr_bridge_<area>.h` headers, only the areas they call, and nothing
+else of xrRazom. The headers are declaration-only and each stands alone: `core` (the predicates),
+`creatures`, `world`, `items`, `social`, `session`, `player`, `vehicles`. `core/xrr_engine_bridge.h`
+includes all eight and is for xrRazom's own files; an engine file that included it would recompile on
+every bridge edit. A new bridge function goes into the header of its area, and its engine caller adds
+that header if it does not include it yet. Two deliberate exceptions, each commented as a non-bridge
+include: `xrEngine/x_ray.cpp` also includes two declaration-only boot
 headers, `net/xrr_net_init.h` (`xrr_net_global_init` / `xrr_net_global_shutdown`) and `net/xrr_steam.h`;
 `xrServerEntities/object_factory_register.cpp` includes `player/xrr_peer_avatar.h`, because its `ADD`
 row needs the complete `CXrrPeerAvatar` type. No engine file includes `net/xrr_net_manager.h`, and inside

@@ -16,7 +16,7 @@
 #include "xrserver.h"
 #include "ai_space.h"
 #include "level_graph.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 #ifdef DEBUG
 #	include "level.h"

@@ -16,7 +16,8 @@
 #include "ActorEffector.h"
 #include "actor.h"
 #include "spectator.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 
 #include "UI/UItextureMaster.h"
 

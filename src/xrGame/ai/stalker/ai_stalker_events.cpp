@@ -17,7 +17,7 @@
 #include "../../characterphysicssupport.h"
 #include "CustomZone.h"
 #include "script_game_object.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_on_npc_item_added (corpse add hook)
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 using namespace StalkerSpace;
 using namespace MonsterSpace;

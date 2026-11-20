@@ -3,7 +3,7 @@
 #include "ui/ArtefactDetectorUI.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "player_hud.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 #include "game_object_space.h"
 
 

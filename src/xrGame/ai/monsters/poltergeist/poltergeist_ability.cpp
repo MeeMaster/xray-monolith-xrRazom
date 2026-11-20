@@ -5,7 +5,8 @@
 #include "../../../material_manager.h"
 #include "../../../level_debug.h"
 #include "inventory_item.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "../../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 
 CPolterSpecialAbility::CPolterSpecialAbility(CPoltergeist* polter)
