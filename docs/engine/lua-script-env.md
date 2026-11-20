@@ -37,6 +37,8 @@ script layer on top. Where files live:
   capturing originals in `apply()`, what a wrap can and cannot reach.
 - [Engine lifecycle points seen from Lua](#engine-lifecycle-points-seen-from-lua) — host state at
   `on_game_start`, `level.present()` during a boot, `actor_item_to_slot` at spawn.
+- [Busy hands: a fault that deletes a binder](#busy-hands-a-fault-that-deletes-a-binder) — how a
+  call on a destroyed object kills a binder, and the teardown it skips.
 - [Vanilla script state traps](#vanilla-script-state-traps) — state that looks settled but is not.
 - [Strings and formatting](#strings-and-formatting) — `strformat` and `printf` substitute `%s` only.
 
@@ -654,6 +656,88 @@ world creation.** The seam is `xrr_apply_world_create` in `CLevel::xrr_net_start
 table vanilla scripts keep their state in) through `XrrPendingRestore::inject_at_world_create`.
 Example: a weapon-inspection mod arms off this callback and keeps an "already seen" state. If that
 state arrives any later, the mod replays its animation on every join.
+
+## Busy hands: a fault that deletes a binder
+
+**Vanilla (modded exes): "busy hands" is an object whose Lua binder the engine has deleted.** The
+mechanism has three parts:
+- Shipping builds compile without `/EH` (`ExceptionHandling` is false in `xrGame.vcxproj` and
+  `luabind.vcxproj`, and `xrCore.h` refuses `_CPPUNWIND` outside debug). Without it, MSVC's
+  `catch (...)` also catches structured exceptions such as an access violation, and runs no
+  destructors.
+- LuaJIT's Win64 handler lets access violations through its own pcall frames, unwinding them on the
+  way (`lj_err_unwind_win64`, `lj_err.c`).
+- So a fault inside a binder's Lua call lands in the `CScriptBinder` method that made the call
+  (`script_binder.cpp`). `reinit`, `reload`, `net_Spawn`, `net_Destroy` and `shedule_Update` all
+  catch it with `clear()`, which deletes the Lua binder object (`m_object`) and logs nothing.
+
+For the actor, that stops `actor_binder:update`, and with it `actor_on_update` and everything it
+drives. The visible symptom is the hidden hands that never come back.
+
+**Vanilla (modded exes): the usual trigger is a `SAFE_WRAP` method called on a destroyed object.**
+`script_game_object_script2.cpp` binds `clsid`, `section`, `name`, `parent`, `condition` and others
+through `SAFE_WRAP`. A call on a destroyed object runs this sequence:
+1. `SafeWrapBase::execute` (`script_game_object.h`) tests `CScriptGameObject::is_valid`. Under
+   `lua_busy_hands_debug` (on by default, `console_commands.cpp`) a failed test logs
+   `[BusyHandsDebug] Error: Accessing destroyed object`.
+2. It then calls `CScriptEngine::lua_error_not_crash` (`script_engine.cpp`), which logs
+   `[BusyHandsDebug] Runtime Error` with the Lua stack and calls `_G.COnLuaBindFatalError`
+   (`callbacks_gameobject.script`).
+3. That function acts only once per VM. It sends `on_luabind_fatal_error`, runs
+   `save <user> - tempsave` on the spot, still inside the faulting call, and opens a popup whose Yes
+   loads that save.
+4. `execute` calls the method anyway. `CScriptGameObject::object()` returns a null-backed reference
+   for a dead object, so the call faults.
+5. luabind's dispatcher catches the fault (`class_rep.cpp`, the `LUABIND_NO_EXCEPTIONS` branch),
+   calls `lua_error_not_crash` again, and retries the call outside its `try`.
+6. The retry runs steps 1 and 4 again. This time the fault reaches `CScriptBinder`.
+
+So one call logs `Error`, `Runtime Error`, the tempsave lines, `Runtime Error`, `Error` and
+`Runtime Error`. If a binder's update made the call, it never repeats, because its caller is gone.
+Methods bound without `SAFE_WRAP` (`id`, `position`, …) never fault on a dead object. They read
+`object()`'s dummy, log `cannot access class member` and return a default (`BIND_FUNCTION10`,
+`script_bind_macroses.h`).
+
+**Vanilla: the binder's own teardown is lost with it.** `CScriptBinder::net_Destroy` calls the Lua
+`net_destroy` only `if (m_object)`. With the actor's binder gone, `actor_binder:net_destroy`
+(`bind_stalker.script`) never runs at the next world exit. That skips:
+- the surge, psi-storm and weather managers' `finalize`;
+- the `actor_on_net_destroy` callback;
+- `db.del_actor()`.
+
+So `db.actor` keeps the actor's userdata, even though `CGameObject::net_Destroy` has cleared
+`m_spawned` and deleted the `CScriptGameObject` it points to (`xr_delete(m_lua_game_object)`).
+Every later read goes through freed memory:
+- `CGameObject::lua_game_object` logs `you are trying to use a destroyed object [0]`;
+- the method logs `cannot access class member` and returns a default.
+
+It survives only while that memory is not reused †.
+
+**Vanilla (GAMMA): the next load floods the log.** In one host log †, accepting the popup's reload
+destroyed the level's items while `db.actor` was still the dead actor:
+- Each item destroy sends `game_object_on_net_destroy`.
+- 468- Inventory Antifreeze registers that callback on every cell container it creates and never
+  unregisters it (`demonized_utils_ui_uicellcontainer_optimize_mcm.script`). Its handler removes
+  the item's cell.
+- The cell's `Update` runs every icon-layer functor (`rax_icon_layers.script`).
+- QoL Bundle's `fetch_item_icon` reads `load_var(db.actor, …)` twice per active task. Each read on
+  the dead actor logs two stacks.
+
+That log had 33,588 such reads, about 900,000 lines and most of its 112 MB, written during a
+7-second load stall. In a normal teardown the same chain runs silently: `db.actor` is either still
+live or already cleared by `db.del_actor`, and `fetch_item_icon` returns early on `not db.actor`.
+
+**xrRazom: the binder loss is not xrRazom's, but co-op makes one GAMMA trigger likelier.**
+447- FDDA Redone's Haruka-skills patch (`liz_fdda_redone_body_search.script`) works like this:
+1. It keeps the NPC from the most recent `death_manager.create_release_item`.
+2. At the next loot-window open it runs `haru_skills.scavanger_effect` on that NPC, whichever corpse
+   is being looted.
+3. If that NPC has gone offline, `ranks.get_obj_rank_name` calls `clsid` on it. The vanilla body
+   does this, and so does xrRazom's avatar wrap of it in `xrr_patch_common.script`.
+
+In co-op an NPC that dies near a peer, far from the host, is online only because of the peer, and
+goes offline when the peer moves away. Not fixed; tracked on the 447 row of
+[SUPPORT_STATUS.md](../gamma/SUPPORT_STATUS.md).
 
 ## Vanilla script state traps
 
