@@ -143,11 +143,11 @@ void CLevel::net_Stop()
 	if (g_tutorial2 && !g_tutorial->Persistent())
 		g_tutorial2->Stop();
 
-	// xrRazom: a peer can be disconnected under its prompt (the host quit, or the
-	// loss released the load hold), and a surviving m_intro keeps the load screen
-	// drawn over the main menu. Before remove_objects, which ends xrr_peer_world().
-	if (xrr_peer_world())
-		GamePersistent().DismissIntro("peer world torn down while prompt was up");
+	// xrRazom: a peer's prompt and load screen end with its world, as on a key press; a load
+	// screen stopped later sets g_bootComplete inside the next load, where the spawn antifreeze
+	// then spawns zones before the actor. Before remove_objects, which ends xrr_peer_world().
+	if (xrr_peer_world() && GamePersistent().DismissIntro("peer world torn down while prompt was up"))
+		load_screen_renderer.stop();
 
 	bReady = false;
 	m_bGameConfigStarted = FALSE;

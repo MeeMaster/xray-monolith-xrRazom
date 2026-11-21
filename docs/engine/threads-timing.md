@@ -398,6 +398,16 @@ own `lua_State`, `LSVM` (`dx10ResourceManager_Scripting.cpp`), for shader script
 VM. The loader can create shaders while the main thread does too, so `CResourceManager::_lua_HasShader`
 and `_lua_Create` take `creationGuard`, as the generic renderer variant does.
 
+**Vanilla: stopping the load screen arms the spawn antifreeze.** `CLoadScreenRenderer::stop`
+(`device.cpp`) calls `CApplication::destroy_loading_shaders`, which sets `g_bootComplete`; only
+`CApplication::LoadBegin` clears it. While it is set, `CLevel::ProcessGameEvents` hands every `M_SPAWN`
+with a visual to the prefetch thread and spawns the rest at once, so a zone (no visual) can be
+scheduled before the actor is `CurrentControlEntity`. `CCustomZone::shedule_Update` dereferences that
+entity unchecked. Vanilla stops the load screen only after the load (`update_game_loaded` on the
+prompt's key press, or `CGamePersistent::OnFrame` once no intro is pending), so a load's spawns run in
+order. A load screen left registered across a reconnect is stopped by that `OnFrame` line in the
+new load's first frame, after `LoadBegin`, and the whole load then spawns under the antifreeze.
+
 **xrRazom: the peer's load screen outlives the load; frames and workers run behind it.**
 `xrr_should_hold_load()` (`net/xrr_net_level_change.cpp`) is the first statement of
 `CGamePersistent::game_loaded`. While it returns true, `m_intro_event` stays bound, so

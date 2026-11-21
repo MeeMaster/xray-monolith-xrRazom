@@ -636,14 +636,15 @@ void CGamePersistent::game_loaded()
 
 // The destroy event is unbound because update_game_loaded() starts the next intro
 // and fires OnLoadingScreenDismissed for a load the player never entered.
-void CGamePersistent::DismissIntro(LPCSTR why)
+bool CGamePersistent::DismissIntro(LPCSTR why)
 {
 	if (!m_intro)
-		return;
+		return false;
 	m_intro->m_on_destroy_event.clear();
 	m_intro->Stop();
 	xr_delete(m_intro);
 	Msg("[xrRazom] press-any-key sequencer dismissed (%s)", why);
+	return true;
 }
 
 void CGamePersistent::update_game_loaded()

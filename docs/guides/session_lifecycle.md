@@ -359,8 +359,13 @@ there. A prompt left alive outlives the level: `CGamePersistent::OnFrame` stops 
 once `m_intro` is gone, so the load image draws over the main menu (seqRender priority 0, after the
 menu's 4) while the menu holds input and no key reaches the prompt. The host quitting under a peer's
 prompt reaches this, and so does a lost session during the hold: `end_session` releases the hold, so
-`game_loaded` starts a prompt one frame before the `disconnect` time event runs. `DismissIntro` unbinds
-`update_game_loaded` first, so neither the next intro nor `OnLoadingScreenDismissed` fires.
+`game_loaded` starts a prompt one frame before the `disconnect` time event runs. So does a host
+transition: a peer at its prompt is live, so the barrier lets it through. `DismissIntro` unbinds
+`update_game_loaded` first, so neither the next intro nor `OnLoadingScreenDismissed` fires. When it
+dismissed one, `net_Stop` also stops the load screen, as the key press would. Left to `OnFrame`, that
+stop lands inside the next load and arms the spawn antifreeze for it; the host transition then
+crashed the peer in `CCustomZone::shedule_Update`
+([threads-timing.md](../engine/threads-timing.md#the-level-loader)) †.
 
 ### Join notices
 
