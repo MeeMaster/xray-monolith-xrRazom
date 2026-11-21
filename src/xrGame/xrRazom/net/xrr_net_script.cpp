@@ -5,6 +5,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_item_wire.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_peer_avatar.h"

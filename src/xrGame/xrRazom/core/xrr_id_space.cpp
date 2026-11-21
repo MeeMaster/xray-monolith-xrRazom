@@ -17,6 +17,7 @@
 #include "../player/xrr_player_manager.h"
 #include "../sync/xrr_possession.h"
 #include "xrr_buf.h"
+#include "../ai/xrr_ai_flags.h"
 
 #include <algorithm>
 #include <unordered_map>

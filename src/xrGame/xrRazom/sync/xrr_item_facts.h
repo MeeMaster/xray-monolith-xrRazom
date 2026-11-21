@@ -1,5 +1,6 @@
 #pragma once
 #include "xrr_item_snapshot.h"
+#include "../core/xrr_item_wire.h"
 
 // Item facts. The host states what happened to an item entity — ITEM_SPAWN,
 // ITEM_MOVE, ITEM_REMOVE, ITEM_STATE — and every peer lands the fact on its
@@ -12,7 +13,6 @@ class  CSE_ALifeDynamicObject;
 class  CObject;
 class  CGameObject;
 class  CPhysicsShell;
-enum XrrIntentContKind : u8;
 
 // What a parent id names, decided alike on both machines (live object, else CSE).
 // Held-item facts cover every class but None; snapshots only seed a live NPC.

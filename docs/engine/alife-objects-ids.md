@@ -142,7 +142,8 @@ The lease itself: [item_sync.md](../guides/item_sync.md#the-lease).
 **xrRazom: the host reserves the wire sentinels.** The generator can mint up to `0xFFFE`, so
 `host_reserve_wire_sentinels` reserves `XRR_PARENT_HOST_ACTOR` (`0xFFFD`) and `XRR_ITEM_DEST_SELF` /
 `XRR_AIM_TARGET_SELF` (`0xFFFE`) in the host generator, at session start and after each rebuild
-(`core/xrr_id_space.cpp`; the constants are in `net/xrr_net_rpc.h`).
+(`core/xrr_id_space.cpp`; the constants are in `core/xrr_id_space.h`, `XRR_AIM_TARGET_SELF` in
+`ai/xrr_ai_flags.h`).
 
 **xrRazom: a bare 0 has three unrelated meanings; classify it by where it came from, not by its
 value.**

@@ -12,6 +12,7 @@
 #include "../player/xrr_player_sync.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_id_space.h"
+#include "../core/xrr_item_wire.h"
 #include "../sync/xrr_item_facts_host.h"
 #include "../sync/xrr_item_facts.h"
 #include "../sync/xrr_tag_sync.h"

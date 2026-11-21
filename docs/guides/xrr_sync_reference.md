@@ -45,7 +45,7 @@ strands the entity permanently.
 
 ## ITEM_INTENT wire layout
 
-The op byte (`XrrItemIntentOp`, `net/xrr_net_rpc.h`) is first and picks the reader in
+The op byte (`XrrItemIntentOp`, `core/xrr_item_wire.h`) is first and picks the reader in
 `dispatch_item_intent_up` / `_down` (`net/xrr_net_rpc.cpp`). Every op goes peer → host except `GIVE`, which the host
 also sends to the recipient. Most writers send through `send_up_or_fanout`, which would fan out from the
 host, but only the host has readers for them; a peer handles `GIVE` alone and drops the rest (`ITEM_INTENT sub %u has no case on the peer`). "container reader" is `xrr_handle_container_intent`

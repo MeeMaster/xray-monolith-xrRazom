@@ -12,6 +12,8 @@
 #include "../sync/xrr_alife_teleport.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../core/xrr_id_space.h"
+#include "../core/xrr_item_wire.h"
+#include "../ai/xrr_ai_flags.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_corpse_sync.h"
 #include "../sync/xrr_npc_use.h"

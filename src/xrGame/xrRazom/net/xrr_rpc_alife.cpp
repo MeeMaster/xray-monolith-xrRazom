@@ -6,6 +6,7 @@
 #include "xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_id_space.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../sync/xrr_item_facts_peer.h"

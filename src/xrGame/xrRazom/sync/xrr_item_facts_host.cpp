@@ -8,6 +8,8 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_id_space.h"
+#include "../core/xrr_item_wire.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "Level.h"

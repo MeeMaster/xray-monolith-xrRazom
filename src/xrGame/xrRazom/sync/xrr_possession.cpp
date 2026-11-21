@@ -11,6 +11,7 @@
 #include "xrr_item_facts_host.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_id_space.h"
+#include "../core/xrr_item_wire.h"
 #include "../core/xrr_lifetime.h"
 #include "../core/xrr_settings.h"
 #include "../mirror/xrr_mirror_registry.h"

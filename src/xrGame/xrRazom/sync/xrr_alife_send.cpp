@@ -6,6 +6,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_id_space.h"
+#include "../core/xrr_item_wire.h"
 #include "xrr_pda_sync.h"
 #include "xrr_possession.h"
 #include "xrr_artifact_sync.h"

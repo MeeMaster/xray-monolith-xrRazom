@@ -8,6 +8,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_id_space.h"
 #include "../sync/xrr_pstor_serialize.h"
 #include "../core/xrr_perf_stats.h"
 #include "../mirror/xrr_mirror_helpers.h"

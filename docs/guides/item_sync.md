@@ -223,7 +223,7 @@ scripts that move items off the avatar.
 `XrrItemSnapshot` (`sync/xrr_item_snapshot.h`) is the one description of an item's state. Every
 channel that hands over a whole item uses it: intents, gifts, PeerDb records, restores, container
 writes. It starts with `item_id` (0xFFFF when the identity is not shared; `from_item` sets the object's
-id). Most of its fields have an `InvFieldMask` bit (`net/xrr_net_rpc.h`) that carries the same field as
+id). Most of its fields have an `InvFieldMask` bit (`core/xrr_item_wire.h`) that carries the same field as
 a delta. One codec reads and writes the fields for every message (`xrr_read_inv_fields` /
 `xrr_write_inv_fields`, `sync/xrr_possession.cpp`).
 
@@ -855,7 +855,7 @@ a-life graph.
   re-sync links it instead of duplicating it.
 - `ITEM_MOVE` and `ITEM_SPAWN` never name an actor with id 0, and a raw 0 parent is dropped. The host's
   own actor is `XRR_PARENT_HOST_ACTOR` (0xFFFD); the receiving peer's own actor is `XRR_ITEM_DEST_SELF`
-  (0xFFFE) on moves and `XRR_PARENT_OWN_ACTOR` (0xFFFC) on spawns (`net/xrr_net_rpc.h`).
+  (0xFFFE) on moves and `XRR_PARENT_OWN_ACTOR` (0xFFFC) on spawns (`core/xrr_id_space.h`).
 - **A peer's `ITEM_REMOVE` releases the copy wherever it sits**, the peer's own inventory included
   (`xrr_handle_item_remove`): the host decided from the authoritative view. The one host cause that
   reaches a peer's own pockets is a quest turn-in; see

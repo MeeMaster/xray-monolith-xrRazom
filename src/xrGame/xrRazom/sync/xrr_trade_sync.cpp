@@ -10,6 +10,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
+#include "../core/xrr_item_wire.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_roles.h"
 #include "Level.h"
