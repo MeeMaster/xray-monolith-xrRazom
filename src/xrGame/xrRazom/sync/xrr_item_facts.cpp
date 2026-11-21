@@ -7,7 +7,6 @@
 #include "xrr_entity_release.h"     // xrr_server_entity
 #include "../core/xrr_engine_bridge.h"  // xrr_is_player_dummy
 #include "../core/xrr_buf.h"
-#include "../net/xrr_net_rpc.h"         // XrrIntentContKind
 #include "../core/xrr_lua_call.h"
 #include "ai_space.h"
 #include "script_engine.h"

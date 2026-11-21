@@ -178,11 +178,6 @@ void xrr_alife_send_npc_weapon_change(XrrHost& host, u32 host_id, pcstr section,
 
 // NPC script animation replication
 
-static constexpr u32 RELEASE_LOGS_PER_SECOND = 16;
-
-// Main thread only, between xrr_peer_build_begin and xrr_peer_build_end.
-static bool s_build_active = false;
-
 void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags)
 {
     XrrHost* host = xrr_host();
@@ -449,6 +444,10 @@ void xrr_on_alife_npc_online(u16 id)
     Msg("[xrRazom][rows] creature online: id=%u sec=%s, %u B", u32(id), root->s_name.c_str(), u32(writer.buf.size()));
 }
 
+// STATIC_RELEASED
+
+static constexpr u32 RELEASE_LOGS_PER_SECOND = 16;
+
 // A host mod sweep releases hundreds in one burst. Returns the slot's 1-based count
 // this second.
 struct ReleaseLogBudget { u32 second = 0, logged = 0; };
@@ -480,6 +479,9 @@ static void xrr_broadcast_static_released(XrrHost& host, u16 id, pcstr section)
 }
 
 // Peer build (CALifeSurgeManager::spawn_new_objects)
+
+// Main thread only, between xrr_peer_build_begin and xrr_peer_build_end.
+static bool s_build_active = false;
 
 void xrr_peer_build_begin(xr_vector<ALife::_SPAWN_ID>& spawns)
 {

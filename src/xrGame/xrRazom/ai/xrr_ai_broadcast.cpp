@@ -179,8 +179,7 @@ struct AiEntityState
     bool    torch_on     { false };  // stalker head-torch deployed + lit (AI_TORCH)
 };
 
-// One tick per call at most, so below 62.5 FPS the tick is the frame. The carry is
-// capped at one period, or a backlog would tick every frame once FPS recovers.
+// 62.5 Hz; below that FPS the tick is the frame.
 static constexpr u32 XRR_TICK_PERIOD_MS = 16;
 
 static void extract_stalker_state(CAI_Stalker* stalker, AiEntityState& out, u32 tick,
@@ -716,6 +715,8 @@ void XrrAiBroadcast::on_host_tick(XrrHost& host, u32 dt_ms)
         m_alive_npcs_seeded = true;
     }
 
+    // One tick per call at most. The carry is capped at one period, or a backlog
+    // would tick every frame once FPS recovers.
     m_accum += dt_ms;
     if (m_accum < XRR_TICK_PERIOD_MS) return;
     m_accum = _min(m_accum - XRR_TICK_PERIOD_MS, XRR_TICK_PERIOD_MS);

@@ -531,7 +531,6 @@ namespace
         const CGameGraph& gg = ai().game_graph();
         return gg.valid_vertex_id(gvid) && gg.vertex(gvid)->level_id() == ai().level_graph().level_id();
     }
-
 }
 
 void MirrorRegistry::adopt_row(CSE_ALifeDynamicObject* se)
