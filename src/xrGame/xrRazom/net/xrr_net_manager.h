@@ -161,9 +161,6 @@ public:
     // Lifts the load-screen hold shroud (input lock, god RT, mute). Idempotent.
     void    shroud_release(pcstr reason);
 
-    // Host: the new level is live but still placing entities.
-    bool    host_broadcast_settling() const noexcept;
-
     // Host: delivered to Lua OnJoinNotice once the level is live — the raising
     // paths (HELLO rejects) can run at the menu.
     void    queue_join_notice(pcstr nick, pcstr stage, pcstr arg);

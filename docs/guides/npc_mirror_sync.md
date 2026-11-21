@@ -170,7 +170,7 @@ that raises them (`xrr_send_monster_control_edge`).
 
 `XrrNetManager::flush_host_npc_edges` sends the batch to every ready peer (`send_rpc_all`), edges
 first, then [`NPC_SHOTS`](#weapon-fire-and-reload): a weapon drawn and fired in one frame must arrive in
-that order. It runs outside the transition settle gate, so a reliable edge never waits for it.
+that order.
 
 An edge detected during extraction is seen at the NPC's send rate. Once queued, every edge goes to
 every peer, in view or not.
@@ -1132,10 +1132,11 @@ timeout.
   140° needs it re-centred on the synced aim yaw first.
 - **A monster's streamed heading comes from its `XFORM`**, stale until its first `UpdateCL` after a save
   load ([facing](../engine/mirror-npcs.md#facing)).
-- **A save load has no settle before the join sync**, unlike a transition. Do not add a wall-clock one:
-  its arming seam (`actor_on_first_update`) does not fire on a same-level quick load, and a wall-clock
-  deadline expires at the "press any key" prompt. If a mid-placement artefact is ever seen, arm from
-  `CGamePersistent::game_loaded` or count unpaused frames.
+- **The join sync runs as soon as the host's level is live**, after a transition or a save load alike
+  (the transition case †). A creature's join entry samples its live object, which may not have drawn its
+  weapon yet; the AI stream's first extraction ships the held weapon, and the peer defers it until the
+  mirror exists. If a mid-placement artefact is ever seen, do not add a wall-clock settle (it expires at
+  the "press any key" prompt): arm from `CGamePersistent::game_loaded` or count unpaused frames.
 - **Why a transition-spawned mirror keeps its processing flag without being updated is not known.** The
   stale test in the apply path covers it.
 - **Untested:** `ENTITY_OFFLINE` with several peers; the per-peer stream's benefit with several peers

@@ -191,11 +191,11 @@ connect UI. Instead, `xrr_menu.script`'s `Update` polls the edge-triggered gette
 
 How the level loads underneath is in [threads-timing.md](threads-timing.md#the-level-loader).
 
-**xrRazom: the host defers `CLIENT_READY` until its own level has settled.** `dispatch_typed`
-(`net/xrr_net_rpc.cpp`) stores a `CLIENT_READY` in `XrrHostTransition` in two cases: within
-`XRR_TRANSITION_SETTLE_MS` (750 ms, `net/xrr_host_transition.h`) of the host's level going live, or
-while the item m_data prime is pending. `replay_deferred_client_ready` replays it from `update` under
-`game_live`. `handle_client_ready` (`net/xrr_rpc_join.cpp`) drops a duplicate. A `CLIENT_READY` from
+**xrRazom: the host defers `CLIENT_READY` only for the item m_data prime.** `dispatch_typed`
+(`net/xrr_net_rpc.cpp`) stores a `CLIENT_READY` in `XrrHostTransition` while the prime is pending;
+`replay_deferred_client_ready` replays it from `update` under `game_live`. There is no wall-clock
+settle after the host's level goes live: the join sends creatures as host rows, and what it reads off
+a live object (pose, held weapon) is resent by the AI stream. `handle_client_ready` (`net/xrr_rpc_join.cpp`) drops a duplicate. A `CLIENT_READY` from
 another level than the host's gets a `LOAD_LEVEL` redirect, at most three per peer, and only for a
 peer that has a character. The peer meanwhile waits behind its load-screen hold.
 

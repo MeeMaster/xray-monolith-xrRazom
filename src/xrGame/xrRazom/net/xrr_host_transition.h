@@ -3,10 +3,6 @@
 #include "xrr_phase.h"
 #include <unordered_map>
 
-// After the host's new level loads, broadcast and CLIENT_READY wait this long so
-// entities are not snapshotted mid-placement by the alife online burst.
-static constexpr u32 XRR_TRANSITION_SETTLE_MS = 750;
-
 // A save-load peer's WORLD_CREATE, held until the loaded world's generator exists:
 // its gear bundle would otherwise mint ids from the world being left.
 struct XrrPendingSaveLoadNotify
@@ -23,7 +19,7 @@ struct XrrPendingSaveLoadNotify
 // Transitioning: from begin() until the new level's first update.
 enum class XrrTransitionPhase : u8 { Steady, Transitioning };
 
-// One host level transition, from the injected change to the settled new level.
+// One host level transition, from the injected change to the new level going live.
 // Session state, plus a level part (the deferred CLIENT_READY, the notice latch):
 // end_level calls reset_for_level(), end_session calls reset().
 struct XrrHostTransition
@@ -33,7 +29,7 @@ struct XrrHostTransition
 
     // True when a transition went live: the caller then purges the stale
     // PEER_LEVEL_REQUESTs its inbound queue carried through the load.
-    bool on_level_live(u32 now);
+    bool on_level_live();
 
     // A change that never reached begin(): barrier refusal, or the last peer left.
     // One inside a transition leaves it Transitioning, for on_level_live.
@@ -42,11 +38,6 @@ struct XrrHostTransition
     // Only one changer request is acted on per transition.
     bool in_flight() const { return m_phase == XrrTransitionPhase::Transitioning; }
 
-    bool settling(u32 now) const { return m_resume_at != 0 && now < m_resume_at; }
-
-    // A save load inside the settle window: the deadline describes a replaced world.
-    void clear_settle_deadline() { m_resume_at = 0; }
-
     // TRANSITION_PENDING fade notice. Peers set the latch too and never consume it.
     void mark_notice_sent() { m_notice_sent = true; }
     bool consume_notice_sent() { const bool sent = m_notice_sent; m_notice_sent = false; return sent; }
@@ -54,7 +45,7 @@ struct XrrHostTransition
     // Skips the next alife load's PeerDb sidecar reload after a transition with peers.
     bool consume_peerdb_keep_live() { const bool keep = m_peerdb_keep_live; m_peerdb_keep_live = false; return keep; }
 
-    // CLIENT_READY held through the settle window.
+    // CLIENT_READY held while the item m_data prime is pending.
     void defer_client_ready(HSteamNetConnection conn, const xr_vector<u8>& raw);
     bool take_deferred_client_ready(xr_vector<XrrRawMessage>& out);
     bool has_deferred_client_ready() const { return !m_deferred_client_ready.empty(); }
@@ -82,7 +73,6 @@ private:
     void enter(XrrTransitionPhase next, pcstr why);
 
     XrrTransitionPhase m_phase{ XrrTransitionPhase::Steady };
-    u32  m_resume_at{ 0 };
 
     bool m_notice_sent{ false };
     bool m_peerdb_keep_live{ false };

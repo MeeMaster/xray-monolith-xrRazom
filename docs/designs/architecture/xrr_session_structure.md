@@ -697,7 +697,7 @@ What stays a field beside the phase, because it is not a phase:
 **The host's view of one peer.** `PeerInfo` gains `XrrPeerStage { Joining, Ready, LiveUnready,
 Live }`, replacing the `m_ready_peers` and `m_live_peers` sets: ready is `Ready` or `Live`, live is
 `LiveUnready` or `Live`. `LiveUnready` is a `PEER_LIVE` handled while that peer's `CLIENT_READY` is
-held (the settle window, the m_data prime); it goes only with the decision of §9 item 7. The world
+held (the m_data prime); it goes only with the decision of §9 item 7. The world
 subscription and the report discard become fields of `PeerInfo` beside the stage, because each
 deliberately crosses the ready reset.
 

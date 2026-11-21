@@ -502,8 +502,8 @@ and a peer's `PEER_LEVEL_REQUEST` (`xrr_level_handle_peer_request`) is refused t
 `XrrNetManager::update`'s `game_live` block once per `set_game_loaded(true)`, when the gear restore has
 settled or the actor is dead. It does not wait for `JOIN_PRE_COMPLETE`, nor for the load-screen hold to
 release. A `LOAD_LEVEL` replayed earlier in the same tick ends the block: `game_live` is re-tested
-after `replay_deferred_load_level`, so the peer never reports live for the world it is leaving †. On the host it can even land before `CLIENT_READY`, which `dispatch_typed` defers during the
-post-transition settle. That order is harmless: the host's handler needs no join state (`mark_live`,
+after `replay_deferred_load_level`, so the peer never reports live for the world it is leaving †. On the host it can even land before `CLIENT_READY`, which `dispatch_typed` defers while the
+item m_data prime is pending. That order is harmless: the host's handler needs no join state (`mark_live`,
 music, `fire_peer_new_character`). One edge: a `PEER_LIVE` that beats the avatar spawn leaves
 `fresh_character` set, and starter items wait for the next world entry †.
 

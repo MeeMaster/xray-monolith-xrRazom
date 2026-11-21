@@ -769,7 +769,7 @@ static bool is_actor_state_msg(XrrMsgType type)
     }
 }
 
-// Before the settle deferral, so the peer's reports behind it are kept: a detached
+// Before the prime deferral, so the peer's reports behind it are kept: a detached
 // peer's CLIENT_READY for the loaded world ends the report discard. One for another
 // level is stale; its redirect would be held behind the DETACH and replace it.
 static bool host_client_ready_passes_discard(XrrHost& host, u64 netid, XrrReader rd)
@@ -850,22 +850,16 @@ static bool peer_defers_boot_msg(XrrMsgType type, HSteamNetConnection sender, co
     return true;
 }
 
-// The join snapshot must not be built while the loaded level is still placing entities,
-// nor before the per-item m_data prime. A held one is replayed from update().
+// The join snapshot must not be built before the per-item m_data prime. A held one is
+// replayed from update().
 static bool host_holds_client_ready(XrrHost& host, u64 netid, XrrReader& rd, HSteamNetConnection sender,
                                     const xr_vector<u8>& raw)
 {
     if (!host_client_ready_passes_discard(host, netid, rd)) return true;
-
-    const char* held = nullptr;
-    if (host.net.host_broadcast_settling())
-        held = "post-transition settle";
-    else if (!xrr_item_mdata_ready())
-        held = "m_data prime pending";
-    if (!held) return false;
+    if (xrr_item_mdata_ready()) return false;
 
     xrr_host_transition().defer_client_ready(sender, raw);
-    Msg("[xrRazom] HOST: CLIENT_READY deferred (%s)", held);
+    Msg("[xrRazom] HOST: CLIENT_READY deferred (m_data prime pending)");
     return true;
 }
 

@@ -75,14 +75,12 @@ void XrrHostTransition::begin()
 {
     enter(XrrTransitionPhase::Transitioning, in_flight() ? "host level change during transition"
                                                          : "host level change");
-    m_resume_at        = 0;      // on_level_live arms the real deadline
     m_peerdb_keep_live = true;
 }
 
-bool XrrHostTransition::on_level_live(u32 now)
+bool XrrHostTransition::on_level_live()
 {
     if (!in_flight()) return false;
-    m_resume_at = now + XRR_TRANSITION_SETTLE_MS;
     enter(XrrTransitionPhase::Steady, "level live");
     return true;
 }
@@ -153,7 +151,6 @@ void XrrHostTransition::reset()
 {
     if (in_flight())
         enter(XrrTransitionPhase::Steady, "session end");
-    m_resume_at        = 0;
     m_notice_sent      = false;
     m_peerdb_keep_live = false;
     m_deferred_client_ready.clear();
@@ -685,7 +682,6 @@ static void reset_for_save_load(XrrNetManager& net)
     net.phys_broadcast().reset();
     net.corpse_broadcast().reset();
     xrr_player_sync_reset();
-    xrr_host_transition().clear_settle_deadline();
 }
 
 void xrr_level_on_host_save_load(pcstr save_name)

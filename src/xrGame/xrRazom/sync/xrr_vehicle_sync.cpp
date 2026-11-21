@@ -968,7 +968,7 @@ static void host_motion_tick(XrrHost& host)
 {
     CActor* actor = Actor();
     CCar* mine = actor ? driven_car(actor) : nullptr;
-    const bool may_send = host.net.has_active_peers() && !host.net.host_broadcast_settling();
+    const bool may_send = host.net.has_active_peers();
     const bool housekeep = housekeep_due();
     const u32  clock_now = Device.dwTimeGlobal;
 

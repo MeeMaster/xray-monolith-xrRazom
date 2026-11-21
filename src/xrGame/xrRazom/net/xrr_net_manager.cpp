@@ -212,11 +212,6 @@ bool XrrNetManager::has_peer_data_lua(pcstr nickname) const
     return pd && pd->has_character;
 }
 
-bool XrrNetManager::host_broadcast_settling() const noexcept
-{
-    return m_is_host && xrr_host_transition().settling(Device.dwTimeGlobal);
-}
-
 void XrrNetManager::set_game_loaded(bool loaded)
 {
     bool was = m_game_loaded;
@@ -259,15 +254,10 @@ void XrrNetManager::set_game_loaded(bool loaded)
             Msg("[xrRazom] actor-state hold: replayed %u before first update", (u32)held.size());
         }
 
-        if (xrr_host_transition().on_level_live(Device.dwTimeGlobal))
-        {
-            Msg("[xrRazom] HOST: post-transition broadcast settle armed (+%u ms)",
-                XRR_TRANSITION_SETTLE_MS);
-
-            // Queued PEER_LEVEL_REQUESTs survived the transition and name the level
-            // just left; dispatching one would re-run the transition.
+        // Queued PEER_LEVEL_REQUESTs survived the transition and name the level
+        // just left; dispatching one would re-run the transition.
+        if (xrr_host_transition().on_level_live())
             m_rpc.purge_type(XrrMsgType::PEER_LEVEL_REQUEST);
-        }
     }
     if (!loaded)
     {
@@ -788,7 +778,7 @@ void XrrNetManager::check_coop_boot_landing(lua_State* L)
 void XrrNetManager::replay_deferred_client_ready(lua_State* L)
 {
     if (!xrr_host_transition().has_deferred_client_ready()) return;
-    if (xrr_host_transition().settling(Device.dwTimeGlobal) || !xrr_item_mdata_ready()) return;
+    if (!xrr_item_mdata_ready()) return;
 
     xr_vector<XrrRawMessage> ready_backlog;
     xrr_host_transition().take_deferred_client_ready(ready_backlog);
@@ -922,7 +912,6 @@ void XrrNetManager::run_peer_frame_polls(XrrPeer& peer, lua_State* L)
     xrr_probe_zone_end(XPZ_POLLS);
 }
 
-// Outside the broadcast settle gate: NPC scheduling must track peers mid-transition.
 void XrrNetManager::refresh_host_peer_views(XrrHost& host, bool game_live)
 {
     if (game_live && !m_players.peers().empty())
@@ -942,9 +931,7 @@ void XrrNetManager::refresh_host_peer_views(XrrHost& host, bool game_live)
 
 void XrrNetManager::run_host_broadcasts(XrrHost& host, bool game_live)
 {
-    if (!game_live || m_players.peers().empty()
-        || xrr_host_transition().settling(Device.dwTimeGlobal))
-        return;
+    if (!game_live || m_players.peers().empty()) return;
 
     PROF_EVENT("xrr::broadcast");
     xrr_probe_zone_begin(XPZ_BROADCAST);
@@ -958,8 +945,6 @@ void XrrNetManager::run_host_broadcasts(XrrHost& host, bool game_live)
     xrr_probe_zone_end(XPZ_BROADCAST);
 }
 
-// Outside the broadcast settle gate: a reliable discrete-event channel must not
-// stall through a transition and dump a backlog when the gate reopens.
 void XrrNetManager::flush_host_npc_edges(XrrHost& host, bool game_live)
 {
     if (!game_live || m_players.peers().empty()) return;

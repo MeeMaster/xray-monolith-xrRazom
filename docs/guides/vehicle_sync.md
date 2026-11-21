@@ -292,7 +292,7 @@ that happened within the last 3 s.
 - An engine or lights change goes out at once as an edge.
 
 **Who streams:** the host, for its own driven car and every undriven car (`!Engaged()`), only with active peers
-and outside the transition settle (`may_send`); a peer, only for the car it drives.
+(`may_send`); a peer, only for the car it drives.
 
 **Both sides on receipt** drop a non-edge state that waited more than 1 s in the queue
 (`xrr_msg_queue_wait_ms`) and ignore a state for the car the local actor drives.
@@ -396,8 +396,7 @@ Outside a session vanilla's shooter stays. A visual bullet still leaves its deca
 **`MOUNTED_GUN_STATE`.** Unreliable, 10 Hz. Payload: `u8 count`, then per gun `u16 id`, `u8 flags`
 (bit 0 firing), `f32 heading`, `f32 pitch`, 11 B per gun (`write_gun`). Heading and pitch are
 `DestEnemyDir().getHP()` in world space (`CCar::xrr_weapon_state`, `CarInput.cpp`).
-- Host stream (`xrr_mounted_gun_host_tick`, from `run_host_broadcasts`, only with peers and outside
-  the transition settle): every active gun in `s_guns` the host has authority over, up to 255, to
+- Host stream (`xrr_mounted_gun_host_tick`, from `run_host_broadcasts`, only with peers): every active gun in `s_guns` the host has authority over, up to 255, to
   all peers; nothing when none qualifies.
 - Peer driver stream (`xrr_mounted_gun_peer_tick`, from `run_peer_physics`): the gun of the car the
   local actor drives, if active, to the host.
