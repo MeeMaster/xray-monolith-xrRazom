@@ -927,8 +927,11 @@ search the body under the teammate. The medkit is `cheapest_medkit()`, the cheap
 `medkit`, `medkit_army` and `medkit_scientic`, re-picked each frame until the hold arms. `begin_hold`
 latches it (`s_hold_medkit`): the injector skin shows it, the request sends it, and the hold breaks if
 it leaves the inventory. The prompt shows
-`st_xrr_rescue_hold` with the bound key, or `st_xrr_rescue_need_medkit`, over a procedural ring that
-fills with the hold and stays round off 4:3.
+`st_xrr_rescue_hold` with the bound key, or `st_xrr_rescue_need_medkit`. The hold prompt itself, the
+line over a ring that fills with the hold and stays round off 4:3, is the engine's `CHoldProgress`
+(`HoldProgress.cpp`), which scripts also drive with `level.show_hold_progress`. `xrr_render_wounded`
+runs just before the engine draws it: it shows the rescue prompt over any script prompt that frame,
+and hides the prompt under the wounded hint and the need-medkit line.
 
 **One owner says a hold is running: `s_hold_was_valid`,** written only by `begin_hold`, `end_hold` and
 `forget_hold`. `stop_rescue_gesture` is the `PEER_ANIM` cancel plus `end_hold`; completion is

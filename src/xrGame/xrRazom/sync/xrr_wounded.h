@@ -45,11 +45,8 @@ void xrr_wounded_notify_death(CGameObject* victim);
 // Exits a local wounded state at current HP: no heal, no death.
 void xrr_wounded_end_session();
 
-// The wounded hint and the hold-to-rescue prompt and ring, in the UI render phase.
+// The wounded hint and the hold-to-rescue prompt, in the UI render phase.
 void xrr_render_wounded();
-
-// Frees the wounded HUD's shader.
-void xrr_wounded_render_end_session();
 
 // The local actor was (re)created: its wounded state is forgotten, not undone.
 void xrr_wounded_on_local_actor_spawn();

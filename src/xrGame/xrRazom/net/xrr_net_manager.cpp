@@ -1702,7 +1702,6 @@ void XrrNetManager::reset_session_modules()
     xrr_map_focus_end_session();
     xrr_host_transition_end_session();
     xrr_wounded_end_session();
-    xrr_wounded_render_end_session();
 }
 
 // After the module resets: several of those read the maps cleared here.
