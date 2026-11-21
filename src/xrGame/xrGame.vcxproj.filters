@@ -6969,6 +6969,9 @@
     <ClInclude Include="HitMarker.h">
       <Filter>UI\HUD</Filter>
     </ClInclude>
+    <ClInclude Include="HoldProgress.h">
+      <Filter>UI\HUD</Filter>
+    </ClInclude>
     <ClInclude Include="HUDManager.h">
       <Filter>UI\HUD</Filter>
     </ClInclude>
@@ -10677,6 +10680,9 @@
       <Filter>UI\UIWindows\ListBox</Filter>
     </ClCompile>
     <ClCompile Include="HitMarker.cpp">
+      <Filter>UI\HUD</Filter>
+    </ClCompile>
+    <ClCompile Include="HoldProgress.cpp">
       <Filter>UI\HUD</Filter>
     </ClCompile>
     <ClCompile Include="HUDManager.cpp">

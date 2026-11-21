@@ -1282,6 +1282,7 @@
     <ClInclude Include="helicopter.h" />
     <ClInclude Include="Hit.h" />
     <ClInclude Include="HitMarker.h" />
+    <ClInclude Include="HoldProgress.h" />
     <ClInclude Include="hits_store.h" />
     <ClInclude Include="hits_store_inline.h" />
     <ClInclude Include="hit_immunity.h" />
@@ -3043,6 +3044,7 @@
     </ClCompile>
     <ClCompile Include="Hit.cpp" />
     <ClCompile Include="HitMarker.cpp" />
+    <ClCompile Include="HoldProgress.cpp" />
     <ClCompile Include="hits_store.cpp" />
     <ClCompile Include="hit_immunity.cpp" />
     <ClCompile Include="hit_memory_manager.cpp">

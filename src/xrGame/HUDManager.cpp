@@ -294,6 +294,7 @@ void CHUDManager::RenderUI()
 	{
 		HitMarker.Render();
 		xrr_render_hud();	// xrRazom: co-op tags, wounded prompt and chat
+		m_hold_progress.Render();
 		if (pUIGame)
 		{
 			xrCriticalSectionGuard guard(&ui_lock);
