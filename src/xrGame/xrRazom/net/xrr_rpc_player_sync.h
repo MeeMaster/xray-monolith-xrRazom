@@ -10,6 +10,13 @@ enum class XrrGestureEdge : u8;
 // The local player's own replication: PLAYER_STATE / EQUIPPED / INVENTORY, the
 // gesture and push channels, and the peer-to-peer money transfer.
 
+// Kind byte for MONEY_TRANSFER.
+enum XrrMoneyTransferKind : u8
+{
+    XRR_MONEY_SEND   = 0x00,  // sender → host (→ target)
+    XRR_MONEY_REFUND = 0x01,  // host → original sender: target unreachable, credit back
+};
+
 // false = the message is not this domain's.
 bool xrr_dispatch_player_sync_up(XrrMsgType type, XrrUp& up);
 bool xrr_dispatch_player_sync_down(XrrMsgType type, XrrDown& down);

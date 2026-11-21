@@ -52,6 +52,9 @@
     <ClInclude Include="core\xrr_id_space.h">
       <Filter>core</Filter>
     </ClInclude>
+    <ClInclude Include="core\xrr_item_wire.h">
+      <Filter>core</Filter>
+    </ClInclude>
     <ClCompile Include="core\xrr_lifetime.cpp">
       <Filter>core</Filter>
     </ClCompile>

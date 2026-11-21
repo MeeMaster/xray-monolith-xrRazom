@@ -79,6 +79,18 @@ void CXrrPeerAvatar::cam_Set(EActorCameras /*style*/)
 
 // avatar_on_*: actor_on_* for a remote player's body; the originals stay local-player-only.
 
+// Wider than any network reorder; a jump further back is the sender restarting its count.
+static constexpr s16 XRR_STATE_SEQ_REORDER_WINDOW = 64;
+
+// Strapped-weapon holster/draw gesture: animate, then sling, like vanilla
+// CObjectActionStrapping. Raw SetState only picks the torso clip; the windows
+// approximate the clip lengths.
+static const u32 XRR_STRAP_HOLSTER_MS = 700;
+static const u32 XRR_STRAP_DRAW_MS    = 600;
+
+// Humanoid bone partitions: 0 = legs, 1 = torso, 2 = head.
+static const u16 XRR_TORSO_PART = 1;
+
 void xrr_on_avatar_footstep(CGameObject* avatar, pcstr material, float power)
 {
     CActor* actor = smart_cast<CActor*>(avatar);
@@ -108,9 +120,6 @@ static void raise_avatar_land(CXrrPeerAvatar* avatar, float speed)
     if (ai().script_engine().functor("_G.xrr_avatar_on_land", funct))
         funct(avatar->lua_game_object(), speed);
 }
-
-// Wider than any network reorder; a jump further back is the sender restarting its count.
-static constexpr s16 XRR_STATE_SEQ_REORDER_WINDOW = 64;
 
 bool CXrrPeerAvatar::accept_state_seq(u16 seq)
 {
@@ -777,12 +786,6 @@ void CXrrPeerAvatar::g_fireParams(const CHudItem* pHudItem, Fvector& fire_pos, F
     fire_dir = eye->Direction();
 }
 
-// Strapped-weapon holster/draw gesture: animate, then sling, like vanilla
-// CObjectActionStrapping. Raw SetState only picks the torso clip; the windows
-// approximate the clip lengths.
-static const u32 XRR_STRAP_HOLSTER_MS = 700;
-static const u32 XRR_STRAP_DRAW_MS    = 600;
-
 void CXrrPeerAvatar::apply_strap_transition(bool want_strapped)
 {
     CWeapon* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
@@ -918,9 +921,6 @@ void CXrrPeerAvatar::drive_throw_pose(pcstr section)
         mis->OnStateSwitch(CMissile::eThrow, CMissile::eIdle);
     }
 }
-
-// Humanoid bone partitions: 0 = legs, 1 = torso, 2 = head.
-static const u16 XRR_TORSO_PART = 1;
 
 void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
                                    pcstr item_section)

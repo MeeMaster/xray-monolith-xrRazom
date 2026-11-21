@@ -4,6 +4,22 @@
 struct XrrReader;
 struct lua_State;
 
+// Sub-action byte for MCM_AUTHORITY.
+enum XrrMcmAuthoritySub : u8
+{
+    XRR_MCM_SNAPSHOT = 0x00,
+    XRR_MCM_DELTA    = 0x01,
+    XRR_MCM_REMOVE   = 0x02,
+};
+
+// Value tag inside an MCM_AUTHORITY entry.
+enum XrrMcmValueTag : u8
+{
+    XRR_MCM_TAG_BOOL   = 0,
+    XRR_MCM_TAG_NUMBER = 1,
+    XRR_MCM_TAG_STRING = 2,
+};
+
 // Host-authored MCM values (MCM_AUTHORITY), one `path → tagged value` map: the
 // host's authored set, or on a peer the overlay answering axr_main.config:r_value.
 // In C++ because the snapshot lands before the peer's game VM exists.

@@ -244,52 +244,6 @@ public:
 
     ~XrrNetManager(); // public: luabind_delete.h requires accessible dtor
 
-private:
-    XrrNetManager();
-
-    void    shroud_reconcile();
-
-    bool                m_is_host{ false };
-
-    bool                m_host_directed_level_change{ false };
-    // Peer: PEER_LIVE sent this world entry.
-    bool                m_live_sent{ false };
-    bool                m_peer_chain_window{ false };
-    u32                 m_peer_save_load_cooldown_ms{ 0 };
-
-    XrrPendingJoin      m_pending_join;
-    XrrPendingRestore   m_pending_restore;
-
-    bool                m_game_loaded{ false };
-    u32                 m_last_update_frame{ 0 };
-    struct { bool active{ false }; bool hosting{ false }; bool peering{ false }; u32 peers{ 0 }; } m_lua_flags;
-
-    struct PendingJoinNotice
-    {
-        xr_string nick;
-        xr_string stage;
-        xr_string arg;
-    };
-    xr_vector<PendingJoinNotice> m_pending_join_notices;
-    // What is drawn now, not the xrr_show_marks setting: set_draw_player_marks acts on the edge.
-    bool                m_show_marks{ true };
-    xr_string           m_nickname;      // main-thread only
-    XrrPlayerManager    m_players;
-    XrrPeerDb           m_peer_db;
-    XrrRpcDispatcher    m_rpc;
-    XrrAiBroadcast      m_ai_broadcast;
-    XrrPhysBroadcast    m_phys_broadcast;
-    XrrCorpseBroadcast  m_corpse_broadcast;
-
-    u32                 m_pending_actor_shots{ 0 };  // shells since the last flush
-    Fvector             m_actor_shot_pos{ 0, 0, 0 }; // the last shell's g_fireParams ray
-    Fvector             m_actor_shot_dir{ 0, 0, 1 };
-
-    OnlineBulkAccumulator         m_online_bulk{ *this };
-
-    MirrorRegistry                m_mirrors;
-
-public:
     XrrPhysBroadcast&       phys_broadcast()       { return m_phys_broadcast; }
     const XrrPhysBroadcast& phys_broadcast() const { return m_phys_broadcast; }
 
@@ -304,7 +258,15 @@ public:
         m_actor_shot_pos = fire_pos;
         m_actor_shot_dir = fire_dir;
     }
+
+    // Safe before Lua exists; update() drains it.
+    void set_pending_join_steam64(u64 id) { m_link.set_pending_join_steam64(id); }
+
 private:
+    XrrNetManager();
+
+    void    shroud_reconcile();
+
     // Consumes the shot count into an ACTOR_SHOTS payload; empty when nothing fired.
     xr_vector<u8> take_actor_shots();
     void refresh_sched_peer_views();
@@ -312,22 +274,6 @@ private:
     bool connection_health_due();
     void update_host_connection_health();
     void update_peer_connection_health();
-
-    xr_vector<PeerView>      m_sched_peer_views;
-    XrrPlayerDummyRegistry   m_dummies;
-    bool               m_pending_session_reset{ false };
-    bool               m_had_peers{ false };
-    xr_string          m_pending_error;
-
-    friend XrrHost* xrr_host();
-    friend XrrPeer* xrr_peer();
-    XrrHost            m_host_ctx{ *this };
-    XrrPeer            m_peer_ctx{ *this };
-
-    // Declared LAST: every sibling is constructed before its ctor starts the poll
-    // thread, and its dtor joins that thread before any sibling is destroyed.
-    // Our own ctor body still runs after it — keep that out of poll_loop.
-    XrrLink            m_link;
 
     void drain_pending_disconnects(lua_State* L);
     void pull_inbound_messages();
@@ -369,10 +315,62 @@ private:
     void reset_session_modules();
     void reset_owned_subsystems();
 
-public:
-    // Safe before Lua exists; update() drains it.
-    void set_pending_join_steam64(u64 id) { m_link.set_pending_join_steam64(id); }
+    friend XrrHost* xrr_host();
+    friend XrrPeer* xrr_peer();
 
-private:
+    bool                m_is_host{ false };
+
+    bool                m_host_directed_level_change{ false };
+    // Peer: PEER_LIVE sent this world entry.
+    bool                m_live_sent{ false };
+    bool                m_peer_chain_window{ false };
+    u32                 m_peer_save_load_cooldown_ms{ 0 };
+
+    XrrPendingJoin      m_pending_join;
+    XrrPendingRestore   m_pending_restore;
+
+    bool                m_game_loaded{ false };
+    u32                 m_last_update_frame{ 0 };
+    struct { bool active{ false }; bool hosting{ false }; bool peering{ false }; u32 peers{ 0 }; } m_lua_flags;
+
+    struct PendingJoinNotice
+    {
+        xr_string nick;
+        xr_string stage;
+        xr_string arg;
+    };
+    xr_vector<PendingJoinNotice> m_pending_join_notices;
+    // What is drawn now, not the xrr_show_marks setting: set_draw_player_marks acts on the edge.
+    bool                m_show_marks{ true };
+    xr_string           m_nickname;      // main-thread only
+    XrrPlayerManager    m_players;
+    XrrPeerDb           m_peer_db;
+    XrrRpcDispatcher    m_rpc;
+    XrrAiBroadcast      m_ai_broadcast;
+    XrrPhysBroadcast    m_phys_broadcast;
+    XrrCorpseBroadcast  m_corpse_broadcast;
+
+    u32                 m_pending_actor_shots{ 0 };  // shells since the last flush
+    Fvector             m_actor_shot_pos{ 0, 0, 0 }; // the last shell's g_fireParams ray
+    Fvector             m_actor_shot_dir{ 0, 0, 1 };
+
+    OnlineBulkAccumulator         m_online_bulk{ *this };
+
+    MirrorRegistry                m_mirrors;
+
+    xr_vector<PeerView>      m_sched_peer_views;
+    XrrPlayerDummyRegistry   m_dummies;
+    bool               m_pending_session_reset{ false };
+    bool               m_had_peers{ false };
+    xr_string          m_pending_error;
+
+    XrrHost            m_host_ctx{ *this };
+    XrrPeer            m_peer_ctx{ *this };
+
+    // Declared LAST: every sibling is constructed before its ctor starts the poll
+    // thread, and its dtor joins that thread before any sibling is destroyed.
+    // Our own ctor body still runs after it — keep that out of poll_loop.
+    XrrLink            m_link;
+
     static XrrNetManager* s_instance;
 };

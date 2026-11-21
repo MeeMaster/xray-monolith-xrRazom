@@ -48,6 +48,13 @@
 
 static XrrWorldEntry s_world_entry;
 
+// Spans the host's whole save load, which on GAMMA routinely runs past 30 s;
+// the rest is headroom for slow PCs.
+static constexpr u32 XRR_AWAIT_BUNDLE_MS = 180000;
+
+// Stops the engine hook fired by a remote apply from sending straight back out.
+static bool s_applying_remote_info_portion = false;
+
 XrrWorldEntry& xrr_world_entry()    { return s_world_entry; }
 void xrr_world_entry_end_session()  { s_world_entry.reset(); }
 
@@ -118,10 +125,6 @@ void XrrWorldEntry::enter(XrrEntryPhase next, pcstr why)
     m_phase = next;
 }
 
-// Spans the host's whole save load, which on GAMMA routinely runs past 30 s;
-// the rest is headroom for slow PCs.
-static constexpr u32 XRR_AWAIT_BUNDLE_MS = 180000;
-
 void XrrWorldEntry::arm_await_bundle()
 {
     const u32 now = Device.TimerAsync();
@@ -142,9 +145,6 @@ void XrrWorldEntry::drop_held_actor_state(pcstr reason)
         (u32)m_held_actor_state.size(), reason ? reason : "");
     m_held_actor_state.clear();
 }
-
-// Stops the engine hook fired by a remote apply from sending straight back out.
-static bool s_applying_remote_info_portion = false;
 
 bool xrr_applying_remote_info_portion() { return s_applying_remote_info_portion; }
 

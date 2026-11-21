@@ -4,6 +4,8 @@
 #include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_peer_mdata.h"
 #include "../sync/xrr_possession.h"
+#include "../core/xrr_item_wire.h"
+#include "../ai/xrr_ai_flags.h"
 #include "inventory_space.h"
 #include <cctype>
 

@@ -58,6 +58,8 @@ static XrrPerLevel<HostNpcLockLevelState> s_host_level;
 static XrrPerLevel<PeerNpcLockLevelState> s_peer_level;
 static XrrPerLevel<NpcLockLevelState>     s_level;
 
+static constexpr u32 TRADE_UI_GRACE_MS = 3000;
+
 bool xrr_npc_lock_try(u32 npc_host_id, HSteamNetConnection holder)
 {
     auto it = s_host_level->locks.find(npc_host_id);
@@ -130,8 +132,6 @@ void xrr_npc_lock_tick()
         xrr_host_force_unlock_npc(npc_host_id);
     }
 }
-
-static constexpr u32 TRADE_UI_GRACE_MS = 3000;
 
 // Local "busy NPC" set
 

@@ -411,7 +411,7 @@ host, whatever is near a peer is online (see
 
 ### `LOAD_LEVEL` and its three branches
 
-Every host-directed move is a `LOAD_LEVEL`. Its role byte, `XrrLoadKind` (`net/xrr_net_rpc.h`), is
+Every host-directed move is a `LOAD_LEVEL`. Its role byte, `XrrLoadKind` (`net/xrr_net_level_change.h`), is
 `XRR_LOAD_TRANSITION` or `XRR_LOAD_SAVE_LOAD_DETACH`. `handle_load_level` (`net/xrr_rpc_join.cpp`)
 decides on `is_game_loaded()`, never `level.present()`, which is already true inside a boot:
 
@@ -805,7 +805,7 @@ charged once, on the host. The clock rules underneath are in
 The actor's pstor (`save_var(db.actor, …)`) and m_data are two script-storage channels. Each key is
 either the host's or the player's.
 
-Both directions ride `PEER_PSTOR` (`jf=1`), by sub-action (`XrrPeerPstorSub`, `net/xrr_net_rpc.h`):
+Both directions ride `PEER_PSTOR` (`jf=1`), by sub-action (`XrrPeerPstorSub`, `sync/xrr_peer_pstor.h`):
 `DELTA` (0x00) and `MDATA` (0x02) peer → host, `RESTORE` (0x01) and `SNAPSHOT_END` (0x04) host → peer;
 0x03 is unused. C++ applies them; there is
 no Lua handler.

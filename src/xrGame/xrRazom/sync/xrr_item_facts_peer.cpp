@@ -11,6 +11,8 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lifetime.h"
+#include "../core/xrr_id_space.h"
+#include "../core/xrr_item_wire.h"
 #include "../player/xrr_peer_proxy.h"
 #include "Level.h"
 #include "GameObject.h"
@@ -274,6 +276,7 @@ static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement
 }
 
 // The link arm
+
 enum class LinkOutcome : u8
 {
     NoEntity,   // nothing of that section at the id — the caller's spawn claims it
@@ -394,6 +397,7 @@ void xrr_release_ground_item_copy(u16 id)
 }
 
 // Parented facts
+
 static constexpr u32 PARENTED_WAIT_FRAMES = 3600;
 
 void xrr_park_parented_spawn(u16 item_id, const XrrItemSnapshot& snap, u16 parent_wire)
@@ -495,12 +499,14 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
 }
 
 // Moves
+
+static constexpr u32 MOVE_WAIT_FRAMES = 120;
+
 static shared_str fact_section(u16 item_id)
 {
     const CSE_Abstract* se = fact_entity(item_id);
     return se ? se->s_name : shared_str();
 }
-static constexpr u32 MOVE_WAIT_FRAMES = 120;
 
 static void forget_parked_move(u16 id)
 {
@@ -638,6 +644,7 @@ static XrrMoveResult apply_item_move(const PendingMove& pending)
 }
 
 // ITEM_STATE
+
 static u32 s_state_applied = 0;
 static u32 s_state_refused = 0;
 static u32 s_state_parked  = 0;   // merged into a not-yet-materialised spawn

@@ -5,6 +5,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lifetime.h"
+#include "../core/xrr_item_wire.h"
 #include "../sync/xrr_container_intent.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_trade_sync.h"

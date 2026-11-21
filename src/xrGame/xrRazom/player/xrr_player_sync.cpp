@@ -51,6 +51,11 @@ static const float RADIATION_THRESH = 0.05f;
 // Lives for the process: the session boundary is xrr_player_sync_reset().
 static XrrPlayerSyncState s_player_sync;
 
+// send_full's join seed differs deliberately: + AI_WEAPON_STATE, - PLAYER_PHYS.
+static const u16 XRR_PLAYER_FULL_STATE_MASK =
+      AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS
+    | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
+
 XrrPlayerSyncState& xrr_player_sync_state() { return s_player_sync; }
 
 static u8 xrr_actor_lights(CActor* actor)
@@ -212,11 +217,6 @@ static u32 derive_player_mstate(CActor* actor)
     return mstate;
 }
 
-// send_full's join seed differs deliberately: + AI_WEAPON_STATE, - PLAYER_PHYS.
-static const u16 XRR_PLAYER_FULL_STATE_MASK =
-      AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS
-    | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
-
 static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heartbeat,
     const Fvector& vel, float torso_roll, float health, float radiation,
     u8 flags, u8 slot, u32 mstate)
@@ -262,6 +262,18 @@ static constexpr float PUSH_DY_MAX           = 2.0f;    // m, skips other floors
 static constexpr float PUSH_DIR_DOT_MIN      = 0.3f;    // cos ~72 deg: strafe-walking still pushes
 static constexpr u32   PUSH_CONTACT_MS       = 150;
 static constexpr u32   PUSH_COOLDOWN_MS      = 250;
+
+// Played torso only, so the legs keep walking through it.
+static constexpr pcstr OUTFIT_GESTURE = "xrr_leer_outfit";
+
+// FDDA (and FDDA Redone) spawn this hidden dummy into the actor as the use clip
+// starts, and eat it right after the real item to swallow the vanilla use sound.
+static constexpr pcstr XRR_USE_ANIM_DUMMY = "items_anm_dummy";
+
+// A use-animation mod's own wait for the hands to free up precedes its dummy.
+static constexpr u32 XRR_VETOED_USE_TTL_MS   = 5000;
+// Outlives the longest clip, in case the dummy's eat never comes.
+static constexpr u32 XRR_GESTURED_USE_TTL_MS = 20000;
 
 static void update_afk_counter(CActor* actor, XrrPlayerSyncState& st, u32 dt_ms)
 {
@@ -806,9 +818,6 @@ void xrr_player_set_worn_light(u16 item_id)
     s_player_sync.worn_light_id = item_id;
 }
 
-// Played torso only, so the legs keep walking through it.
-static constexpr pcstr OUTFIT_GESTURE = "xrr_leer_outfit";
-
 // Invalid when the actor's OMF set lacks the clip.
 static MotionID outfit_gesture_motion(CActor* actor, float& duration)
 {
@@ -1059,15 +1068,6 @@ void xrr_player_quickslots_poll(XrrPeer& peer)
 
     peer.net.send_to_host_reliable(XrrMsgType::PLAYER_QUICKSLOTS, writer.buf);
 }
-
-// FDDA (and FDDA Redone) spawn this hidden dummy into the actor as the use clip
-// starts, and eat it right after the real item to swallow the vanilla use sound.
-static constexpr pcstr XRR_USE_ANIM_DUMMY = "items_anm_dummy";
-
-// A use-animation mod's own wait for the hands to free up precedes its dummy.
-static constexpr u32 XRR_VETOED_USE_TTL_MS   = 5000;
-// Outlives the longest clip, in case the dummy's eat never comes.
-static constexpr u32 XRR_GESTURED_USE_TTL_MS = 20000;
 
 // Branch order is load-bearing: tablets first among i_medical, cigars before drinks.
 static void send_use_gesture(XrrNetManager& net, pcstr section)

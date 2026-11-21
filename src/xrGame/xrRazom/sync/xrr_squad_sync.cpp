@@ -183,6 +183,10 @@ namespace
 
     constexpr u32 MAX_WIRE_MEMBERS = 255;
 
+    std::unordered_set<u32> s_warfare_ids;
+
+    constexpr u8 UPF_WARFARE = 0x01;
+
     void read_members(u32 squad_id, xr_vector<u16>& out)
     {
         out.clear();
@@ -216,8 +220,6 @@ namespace
         }
         lua_pop(L, 1);   // the collector's table
     }
-
-    std::unordered_set<u32> s_warfare_ids;
 
     // Needs a current s_warfare_ids. Monster/zombied squads are skipped: vanilla
     // shows them only on the debug HUD.
@@ -314,8 +316,6 @@ namespace
         host_state.scan_cursor = it->first;
         return false;
     }
-
-    constexpr u8 UPF_WARFARE = 0x01;
 
     struct SquadEntry
     {
@@ -541,6 +541,12 @@ namespace
     // Every check_task pass restamps it via anchor_for_host_id; it lapses once the task moves on.
     constexpr u32 TASK_REF_GRACE_MS = 12000;
 
+    // A PDA mod that replaces show()'s PDA rule (Milspec) defines this Lua global. The rule
+    // is per faction, so one call per faction per pass covers every squad.
+    constexpr const char* PDA_RULE_FN = "xrr_squad_pda_shows";
+
+    constexpr u32 PDA_RULE_ERROR_LOG_MS = 30000;
+
     bool task_referenced(const PeerSquad& squad)
     {
         return squad.task_ref_ms != 0 && Device.dwTimeGlobal - squad.task_ref_ms <= TASK_REF_GRACE_MS;
@@ -731,10 +737,6 @@ namespace
         lua_pop(L, 1);   // options table
     }
 
-    // A PDA mod that replaces show()'s PDA rule (Milspec) defines this Lua global. The rule
-    // is per faction, so one call per faction per pass covers every squad.
-    constexpr const char* PDA_RULE_FN = "xrr_squad_pda_shows";
-
     bool lua_pda_rule_present(lua_State* L)
     {
         if (!L) return false;
@@ -743,8 +745,6 @@ namespace
         lua_pop(L, 1);
         return present;
     }
-
-    constexpr u32 PDA_RULE_ERROR_LOG_MS = 30000;
 
     bool lua_pda_rule_shows(lua_State* L, pcstr fac)
     {

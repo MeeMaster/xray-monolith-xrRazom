@@ -6,6 +6,7 @@
 #include "xrr_entity_release.h"
 #include "xrr_item_facts_peer.h"
 #include "../net/xrr_net_rpc.h"
+#include "../core/xrr_id_space.h"
 #include "Level.h"
 #include "GameObject.h"
 #include "Actor.h"

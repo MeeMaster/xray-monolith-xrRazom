@@ -11,6 +11,13 @@ class  XrrNetManager;
 // the peer's character select, the TRANSITION_PENDING notice pair and the host's
 // mid-game difficulty re-push.
 
+// Sub-action byte for TRANSITION_PENDING.
+enum XrrTransitionNotice : u8
+{
+    XRR_TRANSITION_NOTICE_PENDING = 0x00,  // a transition was accepted: fade + lock input
+    XRR_TRANSITION_NOTICE_CANCEL  = 0x01,  // host refused it after announcing: release the fade
+};
+
 // False = the message is not ours.
 bool xrr_dispatch_join_up  (XrrMsgType type, XrrUp& up);
 bool xrr_dispatch_join_down(XrrMsgType type, XrrDown& down);

@@ -309,7 +309,7 @@ ends.
 
 **xrRazom: a mutant mirror replays a move by running the vanilla control com, fed edges only.** The host
 sends each control-state edge as one `MONSTER_CONTROL_EDGE` with a `MonsterControlEdge` sub-action
-(`net/xrr_net_rpc.h`):
+(`ai/xrr_ai_flags.h`):
 - jump begin, ground and end;
 - rotation jump begin and end;
 - psy hit begin and end;

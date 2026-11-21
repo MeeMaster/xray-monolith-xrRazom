@@ -12,6 +12,7 @@
 #include "../player/xrr_player_sync.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_id_space.h"
+#include "../core/xrr_item_wire.h"
 #include "../sync/xrr_item_facts_host.h"
 #include "../sync/xrr_item_facts.h"
 #include "../sync/xrr_tag_sync.h"
@@ -475,6 +476,8 @@ static void handle_player_grenade_throw(XrrUp& up)
 
 // PLAYER_DIED
 
+static u32 s_inv_remove_noop_lines = 0;
+
 // false = no avatar for the sender.
 static bool apply_player_died(XrrNetManager& net, u64 sender_netid)
 {
@@ -730,8 +733,6 @@ static void handle_request_inventory(XrrDown& down)
 {
     xrr_player_inventory_send_now(&down.peer.net);
 }
-
-static u32 s_inv_remove_noop_lines = 0;
 
 // ITEM_INTENT ADD / REMOVE / MUTATE; the dispatcher has already consumed op.
 void xrr_handle_inv_item_op(u8 op, XrrUp& up)

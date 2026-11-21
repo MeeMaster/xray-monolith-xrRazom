@@ -87,6 +87,19 @@ namespace idspace
 }
 }
 
+// "It's YOU", for ITEM_MOVE's destination and NPC_DIED's killer: a peer has no local
+// object for its own avatar, so the host rewrites that id per recipient. 0xFFFF stays "the world".
+static constexpr u16 XRR_ITEM_DEST_SELF = 0xFFFE;
+
+// "The HOST's actor", sent wherever the host names its own actor: id 0 is relative
+// (every machine's own actor). Peers resolve it through the dummy registry, where 0
+// means "not yet" — refuse it, never decode it back. A raw 0 on the wire is a bug.
+static constexpr u16 XRR_PARENT_HOST_ACTOR = 0xFFFD;
+
+// The receiving peer's own actor, on an ITEM_SPAWN the host created inside that
+// peer's avatar — the avatar's id names nothing on the owner's machine.
+static constexpr u16 XRR_PARENT_OWN_ACTOR = 0xFFFC;
+
 // Peer, live session: pop one leased id. 0xffff when inactive or empty; the
 // caller then falls through to the vanilla fresh mint.
 u16 xrr_lease_draw();

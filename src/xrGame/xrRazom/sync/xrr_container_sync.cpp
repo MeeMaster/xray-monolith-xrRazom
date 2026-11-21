@@ -80,6 +80,7 @@ void xrr_tick_container_refresh()
 }
 
 // Deferred box / corpse reply (host-side)
+
 // Box listeners that defer their work (CreateTimeEvent with delay 0, e.g. Perk-Based
 // Artefacts' artefact cull) run a frame or two after the open, whatever the frame rate.
 static constexpr u32 BOX_SETTLE_FRAMES     = 3;
@@ -344,6 +345,7 @@ void xrr_receive_container_ready(XrrDown& down)
 }
 
 // Deferred trader reply (host-side)
+
 static constexpr u32 TRADER_READY_DEADLINE_MS = 3000;
 
 void xrr_schedule_trader_ready(u16 npc_id, HSteamNetConnection requester)
@@ -433,6 +435,7 @@ void xrr_tick_deferred_trader_ready(XrrHost& host)
 }
 
 // Synced-container tracking (peer-side)
+
 // A TTL, not a latch: the open-time request is what runs the host's loot and
 // restock work again.
 static constexpr u32 CONTAINER_SYNC_TTL_MS = 5000;

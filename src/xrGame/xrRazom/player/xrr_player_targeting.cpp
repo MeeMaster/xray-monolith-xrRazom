@@ -16,6 +16,8 @@
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/monster_enemy_memory.h"
 
+static const u32 XRR_MAX_PLAYERS = 17;
+
 CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -59,8 +61,6 @@ static u32 live_players(CEntityAlive** out, u32 cap)
     }
     return count;
 }
-
-static const u32 XRR_MAX_PLAYERS = 17;
 
 bool xrr_any_player_sees(const CGameObject* obj)
 {

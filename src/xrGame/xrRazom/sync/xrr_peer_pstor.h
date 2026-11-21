@@ -10,6 +10,17 @@ struct XrrReader;
 struct XrrUp;
 struct XrrDown;
 
+// Sub-action byte for PEER_PSTOR.
+enum XrrPeerPstorSub : u8
+{
+    XRR_PSTOR_DELTA         = 0x00,
+    XRR_PSTOR_RESTORE       = 0x01,
+    XRR_PSTOR_MDATA         = 0x02,   // the restore direction rides WORLD_CREATE
+    // Empty body. Ends the actor snapshot group behind LOAD_LEVEL; the peer's
+    // first-update wait keys on it.
+    XRR_PSTOR_SNAPSHOT_END  = 0x04,
+};
+
 // Key → opaque PSTOR-codec bytes, as both PEER_PSTOR buckets store them.
 using XrrPstorByteMap = std::map<xr_string, xr_vector<u8>>;
 

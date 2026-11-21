@@ -51,7 +51,9 @@ One line per folder; `ls` it for the current files. The named files are the anch
 - **bridge/**: the bridge's declarations, one `xrr_bridge_<area>.h` per area (`core` predicates,
   `creatures`, `world`, `items`, `social`, `session`, `player`, `vehicles`), each includable alone after `stdafx.h`.
 - **net/**: transport and RPC. `xrr_msg_table.h` (one row per message), `xrr_net_rpc.h` (`XrrMsgType`,
-  `AiStateMask`, `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (the `dispatch_typed` chain and the residual
+  `XrrDir`, `XrrRpcDispatcher`; a message's payload enums are in its domain's header, the shared ones in
+  `ai/xrr_ai_flags.h`, `core/xrr_item_wire.h` and `core/xrr_id_space.h`, none of which includes the
+  transport), `xrr_net_rpc.cpp` (the `dispatch_typed` chain and the residual
   handlers), `xrr_net_manager.*` (`XrrNetManager`), `xrr_transport.*` (the Steam SDK or standalone GNS),
   `xrr_net_handshake.*` (HELLO and the fingerprints), `xrr_sched_views.*` (the host's readers of the
   scheduler peer-view cache, and the crow set). `xrr_rpc_*.cpp` are per-domain inbound handlers.
@@ -658,16 +660,15 @@ Shape rules that keep this split from collapsing back into one file:
 
 - **Two kind vocabularies, never merged.** `XrrSnapKind` (`Box`, `Corpse`, `Npc`,
   `sync/xrr_container_sync.h`) is the open / ready kind byte; `XrrIntentContKind` (`XRR_CONT_BOX`,
-  `_CORPSE`, `_GROUND`, `_NONE`, in `net/xrr_net_rpc.h`) is the intent's. Value 2 means a different thing in
+  `_CORPSE`, `_GROUND`, `_NONE`, in `core/xrr_item_wire.h`) is the intent's. Value 2 means a different thing in
   each, and no code converts one into the other; the deferred box send stores a plain 0 / 1 and re-types it
   as `XrrSnapKind` in `xrr_tick_deferred_box_send`.
 - **`xrr_container_kind` is not `xrr_classify_holder`.** The holder classifier answers Player for a peer
   avatar before liveness; the container classifier answers Corpse for a dead one, which is what lets a peer
   loot a dead peer.
 - **`sync/xrr_item_facts.h` does not include `net/xrr_net_rpc.h`**, which would pull the Steam headers in
-  through `xrr_transport.h`. It forward-declares `XrrIntentContKind` with its fixed underlying type. The
-  classifier sits there rather than in the intent header so that facts-host and the intent TU need not
-  include each other.
+  through `xrr_transport.h`; `XrrIntentContKind` comes from `core/xrr_item_wire.h`. The classifier sits
+  there rather than in the intent header so that facts-host and the intent TU need not include each other.
 - **The container deferrals stay millisecond-clocked**, per queue, rather than moving onto the
   frame-clocked `xrr_drain_deferred`. Changing the clock would change timing by frame rate inside a join
   window.
@@ -898,5 +899,4 @@ recipe:
   stale code.
 - Link the prebuilt `xrCore.lib` with `/LTCG`, and stub the few symbols xrCore needs from upward modules.
 - Assert on return values, never on `VERIFY`.
-- Testing the delta encoder needs `AiStateMask` moved out of `net/xrr_net_rpc.h`, whose includes pull in
-  the Steam SDK.
+- The delta encoder's `AiStateMask` is in `ai/xrr_ai_flags.h`, which includes only `xrCore/_types.h`.

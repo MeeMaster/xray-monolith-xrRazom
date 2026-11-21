@@ -5,6 +5,7 @@
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_item_wire.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_npc_info_sync.h"
 #include "../sync/xrr_pstor_serialize.h"

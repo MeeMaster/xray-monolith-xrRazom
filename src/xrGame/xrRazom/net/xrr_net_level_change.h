@@ -11,6 +11,18 @@ struct XrrPeer;
 
 // The host level transition and the world (re)load seam.
 
+// LOAD_LEVEL's role byte, straight after `faction` and always present.
+enum XrrLoadKind : u8
+{
+    // Ordinary transition, or a join: WORLD_CREATE follows on the same stream.
+    XRR_LOAD_TRANSITION = 0,
+
+    // Host save load: leave your world now. WORLD_CREATE follows only once the host's
+    // target world is loaded (its ids come from that generator). Routes the peer to
+    // its fresh-rejoin path, not an engine ChangeLevel.
+    XRR_LOAD_SAVE_LOAD_DETACH = 1,
+};
+
 // Unless kind is the save-load DETACH, WORLD_CREATE and the actor-state group
 // follow. pd is re-keyed onto fresh ids as written; with_cut only on a fresh world build.
 // yaw is the arrival heading in o_torso.yaw convention (a level changer's angles.y).

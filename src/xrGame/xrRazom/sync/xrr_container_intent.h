@@ -3,12 +3,12 @@
 #include "xrCore/_stl_extensions.h"
 #include <steam/steam_api_common.h>
 #include <steam/isteamnetworkingsockets.h>
+#include "../core/xrr_item_wire.h"
 
 struct XrrItemSnapshot;
 struct XrrHost;
 struct XrrPeer;
 struct lua_State;
-enum   XrrIntentContKind : u8;
 
 // ITEM_INTENT's container ops: the peer routes and sends them (TAKE batched per
 // frame), the host resolves each by id and applies it.

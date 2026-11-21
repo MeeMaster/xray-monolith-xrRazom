@@ -3,6 +3,16 @@
 // The clock authority's xrRazom-side calls; the engine's change_game_time
 // chokepoint hooks are in the bridge.
 
+// Reason byte for TIME_ADVANCE_REQUEST — debounce key + log tag.
+enum XrrTimeAdvanceReason : u8
+{
+    XRR_TIME_ADV_FAST_TRAVEL = 0x01,
+    XRR_TIME_ADV_WAIT_ITEM   = 0x02,  // Wait.script books (GAMMA)
+};
+
+// Only catches a garbage caller; a travel mod's own coefficients set the real cost.
+constexpr u16 XRR_TIME_ADV_MAX_MIN = 43200;   // 30 days
+
 // Lets the peer's authorized TIME_SYNC apply through the chokepoint. Nests.
 class XrrTimeSyncApplyGuard
 {

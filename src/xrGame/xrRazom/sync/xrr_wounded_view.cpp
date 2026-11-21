@@ -30,17 +30,6 @@ struct ZoomTuning
     float out_s     = 0.5f;
 };
 
-ZoomTuning read_tuning(pcstr sect)
-{
-    ZoomTuning tuning;
-    tuning.max_dist  = READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_max_dist", tuning.max_dist);
-    tuning.gap       = READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_gap", tuning.gap);
-    tuning.pitch_deg = READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_pitch", tuning.pitch_deg);
-    tuning.in_s  = _max(READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_in_time", tuning.in_s), EPS_L);
-    tuning.out_s = _max(READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_out_time", tuning.out_s), EPS_L);
-    return tuning;
-}
-
 bool  s_active       = false;
 bool  s_hid_detector = false;
 
@@ -57,6 +46,17 @@ float      s_hud_fov      = 0.f;  // 0 = the section sets none
 
 ref_sound s_snd;
 bool      s_snd_loaded = false;
+
+ZoomTuning read_tuning(pcstr sect)
+{
+    ZoomTuning tuning;
+    tuning.max_dist  = READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_max_dist", tuning.max_dist);
+    tuning.gap       = READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_gap", tuning.gap);
+    tuning.pitch_deg = READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_pitch", tuning.pitch_deg);
+    tuning.in_s  = _max(READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_in_time", tuning.in_s), EPS_L);
+    tuning.out_s = _max(READ_IF_EXISTS(pSettings, r_float, sect, "rescue_zoom_out_time", tuning.out_s), EPS_L);
+    return tuning;
+}
 
 float smooth(float fraction) { return fraction * fraction * (3.f - 2.f * fraction); }
 

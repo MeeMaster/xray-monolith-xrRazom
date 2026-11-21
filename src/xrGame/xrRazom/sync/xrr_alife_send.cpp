@@ -6,6 +6,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_id_space.h"
+#include "../core/xrr_item_wire.h"
 #include "xrr_pda_sync.h"
 #include "xrr_possession.h"
 #include "xrr_artifact_sync.h"
@@ -443,6 +444,10 @@ void xrr_on_alife_npc_online(u16 id)
     Msg("[xrRazom][rows] creature online: id=%u sec=%s, %u B", u32(id), root->s_name.c_str(), u32(writer.buf.size()));
 }
 
+// STATIC_RELEASED
+
+static constexpr u32 RELEASE_LOGS_PER_SECOND = 16;
+
 // A host mod sweep releases hundreds in one burst. Returns the slot's 1-based count
 // this second.
 struct ReleaseLogBudget { u32 second = 0, logged = 0; };
@@ -452,7 +457,6 @@ static u32 release_log_tick(ReleaseLogBudget& budget)
     if (second != budget.second) { budget.second = second; budget.logged = 0; }
     return ++budget.logged;
 }
-static constexpr u32 RELEASE_LOGS_PER_SECOND = 16;
 
 // The section rides along so a stale id can't kill an unrelated successor.
 static void xrr_broadcast_static_released(XrrHost& host, u16 id, pcstr section)
@@ -474,10 +478,10 @@ static void xrr_broadcast_static_released(XrrHost& host, u16 id, pcstr section)
         Msg("[xrRazom][idspace] STATIC_RELEASED: more this second, not logged");
 }
 
+// Peer build (CALifeSurgeManager::spawn_new_objects)
+
 // Main thread only, between xrr_peer_build_begin and xrr_peer_build_end.
 static bool s_build_active = false;
-
-// Peer build (CALifeSurgeManager::spawn_new_objects)
 
 void xrr_peer_build_begin(xr_vector<ALife::_SPAWN_ID>& spawns)
 {

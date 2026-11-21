@@ -523,14 +523,14 @@ MirrorClaim MirrorRegistry::register_mirror(const PendingMirrorSpawn& entry)
 
 namespace
 {
+    constexpr u32 ROW_DROP_LINES = 32;
+    u32 s_row_drop_lines = 0;
+
     bool on_this_level(GameGraph::_GRAPH_ID gvid)
     {
         const CGameGraph& gg = ai().game_graph();
         return gg.valid_vertex_id(gvid) && gg.vertex(gvid)->level_id() == ai().level_graph().level_id();
     }
-
-    constexpr u32 ROW_DROP_LINES = 32;
-    u32 s_row_drop_lines = 0;
 }
 
 void MirrorRegistry::adopt_row(CSE_ALifeDynamicObject* se)
