@@ -874,12 +874,15 @@ with a second world entry, because a slip in reset code stays silent until re-en
 - **No writer ↔ reader symmetry audit has been run.** Nobody has checked every domain writer against its
   reader in `net/xrr_rpc_*.cpp` / `net/xrr_net_rpc.cpp`, or built the `AiStateMask` bit × field-width table.
   Only spot checks exist.
-- **Two unreliable streams carry no sequence check.** The NPC bulk (by `server_tick`, `last_tick` in
-  `mirror/xrr_mirror_apply.cpp`), `PHYS_STATE_BULK` (`sync/xrr_physics_sync.cpp`), `CORPSE_POSE`
-  (`sync/xrr_corpse_sync.cpp`), `VEHICLE_STATE` (`xrr_kin_push`, `take_state`), `HELI_STATE` (by its host
-  stamp, `xrr_handle_heli_state`) and `PLAYER_STATE` (`CXrrPeerAvatar::accept_state_seq`) drop reordered
-  packets. `ARTIFACT_POS` and `MOUNTED_GUN_STATE` do not; a late one gives one wrong correction or aim
-  frame, which the next packet overwrites.
+- **Unreliable streams drop reordered packets, by three hand-rolled shapes and one helper.** The NPC
+  bulk (by `server_tick`, `last_tick` in `mirror/xrr_mirror_apply.cpp`), `PHYS_STATE_BULK`
+  (`sync/xrr_physics_sync.cpp`), `CORPSE_POSE` (`sync/xrr_corpse_sync.cpp`), `VEHICLE_STATE`
+  (`xrr_kin_push`, `take_state`), `HELI_STATE` (by its host stamp, `xrr_handle_heli_state`) and
+  `PLAYER_STATE` (`CXrrPeerAvatar::accept_state_seq`) each compare by hand. `ARTIFACT_POS`,
+  `MOUNTED_GUN_STATE`, `PEER_DISGUISE_INPUT` and `DISGUISE_SUSPICION` carry the sender's
+  `Device.dwTimeGlobal` and use `XrrStampGate` (`net/xrr_host_clock.h`), which counts a stamp as
+  stale only within `REORDER_WINDOW_MS` behind, so a sender with another clock re-seeds it †. The
+  older streams are not moved onto it.
 - **The NPC bulk stretches emit intervals under overload.** Past `XRR_EXTRACT_CEIL` extractions or a full
   packet (`ai/xrr_ai_broadcast.*`), every NPC's interval grows by the same factor (roughly, with
   several peers), latest first

@@ -4,6 +4,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_dispatch_ctx.h"
+#include "../net/xrr_host_clock.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lifetime.h"
@@ -24,6 +25,8 @@ struct MountedGunLevelState
 {
     // id → time of the last snapshot that had the replayed gun firing.
     xr_hash_map<u16, u32> firing;
+    // Per gun: its author changes with the driver, and each author stamps by its own clock.
+    xr_hash_map<u16, XrrStampGate> heard;
     u32 emit_accum = 0;
 };
 static XrrPerLevel<MountedGunLevelState> s_level;
@@ -73,6 +76,7 @@ void xrr_on_car_weapon_destroy(u16 id)
     erase_id(s_guns, id);
     erase_id(s_host_level->replayed, id);
     s_level->firing.erase(id);
+    s_level->heard.erase(id);
 }
 
 bool xrr_local_actor_mans(CHolderCustom* holder)
@@ -112,7 +116,9 @@ void xrr_mounted_gun_host_tick(XrrHost& host, u32 dt_ms)
     if (!g_pGameLevel || s_guns.empty()) return;
 
     XrrWriter writer;
-    writer.w_u8(0);  // count placeholder
+    writer.w_u32(Device.dwTimeGlobal);
+    const size_t count_off = writer.buf.size();
+    writer.w_u8(0);
     u8 count = 0;
 
     for (u16 id : s_guns)
@@ -128,7 +134,7 @@ void xrr_mounted_gun_host_tick(XrrHost& host, u32 dt_ms)
     }
 
     if (count == 0) return;
-    writer.buf[0] = count;
+    writer.buf[count_off] = count;
     host.net.send_rpc_all_unreliable(XrrMsgType::MOUNTED_GUN_STATE, writer.buf);
 }
 
@@ -146,14 +152,16 @@ void xrr_mounted_gun_peer_tick(XrrPeer& peer, u32 dt_ms)
     if (!car || car->SeatOf(actor) != 0 || !car->xrr_weapon_state(firing, heading, pitch)) return;
 
     s_writer.buf.clear();
+    s_writer.w_u32(Device.dwTimeGlobal);
     s_writer.w_u8(1);
     write_gun(s_writer, car->ID(), firing, heading, pitch);
     peer.net.send_to_host_unreliable(XrrMsgType::MOUNTED_GUN_STATE, s_writer.buf);
 }
 
 // False drops the snapshot.
-static bool read_gun_count(XrrReader& rd, u8& count)
+static bool read_gun_head(XrrReader& rd, u32& stamp, u8& count)
 {
+    stamp = rd.r_u32();
     count = rd.r_u8();
     if (!rd.good() || !g_pGameLevel) return false;
 
@@ -195,8 +203,9 @@ static bool replay_gun(CCar* car, const GunEntry& gun, u32 now)
 
 void xrr_handle_mounted_gun_state(XrrUp& up)
 {
-    u8 count;
-    if (!read_gun_count(up.rd, count)) return;
+    u32 stamp;
+    u8  count;
+    if (!read_gun_head(up.rd, stamp, count)) return;
     const u32 now = Device.dwTimeGlobal;
     xr_vector<u16>& replayed = s_host_level->replayed;
     for (u8 i = 0; i < count; ++i)
@@ -207,6 +216,8 @@ void xrr_handle_mounted_gun_state(XrrUp& up)
         CCar* car = car_of(gun.id);
         // Only the player driving that car aims its gun; a lost seat race ends here.
         if (!car || !xrr_vehicle_sender_drives(up.host, up.sender, car)) return;
+        // Neither applied nor relayed: the relay carries the driver's stamp unchanged.
+        if (!s_level->heard[gun.id].accept(stamp)) return;
         if (!replay_gun(car, gun, now)) continue;
 
         if (std::find(replayed.begin(), replayed.end(), gun.id) == replayed.end())
@@ -218,13 +229,15 @@ void xrr_handle_mounted_gun_state(XrrUp& up)
 
 void xrr_handle_mounted_gun_state(XrrDown& down)
 {
-    u8 count;
-    if (!read_gun_count(down.rd, count)) return;
+    u32 stamp;
+    u8  count;
+    if (!read_gun_head(down.rd, stamp, count)) return;
     const u32 now = Device.dwTimeGlobal;
     for (u8 i = 0; i < count; ++i)
     {
         GunEntry gun;
         if (!read_gun(down.rd, gun)) return;
+        if (!s_level->heard[gun.id].accept(stamp)) continue;
         replay_gun(car_of(gun.id), gun, now);
     }
 }
@@ -258,7 +271,7 @@ void xrr_mounted_gun_replay_tick()
     }
 }
 
-// No clear: both containers are level state and reset after this step.
+// No clear: the containers are level state and reset after this step.
 void xrr_mounted_gun_end_level()
 {
     for (u16 id : s_host_level->replayed)

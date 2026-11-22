@@ -541,7 +541,7 @@ streamed. Two channels do it; cars have a third ([vehicle_sync.md](vehicle_sync.
 | Body | Host sender | Peer receiver |
 |---|---|---|
 | Physics prop, loose item, off-path artefact | `XrrPhysBroadcast::on_host_tick` (`PHYS_STATE_BULK`) | `xrr_handle_phys_state_bulk` → the kinematic ring (`xrr_kin_push`), played by `apply_kinematic_interp` |
-| Path artefact | `xrr_artifact_pos_host_tick` (`ARTIFACT_POS`, `sync/xrr_artifact_sync.cpp`) | `xrr_handle_artifact_pos`: the peer simulates it and is corrected |
+| Path artefact | `xrr_artifact_pos_host_tick` (`ARTIFACT_POS`, `sync/xrr_artifact_sync.cpp`) | `xrr_handle_artifact_pos`: the peer simulates it and is corrected; an entry no newer than that artefact's last taken one (`u32` host stamp, `XrrStampGate`) is dropped † |
 
 **What is a prop** (`is_physics_prop`, `sync/xrr_physics_sync.cpp`): a game object with an active
 physics shell and a sync item, not a creature, not a door. An artefact counts only parentless, and on

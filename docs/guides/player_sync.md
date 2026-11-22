@@ -812,7 +812,15 @@ vanilla disguise state is not restored on a peer. So:
 - The restore waits for the actor-update tick (`apply_pending_restore`), because vanilla seeds
   `default_comm` only at `actor_on_first_update`.
 - The host does not judge a restored disguise until this avatar's first `PEER_DISGUISE_INPUT`
-  (`disguise_input_seen`). The load-time item factor is 100, which would expose it at once.
+  (`disguise_input.seen`). The load-time item factor is 100, which would expose it at once.
+
+**Both unreliable disguise streams drop a reordered packet †.** `PEER_DISGUISE_INPUT` (`u32` peer
+stamp, `u8` item factor, `u8` spike) and `DISGUISE_SUSPICION` (`u32` host stamp, `u8` meter) carry
+the sender's `Device.dwTimeGlobal`. The receiver keeps an `XrrStampGate` (`net/xrr_host_clock.h`):
+per sender in `PeerPlayerData::disguise_input`, reset at each avatar incarnation in
+`restore_peer_session_state` (`player/xrr_peer_proxy.cpp`), and the peer's session state for the
+meter. The meter is sent only on a change, so a lost packet still leaves the bar stale until the
+next change.
 
 ## Wounded and rescue
 

@@ -114,9 +114,9 @@ XRR_MSG( PEER_VAR,                0, ANY,  "PEER_VAR"      )  // key→value sto
 // at the menu; they drain into the actor-state hold.
 XRR_MSG( PEER_PSTOR,              1, ANY,  "PEER_PSTOR"    )  // the peer's own pstor plus its m_data surrogate; sub-action first
 XRR_MSG( PEER_DISGUISE,           0, UP,   "PEER_DISG"     )  // the peer decides its proxy's community
-XRR_MSG( PEER_DISGUISE_INPUT,     0, UP,   "DISG_INPUT"    )  // the actor's half of the suspicion formula, 1 Hz while disguised
+XRR_MSG( PEER_DISGUISE_INPUT,     0, UP,   "DISG_INPUT"    )  // the actor's half of the suspicion formula, 1 Hz while disguised; unreliable, stamped
 XRR_MSG( DISGUISE_EXPOSE,         0, DOWN, "DISG_EXPOSE"   )  // an NPC saw through it; the peer runs the local expose half
-XRR_MSG( DISGUISE_SUSPICION,      0, DOWN, "DISG_SUSP"     )  // highest suspicion, so the vanilla bar reads true
+XRR_MSG( DISGUISE_SUSPICION,      0, DOWN, "DISG_SUSP"     )  // highest suspicion, so the vanilla bar reads true; unreliable, stamped
 XRR_MSG( DISGUISE_MIRROR,         0, DOWN, "DISG_MIRROR"   )  // cosmetic: one player's community on every other copy
 XRR_MSG( PEER_FACTION_CHANGE,     0, UP,   "PEER_FACTION"  )  // TRUE faction; the host persists and applies it
 XRR_MSG( HOST_FACTION_SET,        0, DOWN, "HOST_FACTION"  )  // host-delegated faction task
@@ -203,7 +203,7 @@ XRR_MSG( PEER_DESTROYABLE_HIT,    0, UP,   "DESTR_HIT"     )  // destroyable/exp
 XRR_MSG( DESTROYABLE_DESTROY,     0, DOWN, "DESTR_DEST"    )  // CDestroyablePhysicsObject or CBreakableObject
 XRR_MSG( EXPLOSIVE_EXPLODE,       0, DOWN, "EXPL_EXPL"     )
 XRR_MSG( PEER_MINE_PLANT,         0, UP,   "MINE_PLANT"    )  // trigger + blast stay host-authoritative
-XRR_MSG( ARTIFACT_POS,            0, DOWN, "ART_POS"       )  // unreliable, 5 Hz
+XRR_MSG( ARTIFACT_POS,            0, DOWN, "ART_POS"       )  // unreliable, 5 Hz, stamped
 XRR_MSG( ARTIFACT_REVEAL,         0, ANY,  "ART_REVEAL"    )
 XRR_MSG( DETECTOR_BEEP,           0, ANY,  "DET_BEEP"      )  // unreliable
 XRR_MSG( TELE_GRAB,               0, DOWN, "TELE_GRAB"     )
@@ -215,7 +215,7 @@ XRR_MSG( HELI_LIFECYCLE,          0, DOWN, "HELI_LIFE"     )  // DEATH and EXPLO
 XRR_MSG( PEER_HELI_HIT,           0, UP,   "HELI_HIT"      )
 
 // Mounted guns
-XRR_MSG( MOUNTED_GUN_STATE,       0, ANY,  "MGUN_ST"       )  // unreliable 10 Hz: active car weapons' firing flag + desired direction; host→all, or a manning peer→host→relay
+XRR_MSG( MOUNTED_GUN_STATE,       0, ANY,  "MGUN_ST"       )  // unreliable 10 Hz, author-stamped: active car weapons' firing flag + desired direction; host→all, or a manning peer→host→relay
 
 // Vehicles
 XRR_MSG( VEHICLE_SEAT,            0, ANY,  "VEH_SEAT"      )  // car id + occupant netid (0 = vacant, ~0 = refused, host→claimant) + seat (0 = driver); per seat: peer→host claim/exit, host→all edges
