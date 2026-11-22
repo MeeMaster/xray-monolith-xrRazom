@@ -880,9 +880,16 @@ with a second world entry, because a slip in reset code stays silent until re-en
   (`xrr_kin_push`, `take_state`), `HELI_STATE` (by its host stamp, `xrr_handle_heli_state`) and
   `PLAYER_STATE` (`CXrrPeerAvatar::accept_state_seq`) each compare by hand. `ARTIFACT_POS`,
   `MOUNTED_GUN_STATE`, `PEER_DISGUISE_INPUT` and `DISGUISE_SUSPICION` carry the sender's
-  `Device.dwTimeGlobal` and use `XrrStampGate` (`net/xrr_host_clock.h`), which counts a stamp as
-  stale only within `REORDER_WINDOW_MS` behind, so a sender with another clock re-seeds it †. The
-  older streams are not moved onto it.
+  `Device.dwTimeGlobal` and use `XrrStampGate` (`net/xrr_host_clock.h`), which drops any stamp no
+  newer than the newest it took, however late, and never re-seeds †. `Device.dwTimeGlobal` restarts
+  only with the process, so each gate's storage is reset wherever its author or that clock can
+  change: the peer's `ARTIFACT_POS` gates are level state and its `DISGUISE_SUSPICION` gate session
+  state, both on the host's clock; `PEER_DISGUISE_INPUT`'s is reset at each avatar incarnation in
+  `restore_peer_session_state`; the host's `MOUNTED_GUN_STATE` gate is per gun and driver, reset
+  when another player's snapshot passes the driver check and when the replay tick drops the gun
+  (`xrr_mounted_gun_replay_tick`). The host restamps what it relays on its own clock, strictly
+  ascending (`next_send_stamp`), so a peer's per-gun gate sees one clock †. The older streams are
+  not moved onto it.
 - **The NPC bulk stretches emit intervals under overload.** Past `XRR_EXTRACT_CEIL` extractions or a full
   packet (`ai/xrr_ai_broadcast.*`), every NPC's interval grows by the same factor (roughly, with
   several peers), latest first

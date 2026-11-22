@@ -26,19 +26,16 @@ XrrHostClock& xrr_host_clock();
 inline s32 xrr_ms_diff(u32 first, u32 second) { return static_cast<s32>(first - second); }
 
 // Receiver side of one sender-stamped unreliable stream: drops a packet no newer than the
-// newest accepted. Only a packet at most REORDER_WINDOW_MS behind counts as stale, so a stamp
-// from another clock (a new author, a restarted sender) re-seeds instead of being refused.
+// newest accepted, however late. It never re-seeds, so its owner must reset it wherever the
+// stream's author or that author's clock can change.
 struct XrrStampGate
 {
-    static constexpr s32 REORDER_WINDOW_MS = 1000;
-
     u32  newest_ms{ 0 };
     bool seen{ false };
 
     bool accept(u32 stamp)
     {
-        const s32 ahead = xrr_ms_diff(stamp, newest_ms);
-        if (seen && ahead <= 0 && ahead >= -REORDER_WINDOW_MS) return false;
+        if (seen && xrr_ms_diff(stamp, newest_ms) <= 0) return false;
         newest_ms = stamp;
         seen      = true;
         return true;

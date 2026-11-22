@@ -17,6 +17,7 @@
 static constexpr u32 EMIT_PERIOD_MS  = 100;
 static constexpr u32 FIRE_TIMEOUT_MS = 1000;
 static constexpr u8  FLAG_FIRING     = 0x1;
+static constexpr size_t STAMP_OFFSET = 1;  // type byte
 
 // Follows the car guns' spawn and destroy, not declared: a solo world after a session keeps them.
 static xr_vector<u16> s_guns;
@@ -25,20 +26,30 @@ struct MountedGunLevelState
 {
     // id → time of the last snapshot that had the replayed gun firing.
     xr_hash_map<u16, u32> firing;
-    // Per gun: its author changes with the driver, and each author stamps by its own clock.
+    // Peer: per gun, on the host's clock alone, as the host restamps what it relays.
     xr_hash_map<u16, XrrStampGate> heard;
     u32 emit_accum = 0;
 };
 static XrrPerLevel<MountedGunLevelState> s_level;
 
+struct DriverStream
+{
+    u64          driver = 0;
+    XrrStampGate gate;  // on this driver's clock
+};
+
 struct HostMountedGunLevelState
 {
     // Guns a peer driver's stream has activated here.
     xr_vector<u16> replayed;
+    xr_hash_map<u16, DriverStream> heard;
+    u32  sent_ms  = 0;
+    bool sent_any = false;
 };
 static XrrPerLevel<HostMountedGunLevelState> s_host_level;
 
-static XrrWriter s_writer;
+static XrrWriter     s_writer;
+static xr_vector<u8> s_relay;
 
 static CCar* car_of(u16 id)
 {
@@ -75,6 +86,7 @@ void xrr_on_car_weapon_destroy(u16 id)
 {
     erase_id(s_guns, id);
     erase_id(s_host_level->replayed, id);
+    s_host_level->heard.erase(id);
     s_level->firing.erase(id);
     s_level->heard.erase(id);
 }
@@ -105,6 +117,17 @@ u16 xrr_car_gun_shooter(CGameObject* car)
 
 // Network
 
+// Host: every snapshot it sends or relays. Strictly ascending, so two relays in one frame both pass
+// a peer's gate.
+static u32 next_send_stamp()
+{
+    HostMountedGunLevelState& state = *s_host_level;
+    const u32 now = Device.dwTimeGlobal;
+    state.sent_ms  = state.sent_any && xrr_ms_diff(now, state.sent_ms) <= 0 ? state.sent_ms + 1 : now;
+    state.sent_any = true;
+    return state.sent_ms;
+}
+
 void xrr_mounted_gun_host_tick(XrrHost& host, u32 dt_ms)
 {
     if (!host.net.has_active_peers()) return;
@@ -116,7 +139,7 @@ void xrr_mounted_gun_host_tick(XrrHost& host, u32 dt_ms)
     if (!g_pGameLevel || s_guns.empty()) return;
 
     XrrWriter writer;
-    writer.w_u32(Device.dwTimeGlobal);
+    writer.w_u32(next_send_stamp());
     const size_t count_off = writer.buf.size();
     writer.w_u8(0);
     u8 count = 0;
@@ -214,17 +237,24 @@ void xrr_handle_mounted_gun_state(XrrUp& up)
         if (!read_gun(up.rd, gun)) return;
 
         CCar* car = car_of(gun.id);
-        // Only the player driving that car aims its gun; a lost seat race ends here.
+        // Only the player driving that car aims its gun; a lost seat race and a former
+        // driver's late snapshot end here.
         if (!car || !xrr_vehicle_sender_drives(up.host, up.sender, car)) return;
-        // Neither applied nor relayed: the relay carries the driver's stamp unchanged.
-        if (!s_level->heard[gun.id].accept(stamp)) return;
+        DriverStream& stream = s_host_level->heard[gun.id];
+        // A seat swap can land inside one frame, before the replay tick drops the gun.
+        if (stream.driver != up.sender) stream = DriverStream{ up.sender };
+        if (!stream.gate.accept(stamp)) return;
         if (!replay_gun(car, gun, now)) continue;
 
         if (std::find(replayed.begin(), replayed.end(), gun.id) == replayed.end())
             replayed.push_back(gun.id);
     }
 
-    up.host.net.relay_player_state_to_all_except(up.conn, up.raw);
+    s_relay.assign(up.raw.begin(), up.raw.end());
+    const u32 relay_stamp = next_send_stamp();
+    for (u32 i = 0; i < 4; ++i)
+        s_relay[STAMP_OFFSET + i] = u8(relay_stamp >> (8 * i));
+    up.host.net.relay_player_state_to_all_except(up.conn, s_relay);
 }
 
 void xrr_handle_mounted_gun_state(XrrDown& down)
@@ -257,6 +287,8 @@ void xrr_mounted_gun_replay_tick()
         if (car && !xrr_car_gun_authority(car)) { ++i; continue; }
         if (car) car->Action(CCarWeapon::eWpnActivate, 0);
         firing.erase(id);
+        // The next driver may be the same player on a relaunched clock.
+        s_host_level->heard.erase(id);
         replayed.erase(replayed.begin() + i);
     }
 

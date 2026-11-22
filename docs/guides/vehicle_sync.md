@@ -406,11 +406,14 @@ Outside a session vanilla's shooter stays. A visual bullet still leaves its deca
   applied. A peer only ever sends one entry. Otherwise it applies the entries it has no authority
   over, records them in `replayed`, and relays the raw message to every other peer.
 - Any receiver drops a snapshot that waited more than 1 s in the queue, so one queued through a load
-  starts no phantom burst. Per gun it drops an entry no newer than the newest it took (`heard`, an
-  `XrrStampGate` per gun id in level state, erased at the gun's destroy) †. The host checks before the
-  relay, so a stale driver snapshot is neither applied nor relayed, and the relay carries the
-  driver's stamp unchanged. The gate counts a stamp as stale only within 1 s behind, so a new
-  author's clock (the driver changed) re-seeds it. Per entry it skips a missing car and a gun it has authority over; otherwise
+  starts no phantom burst. Per gun it drops an entry no newer than the newest it took, however late
+  (an `XrrStampGate`, erased at the gun's destroy) †. The host's gate is per gun and per driver
+  (`HostMountedGunLevelState::heard`), on that driver's clock: it is reset when another player's
+  snapshot arrives for the gun, and dropped in `xrr_mounted_gun_replay_tick` when the driver leaves,
+  since the next driver may be the same player on a relaunched clock. The host checks before the
+  relay, so a stale driver snapshot is neither applied nor relayed, and it restamps what it relays
+  with its own strictly ascending stamp (`next_send_stamp`), the one its own snapshots carry. A
+  peer's gate (`MountedGunLevelState::heard`) therefore sees the host's clock alone †. Per entry it skips a missing car and a gun it has authority over; otherwise
   it activates the gun, sets the direction and the fire state. A firing entry stamps
   `firing[id]`. Re-applying every snapshot is safe: `FireStart` sets `bWorking`, `FireEnd` clears
   it.
