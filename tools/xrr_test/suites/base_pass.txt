@@ -63,6 +63,10 @@ session_reentry
 save test_place
 host_solo_transition
 ---
+# Last in its world: it changes level twice.
+save test_place
+peer_transition_latch
+---
 # Alone in its world: the peer ends its own session in it.
 save 29
 lua_role_vocabulary
