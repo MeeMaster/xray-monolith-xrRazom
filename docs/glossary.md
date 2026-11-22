@@ -206,8 +206,8 @@ sender's netid from the connection, never from a payload. See
 
 **NPC stream (`ALIFE_NPC_STATE_BULK`)** — The host's per-tick (16 ms), unreliable delta of every
 relevant NPC's pose, movement, aim and flags (`AiStateMask` bits), one packet of at most 1100 bytes per
-peer, sent more often for what that peer can see. Discrete edges (planner, weapon, control-com) go
-reliably in `NPC_EDGE_BATCH`. See [the NPC stream](guides/npc_mirror_sync.md#the-npc-stream).
+peer, sent more often for what that peer can see. Discrete edges (planner, weapon change, weapon
+state, invulnerability, control-com) go reliably in `NPC_EDGE_BATCH`. See [the NPC stream](guides/npc_mirror_sync.md#the-npc-stream).
 
 **Online drain** — The peer's per-tick pass that switches queued mirrors online
 (`drain_pending_mirror_spawns`): outside precache frames, at most 4 per tick, each only once its destroy

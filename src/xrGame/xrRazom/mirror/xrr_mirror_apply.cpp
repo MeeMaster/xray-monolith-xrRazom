@@ -553,16 +553,19 @@ void xrr_handle_stalker_planner_edge(XrrDown& down)
     st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
 }
 
-static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 weapon_substate)
+static void apply_weapon_state_sync(CAI_Stalker* st, u8 weapon_state, u8 weapon_substate)
 {
-    if (weapon_state == 0) return;  // eIdle — handled by the FLAG_RELOAD falling edge
-
-    auto* st = smart_cast<CAI_Stalker*>(mon);
-    if (!st) return;
     CWeapon* weapon = smart_cast<CWeapon*>(st->inventory().ActiveItem());
     if (!weapon) return;
 
-    if (weapon_state == CWeapon::eReload)
+    // Ends only a puppeted reload, as the FLAG_RELOAD fall does: whatever else the
+    // mirror's weapon is in, its own machine leaves.
+    if (weapon_state == CWeapon::eIdle)
+    {
+        if (weapon->GetState() == CWeapon::eReload)
+            weapon->SetState(CWeapon::eIdle);
+    }
+    else if (weapon_state == CWeapon::eReload)
     {
         // Raw writes for the torso animation selector, not SwitchState: the weapon's
         // own reload machine would finish at once on the force-filled magazine.
@@ -570,10 +573,70 @@ static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 wea
         weapon->SetState(CWeapon::eReload);
         weapon->SetReloadState(weapon_substate);
     }
-    else if (weapon_state != CWeapon::eIdle)
+    else if (static_cast<u32>(weapon->GetState()) != static_cast<u32>(weapon_state))
+        weapon->SwitchState(weapon_state);
+}
+
+void xrr_send_npc_weapon_state_edge(CWeapon* weapon, u32 next_state)
+{
+    XrrHost* host = xrr_host();
+    if (!host) return;
+    // The held weapon only: the mirror applies the edge to its own active item.
+    CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(weapon->H_Parent());
+    if (!stalker || !stalker->g_Alive() || stalker->inventory().ActiveItem() != weapon) return;
+    const u16 npc_id = static_cast<u16>(stalker->ID());
+    if (host->net.dummies().is_dummy(npc_id)) return;
+
+    XrrWriter writer;
+    writer.w_u16(npc_id);
+    writer.w_u8(NSE_WEAPON_STATE);
+    writer.w_u8(static_cast<u8>(next_state));
+    writer.w_u8(static_cast<u8>(weapon->GetReloadState()));
+    host->net.ai_broadcast().queue_edge(*host, XrrMsgType::NPC_STATE_EDGE, writer.buf);
+}
+
+void xrr_on_npc_invulnerable_set(CCustomMonster* mon)
+{
+    XrrHost* host = xrr_host();
+    if (!host) return;
+    XrrWriter writer;
+    writer.w_u16(static_cast<u16>(mon->ID()));
+    writer.w_u8(NSE_INVULNERABLE);
+    writer.w_u8(mon->invulnerable() ? 1u : 0u);
+    host->net.ai_broadcast().queue_edge(*host, XrrMsgType::NPC_STATE_EDGE, writer.buf);
+}
+
+void xrr_handle_npc_state_edge(XrrDown& down)
+{
+    XrrReader& rd = down.rd;
+    const u16 npc_id = rd.r_u16();
+    const u8  kind   = rd.r_u8();
+    MirrorRegistry& mirrors = down.peer.net.mirrors();
+    switch (kind)
     {
-        if (static_cast<u32>(weapon->GetState()) != static_cast<u32>(weapon_state))
-            weapon->SwitchState(weapon_state);
+    case NSE_WEAPON_STATE:
+    {
+        const u8 state    = rd.r_u8();
+        const u8 substate = rd.r_u8();
+        if (!rd.good()) return;
+        auto* st = smart_cast<CAI_Stalker*>(mirrors.resolve_obj(npc_id));
+        if (st && st->g_Alive())
+            apply_weapon_state_sync(st, state, substate);
+        return;
+    }
+    case NSE_INVULNERABLE:
+    {
+        const bool on = rd.r_u8() != 0;
+        if (!rd.good()) return;
+        // A mirror still queued takes the value at its setup.
+        mirrors.note_invulnerable(npc_id, on);
+        if (auto* mon = smart_cast<CCustomMonster*>(mirrors.resolve_obj(npc_id)))
+            mon->set_invulnerable_direct(on);
+        return;
+    }
+    default:
+        Msg("![xrRazom][RPC] NPC_STATE_EDGE: unknown kind %u for npc %u — skipped", u32(kind), u32(npc_id));
+        return;
     }
 }
 
@@ -673,8 +736,6 @@ void xrr_apply_npc_state_bulk(XrrDown& down)
         float   torso_yaw { 0.f }, torso_pitch { 0.f };
         float   health    { 0.f };
         u8      flags     { 0 }, slot { 0xFF }, vtier { 0 };
-        u8      weapon_state { 0 }, weapon_substate { 0 };
-        u8      invulnerable { 0 };
         u8      torch_on  { 0 };
         bool    has_torch { false };
         u16     aim_target_host_id { 0xFFFF };
@@ -684,8 +745,6 @@ void xrr_apply_npc_state_bulk(XrrDown& down)
         if (mask & AI_AIM)   { torso_yaw = rd.r_f32(); torso_pitch = rd.r_f32(); }
         if (mask & AI_HEALTH){ health = rd.r_f32(); }
         if (mask & AI_FLAGS)         { flags = rd.r_u8(); slot = rd.r_u8(); vtier = rd.r_u8(); }
-        if (mask & AI_WEAPON_STATE)  { weapon_state = rd.r_u8(); weapon_substate = rd.r_u8(); }
-        if (mask & AI_INVULN)        { invulnerable = rd.r_u8(); }
         if (mask & AI_TORCH)         { torch_on = rd.r_u8(); has_torch = true; }
         if (mask & AI_AIM_TARGET)    { aim_target_host_id = rd.r_u16(); }
 
@@ -753,13 +812,6 @@ void xrr_apply_npc_state_bulk(XrrDown& down)
                 // Monsters have no weapon slots; the slot byte carries the ability code.
                 apply_monster_flags(mgr, bm, flags, /*ability=*/slot, vtier, npc_id);
         }
-
-        if (mask & AI_WEAPON_STATE)
-            apply_weapon_state_sync(mon, weapon_state, weapon_substate);
-
-        // The local setter refuses every write on a mirror.
-        if (mask & AI_INVULN)
-            mon->set_invulnerable_direct(invulnerable != 0);
 
         if ((mask & AI_AIM_TARGET) != 0)
         {

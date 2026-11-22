@@ -43,6 +43,13 @@ enum MonsterControlEdge : u8
     MCE_FAKE_DEATH_END   = 10,
 };
 
+// Sub-action of NPC_STATE_EDGE, after the u16 host id.
+enum NpcStateEdge : u8
+{
+    NSE_WEAPON_STATE = 0,  // u8 EWeaponStates being entered, u8 reload substate
+    NSE_INVULNERABLE = 1,  // u8 0/1
+};
+
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.
 // Only fields whose bit is set are present in the wire payload after (host_id, mask).
 enum AiStateMask : u16
@@ -55,10 +62,9 @@ enum AiStateMask : u16
                                // PLAYER_STATE: flags / slot / u32 mstate (actor Moving() bitfield).
     AI_TORCH         = 0x0020, // stalker-only: head-torch lit (u8 0/1), in every stalker entry.
                                // The peer lights the mirror's own torch, the host's item.
-    AI_WEAPON_STATE  = 0x0100, // weapon state machine (eReload, eFire, etc.) + reload substate
+    AI_WEAPON_STATE  = 0x0100, // PLAYER_STATE only: weapon state machine + reload substate
     PLAYER_RADIATION = 0x0200, // player-specific: radiation level (f32)
     PLAYER_LEAN      = 0x0400, // player-specific: torso roll (Q/E peek lean) — f32 radians
-    AI_INVULN        = 0x0800, // NPC invulnerability flag (u8 0/1) — mirrors engine invulnerable()
     PLAYER_VEL       = 0x2000, // player-specific: commanded acceleration despite the name
                                // (NET_SavedAccel, f32×3)
     PLAYER_PHYS      = 0x4000, // player-specific: SPHNetState linear_vel (f32×3) + quaternion

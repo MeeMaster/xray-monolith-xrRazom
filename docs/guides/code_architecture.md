@@ -104,8 +104,7 @@ xrRazom only `.cpp` files include it, never a header.
 
 **A widely included engine header declares its one bridge function itself** instead of including the
 bridge, so a bridge edit does not recompile everything that header reaches: `xrServer.h`
-(`xrr_lease_draw`), `CustomMonster_inline.h` (`xrr_peer_world`; `CustomMonster.h` ends by including it),
-`stalker_animation_manager_impl.h` (`xrr_peer_world_live`), `monster_state_attack_inline.h` and
+(`xrr_lease_draw`), `stalker_animation_manager_impl.h` (`xrr_peer_world_live`), `monster_state_attack_inline.h` and
 `bloodsucker_vampire_inline.h` (`xrr_is_player_dummy`), and `xrEngine/device.cpp`
 (`xrr_session_active`). Each copy must stay equal to the bridge's line. A copy that drifts fails the
 link, because MSVC's decorated names carry the parameters and the return type.
@@ -551,7 +550,7 @@ malformed if the handler read past its end. `dispatch_typed` skips HELLO, then r
    `MAP_MARK`, `MONEY_TRANSFER`, `TRANSITION_PENDING`, `PEER_PSTOR`, `PLAYER_NAME_CHANGE`, `MUTANT_LOOT`),
    and a sub-action on the wrong side logs there.
 
-`NPC_EDGE_BATCH` unpacks its three inner types itself and hands each entry an `XrrDown` with no
+`NPC_EDGE_BATCH` unpacks its four inner types itself and hands each entry an `XrrDown` with no
 connection. Older docs that say "the `dispatch_one` switch case" mean a case in one of these switches.
 
 ## The message table

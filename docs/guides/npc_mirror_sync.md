@@ -10,8 +10,8 @@ instead of repeating it. Paths are relative to `src/xrGame/xrRazom/` unless stat
 
 **In short:** the host runs every NPC's AI and streams what a peer needs to draw it. Pose, aim and
 flags go out per tick as an unreliable delta, one packet per peer, sent more often for what that peer
-can see. Discrete events (weapon changes, planner and control-com edges, shells fired) go out reliably
-to every peer. The peer feeds the stream into the engine's own interpolation and replays the events
+can see. Discrete events (weapon changes and states, invulnerability, planner and control-com edges,
+shells fired) go out reliably to every peer. The peer feeds the stream into the engine's own interpolation and replays the events
 through the engine's own weapon and control-com code. Every hit, in either direction, is judged on the
 host: a peer's shot on a mirror is relayed and echoed back, and the host's NPCs hit a peer's avatar for
 real. Monster attacks on a peer's avatar run on the host and reach that peer as effects. Talking to an
@@ -123,8 +123,7 @@ looks like a known NPC. Avatars are never tracked.
   weapon's section and the torch scan. Edges are detected against it, so each edge fires exactly once,
   whatever the number of peers.
 - **`PeerSentState`, per NPC and per peer:** what that peer last received (pose, yaw, aim, health,
-  flags with slot and velocity tier, weapon state, invulnerability, torch, aim target), plus its tick
-  and cone stamps. Deltas are computed against it.
+  flags with slot and velocity tier, torch, aim target), plus its tick and cone stamps. Deltas are computed against it.
 
 A per-peer entry is created the first time the NPC is due for that peer, and then sends the full mask.
 `prune_peer` drops a peer's entries at its disconnect, because a rejoin can reuse its netid.
@@ -152,8 +151,7 @@ used: the peer's receive thinning (the last 4 bulks per sender per frame, see
 both. Whether GNS can still split a NoNagle bulk with data queued before it has not been checked †.
 
 **What a full packet costs.** Up to 1,100 B × ~62 ticks ≈ 69 KB/s per peer. A dropped full packet loses
-more deltas, and the heartbeat does not carry `AI_WEAPON_STATE` or `AI_INVULN`, so a lost change of a
-still NPC waits for its next change. Under pressure `last_sent_tick` ages, so heartbeat resends grow
+more deltas, which the next change or the heartbeat repairs. Under pressure `last_sent_tick` ages, so heartbeat resends grow
 exactly when bytes are short.
 
 ### Reliable edges
@@ -162,11 +160,29 @@ The host queues these (`queue_edge`) into one `NPC_EDGE_BATCH` per frame:
 - `STALKER_PLANNER_EDGE`: the stalker planner's state, which drives the mirror's torso override;
 - `ALIFE_NPC_WEAPON_CHANGE`: the held weapon's section. The baseline starts empty, so the first
   extraction of an NPC arms its mirror;
+- `NPC_STATE_EDGE`, sub-action first (`NpcStateEdge`, `ai/xrr_ai_flags.h`):
+  - `NSE_WEAPON_STATE`: the state a live stalker's held weapon enters, with its reload sub-state;
+  - `NSE_INVULNERABLE`: a stalker's or a monster's invulnerability;
 - `MONSTER_CONTROL_EDGE`: a monster's control-com edges.
 
-The planner, weapon and control-begin edges are detected during extraction. The control-com end
-edges, the jump's grounding edge and the zombie's fake death are queued directly by the engine code
-that raises them (`xrr_send_monster_control_edge`).
+The planner, weapon-change and control-begin edges are detected during extraction. The others are
+queued by the engine code that makes the change:
+- the control-com end edges, the jump's grounding edge and the zombie's fake death:
+  `xrr_send_monster_control_edge`;
+- the weapon state: `CWeapon::SwitchState` → `xrr_on_weapon_state_switch` →
+  `xrr_send_npc_weapon_state_edge` (`mirror/xrr_mirror_apply.cpp`), every `SwitchState` of the held
+  weapon. A holster's `eHiding` bypasses it (`CWeapon::SendHiddenItem` writes the event itself); the
+  mirror's swap comes from `ALIFE_NPC_WEAPON_CHANGE`;
+- invulnerability: the `CCustomMonster::invulnerable` setter, only on a change →
+  `xrr_on_npc_invulnerable_set`. The host's own temporary writes around a relayed hit
+  (`set_invulnerable_direct`, `net/xrr_rpc_npc_hit.cpp`) send nothing.
+
+**A mirror that spawns later** takes its invulnerability from its online entry
+(`PendingMirrorSpawn::invulnerable`, filled by `xrr_fill_creature_record`) at setup
+(`drain_pending_mirror_setups`). An edge that arrives while the mirror's spawn or setup is still
+queued writes into the queued entry (`MirrorRegistry::note_invulnerable`), so the setup never
+applies an older value over it. The weapon state has no seed: the mirror spawns idle, and a reload
+already running shows through `FLAG_RELOAD` in the first `AI_FLAGS` ([known gaps](#known-gaps)).
 
 `XrrNetManager::flush_host_npc_edges` sends the batch to every ready peer (`send_rpc_all`), edges
 first, then [`NPC_SHOTS`](#weapon-fire-and-reload): a weapon drawn and fired in one frame must arrive in
@@ -295,15 +311,18 @@ carries at most 255 shells per NPC per frame.
 
 ### Reload
 
-Reload rides the unreliable bulk. On the peer, two functions in `mirror/xrr_mirror_apply.cpp` replay
-it:
-- `apply_firing_state` replays the `FLAG_RELOAD` edge: on the rise, raw `SetState(eReload)` +
-  `SetReloadState(eSubstateReloadBegin)` and a refill; on the fall, `SetState(eIdle)`;
-- `apply_weapon_state_sync` applies the `AI_WEAPON_STATE` field with the host's own reload sub-state.
+Reload reaches the mirror on two paths. On the peer, two functions in `mirror/xrr_mirror_apply.cpp`
+replay it:
+- `apply_firing_state` replays the `FLAG_RELOAD` bit of the unreliable bulk: on the rise, raw
+  `SetState(eReload)` + `SetReloadState(eSubstateReloadBegin)` and a refill; on the fall,
+  `SetState(eIdle)`;
+- `apply_weapon_state_sync` applies the reliable `NSE_WEAPON_STATE` edge
+  ([reliable edges](#reliable-edges)) with the host's own reload sub-state. Its `eIdle` ends a
+  puppeted reload, as the bit's fall does; any other state goes through `SwitchState` when the
+  mirror's weapon is not already in it.
 
 For reload, both use raw `SetState`, not `SwitchState`. Through `SwitchState`, the weapon's own reload
-machine would finish at once on the force-filled magazine. A dropped packet can miss a reload
-([known gaps](#known-gaps)).
+machine would finish at once on the force-filled magazine.
 
 ## Hits
 
@@ -1091,9 +1110,15 @@ timeout.
 
 ## Known gaps
 
-- **Reload rides the unreliable bulk.** A dropped or out-of-cone packet can miss a reload: the host
-  reloads, the peer's mirror does not. The fix is a reliable reload edge in `NPC_EDGE_BATCH`, as
-  `NPC_SHOTS` is for shells.
+- **Reload still has a second, unreliable path.** `FLAG_RELOAD` in `AI_FLAGS` replays the same reload
+  as the reliable `NSE_WEAPON_STATE` edge, with no ordering between them; each repairs what the other
+  leaves (a late bit by the next flags send, a late edge by the edge after it). Whether the bit's
+  replay can go once the edge has run in-game is not checked †.
+- **A mirror that spawns mid-reload gets no reload sub-state.** The online entry carries no weapon
+  state, so a tube reload already running starts from `eSubstateReloadBegin` (the `FLAG_RELOAD` rise).
+- **Weapon-state and invulnerability edges are not run in-game** †: the lost-packet case is scripted
+  for a monster's invulnerability only (`tools/xrr_test/tests/npc_state_edges.lua`; a stalker's
+  motivator rewrites a scripted flag from its logic), never for a reload.
 - **A short control action loses its begin edge.** One that starts and ends between two extractions of
   its NPC never sends its begin edge. Its end edge still arrives, and the peer ignores it.
 - **A heli hit on a peer is judged on the host.** The tracers the peer sees come from its mirror and

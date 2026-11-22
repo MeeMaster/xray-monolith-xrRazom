@@ -33,7 +33,9 @@ save test_place
 corpse_gates
 creature_mirror_fixes
 item_sync_gaps
+put_sell_put_back
 mirror_lifecycle
+npc_state_edges
 squad_rows
 squad_task_giver
 task_shadow

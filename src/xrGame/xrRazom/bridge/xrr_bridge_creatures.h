@@ -6,6 +6,7 @@
 class CObject;
 class CGameObject;
 class CEntityAlive;
+class CCustomMonster;
 class CControlAnimationBase;
 class CBaseMonster;
 class CAI_Stalker;
@@ -57,6 +58,9 @@ void xrr_on_npc_item_added(u16 npc_id, u16 item_id);
 
 // killer may be null.
 void xrr_on_entity_die(CGameObject* victim, CGameObject* killer);
+
+// Host only, after the CCustomMonster setter changed the flag.
+void xrr_on_npc_invulnerable_set(CCustomMonster* mon);
 
 // Crows are CEntity, not CEntityAlive, so they need their own seam.
 void xrr_on_crow_die(CGameObject* crow);

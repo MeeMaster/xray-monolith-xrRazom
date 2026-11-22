@@ -330,7 +330,7 @@ private:
 	bool m_invulnerable;
 
 public:
-	IC void invulnerable(const bool& invulnerable);
+	void invulnerable(const bool& invulnerable);
 	IC bool invulnerable() const;
 	IC void set_invulnerable_direct(bool v);  // xrRazom: network-authoritative write, bypasses local guards
 

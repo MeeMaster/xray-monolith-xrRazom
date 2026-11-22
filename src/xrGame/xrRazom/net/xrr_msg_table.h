@@ -139,7 +139,8 @@ XRR_MSG( NPC_HIT_PEER,            0, DOWN, "NPC_HIT_P"     )
 XRR_MSG( NPC_SHOTS,               0, DOWN, "NPC_SHOTS"     )  // exact shell counts per firing NPC, per tick
 XRR_MSG( MONSTER_CONTROL_EDGE,    0, DOWN, "MON_EDGE"      )  // every control-state edge on a mutant mirror
 XRR_MSG( STALKER_PLANNER_EDGE,    0, DOWN, "ST_PLAN"       )  // drives the mirror's torso override
-XRR_MSG( NPC_EDGE_BATCH,          0, DOWN, "NPC_EDGE_B"    )  // per-tick wrapper for the three reliable per-NPC edge messages
+XRR_MSG( NPC_STATE_EDGE,          0, DOWN, "NPC_ST_EDGE"   )  // sub-action first: the held weapon's SwitchState, or invulnerability
+XRR_MSG( NPC_EDGE_BATCH,          0, DOWN, "NPC_EDGE_B"    )  // per-tick wrapper for the four reliable per-NPC edge messages
 XRR_MSG( MONSTER_ABILITY_EFFECT,  0, DOWN, "MONST_ABIL"    )  // a special attack's effect on the peer's actor
 XRR_MSG( SOUND,                   0, DOWN, "SOUND"         )
 XRR_MSG( CORPSE_POSE,             0, DOWN, "CORPSE_POSE"   )  // ragdoll pose while awake, then one SETTLED frame

@@ -48,6 +48,7 @@
 #include "level_path_manager.h"
 #include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 // Lain: added
 #include "../xrEngine/IGame_Level.h"
@@ -105,6 +106,18 @@ CCustomMonster::CCustomMonster() :
 	m_already_dead = false;
 	m_invulnerable = false;
 	m_moving_object = 0;
+}
+
+void CCustomMonster::invulnerable(const bool& invulnerable)
+{
+	// xrRazom: a mirror's flag is the host's; only set_invulnerable_direct writes it.
+	// The peer's own [logic] condlist would evaluate against the peer's actor.
+	if (xrr_peer_world())
+		return;
+	if (m_invulnerable == invulnerable)
+		return;
+	m_invulnerable = invulnerable;
+	xrr_on_npc_invulnerable_set(this);  // xrRazom
 }
 
 CCustomMonster::~CCustomMonster()

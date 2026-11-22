@@ -170,12 +170,9 @@ struct AiEntityState
     u8      slot         { 0xFF };
     u8      vtier        { 0 };
     u8      planner_state{ u8(-1) };
-    u8      weapon_state { 0 };
-    u8      weapon_substate{ 0 };
     u16     aim_target_host_id { 0xFFFF };
     pcstr   weapon_section{ "" };
     bool    scripted     { false };
-    bool    invulnerable { false };
     bool    torch_on     { false };  // stalker head-torch deployed + lit (AI_TORCH)
 };
 
@@ -194,12 +191,6 @@ static void extract_stalker_state(CAI_Stalker* stalker, AiEntityState& out, u32 
     out.slot  = derive_slot_stalker(stalker);
 
     out.weapon_section = aw ? aw->object().cNameSect().c_str() : "";
-
-    if (weapon)
-    {
-        out.weapon_state    = static_cast<u8>(weapon->GetState() & 0xFF);
-        out.weapon_substate = static_cast<u8>(weapon->GetReloadState() & 0xFF);
-    }
 
     if (!out.scripted)
     {
@@ -527,12 +518,6 @@ static u16 compute_delta_mask(const AiEntityState& cur, const PeerSentState& pre
     // So a newly joined peer gets vtier without waiting for a 0→N transition.
     if ((mask & AI_POS) && cur.vtier > 0)
         mask |= AI_FLAGS;
-    u8 cur_invuln = cur.invulnerable ? 1u : 0u;
-    if (is_new || cur_invuln != prev.invulnerable)
-        mask |= AI_INVULN;
-    if (is_stalker && (is_new || cur.weapon_state != prev.weapon_state
-                     || cur.weapon_substate != prev.weapon_substate))
-        mask |= AI_WEAPON_STATE;
     if (is_new || cur.aim_target_host_id != prev.aim_target_host_id)
         mask |= AI_AIM_TARGET;
     if (is_stalker && (is_new || (cur.torch_on ? 1u : 0u) != prev.torch_on))
@@ -563,13 +548,6 @@ static void write_state_wire(XrrWriter& writer, u16 npc_id, u16 mask, const AiEn
         writer.w_u8(cur.slot);
         writer.w_u8(cur.vtier);
     }
-    if (mask & AI_WEAPON_STATE)
-    {
-        writer.w_u8(cur.weapon_state);
-        writer.w_u8(cur.weapon_substate);
-    }
-    if (mask & AI_INVULN)
-        writer.w_u8(cur.invulnerable ? 1u : 0u);
     if (mask & AI_TORCH)
         writer.w_u8(cur.torch_on ? 1u : 0u);
     if (mask & AI_AIM_TARGET)
@@ -586,9 +564,6 @@ static void update_cache(PeerSentState& prev, const AiEntityState& cur, u32 tick
     prev.flags          = cur.flags;
     prev.slot           = cur.slot;
     prev.velocity_tier  = cur.vtier;
-    prev.weapon_state   = cur.weapon_state;
-    prev.weapon_substate = cur.weapon_substate;
-    prev.invulnerable   = cur.invulnerable ? 1u : 0u;
     prev.torch_on       = cur.torch_on ? 1u : 0u;
     prev.aim_target_host_id = cur.aim_target_host_id;
     prev.last_sent_tick    = tick;
@@ -603,7 +578,6 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrHost& host, u32 host_id,
     AiSentState& prev = m_sent[host_id];
 
     cur.health       = mon->GetfHealth();
-    cur.invulnerable = mon->invulnerable() != 0;
     cur.pos          = mon->Position();
 
     CBaseMonster* bm = is_stalker ? nullptr : smart_cast<CBaseMonster*>(mon);

@@ -38,7 +38,7 @@ constexpr u32   XRR_SCOPE_SKIP            =  3;             // ~20 Hz in-scope
 
 // Receive-side thinning keeps only the last few bulks per sender per frame, so a
 // peer's per-tick payload must fit one chunk: an entry is written only while
-// this much room is left. Worst-case entry is 41 B.
+// this much room is left. Worst-case entry is 38 B.
 constexpr u32   XRR_MAX_ENTRY_BYTES       = 48;
 
 struct PeerSentState
@@ -51,9 +51,6 @@ struct PeerSentState
     u8      flags       { 0 };   // body_state_flags byte
     u8      slot        { 0xFF };
     u8      velocity_tier{ 0 };
-    u8      invulnerable  { 0 };       // last transmitted invulnerable() state
-    u8      weapon_state  { 0 };       // CWeapon::EWeaponStates (eIdle, eReload, eFire, etc.)
-    u8      weapon_substate { 0 };     // CWeapon::EWeaponSubStates (reload begin/process/end)
     u8      torch_on        { 0 };     // last transmitted head-torch on/off (stalker-only, AI_TORCH)
     u16     aim_target_host_id { 0xFFFF }; // sight target / monster enemy; 0xFFFF = none
     u32     last_sent_tick { 0 };      // heartbeat anchor (real wire sends only)
@@ -115,7 +112,8 @@ public:
     void flush_npc_shots(XrrHost& host);
 
     // Coalesces the tick's MONSTER_CONTROL_EDGE / STALKER_PLANNER_EDGE /
-    // ALIFE_NPC_WEAPON_CHANGE into one NPC_EDGE_BATCH. Dropped while there are no peers.
+    // NPC_STATE_EDGE / ALIFE_NPC_WEAPON_CHANGE into one NPC_EDGE_BATCH. Dropped
+    // while there are no peers.
     void queue_edge(XrrHost& host, XrrMsgType inner, const xr_vector<u8>& payload);
     void flush_edges(XrrHost& host);
 

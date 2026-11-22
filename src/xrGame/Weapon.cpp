@@ -2272,9 +2272,9 @@ void CWeapon::SwitchState(u32 S)
 
 	SetNextState(S);
 
-	// xrRazom: relays the local player's reload / bore edges to remote avatars. The GL toggle relays
-	// from CWeaponMagazinedWGrenade::OnStateSwitch, where the flip happens. Knife swings never reach
-	// FireStart (so no ACTOR_SHOTS), and light vs heavy pick different clips, so they relay here.
+	// xrRazom: relays a host NPC's held-weapon state, and the local player's reload, bore and knife
+	// edges (a swing never reaches FireStart, and light vs heavy pick different clips). The GL toggle
+	// relays from CWeaponMagazinedWGrenade::OnStateSwitch, where the flip happens.
 	xrr_on_weapon_state_switch(this, S);
 
 	if (CHudItem::object().Local() && !CHudItem::object().getDestroy() && m_pInventory && OnServer())

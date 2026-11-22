@@ -8,6 +8,7 @@
 #include "../player/xrr_player_manager.h"
 #include "../mirror/xrr_mirror_helpers.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "../mirror/xrr_mirror_apply.h"
 #include "../player/xrr_peer_avatar.h"
 #include "../player/xrr_player_sync.h"
 #include "../core/xrr_lua_call.h"
@@ -1308,6 +1309,8 @@ void xrr_send_local_weapon_state_edge(u8 state, u8 sub_state, u8 ammo_type,
 
 void xrr_on_weapon_state_switch(CWeapon* weapon, u32 next_state)
 {
+    xrr_send_npc_weapon_state_edge(weapon, next_state);
+
     const u32 cur = weapon->GetState();   // state being left
     bool relay_edge;
     switch (next_state)

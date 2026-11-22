@@ -67,6 +67,7 @@ void xrr_handle_peer_npc_hit_echo (XrrReader& rd);
 void xrr_apply_monster_ability_effect(XrrDown& down);
 void xrr_handle_monster_control_edge(XrrDown& down);
 void xrr_handle_stalker_planner_edge(XrrDown& down);
+void xrr_handle_npc_state_edge(XrrDown& down);
 
 // Console cvar: per-type inbound + outbound volume, dumped every 5 s.
 int g_xrr_rpc_stats = 0;
@@ -709,7 +710,7 @@ static void peer_receive_gift(XrrDown& down)
 
 // Inbound typed dispatch (main-thread only)
 
-// Only these three inner types: nested dispatch of an arbitrary type would bypass
+// Only these four inner types: nested dispatch of an arbitrary type would bypass
 // dispatch_typed's join-flow gating.
 static void xrr_handle_npc_edge_batch(XrrDown& down)
 {
@@ -742,6 +743,7 @@ static void xrr_handle_npc_edge_batch(XrrDown& down)
         {
         case XrrMsgType::MONSTER_CONTROL_EDGE:    xrr_handle_monster_control_edge(entry); break;
         case XrrMsgType::STALKER_PLANNER_EDGE:    xrr_handle_stalker_planner_edge(entry); break;
+        case XrrMsgType::NPC_STATE_EDGE:          xrr_handle_npc_state_edge(entry); break;
         case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE: xrr_handle_npc_weapon_change(entry); break;
         default:
             Msg("![xrRazom][RPC] NPC_EDGE_BATCH: unknown inner type 0x%02X — skipped", inner);
@@ -1014,6 +1016,7 @@ static void dispatch_residual_down(XrrMsgType type, XrrDown& down)
     case XrrMsgType::MUTANT_LOOT:          xrr_handle_mutant_loot(down); return;
     case XrrMsgType::MONSTER_CONTROL_EDGE: xrr_handle_monster_control_edge(down); return;
     case XrrMsgType::STALKER_PLANNER_EDGE: xrr_handle_stalker_planner_edge(down); return;
+    case XrrMsgType::NPC_STATE_EDGE:       xrr_handle_npc_state_edge(down); return;
     case XrrMsgType::HELI_STATE:           xrr_handle_heli_state(down.rd); return;
     case XrrMsgType::HELI_LIFECYCLE:       xrr_handle_heli_lifecycle(down.rd); return;
     case XrrMsgType::MOUNTED_GUN_STATE:    xrr_handle_mounted_gun_state(down); return;
