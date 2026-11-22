@@ -38,9 +38,16 @@ struct XrrHostTransition
     // Only one changer request is acted on per transition.
     bool in_flight() const { return m_phase == XrrTransitionPhase::Transitioning; }
 
-    // TRANSITION_PENDING fade notice. Peers set the latch too and never consume it.
-    void mark_notice_sent() { m_notice_sent = true; }
+    // TRANSITION_PENDING fade notice and the connection whose accept raised it (Invalid =
+    // the host's own). Peers set the latch too and never consume it.
+    void mark_notice_sent(HSteamNetConnection raiser) { m_notice_sent = true; m_notice_raiser = raiser; }
     bool consume_notice_sent() { const bool sent = m_notice_sent; m_notice_sent = false; return sent; }
+    bool consume_notice_sent_by(HSteamNetConnection raiser)
+    {
+        if (!m_notice_sent || m_notice_raiser != raiser) return false;
+        m_notice_sent = false;
+        return true;
+    }
 
     // Skips the next alife load's PeerDb sidecar reload after a transition with peers.
     bool consume_peerdb_keep_live() { const bool keep = m_peerdb_keep_live; m_peerdb_keep_live = false; return keep; }
@@ -74,8 +81,9 @@ private:
 
     XrrTransitionPhase m_phase{ XrrTransitionPhase::Steady };
 
-    bool m_notice_sent{ false };
-    bool m_peerdb_keep_live{ false };
+    bool                m_notice_sent{ false };
+    HSteamNetConnection m_notice_raiser{ k_HSteamNetConnection_Invalid };
+    bool                m_peerdb_keep_live{ false };
 
     xr_vector<XrrRawMessage>            m_deferred_client_ready;
     std::unordered_map<u64, u8>         m_client_ready_redirects;

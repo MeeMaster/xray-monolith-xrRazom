@@ -523,11 +523,17 @@ On the other machines a transition shows a fade and `level.disable_input()` from
 `OnTransitionPending`, with a 15 s real-time backstop and `OnTransitionCancel` on a refusal.
 The notice goes out at the Lua accept, before the request reaches any barrier: the host relays a
 peer's notice and fades itself (`handle_transition_pending`, `net/xrr_rpc_join.cpp`), and every send
-sets the host's latch (`XrrHostTransition::mark_notice_sent`). A refusal consumes the latch and, if a
-notice was out, sends the cancel: `xrr_level_change_refused` for the host's own change,
-`handle_peer_level_request` for a peer's request, which also lifts the host's own fade. A peer
-request refused because a transition is already in flight only clears the latch, since the reload
-follows anyway. After an accepted peer request the host's relay re-latches, and is consumed at once,
+sets the host's latch (`XrrHostTransition::mark_notice_sent`), recording whose accept raised it: the
+peer's connection, or none for the host's own. A refusal consumes the latch and, if a notice was out,
+sends the cancel: `xrr_level_change_refused` for the host's own change, whoever raised the latch;
+`handle_peer_level_request` for a peer's request, which also lifts the host's own fade, but only when
+that requester raised the latch (`consume_notice_sent_by`) †. A travel accept reaches its change
+level 3 s after its notice (`ChangeLevel` with an animation, `ui_sr_teleport`'s `OnMsgOk`), so in
+that window another player's refused request leaves the notice standing for the transition still to
+come †. The cancel is one broadcast, so when two players' accepts overlap only the latest raiser's
+refusal retracts it, and that un-fades both †. A peer request refused because a transition is already
+in flight only clears the latch, whoever raised it, since the reload follows anyway. After an accepted
+peer request the host's relay re-latches, and is consumed at once,
 so the next transition still announces itself (`tests/peer_transition_latch.lua`) †.
 
 ### Routes
