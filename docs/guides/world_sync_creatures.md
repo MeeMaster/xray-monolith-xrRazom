@@ -612,7 +612,8 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
 - **A root whose claim must wait is treated as final** and falls back to the hand-built record, with no
   inventory until its next online.
 - **Children of items are released and re-registered on every refresh.** Rare and harmless.
-- **Creature rows carry no attach tail,** so a torch lit before a join may stay off for the joiner.
+- **Creature rows carry no attach tail,** so an attach made before a join (a head torch, a hand prop)
+  is missing on the joiner's mirror until the host's next attach edge †. Never seen in play.
 - **`CSE_ALifeMonsterBase::on_spawn` is ungated on the peer** (`alife_monster_base.cpp`): it rolls the
   monster's inventory item and calls `spawn_item`. Its callers are `CALifeSimulatorBase::spawn_item` and
   two of the `create` overloads; the row and record paths and the gated Lua creates never reach it, but

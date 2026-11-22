@@ -322,18 +322,20 @@ the figures of §1.1:
 | 269 `g_pGameLevel` tests | not addressed | — |
 | 10 world-entry latches, the dispatcher holds | explicitly unchanged | §4.3 "Stays as the dispatcher's own holds" |
 | About 18 in-world predicates | not addressed | — |
-| 399 statics, 17 seams, the tick and reset lists | not addressed; `xrr_snapshot_emit` adds one more hand-kept list | §4.2 C4 |
+| 399 statics, 17 seams, the tick and reset lists | not addressed | — |
 | Lua role tests and `_G` scope flags | not addressed; A6 leaves the two Lua-only apply flags | §3.2 A6 "Does not close" |
 | About twenty hand-clocked queues | partly: the queues that wait for a record in transit | §4.2 C3, §4.3 |
 | Per-handler direction, sender, relay, scope | addressed (E1, E2, A6) | §2, §3.2 |
 
-Three of its tracks add always-on state: the periodic digest (F.2), the pending-request table (E)
-and the per-peer frame epoch (H.1). By that design's own account the gaps E and F answer "have not
-been seen in play" (§6).
+That design first proposed three pieces of always-on state: a periodic digest (F.2), a
+pending-request table (E) and a per-peer frame epoch (H.1). All three are withdrawn there: drift is
+fixed at its two proven causes, the host's change to the world answers an intent, and the epoch is
+an echo in two messages.
 
 ### 2.2 Corrections owed to that design
 
 Each was checked against the tree; ✓ marks the ones read twice, by an audit and again by hand.
+All eleven are now folded into that design; the line after each arrow says what it became.
 
 1. **C3's "one park owned by the row" misclassifies the queues it folds.** ✓ Seven of the fourteen
    rows in §4.3's first table wait for the online *object*, not for a record in transit:
@@ -341,46 +343,64 @@ Each was checked against the tree; ✓ marks the ones read twice, by an audit an
    (`sync/xrr_item_facts_peer.cpp`), the role-spot park tests `Level().Objects.net_Find`
    (`sync/xrr_pda_role.cpp`), and so does the zone-state park. The pin and the bone attach have no
    field on the record. Only the stash park waits for the record.
+   → C3 and §4.3 there sort the queues into six that wait for a record and eight that wait for
+   the object.
 2. **The per-peer frame epoch (E5 amended) breaks the one-packet fan-out.** ✓
    `XrrRpcDispatcher::broadcast_reliable` builds one packet for every recipient, and a `RAW_*`
    relay forwards bytes unchanged; a host-stamped per-peer epoch makes both per-recipient, and
    under `PACKED` it recompresses per recipient.
+   → The frame field is rejected there; the epoch is an echo on the two peer-to-host rows that
+   need it.
 3. **H.1's "watermark deleted, boot cut unchanged" does not hold.** ✓
    `XrrRpcDispatcher::requeue_superseded_boot` writes `s_drop_all_seq`, and `peek_boot_message` and
    `take_boot_cut` filter on `is_dropped_by_watermark`.
+   → Track H keeps the watermark and the report discard: the epoch is an echo.
 4. **A6 has no goodwill re-share to delete.** ✓ The fan-out is `share_with_peers`, run from the
    write hook `xrr_on_community_goodwill_written` for every shared write on the host's actor,
    host-originated ones included; peers receive `RELATION_SYNC`, not a relay. A `HANDLER` row
    deletes no handler code by definition.
+   → The fan-out is described as the write hook, and A6 says its template closes no gap.
 5. **§3.1 and A2 disagree on `ITEM_INTENT`.** §3.1 lists add / remove / mutate as upward facts;
    A2 makes every `ITEM_INTENT` an answered, pessimistic intent, which overturns the standing
    decision in [item_sync.md](../../guides/item_sync.md) that those three are a peer's report on its
    own inventory. "Round trips are judged fine in play" cannot have been judged for operations that
    are optimistic today.
+   → Settled. Add / remove / mutate stay upward facts. Take, give and drop are intents, routed:
+   the peer moves nothing, and the host's fact is the answer and reaches the sender. A put and a
+   sell stay local-first with a put-back on refusal: the `REMOVE` behind them is deleted, and
+   every refusal arm answers with `xrr_restate_item_to_sender`.
 6. **A4's premise fails for `_G.alife_create`.** The peer replacement forwards the sleeping-bag
    deploy and returns a stub id that `item_tent` dereferences, and the arena teleport re-wraps it;
    it does more than restate the engine gate.
+   → Folded into A4.
 7. **A5's inventory is incomplete.** An acting-player Lua global already exists
    (`_G.xrr_quest_accept_conn`, read in six files), and ten mod-patch sites call
    `XrrPlayerIdentityCall` per verb. `call_with_player_identity` swaps `db.actor` for the whole
    call, so callbacks fired inside the three entries do not "run unswapped".
+   → Folded into A5.
 8. **One `xrr_snapshot_emit(peer)` cannot be "what the join calls"** without moving domains across
    the Phase A / Phase B boundary of `XrrPlayerManager::sync_join_all`, and the actor snapshot rides
    `WORLD_CREATE`.
+   → There is no emitter list: C1 there keeps the join's four points, and the whole join bundle
+   is already re-sent at every level transition.
 9. **Track order.** The observed gap that puts D first (a mirror stalling after a load) maps to no
    D gate; the nearest guide entry is the weapon-arm timeout, which C3 keeps. F's first commit
    (tasks) is blocked on open question 3. H.1 deletes the pending table's `LOAD_LEVEL` clear, which
    E builds, and the graph has no E–H edge.
+   → The order is decided there, by step rather than by whole track. E no longer leans on H: it
+   builds no pending table.
 10. **Stale references and counts.** §4.3 and §8 cite stages 11, 12, 14 and 16, which §6 no longer
     has. The routing primitives are 15, not "about fourteen", and `send_rpc_to_unreliable` does not
     exist (`send_rpc_to_conn_unreliable` does). The direct dispatcher sends are 28 in 17 files.
-    `sent_by` is 4 checks in 3 handlers. The echo guards come in 7 shapes, not 3 idioms. The
+    `sent_by` checks 5 messages. The echo guards come in 7 shapes, not 3 idioms. The
     semantics design's "about 120 rows and 100 patch files" is 68 replacements plus 8 callback
     unregistrations in `xrr_patch_client.apply()` and 86 patch files. §4.3 omits queues that
     [known-debt.md](../../known-debt.md) lists (the heli `s_pending`, `s_pending_blobs`, the TTL
     maps, `s_gear_inflight`) and files `m_pending_shots` and `m_deferred_equipped` under the wrong
     owner.
+    → Recounted and renamed there.
 11. **Stage 0 has not landed** (defects 1 and 2 of §1.4).
+    → It landed with T0, except its three-instance run.
 
 ### 2.3 Corrections owed to other docs
 
@@ -1380,16 +1400,17 @@ baseline run.
 
 - **A** is T0. **B** is T3.
 - **C.1** (arming the create gate at session begin) becomes a one-line fix once T5 lands: the gate
-  is armed while the peer phase is past `Connecting`, and `SetClientCreateGate` goes. It closes the
+  asks `xrr_peer()`, since no phase named `Connecting` exists, and `SetClientCreateGate` goes. It closes the
   window before `xrr_patch_client.apply()` runs, so it is a behaviour change and its own commit,
   not part of the move.
-- **C.2 to C.4, D, E, F, G and H** stay in that design. None of them is needed to make the layer
-  readable, each is a behaviour or wire change, and each needs the corrections of §2.2 first:
-  D.2 and D.3 need the queues re-sorted into "waits for the record" and "waits for the object";
-  E needs the `ITEM_INTENT` contradiction settled; F.2, the pending table and the frame epoch need
-  a gap seen in play, or a cheaper form (a snapshot re-sent at each transition instead of a
-  periodic digest, the host's fact as the only answer with one refusal row, an epoch echoed by the
-  two peer-to-host rows that need it).
+- **C.2 to C.5, D, E, F, G and H** stay in that design. None of them is needed to make the layer
+  readable, and each is a behaviour or wire change. The corrections of §2.2 are folded into it:
+  D.2 and D.3 work on the queues as re-sorted into "waits for the record" and "waits for the
+  object"; E's intents are decided (take, give and drop routed, a put and a sell local-first
+  with a put-back on refusal, the host's change to the world as the answer, no refusal message
+  added beyond a refused save, load or level request). The heavier forms are withdrawn
+  there: no periodic digest, no pending table, and the epoch is echoed by the two peer-to-host
+  rows that need it.
 
 ### 6.4 What the tree looks like after T1 to T8
 

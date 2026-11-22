@@ -410,8 +410,9 @@ field, `INV_F_ATTACHED`, sent host → peer only. It is never persisted (vanilla
   calls `xrr_on_npc_item_attach` (`sync/xrr_alife_send.cpp`) for a stalker owner, which broadcasts
   `ITEM_STATE(ATTACHED)`. Every caller lands there: `state_mgr` props, `sr_light`'s head torch,
   `xr_effects` detectors. `g_xrr_trace_prop_sync` traces it.
-- **Snapshot:** filled from the owner's attached list, so NPC snapshots carry the state and a mirror
-  joining mid-song shows the prop.
+- **Snapshot:** filled from the owner's attached list (`XrrItemSnapshot::from_item`). A join does not
+  carry it: a mirror's items arrive as creature rows, which have no attach flag
+  ([world_sync_creatures.md](world_sync_creatures.md#known-gaps)).
 - **Peer apply** (`xrr_apply_mirror_item_attached`, `sync/xrr_item_snapshot.cpp`, from `apply_to`): only
   for a live npc mirror parent, never an avatar (whose attachments follow its slots). It compares
   `owner->attached(itm)`, not `enabled()`.
@@ -589,7 +590,10 @@ A peer acts on items in two directions:
 - **Moves out of the peer's own inventory are done first, then reported.** `DROP`, `PUT` and `SELL`
   move the peer's own item, which it owns. The host then moves the avatar's copy and leaves the sender
   out of the resulting fact (`xrr_suppress_world_item` for a drop, `fact_exclude_conn` for put and
-  sell).
+  sell). The network design routes the drop as a gift is, with the host's fact as the answer, and
+  keeps a put and a sell local-first with a put-back on refusal
+  ([xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#32-rules),
+  rule A2); neither is built.
 - **Detach, unload and disassemble are requests.** Nothing changes locally; the answer comes back as
   facts (`ITEM_STATE`, or `ITEM_REMOVE` + `ITEM_SPAWN` when a scope detach swaps the weapon's section).
 - **A gift moves nothing on the giver** until the host's `ITEM_MOVE` returns.
@@ -1228,9 +1232,10 @@ still-spawning item, the item props timer) are in
 [world_sync_objects.md](world_sync_objects.md#known-gaps).
 
 Ids:
-- **A `DROP` for an id the host has already destroyed re-creates the item.** With no avatar-held entity
-  and nothing at the id, `xrr_promote_leased_id` adopts the free id. A host-side destroy of an avatar
-  item (a turn-in, a host script) racing the peer's drop would do it.
+- **A `DROP` for an id the host has already destroyed re-creates the item only at a leased id.**
+  `xrr_handle_player_item_drop` refuses an id the dropper neither leases nor reports, so a turn-in
+  racing the peer's drop is not re-created. An item at an id still leased to the dropper is promoted
+  again (`xrr_promote_leased_id`) †.
 - **A gear record can sit on a saved entity**: the after-load re-take logs it as taken and skips it each
   load (up to 8 lines), and nothing removes the record.
 - **The census samples only at session start**, so the id budget during a long session is not logged.
@@ -1244,10 +1249,18 @@ Possession:
 - **A host-issued move's client-side reactions are not silenced.** `xrr_verb_applying()` is
   call-scoped and the client events run a step later, so the mutation seams may report a host-issued
   move back. The host's `SLOT`/`PLACE` skip absorbs part of it.
-- **A drop whose transfer to the ground fails** leaves the dropper with an untracked copy: the paired
-  `REMOVE` destroys the avatar's entity (`xrr_handle_player_item_drop` logs it).
-- **`ADD` and `REMOVE` on the avatar do not check the section**: they act on whatever the avatar holds
-  at the id.
+- **A put or a sell the host refuses loses the item** †. The peer has already moved its copy, and the
+  paired `REMOVE` destroys the avatar's entity the host did not re-home: `xrr_apply_container_put` on
+  a container released a moment earlier, `xrr_host_process_sell` on an NPC that is gone. Deleting
+  that `REMOVE` and answering every refusal arm with `xrr_restate_item_to_sender` closes it (the
+  network design's rule A2).
+- **A drop the host cannot promote leaves the dropper with a ground copy the host does not track** †.
+  The "transfer failed" branch
+  `xrr_handle_player_item_drop` logs is not reachable: `xrr_avatar_holds_item` already guarantees
+  every precondition the transfer tests.
+- **A `REMOVE` with no PeerDb row for the id checks no section**: it names none, so it acts on
+  whatever the avatar holds at the id. `ADD`, and a `REMOVE` with a row, check the section the peer
+  named (`xrr_avatar_holds_item`).
 - **An `ADD` recorded before `CLIENT_READY`** (no avatar yet) is recorded without a promote.
 - **A mid-play bolt `ADD` never promotes**; only an inventory report does.
 - **`xrr_move_item`'s server-entity-to-world arm** writes position, node and game vertex but not the
@@ -1285,6 +1298,10 @@ Item data:
   re-attach fails `CanAttach` until the host's fact lands.
 
 Actions and loot:
+- **A trader buy the host refuses still costs the peer its money** †, and a second click on Buy
+  inside the 5 s in-flight window charges again. `UIInventory:TMode_Buy` (`ui_inventory.script`)
+  moves the whole sum after its item loop, whatever the host decides, and nothing wraps it. The
+  network design's rule A2 holds the money until the item's move is applied.
 - **A live NPC's weapon (a companion's inventory) has no unload or addon-detach channel.** On a peer
   `xrr_route_weapon_unload` and `xrr_route_container_addon_detach` refuse both with a log line and no
   feedback to the player; `weapon_addon_attach` is not routed at all †.
