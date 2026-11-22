@@ -325,6 +325,15 @@ weapon leaving its reload, and ends a puppeted one.
 The reload uses raw `SetState`, not `SwitchState`. Through `SwitchState`, the weapon's own reload
 machine would finish at once on the force-filled magazine.
 
+The raw write skips what leaving `eFire` normally does. The host can reload in the frame of its last
+shot, while the mirror is still firing the shells it queued, so `IsWorking()` stays set through the
+reload. During the reload that is wanted: the burst's last `NPC_SHOTS` can arrive after the reload
+edge, and with `IsWorking()` set the replay only lengthens the queue; with it clear the replay would
+restart the weapon and cut the reload at once. The edge that ends the reload then clears it
+(`CWeaponMagazined::FireEnd`), or each later replay would keep lengthening the queue of a weapon
+that is no longer in `eFire` and the mirror would never fire again. Shells queued across the reload
+are dropped.
+
 ## Hits
 
 Every hit is judged on the host. The engine half is in [Hits](../engine/actor-and-avatar.md#hits): the

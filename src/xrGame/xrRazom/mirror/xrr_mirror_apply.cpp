@@ -530,7 +530,14 @@ static void apply_weapon_state_sync(MirrorRegistry& mirrors, CAI_Stalker* st,
     // The host's weapon left its reload. An NPC_SHOTS replay may already have cut the
     // puppeted one into eFire, which the mirror's own machine leaves.
     else if (weapon->GetState() == CWeapon::eReload)
+    {
+        // A burst the reload cut into keeps IsWorking() through the raw writes, which
+        // holds the reload against late shots; left set, fire_mirror_shells would only
+        // lengthen a queue nothing fires.
+        if (CWeaponMagazined* magazined = smart_cast<CWeaponMagazined*>(weapon))
+            magazined->FireEnd();
         weapon->SetState(CWeapon::eIdle);
+    }
 }
 
 void xrr_send_npc_weapon_state_edge(CWeapon* weapon, u32 next_state)
