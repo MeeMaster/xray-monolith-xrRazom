@@ -510,11 +510,19 @@ void xrr_handle_stalker_planner_edge(XrrDown& down)
     st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
 }
 
-static void apply_weapon_state_sync(MirrorRegistry& mirrors, CAI_Stalker* st,
+static void apply_weapon_state_sync(MirrorRegistry& mirrors, CAI_Stalker* st, u16 weapon_id,
                                     u8 weapon_state, u8 weapon_substate)
 {
-    CWeapon* weapon = smart_cast<CWeapon*>(st->inventory().ActiveItem());
-    if (!weapon) return;
+    // Before the refusals below: a leave they drop must still end the hold.
+    if (weapon_state != CWeapon::eReload)
+        st->m_xrr_reload_weapon = u16(-1);
+
+    // The swap rides another path with no order against this edge: a reload of a weapon
+    // the mirror has not drawn yet is dropped, as eReload would pin the outgoing one's hide.
+    CInventory& inventory = st->inventory();
+    if (inventory.GetActiveSlot() != inventory.GetNextActiveSlot()) return;
+    CWeapon* weapon = smart_cast<CWeapon*>(inventory.ActiveItem());
+    if (!weapon || weapon->ID() != weapon_id) return;
 
     if (weapon_state == CWeapon::eReload)
     {
@@ -526,6 +534,7 @@ static void apply_weapon_state_sync(MirrorRegistry& mirrors, CAI_Stalker* st,
         // Cost: switch2_Reload never runs, so the mirror plays no reload sound.
         weapon->SetState(CWeapon::eReload);
         weapon->SetReloadState(weapon_substate);
+        st->m_xrr_reload_weapon = weapon_id;
     }
     // The host's weapon left its reload. An NPC_SHOTS replay may already have cut the
     // puppeted one into eFire, which the mirror's own machine leaves.
@@ -547,7 +556,7 @@ void xrr_send_npc_weapon_state_edge(CWeapon* weapon, u32 next_state)
     // Entering, stepping through or leaving a reload: shots ride NPC_SHOTS and a weapon
     // swap ALIFE_NPC_WEAPON_CHANGE, so no other state has a consumer on the mirror.
     if (next_state != CWeapon::eReload && weapon->GetState() != CWeapon::eReload) return;
-    // The held weapon only: the mirror applies the edge to its own active item.
+    // The held weapon only: the mirror applies the edge only while it holds the same one.
     CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(weapon->H_Parent());
     if (!stalker || !stalker->g_Alive() || stalker->inventory().ActiveItem() != weapon) return;
     const u16 npc_id = static_cast<u16>(stalker->ID());
@@ -558,6 +567,7 @@ void xrr_send_npc_weapon_state_edge(CWeapon* weapon, u32 next_state)
     writer.w_u8(NSE_WEAPON_STATE);
     writer.w_u8(static_cast<u8>(next_state));
     writer.w_u8(static_cast<u8>(weapon->GetReloadState()));
+    writer.w_u16(static_cast<u16>(weapon->ID()));
     host->net.ai_broadcast().queue_edge(*host, XrrMsgType::NPC_STATE_EDGE, writer.buf);
 }
 
@@ -584,10 +594,11 @@ void xrr_handle_npc_state_edge(XrrDown& down)
     {
         const u8 state    = rd.r_u8();
         const u8 substate = rd.r_u8();
+        const u16 weapon_id = rd.r_u16();
         if (!rd.good()) return;
         auto* st = smart_cast<CAI_Stalker*>(mirrors.resolve_obj(npc_id));
         if (st && st->g_Alive())
-            apply_weapon_state_sync(mirrors, st, state, substate);
+            apply_weapon_state_sync(mirrors, st, weapon_id, state, substate);
         return;
     }
     case NSE_INVULNERABLE:

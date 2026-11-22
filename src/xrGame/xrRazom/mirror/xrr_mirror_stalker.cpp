@@ -6,6 +6,8 @@
 #include "stalker_movement_manager_smart_cover.h"
 #include "stalker_animation_manager.h"
 #include "sight_manager.h"
+#include "Inventory.h"
+#include "Weapon.h"
 #include "Level.h"
 
 // Walk/Run comes from the wire's vtier (apply_stalker_flags), which can lag a stop by a
@@ -46,8 +48,26 @@ static void mirror_stalker_gait_stop(CAI_Stalker* stalker)
     }
 }
 
+// The raw reload state is not the weapon's own: a finished burst's queued idle switch or
+// a shot animation ending overwrites it. A burst being replayed is left to finish.
+static void hold_mirror_reload(CAI_Stalker* stalker)
+{
+    if (stalker->m_xrr_reload_weapon == u16(-1)) return;
+
+    CWeapon* weapon = smart_cast<CWeapon*>(stalker->inventory().ActiveItem());
+    if (!weapon || weapon->ID() != stalker->m_xrr_reload_weapon)
+    {
+        stalker->m_xrr_reload_weapon = u16(-1);
+        return;
+    }
+    if (weapon->GetState() != CWeapon::eReload && !weapon->IsWorking())
+        weapon->SetState(CWeapon::eReload);
+}
+
 static void mirror_stalker_after_inherited(CAI_Stalker* stalker)
 {
+    hold_mirror_reload(stalker);
+
     stalker->movement().m_body.current.yaw   = stalker->NET_Last.o_model;
     stalker->movement().m_body.target.yaw    = stalker->NET_Last.o_model;
     // The host's own head angles, never angles recomputed here from its sight target:

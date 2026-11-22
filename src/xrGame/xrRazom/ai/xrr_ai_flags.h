@@ -46,7 +46,7 @@ enum MonsterControlEdge : u8
 // Sub-action of NPC_STATE_EDGE, after the u16 host id.
 enum NpcStateEdge : u8
 {
-    NSE_WEAPON_STATE = 0,  // into or out of a reload: u8 EWeaponStates being entered, u8 reload substate
+    NSE_WEAPON_STATE = 0,  // into or out of a reload: u8 EWeaponStates being entered, u8 reload substate, u16 weapon id
     NSE_INVULNERABLE = 1,  // u8 0/1
 };
 

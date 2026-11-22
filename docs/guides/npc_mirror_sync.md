@@ -168,7 +168,7 @@ The host queues these (`queue_edge`) into one `NPC_EDGE_BATCH` per frame:
   extraction of an NPC arms its mirror;
 - `NPC_STATE_EDGE`, sub-action first (`NpcStateEdge`, `ai/xrr_ai_flags.h`):
   - `NSE_WEAPON_STATE`: a live stalker's held weapon entering, stepping through or leaving a reload,
-    as the state it enters and its reload sub-state;
+    as the state it enters, its reload sub-state and the weapon's id;
   - `NSE_INVULNERABLE`: a stalker's or a monster's invulnerability;
 - `MONSTER_CONTROL_EDGE`: a monster's control-com edges.
 
@@ -323,7 +323,12 @@ carries at most 255 shells per NPC per frame.
 
 Reload reaches the mirror on one path, the reliable `NSE_WEAPON_STATE` edge
 ([reliable edges](#reliable-edges)), applied by `apply_weapon_state_sync`
-(`mirror/xrr_mirror_apply.cpp`) †. An `eReload` edge refills the magazine when it starts the reload,
+(`mirror/xrr_mirror_apply.cpp`) †. The edge names its weapon, as vanilla's `GE_WPN_STATE_CHANGE`
+does. The weapon swap reaches the mirror on another path (`ALIFE_NPC_WEAPON_CHANGE`) with no order
+against this edge, so the mirror applies it only when the named weapon is its active item and no
+slot switch is running, the same refusal as the player avatar's `CXrrPeerAvatar::apply_weapon_state`;
+otherwise the edge is dropped and the reload animation is lost, instead of `eReload` pinning the hide
+of a weapon being put away †. An `eReload` edge refills the magazine when it starts the reload,
 then writes `SetState(eReload)` and the host's own reload sub-state. Any other state is the host's
 weapon leaving its reload, and ends a puppeted one.
 `FLAG_RELOAD` in an NPC's `AI_FLAGS` is never set; the bit belongs to the player stream.
@@ -331,7 +336,14 @@ weapon leaving its reload, and ends a puppeted one.
 The reload uses raw `SetState`, not `SwitchState`. Through `SwitchState`, the weapon's own reload
 machine would finish at once on the force-filled magazine.
 
-The raw write skips what leaving `eFire` normally does. The host can reload in the frame of its last
+The raw state is not the weapon's own, so the weapon's machine can overwrite it: a burst that
+finished a frame earlier has an idle switch still queued, and a shot animation that ends with no
+burst running switches to idle too. The mirror therefore remembers which weapon the host is
+reloading (`CAI_Stalker::m_xrr_reload_weapon`, set by the entering edge, cleared by the leaving one
+or when that weapon is no longer held) and `hold_mirror_reload` (`mirror/xrr_mirror_stalker.cpp`)
+puts `eReload` back each frame while no burst is being replayed.
+
+The raw write also skips what leaving `eFire` normally does. The host can reload in the frame of its last
 shot, while the mirror is still firing the shells it queued, so `IsWorking()` stays set through the
 reload. During the reload that is wanted: the burst's last `NPC_SHOTS` can arrive after the reload
 edge, and with `IsWorking()` set the replay only lengthens the queue; with it clear the replay would
