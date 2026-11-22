@@ -64,12 +64,20 @@ void host_handle_request(const XrrUp& up, XrrMapMarkOp op, const SMapMark& mark)
 
     // The owner is whoever placed the mark; an edit keeps it.
     CMapMarkManager& marks = MapMarks();
+    pcstr refused = nullptr;
     if (op == XrrMapMarkOp::REMOVE)
-        marks.remove(mark.id);
+    {
+        if (!marks.remove(mark.id)) refused = "remove: no such mark";
+    }
     else if (mark.id == 0)
-        marks.add(mark.level, mark.pos, mark.icon, mark.text.c_str(), mark.argb, from);
-    else
-        marks.change(mark.id, mark.icon, mark.text.c_str(), mark.argb);
+    {
+        if (!marks.add(mark.level, mark.pos, mark.icon, mark.text.c_str(), mark.argb, from))
+            refused = "add: board full or mark invalid";
+    }
+    else if (!marks.change(mark.id, mark.icon, mark.text.c_str(), mark.argb))
+        refused = "change: no such mark or bad icon";
+    if (refused)
+        Msg("![xrRazom][MapMark] mark %u from %llu refused, %s", mark.id, from, refused);
 }
 
 enum EFocusKind : u8 { FOCUS_NONE, FOCUS_TASK, FOCUS_MARK, FOCUS_OBJECT };

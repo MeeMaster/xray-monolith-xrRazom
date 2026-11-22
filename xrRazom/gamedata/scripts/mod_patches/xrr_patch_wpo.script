@@ -72,7 +72,11 @@ xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
         for _, name in ipairs(names) do
             if parts and parts[name] and parts[name] ~= -1 then held[#held + 1] = name end
         end
-        if #held == 0 then return end
+        if #held == 0 then
+            printf("[xrRazom][wpo] fieldstrip %s from %s: none of '%s' is fitted — refused",
+                   tostring(obj_id), tostring(sender), args)
+            return
+        end
         names = held
     end
 
@@ -103,7 +107,11 @@ xrr_use_intent.register(VERB_REPLACE, function(obj_id, state, args, sender)
     local field = str_explode(args, "|")
     local sec, pcon, prev = field[1], tonumber(field[2]), tonumber(field[4])
     local wpn = level.object_by_id(obj_id)
-    if not (sec and pcon and prev and wpn) then return end
+    if not (sec and pcon and prev and wpn) then
+        printf("[xrRazom][wpo] replace %s from %s: %s — refused", tostring(obj_id), tostring(sender),
+               wpn and ("bad args '" .. tostring(args) .. "'") or "weapon is gone")
+        return
+    end
 
     local parts = item_parts.get_parts_con(wpn)
     if not (parts and parts[sec]) then

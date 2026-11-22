@@ -30,7 +30,11 @@ end
 xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
     local al   = looter()
     local cont = level.object_by_id(obj_id)
-    if not (al and orig_handle_delete and cont) then return end
+    if not (al and orig_handle_delete and cont) then
+        printf("[xrRazom][autolooter] delete of %s from %s refused: container is gone",
+               tostring(obj_id), tostring(sender))
+        return
+    end
 
     local corpse = IsStalker(cont) and not cont:alive()
     if not (corpse or IsInvbox(cont)) or al.is_placable_stash(cont) then

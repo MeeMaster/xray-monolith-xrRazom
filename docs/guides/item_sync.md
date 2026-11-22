@@ -1214,6 +1214,8 @@ Host:
 - `container-put: … restated to the sender`, `trade-sell: … the sender's copy retired`: a refused
   put or sell put back (or retired, with no host entity) †.
 - `pickup: id … names nothing here — refused`, `id collision, ignored`: a ground pickup refused.
+- `drop: … names key …, not a shared id — refused`: a drop the host cannot tie to an entity, the
+  dropper's copy left untracked †.
 - `take: xrr_host_on_peer_item_take missing`: the item moved with no take callback.
 - `![xrRazom] container_mutate: refused item=… cont=… mask=…`: a container write with a wrong field,
   holder or parent.

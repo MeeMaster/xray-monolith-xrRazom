@@ -304,6 +304,8 @@ local function on_order(obj_id, state, args, sender)
             return
         end
     elseif op.needs_npc then
+        printf("[xrRazom][companion] order '%s' from %s needs one companion, not all — dropped",
+               args, tostring(sender))
         return
     end
 

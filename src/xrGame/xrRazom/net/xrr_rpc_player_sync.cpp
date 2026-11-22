@@ -562,7 +562,12 @@ void xrr_handle_player_item_drop(XrrUp& up)
 
     // Identity or nothing: a refused promotion leaves the dropper's copy untracked
     // rather than minting a second entity under a number it cannot reach.
-    if (item_id == u16(-1)) return;
+    if (item_id == u16(-1))
+    {
+        Msg("![xrRazom][possess] drop: %s from %llu names key %u, not a shared id — refused",
+            snap.section.c_str(), netid, shared_id);
+        return;
+    }
     if (xrr_server_entity(item_id))
     {
         xrr_restate_item_to_sender(item_id, snap.section.c_str(), static_cast<u32>(up.conn), "drop");

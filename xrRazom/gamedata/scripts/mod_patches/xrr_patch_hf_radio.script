@@ -455,11 +455,16 @@ function on_game_start()
         local wrapper = host_wrapper(id)
         if wrapper then control(wrapper, flag ~= 0 and "action_radio_v_up" or "action_radio_v_down") end
     end)
-    xrr_use_intent.register("hf:radio_channel", function(id, _, args)
+    xrr_use_intent.register("hf:radio_channel", function(id, _, args, sender)
         if type(args) ~= "string" then return end
         local program, intermission = args:match("^([^|]+)|([^|]+)$")
         local ch = program and channel_for(program, intermission)
-        local wrapper = ch and host_wrapper(id)
+        if not ch then
+            printf("![xrRazom][hf-radio] channel '%s' on %s from %s refused: no such channel",
+                   args, tostring(id), tostring(sender))
+            return
+        end
+        local wrapper = host_wrapper(id)
         if wrapper then control(wrapper, "action_radio_ch", ch) end
     end)
 

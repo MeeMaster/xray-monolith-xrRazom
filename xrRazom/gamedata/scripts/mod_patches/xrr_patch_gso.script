@@ -16,7 +16,11 @@ local function gso() return grok_stashes_on_corpses end
 
 xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
     local npc = level.object_by_id(obj_id)
-    if not (orig_npc_on_use and npc and IsStalker(npc)) then return end
+    if not (orig_npc_on_use and npc and IsStalker(npc)) then
+        printf("[xrRazom][gso] stash roll on %s from %s refused: not a stalker here",
+               tostring(obj_id), tostring(sender))
+        return
+    end
     orig_npc_on_use(npc)
 end)
 

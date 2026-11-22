@@ -82,6 +82,9 @@ local function host_spawn(_, _, args, sender_netid)
         local section = fields[i]
         if section:find("^dropper_") and SYS_GetParam(0, section, "visual") then
             host_spawn_one(section, pos, lvid, gvid)
+        else
+            printe("![xrRazom][dropper] from %s: '%s' is not a dropper model — refused",
+                tostring(sender_netid), section)
         end
     end
 end
