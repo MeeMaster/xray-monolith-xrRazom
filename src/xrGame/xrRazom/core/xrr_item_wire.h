@@ -46,7 +46,7 @@ enum XrrInvRemoveReason : u8
 {
     XRR_INV_RM_CONSUMED    = 0,  // eatable husk / addon absorbed into a weapon
     XRR_INV_RM_DEPLETED    = 1,  // emptied ammo box, degraded-to-zero, alife release
-    XRR_INV_RM_TRANSFERRED = 2,  // moved to another owner (drop / container / trade / gift)
+    XRR_INV_RM_TRANSFERRED = 2,  // moved out by a drop, a gift or a host-stated move
 };
 
 // Field-mask bits for the ITEM_INTENT MUTATE payload; the values are wire format.

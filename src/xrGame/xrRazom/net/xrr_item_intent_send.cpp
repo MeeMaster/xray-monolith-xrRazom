@@ -225,10 +225,13 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
         return;
     }
 
-    // Moves to another owner: the channel that moved it already carries the move.
+    // A put or a sell: the intent moves the host's copy, and a refusal restates it to us,
+    // so a REMOVE here would destroy a refused item. Grounded instead, a script dropped
+    // the item right after a take marked it, and the avatar's copy goes.
     if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id))
     {
-        send_inv_item_remove(*peer, peer_item_id, XRR_INV_RM_TRANSFERRED);
+        if (xrr_server_entity(obj_id)->ID_Parent == u16(-1))
+            send_inv_item_remove(*peer, peer_item_id, XRR_INV_RM_TRANSFERRED);
         return;
     }
 

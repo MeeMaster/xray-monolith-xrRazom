@@ -47,9 +47,18 @@ void xrr_on_container_item_arrived(u16 container_id, u16 item_id);
 void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn = 0);
 
 // An intent named an item the host does not hold where the sender thinks: the sender
-// alone gets the item's truth, a MOVE to where it is or a RETIRE of its copy.
+// alone gets the item's truth, a MOVE to where it is or a RETIRE of its copy. True
+// when that MOVE puts the item back in the sender's own inventory.
 // Contention is not this: the mover's own broadcast already reaches the sender.
-void xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam);
+bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam);
+
+// The sender's PeerDb row for an item that left its inventory with no transfer out of
+// its avatar.
+void xrr_forget_sender_item_row(u32 sender_conn, u16 item_id);
+
+// A refused put or sell, which the sender applied first: restated, and the row goes
+// unless the item is back in the sender's inventory.
+void xrr_put_back_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam);
 
 // Sends `src` as received, never re-read from the entity: the host's capture would
 // name none of the peer's m_data entries and wipe them on every other machine.

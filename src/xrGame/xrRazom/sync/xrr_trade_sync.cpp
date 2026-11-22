@@ -171,12 +171,16 @@ void xrr_host_process_buy(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& snap
 {
     if (!g_pGameLevel) return;
 
+    // The buyer moved nothing, so a refusal's restate only re-arms its next click.
+    const u32 buyer_conn = static_cast<u32>(buyer);
     const u16 npc_id = static_cast<u16>(npc_host_id);
     CObject* obj = Level().Objects.net_Find(npc_id);
-    if (!obj) return;
-
-    CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
-    if (!owner) return;
+    CInventoryOwner* owner = obj ? smart_cast<CInventoryOwner*>(obj) : nullptr;
+    if (!owner)
+    {
+        xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(), buyer_conn, "trade-buy");
+        return;
+    }
 
     const bool can_move = buyer_avatar_id != u16(-1);
 
@@ -189,9 +193,9 @@ void xrr_host_process_buy(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& snap
         {
             Msg("[xrRazom][companion] trade-buy: %s(%u) is not assigned to companion %u — refused",
                 snap.section.c_str(), id, npc_id);
+            xrr_restate_item_to_sender(id, snap.section.c_str(), buyer_conn, "trade-buy");
             return;
         }
-        // The buyer predicted nothing, so a failure refuses rather than destroys.
         if (can_move && xrr_transfer_item(id, buyer_avatar_id, nullptr, nullptr))
         {
             companion_item_hook("xrr_companion_item_moved", npc_id, id, false);
@@ -200,14 +204,14 @@ void xrr_host_process_buy(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& snap
         Msg("![xrRazom][possess] trade-buy: %s(%u) -> avatar %u REFUSED (%s) — "
             "nothing moved anywhere", snap.section.c_str(), id, buyer_avatar_id,
             can_move ? "transfer failed" : "avatar not materialised");
+        xrr_restate_item_to_sender(id, snap.section.c_str(), buyer_conn, "trade-buy");
         return;
     }
 
     Msg("![xrRazom][possess] trade-buy: id %u (%s) unresolved in npc %u (cause %u)",
         snap.item_id, snap.section.c_str(), npc_id, u32(cause));
     if (xrr_item_resolve_diverged(cause))
-        xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(),
-                                   static_cast<u32>(buyer), "trade-buy");
+        xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(), buyer_conn, "trade-buy");
 }
 
 // Host: process peer sell
@@ -217,12 +221,23 @@ void xrr_host_process_sell(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& sna
 {
     if (!g_pGameLevel) return;
 
+    if (snap.item_id == u16(-1))
+    {
+        Msg("![xrRazom][possess] trade-sell: %s named no id — refused, nothing spawned",
+            snap.section.c_str());
+        return;
+    }
+
+    // The seller moved its copy before asking, so every refusal below restates it.
+    const u32 seller_conn = static_cast<u32>(seller);
     const u16 npc_id = static_cast<u16>(npc_host_id);
     CObject* obj = Level().Objects.net_Find(npc_id);
-    if (!obj) return;
-
-    CGameObject* go = smart_cast<CGameObject*>(obj);
-    if (!go) return;
+    CGameObject* go = obj ? smart_cast<CGameObject*>(obj) : nullptr;
+    if (!go)
+    {
+        xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), seller_conn, "trade-sell");
+        return;
+    }
 
     Fvector pos  = obj->Position();
     u32     lvid = go->ai_location().level_vertex_id();
@@ -231,40 +246,35 @@ void xrr_host_process_sell(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& sna
     // Gates only the transfer arm: promotion needs no avatar.
     const bool can_move = seller_avatar_id != u16(-1);
 
-    if (snap.item_id != u16(-1))
+    if (can_move && xrr_avatar_holds_item(seller_avatar_id, snap.item_id, snap.section.c_str()))
     {
-        if (can_move && xrr_avatar_holds_item(seller_avatar_id, snap.item_id, snap.section.c_str()))
+        if (xrr_transfer_item(snap.item_id, npc_id, nullptr, &snap,
+                              u32(-1), u16(-1), seller_conn))
         {
-            if (xrr_transfer_item(snap.item_id, npc_id, nullptr, &snap,
-                                  u32(-1), u16(-1), static_cast<u32>(seller)))
-            {
-                companion_item_hook("xrr_companion_item_moved", npc_id, snap.item_id, true);
-                return;
-            }
-            Msg("![xrRazom][possess] trade-sell: %s(%u) avatar %u -> npc %u FAILED — "
-                "nothing moved anywhere", snap.section.c_str(), snap.item_id,
-                seller_avatar_id, npc_id);
+            companion_item_hook("xrr_companion_item_moved", npc_id, snap.item_id, true);
             return;
         }
-        else
-        {
-            if (xrr_server_entity(snap.item_id))
-            {
-                xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(),
-                                           static_cast<u32>(seller), "trade-sell");
-                return;
-            }
-            // No entity behind the id: the peer minted this item itself. Other
-            // peers get it as a creation row.
-            CSE_Abstract* pse = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid, npc_id);
-            if (pse)
-                xrr_defer_item_props(pse->ID, snap);
-        }
+        Msg("![xrRazom][possess] trade-sell: %s(%u) avatar %u -> npc %u FAILED — "
+            "nothing moved anywhere", snap.section.c_str(), snap.item_id,
+            seller_avatar_id, npc_id);
+        xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), seller_conn, "trade-sell");
         return;
     }
 
-    Msg("![xrRazom][possess] trade-sell: %s named no id — refused, nothing spawned",
-        snap.section.c_str());
+    if (xrr_server_entity(snap.item_id))
+    {
+        xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), seller_conn, "trade-sell");
+        return;
+    }
+    // No entity behind the id: the peer minted this item itself. Other
+    // peers get it as a creation row.
+    if (CSE_Abstract* pse = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid, npc_id))
+    {
+        xrr_defer_item_props(pse->ID, snap);
+        xrr_forget_sender_item_row(seller_conn, pse->ID);
+        return;
+    }
+    xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), seller_conn, "trade-sell");
 }
 
 // Trade transfer suppression
