@@ -269,6 +269,13 @@ local function xrr_first_update_guard(binder, delta)
     end
 end
 
+-- The host refuses a peer's save or load silently while this rule is off.
+local function peer_save_load_allowed(what)
+    if xrr_travel_settings_authority.session_rule("allow_peer_save_load") then return true end
+    log("[xrRazom] peer " .. what .. " request not sent: the host's peer save/load is off")
+    return false
+end
+
 function on_game_start()
     xrr_patch_common.apply()
 
@@ -342,9 +349,15 @@ function on_game_start()
         if flags.ret then return end
         if XrrPeering then
             flags.ret = true
-            if db.actor then
+            if db.actor and peer_save_load_allowed("load") then
                 XrrPlayers():SendPeerLoadLastSaveRequest()
             end
         end
+    end)
+
+    -- POST: the last save gate, after the peer's own save-gating mods.
+    RegisterScriptCallbackPost("on_before_save_input", function(flags)
+        if flags.ret or not XrrPeering then return end
+        if not peer_save_load_allowed("save") then flags.ret = true end
     end)
 end

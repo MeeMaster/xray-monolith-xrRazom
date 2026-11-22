@@ -593,7 +593,10 @@ crash and keeps the frozen state. The test: in a session, let the host die, then
 ([Decisions](#decisions-that-stand)).
 
 **A peer's save is a request, gated twice.** A peer's F5 or save-dialog save first runs the peer's own
-`on_before_save_input` chain (`level_input`, `ui_main_menu`). Whatever reaches `CCC_ALifeSave::Execute`
+`on_before_save_input` chain (`level_input`, `ui_main_menu`). Its last handler, a
+`RegisterScriptCallbackPost` in `xrr_callbacks.script`, vetoes while the host's
+`allow_peer_save_load` rule (read through `session_rule`) is off and logs
+`peer save request not sent` †. Whatever reaches `CCC_ALifeSave::Execute`
 (`console_commands.cpp`) on a peer (those, F6, or a mod's `exec_console_cmd("save …")`, which runs no
 chain) sends `PEER_QUICKSAVE_REQUEST` (empty: the host answers the sending connection) and
 returns. The host (`handle_peer_quicksave_request`, `net/xrr_net_rpc.cpp`):
@@ -613,8 +616,9 @@ After a save, `HOST_GAME_SAVED` shows the native "Game saved" message on every p
 `RegisterScriptCallbackPost` and sends nothing when another handler already vetoed; the menu's "Last save"
 and an argument-less `load_last_save` (`CCC_LoadLastSave`) send the same `PEER_LOAD_LAST_SAVE_REQUEST`. A peer's
 `load <name>` (`CCC_ALifeLoadFrom`) is refused ("Load blocked"). The host refuses a settings denial silently,
-so `xrr_menu.script` `on_main_menu_init` greys out "Last save" on a peer while the host's
-`allow_peer_save_load` rule (read through `session_rule`) is off. F9 still sends the request.
+so the peer asks the host's `allow_peer_save_load` rule (read through `session_rule`) first:
+`xrr_menu.script` `on_main_menu_init` greys out "Last save" while it is off, and the F9 handler still
+vetoes but sends nothing, logging `peer load request not sent` (`tests/peer_save_load.lua`) †.
 
 **The peer's smart terrains keep only geometry.** `xrr_patch_client.script` replaces
 `se_smart_terrain:update` on a peer with one that keeps `dist_to_actor` and
@@ -1188,8 +1192,9 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 - **Lists, inputs and radios stay clickable on a locked panel** (MCM, difficulty, travel, session);
   sliders and checkboxes are disabled. A value holds where a gate sits behind the control: the
   difficulty setters, the overlay's write gate.
-- **Host-side save and load denials are silent on the peer.** A refusal on the setting or the cooldown,
-  or while the host is dead, logs on the host only.
+- **Host-side save and load denials are silent on the peer.** A refusal on the cooldown or while the
+  host is dead logs on the host only, and so does one on the setting for a request that skipped the
+  peer's own check of it: a typed or scripted `save`, the death screen's `load_last_save`.
 - **The host's `load_last_save` runs no load chain.** The peer's own load-gating mods do veto its F9.
 - **A nickname rejected for a `%`, `"` or stray space reads "already in use"**: it reuses
   `ui_xrr_nickname_taken`, since a new string needs all three locales.

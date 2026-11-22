@@ -1,10 +1,12 @@
 -- Host + peer: the peer's save and load requests.
 -- (load)   A load-gating mod's veto stops the peer's F9 request; without it the request
---          reaches the host (refused there by its own setting, so nothing reloads).
+--          reaches the host (refused there by its own setting, so nothing reloads). The
+--          setting is changed by console, never pushed, so the peer still holds "on".
 -- (save)   Two saves the host's save gate refuses, 1 s apart: both reach the gate (a
 --          refusal no longer spends the cooldown) and both refusals reach this peer.
 -- (accept) An accepted save starts the cooldown: a second one right after is throttled.
-local GO  = "xrr_t_sl_go"    -- host -> peer: "load", "save", "accept"
+-- (off)    With the rule off pushed to the peer, its F5 and F9 send nothing.
+local GO  = "xrr_t_sl_go"    -- host -> peer: "load", "save", "accept", "off"
 local ACK = "xrr_t_sl_ack"   -- peer -> host: the phase it finished
 
 -- flush() only asks the logger thread; the wait lets it write before the read. The
@@ -77,9 +79,16 @@ return {
             t.check(hits(t, mark, "PEER_QUICKSAVE_REQUEST throttled (cooldown)") == 1,
                     "accept: an issued save starts the cooldown",
                     hits(t, mark, "throttled (cooldown)") .. " throttled")
+
+            t.cmd("xrr_allow_peer_save_load off")
+            SendScriptCallback("on_option_change")
+            mark = run("off")
+            local sent = hits(t, mark, "PEER_QUICKSAVE_REQUEST") + hits(t, mark, "PEER_LOAD_LAST_SAVE_REQUEST")
+            t.check(sent == 0, "off: neither F5 nor F9 reached the host", sent .. " request lines")
         end)
         UnregisterScriptCallback("on_before_save_input", veto_save)
         t.cmd("xrr_allow_peer_save_load " .. onoff(saved_allow))
+        SendScriptCallback("on_option_change")
         players:SetPeerVarOf(nick, GO, "")
         players:SetPeerVarOf(nick, ACK, "")
         if not ok then error(err, 0) end
@@ -97,6 +106,8 @@ return {
         local vetoed = { ret = false }
         SendScriptCallback("on_before_load_input", 0, 0, vetoed)
         UnregisterScriptCallback("on_before_load_input", veto_load)
+        t.check(xrr_travel_settings_authority.session_rule("allow_peer_save_load"),
+                "load: the peer still holds the rule on, so its F9 asks the host")
         local open = { ret = false }
         SendScriptCallback("on_before_load_input", 0, 0, open)
         t.check(open.ret == true, "load: the co-op handler claims an unvetoed F9")
@@ -125,6 +136,14 @@ return {
         t.cmd("save xrr_t_sl_c")
         t.cmd("save xrr_t_sl_d")
         players:SetPeerVar(ACK, "accept")
+
+        phase("off")
+        t.wait_until(function() return not xrr_travel_settings_authority.session_rule("allow_peer_save_load") end,
+                     30, "the host's rule off on the overlay")
+        t.check(actor_menu.is_hud_free(), "off: the HUD is free, so F5 reaches its save gate")
+        level_input.action_quick_save()
+        level_input.action_quick_load()
+        players:SetPeerVar(ACK, "off")
         t.wait(4)
     end,
 }
