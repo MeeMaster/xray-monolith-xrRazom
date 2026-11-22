@@ -1247,9 +1247,9 @@ four are step 2, built and not run in-game †; the pollers and the chunking are
   and a joiner is seeded with the death of every heli already dead (`xrr_heli_send_join`,
   `sync/xrr_heli_sync.cpp`).
 - **The stale check** is one helper, `XrrStampGate` (`net/xrr_host_clock.h`), on `ARTIFACT_POS`
-  (per artefact), `MOUNTED_GUN_STATE` (per gun, since a gun has several authors over time),
-  `PEER_DISGUISE_INPUT` and `DISGUISE_SUSPICION`. Its 1 s re-seed window is a deviation this design
-  did not ask for ([§8](#8-open-questions)).
+  (per artefact), `MOUNTED_GUN_STATE` (per gun and driver on the host, per gun on a peer, where the
+  host restamps what it relays), `PEER_DISGUISE_INPUT` and `DISGUISE_SUSPICION`. It is a strict
+  compare with no re-seed; each gate is reset where its author or that author's clock can change †.
 
 Wire: a bump for the NPC edges, one for the helicopter, and one shared by the four stale-check
 streams; the control begins changed no payload. Gate per stream: the gap it closes, reproduced
@@ -1535,13 +1535,10 @@ the record fields (track D) and the order of the steps (§6). What is left:
      the other peers goes out after their `LOAD_LEVEL` (`handle_peer_level_request`).
    - **Save and load.** `CCC_LoadLastSave`'s own refusals still reach no peer; a typed `save` and
      the death screen's load are answered with a message now but still skip the peer's own check
-     of the host's rule.
-   - **The stale check's re-seed window.** `XrrStampGate` (`net/xrr_host_clock.h`) treats a stamp
-     as stale only up to 1 s behind the newest, so a stamp from another clock (a new gun author, a
-     restarted peer) re-seeds it; a reordered packet more than 1 s late is applied. E4 asked for
-     one stale check, not a window. The alternative is a strict compare reset where the author
-     changes (the seat change for a mounted gun, a new avatar for the disguise input). Open which
-     one stays.
+     of the host's rule. When two players' accepts overlap, the notice latch keeps only the last
+     raiser, and the one broadcast cancel un-fades both (`XrrHostTransition`).
+   - **A lost `DISGUISE_SUSPICION`.** It is sent on change and unreliable, so a lost packet leaves
+     the meter stale until the next change; the stale check does not help there.
 
 **Claims a decision rests on, and the cheapest check.** Each was read, not run.
 
