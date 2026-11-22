@@ -916,11 +916,7 @@ public:
 	bool use_HolderEx(CHolderCustom *object);
 #endif
 
-	// xrRazom: mirror-only. The host's sight target, tracked locally per frame;
-	// 0xFFFF = no object target, the wire's head angles stand.
 public:
-	u16 m_xrr_aim_target_host_id { 0xFFFF };
-
 	// xrRazom: mirror-only. When the wire speed first read "stopped"; 0 = moving.
 	u32 m_xrr_stop_since { 0 };
 

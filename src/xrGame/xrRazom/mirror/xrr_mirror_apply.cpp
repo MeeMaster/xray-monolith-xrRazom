@@ -780,12 +780,8 @@ void xrr_apply_npc_state_bulk(XrrDown& down)
         }
 
         if ((mask & AI_AIM_TARGET) != 0)
-        {
-            if (auto* st = smart_cast<CAI_Stalker*>(mon))
-                st->m_xrr_aim_target_host_id = aim_target_host_id;
-            else if (auto* bm = smart_cast<CBaseMonster*>(mon))
+            if (auto* bm = smart_cast<CBaseMonster*>(mon))
                 bm->xrr_enemy_host_id = aim_target_host_id;
-        }
 
         // Alive only, as for health: a pre-death bulk would relight the corpse's torch.
         if (has_torch && mon->g_Alive())

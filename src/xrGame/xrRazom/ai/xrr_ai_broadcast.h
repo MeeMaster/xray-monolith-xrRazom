@@ -52,7 +52,7 @@ struct PeerSentState
     u8      slot        { 0xFF };
     u8      velocity_tier{ 0 };
     u8      torch_on        { 0 };     // last transmitted head-torch on/off (stalker-only, AI_TORCH)
-    u16     aim_target_host_id { 0xFFFF }; // sight target / monster enemy; 0xFFFF = none
+    u16     aim_target_host_id { 0xFFFF }; // monster enemy; 0xFFFF = none
     u32     last_sent_tick { 0 };      // heartbeat anchor (real wire sends only)
     // Advanced on every delta check, sent or not. Kept apart from last_sent_tick,
     // which advancing on clean checks would silence the heartbeat.

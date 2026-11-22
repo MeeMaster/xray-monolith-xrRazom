@@ -235,20 +235,6 @@ static void extract_stalker_state(CAI_Stalker* stalker, AiEntityState& out, u32 
     out.torso_yaw   = stalker->movement().m_head.current.yaw;
     out.torso_pitch = stalker->movement().m_head.current.pitch;
 
-    // A tracked target's id lets the mirror angle-track it live. Scripted NPCs
-    // skip: the wire angles already follow the script's head motion.
-    if (!out.scripted)
-    {
-        const CSightControlAction& sa = stalker->sight().current_action();
-        const SightManager::ESightType st = sa.sight_type();
-        if (st == SightManager::eSightTypeObject
-            || st == SightManager::eSightTypeFireObject)
-        {
-            // The engine never sets an object sight type without object_to_look.
-            out.aim_target_host_id = u16(sa.object().ID());
-        }
-    }
-
     // From movement_type(), not velocity: walking NPCs are
     // animation_movement_controlled, which suppresses their physics velocity.
     if (!stalker->bfScriptAnimation())
@@ -516,7 +502,7 @@ static u16 compute_delta_mask(const AiEntityState& cur, const PeerSentState& pre
     // So a newly joined peer gets vtier without waiting for a 0→N transition.
     if ((mask & AI_POS) && cur.vtier > 0)
         mask |= AI_FLAGS;
-    if (is_new || cur.aim_target_host_id != prev.aim_target_host_id)
+    if (!is_stalker && (is_new || cur.aim_target_host_id != prev.aim_target_host_id))
         mask |= AI_AIM_TARGET;
     if (is_stalker && (is_new || (cur.torch_on ? 1u : 0u) != prev.torch_on))
         mask |= AI_TORCH;

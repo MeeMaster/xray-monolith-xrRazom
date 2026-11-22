@@ -50,29 +50,12 @@ static void mirror_stalker_after_inherited(CAI_Stalker* stalker)
 {
     stalker->movement().m_body.current.yaw   = stalker->NET_Last.o_model;
     stalker->movement().m_body.target.yaw    = stalker->NET_Last.o_model;
+    // The host's own head angles, never angles recomputed here from its sight target:
+    // an NPC can hold a target while facing away from it.
     stalker->movement().m_head.current.yaw   = stalker->NET_Last.o_torso.yaw;
     stalker->movement().m_head.target.yaw    = stalker->NET_Last.o_torso.yaw;
     stalker->movement().m_head.current.pitch = stalker->NET_Last.o_torso.pitch;
     stalker->movement().m_head.target.pitch  = stalker->NET_Last.o_torso.pitch;
-
-    // The target's position is live on this machine, so the head tracks it every frame
-    // between the host's angle samples; an unresolved id keeps the wire angles.
-    if (stalker->m_xrr_aim_target_host_id != 0xFFFF)
-    {
-        if (CObject* target_obj = xrr_resolve_aim_target(stalker->m_xrr_aim_target_host_id))
-        {
-            Fvector look_pos;
-            target_obj->Center(look_pos);
-            float yaw = 0.f, pitch = 0.f;
-            stalker->sight().SetPointLookAngles(look_pos, yaw, pitch,
-                                                stalker->eye_matrix.c,
-                                                smart_cast<CGameObject*>(target_obj));
-            stalker->movement().m_head.current.yaw   = yaw;
-            stalker->movement().m_head.target.yaw    = yaw;
-            stalker->movement().m_head.current.pitch = pitch;
-            stalker->movement().m_head.target.pitch  = pitch;
-        }
-    }
 
     stalker->movement().force_sync_anim_state();
 

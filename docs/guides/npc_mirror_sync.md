@@ -139,6 +139,12 @@ sent as aiming at `XRR_PARENT_HOST_ACTOR`. An NPC aiming at the receiving peer's
 `XRR_AIM_TARGET_SELF` (0xFFFE), because a peer has no mirror of its own avatar: its own actor is the
 target.
 
+**The aim target is a monster's only.** A stalker mirror's head takes the host's own head angles from
+the stream (`mirror_stalker_after_inherited`, `mirror/xrr_mirror_stalker.cpp`) and never angles
+recomputed from the host's sight target: the host's NPC can hold a target while facing away from it,
+walking backwards with its torso turned from it, and a mirror that tracked the target itself turned
+towards it and snapped on every target change.
+
 ### The packet
 
 `ALIFE_NPC_STATE_BULK` is `u32 tick, u32 host_ms, u16 count`, then the entries. `host_ms` is the

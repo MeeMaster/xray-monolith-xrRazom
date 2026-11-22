@@ -69,9 +69,8 @@ enum AiStateMask : u16
                                // (NET_SavedAccel, f32×3)
     PLAYER_PHYS      = 0x4000, // player-specific: SPHNetState linear_vel (f32×3) + quaternion
                                // (f32×4); position comes from AI_POS.
-    AI_AIM_TARGET    = 0x8000, // u16 host_id (0xFFFF = clear; the host actor as XRR_PARENT_HOST_ACTOR).
-                               // Stalker: the CSightAction target, edge only; overrides head/aim,
-                               // not body yaw. Monster: the current enemy, in every entry.
+    AI_AIM_TARGET    = 0x8000, // monster-only: u16 host_id of the current enemy, in every entry
+                               // (0xFFFF = none; the host actor as XRR_PARENT_HOST_ACTOR).
 };
 
 // AI_AIM_TARGET sentinel: the receiving peer's own avatar, which has no local object
