@@ -211,11 +211,14 @@ NPC weapons is in [alife-objects-ids.md](alife-objects-ids.md#release-and-destro
 callback (`script_play_callback`, `stalker_animation_script.cpp`); a looped idle never does. So a stale
 entry slides the NPC along without leg animation.
 
-**xrRazom: `clear_script_animations()` is the one seam that broadcasts a clear.** The planner's action
+**xrRazom: the clear is broadcast from the two places the host's queue empties.** The planner's action
 `initialize` / `finalize` (`stalker_base_action.cpp`) and `attach_Holder` clear the queue in C++,
 bypassing Lua's `clear_animations`. So `CStalkerAnimationManager::clear_script_animations` sends
 `ALIFE_NPC_SCRIPT_ANIM`'s clear (flags 0xFF) itself when the queue was not empty, and
-`add_script_animation` sends each add. On the peer, `xrr_mirror_add_script_anim`
+`add_script_animation` sends each add. `script_play_callback` sends the same clear when its pop
+empties the queue †: the planner's clear that follows is then an empty one and sends nothing, and a
+mirror whose own pop did not fire would keep the clip. A pop that leaves clips queued sends nothing.
+On the peer, `xrr_mirror_add_script_anim`
 (`mirror/xrr_mirror_apply.cpp`) clears before adding when the mirror is **dormant**, that is when
 `processing_enabled()` is false and the engine runs no updates for it. A dormant mirror never pops, so
 appending would build a backlog.

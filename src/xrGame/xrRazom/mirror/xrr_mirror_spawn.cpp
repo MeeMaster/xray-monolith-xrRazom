@@ -199,7 +199,8 @@ void MirrorRegistry::note_script_anim(u16 id, pcstr name, u8 flags)
             entry.script_anim_flags = aflag;
         }
 
-    // A one-shot pops on the host with no edge, so keeping it would replay it stale.
+    // A one-shot with clips queued behind it pops on the host with no edge, so keeping
+    // it would replay it stale.
     if (xrr_live_host_creature_at(id) && (clear || (flags & XRR_SCRIPT_ANIM_LOOPED)))
         set_script_anim(id, anim, aflag);
 }

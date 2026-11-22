@@ -1054,7 +1054,9 @@ is different: a mirror keeps a script animation the host's NPC has left (an NPC 
 a campfire and walked off slides in its sitting pose on the peer until it corrects itself). Its
 cause is not established; the script-animation clear is a reliable edge the host sends only while
 its own queue is non-empty (`CStalkerAnimationManager::clear_script_animations`), so an edge the
-host never sends is the first suspect †, and that is track G's subject, not D's.
+host never sends is the first suspect †, and that is track G's subject, not D's. That edge is now
+sent: the pop that empties the host's queue (`script_play_callback`) sends the clear too †. Whether
+it ends the slide is the in-game check of [§8](#8-open-questions).
 
 "Seen in play" is also a weak ranking for this layer: a refusal nobody was told about and an edge
 that never arrived are things that silently did not happen, and they take an attentive player to

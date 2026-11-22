@@ -41,7 +41,13 @@ void CStalkerAnimationManager::script_play_callback(CBlend* blend)
 		!animations.empty() &&
 		(pair.animation() == animations.front().animation())
 	)
+	{
 		animation_manager.pop_script_animation();
+		// xrRazom: a queue emptied here makes the planner's later clear an empty one, which
+		// sends nothing; a mirror whose own pop did not fire would keep the clip.
+		if (animations.empty())
+			xrr_send_npc_script_anim_clear(object->ID());
+	}
 
 	animation_manager.m_call_script_callback = true;
 	animation_manager.m_start_new_script_animation = true;
