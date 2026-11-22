@@ -8,6 +8,7 @@
 #include "../player/xrr_player_manager.h"
 #include "../mirror/xrr_mirror_helpers.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "../mirror/xrr_mirror_apply.h"
 #include "../player/xrr_peer_avatar.h"
 #include "../player/xrr_player_sync.h"
 #include "../core/xrr_lua_call.h"
@@ -561,7 +562,12 @@ void xrr_handle_player_item_drop(XrrUp& up)
 
     // Identity or nothing: a refused promotion leaves the dropper's copy untracked
     // rather than minting a second entity under a number it cannot reach.
-    if (item_id == u16(-1)) return;
+    if (item_id == u16(-1))
+    {
+        Msg("![xrRazom][possess] drop: %s from %llu names key %u, not a shared id — refused",
+            snap.section.c_str(), netid, shared_id);
+        return;
+    }
     if (xrr_server_entity(item_id))
     {
         xrr_restate_item_to_sender(item_id, snap.section.c_str(), static_cast<u32>(up.conn), "drop");
@@ -1308,6 +1314,8 @@ void xrr_send_local_weapon_state_edge(u8 state, u8 sub_state, u8 ammo_type,
 
 void xrr_on_weapon_state_switch(CWeapon* weapon, u32 next_state)
 {
+    xrr_send_npc_weapon_state_edge(weapon, next_state);
+
     const u32 cur = weapon->GetState();   // state being left
     bool relay_edge;
     switch (next_state)

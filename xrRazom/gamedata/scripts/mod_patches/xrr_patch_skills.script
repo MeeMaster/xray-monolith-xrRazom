@@ -51,7 +51,11 @@ local function install_scavenge()
 
     xrr_use_intent.register(SCAVENGE_VERB, function(obj_id, _, args, sender_netid)
         local npc, skill = level.object_by_id(obj_id), tonumber(args)
-        if not (npc and skill) or npc:alive() then return end
+        if not (npc and skill) or npc:alive() then
+            printf("[xrRazom][skills] scavenge on %s from %s refused: not a corpse here",
+                   tostring(obj_id), tostring(sender_netid))
+            return
+        end
         skill = clamp(skill, 0, 100)
         printf("[xrRazom][skills] scavenge for %s: skill=%s on corpse %s",
             tostring(sender_netid), skill, obj_id)

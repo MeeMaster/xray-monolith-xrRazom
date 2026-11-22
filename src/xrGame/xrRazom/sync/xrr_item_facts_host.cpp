@@ -369,12 +369,22 @@ static void broadcast_item_remove(XrrHost& host, u16 item_id, u8 reason)
     send_item_fact(host, XrrMsgType::ITEM_REMOVE, writer.buf, exclude, XrrReach::World);
 }
 
+void xrr_forget_sender_item_row(u32 sender_conn, u16 item_id)
+{
+    XrrHost* host = xrr_host();
+    if (!host || !sender_conn) return;
+    XrrPlayerManager* players = host->net.get_player_manager();
+    const u64 netid = players->netid_by_conn(static_cast<HSteamNetConnection>(sender_conn));
+    if (netid)
+        host->net.peer_db().on_item_remove(players->peer_nickname(netid).c_str(), item_id);
+}
+
 // A MOVE names no section, so only a same-section copy is moved; any other copy at
 // the id is the sender's phantom.
-void xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam)
+bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam)
 {
     XrrHost* host = level_host();
-    if (!host || !sender_conn) return;
+    if (!host || !sender_conn) return false;
     const HSteamNetConnection conn = static_cast<HSteamNetConnection>(sender_conn);
 
     CSE_Abstract* se = xrr_server_entity(item_id);
@@ -388,7 +398,7 @@ void xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
                               item_move_payload(item_id, dest, item_placement(item_id)));
         Msg("![xrRazom][possess] %s: id %u (%s) is at parent %d on the host — restated to the sender",
             seam, item_id, wire_section, int(parent));
-        return;
+        return dest == XRR_ITEM_DEST_SELF;
     }
 
     XrrWriter writer;
@@ -398,6 +408,35 @@ void xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
     Msg("![xrRazom][possess] %s: id %u (%s) is %s on the host — the sender's copy retired",
         seam, item_id, wire_section ? wire_section : "?",
         se ? se->s_name.c_str() : "absent");
+    return false;
+}
+
+void xrr_put_back_item_to_sender(const XrrItemSnapshot& snap, u32 sender_conn, pcstr seam)
+{
+    XrrHost* host = level_host();
+    CSE_Abstract* se = xrr_server_entity(snap.item_id);
+    const bool in_sender = host && sender_conn && se && se->ID_Parent != u16(-1)
+        && xr_strcmp(se->s_name.c_str(), snap.section.c_str()) == 0
+        && avatar_owner_conn(*host, se->ID_Parent) == sender_conn
+        && !xrr_item_withheld_from_peers(snap.section.c_str(), se->ID_Parent);
+    if (!in_sender)
+    {
+        if (!xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(), sender_conn, seam))
+            xrr_forget_sender_item_row(sender_conn, snap.item_id);
+        return;
+    }
+
+    // A spawn, not a move: the sender's copy may have gone down with its copy of the
+    // target. The sender's own snapshot, since the host's capture lacks its m_data.
+    XrrWriter writer;
+    writer.w_u16(snap.item_id);
+    snap.write(writer);
+    writer.w_u16(XRR_PARENT_OWN_ACTOR);
+    XrrItemPlacement().write(writer);
+    host->net.send_rpc_to_conn(static_cast<HSteamNetConnection>(sender_conn),
+                               XrrMsgType::ITEM_SPAWN, writer.buf);
+    Msg("![xrRazom][possess] %s: id %u (%s) is still in the sender's avatar on the host — "
+        "put back to the sender", seam, snap.item_id, snap.section.c_str());
 }
 
 // ITEM_STATE

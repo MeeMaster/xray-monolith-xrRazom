@@ -123,7 +123,11 @@ end
 
 -- The host's on_before_save_input chain is a second gate after the peer's own.
 function OnPeerQuicksaveRequest(requester_netid)
-    if not (db.actor and db.actor:alive()) then return end
+    if not (db.actor and db.actor:alive()) then
+        log("[xrRazom] PEER_QUICKSAVE_REQUEST refused: the host is dead (peer " .. requester_netid .. ")")
+        xrr_script_event.send("xrr:save_refused", requester_netid, "")
+        return
+    end
 
     local flags = { ret = false }
     SendScriptCallback("on_before_save_input", flags, 2, game.translate_string("st_ui_save"))

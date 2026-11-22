@@ -298,6 +298,9 @@
 	<string id="st_xrr_save_refused_by_host">
 		<text>Хост сейчас не может сохранить игру</text>
 	</string>
+	<string id="st_xrr_load_refused_by_host">
+		<text>Хост сейчас не может загрузить игру</text>
+	</string>
 
 	<!-- Task text floor (peer, when the host had no text either) -->
 	<string id="st_xrr_task_untitled">

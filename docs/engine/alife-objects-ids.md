@@ -384,7 +384,8 @@ that (`xrr_is_remote_authored`), because its owner streams its health.
 local actor and rewrites it every logic tick (`stalker_generic.update_invulnerability`), so it cannot
 express "invulnerable to one player". xrRazom:
 - In a peer world `CCustomMonster::invulnerable(bool)` ignores writes; only `set_invulnerable_direct`
-  sets the flag (`CustomMonster_inline.h`).
+  sets the flag (`CustomMonster.cpp`). On the host the setter sends a change, and only a change, as a
+  reliable `NPC_STATE_EDGE`, so the per-tick rewrite costs nothing on the wire.
 - Explosions whose initiator is remote-authored send no hits (`CExplosive`, `xrr_remote_initiator`),
   though their visuals still play.
 

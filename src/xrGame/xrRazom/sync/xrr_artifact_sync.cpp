@@ -4,6 +4,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_dispatch_ctx.h"
+#include "../net/xrr_host_clock.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
 #include "Level.h"
@@ -37,6 +38,8 @@ struct RevealEntry { u16 id; u32 expire; };
 struct ArtifactLevelState
 {
     std::unordered_set<u16> known_artifacts;
+    // Peer: per artefact, as a packet carries only the ones that moved.
+    std::unordered_map<u16, XrrStampGate> pos_heard;
     xr_vector<RevealEntry> remote_reveals;
     u32 last_beep_send = 0;
     u32 last_reveal_ping = 0;
@@ -57,6 +60,7 @@ void xrr_artifact_register(u16 id)
 void xrr_artifact_unregister(u16 id)
 {
     s_level->known_artifacts.erase(id);
+    s_level->pos_heard.erase(id);
     s_host_level->art_sent.erase(id);
 }
 
@@ -107,7 +111,9 @@ void xrr_artifact_pos_host_tick(XrrHost& host, u32 dt_ms)
     const u32 now = Device.dwTimeGlobal;
 
     XrrWriter writer;
-    writer.w_u8(0);          // count — patched below
+    writer.w_u32(now);
+    const size_t count_off = writer.buf.size();
+    writer.w_u8(0);
     u8 count = 0;
 
     xr_vector<u16> to_erase;
@@ -156,7 +162,7 @@ void xrr_artifact_pos_host_tick(XrrHost& host, u32 dt_ms)
 
     if (count == 0) return;
 
-    writer.buf[0] = count;
+    writer.buf[count_off] = count;
     host.net.send_rpc_all_unreliable(XrrMsgType::ARTIFACT_POS, writer.buf);
 }
 
@@ -171,7 +177,8 @@ void xrr_handle_artifact_pos(XrrReader& rd)
 {
     if (!g_pGameLevel) return;
 
-    const u8 count = rd.r_u8();
+    const u32 host_ms = rd.r_u32();
+    const u8 count    = rd.r_u8();
 
     for (u8 i = 0; i < count; ++i)
     {
@@ -180,6 +187,7 @@ void xrr_handle_artifact_pos(XrrReader& rd)
         const float ty          = rd.r_f32();
         const float tz          = rd.r_f32();
         const u16 host_vertex   = rd.r_u16();
+        if (!rd.good()) return;
 
         CObject* obj = Level().Objects.net_Find(id);
         if (!obj) continue;
@@ -193,6 +201,7 @@ void xrr_handle_artifact_pos(XrrReader& rd)
         CPhysicsShellHolder* psh = af->cast_physics_shell_holder();
         CPhysicsShell* shell = psh ? psh->PPhysicsShell() : nullptr;
         if (!shell || !shell->isActive()) continue;
+        if (!s_level->pos_heard[id].accept(host_ms)) continue;
 
         const bool vertex_changed =
             host_vertex != u16(-1) && af->GetPatrolVertexId() != host_vertex;

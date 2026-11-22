@@ -1244,10 +1244,10 @@ void xrr_join_notify_transition_pending(XrrNetManager* mgr, HSteamNetConnection 
     writer.w_u8(XRR_TRANSITION_NOTICE_PENDING);
     mgr->route_any_to_any(XrrMsgType::TRANSITION_PENDING, writer.buf, originator);
     // So on_host_level_change does not announce this transition a second time.
-    xrr_host_transition().mark_notice_sent();
+    xrr_host_transition().mark_notice_sent(originator);
 }
 
-// No latch to touch: the abort that follows clears it.
+// Leaves the latch to the caller, which consumed it to learn a notice went out.
 void xrr_join_notify_transition_cancel(XrrNetManager* mgr)
 {
     XrrWriter writer;
@@ -1277,7 +1277,24 @@ static void handle_peer_level_request(XrrUp& up)
         // Not to the requester: its LOAD_LEVEL is already out, so the
         // notice would land after its reload and leave a stuck fade.
         xrr_join_notify_transition_pending(&up.host.net, up.conn);
+        // The transition has run and consumed its notice; this send re-latched it.
+        xrr_host_transition().consume_notice_sent();
         xrr_lua_call_safe(up.L, "OnTransitionPending", 0);
+        return;
+    }
+
+    // A transition in flight reloads everyone anyway, so there only the latch is cleared.
+    XrrHostTransition& tr = xrr_host_transition();
+    if (tr.in_flight())
+    {
+        tr.consume_notice_sent();
+        return;
+    }
+    // A notice another player's accept raised still has its own transition coming.
+    if (tr.consume_notice_sent_by(up.conn))
+    {
+        xrr_join_notify_transition_cancel(&up.host.net);
+        xrr_lua_call_safe(up.L, "OnTransitionCancel", 0);
     }
 }
 

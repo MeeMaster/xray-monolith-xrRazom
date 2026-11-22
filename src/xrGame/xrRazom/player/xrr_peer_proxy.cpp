@@ -449,7 +449,7 @@ static void restore_peer_session_state(XrrHost& host, u64 peer_netid, u16 proxy_
     // The evaluator's suspicion inputs belong to the previous incarnation until
     // this one's first PEER_DISGUISE_INPUT.
     if (pd)
-        pd->disguise_input_seen = false;
+        pd->disguise_input = XrrStampGate{};
 
     // Re-seeded lazily against the live post-Init rank/rep: the pre-spawn CSE
     // values read NO_RANK until InitSpecificCharacter, which would ship as fake progress.

@@ -1319,7 +1319,12 @@ static void refuse_seat(XrrHost& host, HSteamNetConnection sender, u64 netid, u1
 static void host_on_seat(XrrHost& host, HSteamNetConnection sender, u64 netid, u16 car_id, u64 occupant,
                          u8 seat)
 {
-    if (occupant && occupant != netid) return;
+    if (occupant && occupant != netid)
+    {
+        Msg("![xrRazom][vehicle] peer=%llu claims car %u seat %u for %llu — refused", netid, car_id,
+            u32(seat), occupant);
+        return;
+    }
     CActor* avatar = avatar_of(host.net, netid);
 
     if (occupant)

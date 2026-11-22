@@ -21,6 +21,8 @@ void xrr_heli_mirror_update_cl(CHelicopter* heli);
 // Only the local actor's hits are forwarded; the caller drops the rest.
 void xrr_send_peer_heli_hit(u16 id, const SHit& hit);
 
+// Host: the death and explosion edges, both on HELI_LIFECYCLE so they stay ordered.
+void xrr_on_heli_die(CHelicopter* heli);
 void xrr_on_heli_explode(CHelicopter* heli);
 
 // Mounted gun sync: every online car that has a weapon, in every role.

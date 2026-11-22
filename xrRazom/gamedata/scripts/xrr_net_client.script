@@ -840,13 +840,18 @@ xrr_script_event.register("xrr:save_refused", function(args, sender)
     end
 end)
 
--- Composed here so it resolves in this peer's locale.
--- kind 2 = transition wait, arg = the nick still loading.
+-- Composed here so it resolves in this peer's locale. The kinds are XRR_SCREEN_* in
+-- xrr_rpc_world.h: 2 = transition wait (arg = the nick still loading), 3 = save refused,
+-- 4 = load refused.
 _G.OnPeerScreenMsg = function(kind, arg)
     if not (db.actor and actor_menu.set_msg) then return end
     if kind == 2 then
         actor_menu.set_msg(1, string.format(game.translate_string("st_xrr_transition_waiting"),
                                             tostring(arg)), 4)
+    elseif kind == 3 then
+        actor_menu.set_msg(1, game.translate_string("st_xrr_save_refused_by_host"), 4)
+    elseif kind == 4 then
+        actor_menu.set_msg(1, game.translate_string("st_xrr_load_refused_by_host"), 4)
     end
 end
 

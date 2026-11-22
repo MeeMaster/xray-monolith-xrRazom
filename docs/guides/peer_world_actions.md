@@ -446,6 +446,12 @@ reconcile) runs on peers.
   | Stash creation (`hf:*_stash`) | the poll gives up loudly | retry by clicking again |
   | Pickups (`hf:pickup`, `gs:pickup`, `xrr:stash_pickup`, `anomstash:pickup`) | the host decides both halves | never loss-favouring: no timeout or race loses the item |
   | Placement (`hf:place`) | the source item is held until the fixture appears | favours a duplicate; gives up loudly with the item intact |
+  | Part swap (`wpo:replace_part`) | the part is spent, and the success tip shown, only once the slot holds the requested condition; a slot that shows any other value ends the poll with the part kept and no tip † | favours a duplicate; two misreads in [known gaps](#known-gaps) |
+
+  `wpo:replace_part` (`xrr_patch_wpo.script`) sends the slot condition the peer read. The host
+  refuses when its blob holds another value: a swap by another player landed first. The peer's
+  `replace_landed` tells the two outcomes apart by the value the slot changes to, so the refusal
+  needs no reply.
 
   A host save load restores the world while PeerDb keeps the peer's inventory, so a pickup before the
   load duplicates, and a placement loses the fixture but keeps the item. That cannot be solved inside
@@ -483,6 +489,12 @@ reconcile) runs on peers.
 
 ## Known gaps
 
+- **Two `wpo:replace_part` outcomes are misread** †. Another player installing a part of exactly
+  the requested condition while the host refuses ours reads as success: our part takes the old
+  slot's condition (a duplicate of the other player's refund), or is released for an empty slot (a
+  loss). A granted swap overwritten by a second one before the peer's next poll
+  (0.5 s) reads as a refusal: the part is kept, a duplicate. The value is the only evidence the
+  peer has without a reply.
 - **A peer-planted mine credits the host.** `txr_mines`' `npc_on_before_hit` re-issues a mine's hit
   with `db.actor` as the draftsman, which on the host is the host player; its witness check also
   uses the host actor.

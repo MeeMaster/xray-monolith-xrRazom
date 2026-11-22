@@ -104,8 +104,7 @@ xrRazom only `.cpp` files include it, never a header.
 
 **A widely included engine header declares its one bridge function itself** instead of including the
 bridge, so a bridge edit does not recompile everything that header reaches: `xrServer.h`
-(`xrr_lease_draw`), `CustomMonster_inline.h` (`xrr_peer_world`; `CustomMonster.h` ends by including it),
-`stalker_animation_manager_impl.h` (`xrr_peer_world_live`), `monster_state_attack_inline.h` and
+(`xrr_lease_draw`), `stalker_animation_manager_impl.h` (`xrr_peer_world_live`), `monster_state_attack_inline.h` and
 `bloodsucker_vampire_inline.h` (`xrr_is_player_dummy`), and `xrEngine/device.cpp`
 (`xrr_session_active`). Each copy must stay equal to the bridge's line. A copy that drifts fails the
 link, because MSVC's decorated names carry the parameters and the return type.
@@ -551,7 +550,7 @@ malformed if the handler read past its end. `dispatch_typed` skips HELLO, then r
    `MAP_MARK`, `MONEY_TRANSFER`, `TRANSITION_PENDING`, `PEER_PSTOR`, `PLAYER_NAME_CHANGE`, `MUTANT_LOOT`),
    and a sub-action on the wrong side logs there.
 
-`NPC_EDGE_BATCH` unpacks its three inner types itself and hands each entry an `XrrDown` with no
+`NPC_EDGE_BATCH` unpacks its four inner types itself and hands each entry an `XrrDown` with no
 connection. Older docs that say "the `dispatch_one` switch case" mean a case in one of these switches.
 
 ## The message table
@@ -875,12 +874,22 @@ with a second world entry, because a slip in reset code stays silent until re-en
 - **No writer ↔ reader symmetry audit has been run.** Nobody has checked every domain writer against its
   reader in `net/xrr_rpc_*.cpp` / `net/xrr_net_rpc.cpp`, or built the `AiStateMask` bit × field-width table.
   Only spot checks exist.
-- **Two unreliable streams carry no sequence check.** The NPC bulk (by `server_tick`, `last_tick` in
-  `mirror/xrr_mirror_apply.cpp`), `PHYS_STATE_BULK` (`sync/xrr_physics_sync.cpp`), `CORPSE_POSE`
-  (`sync/xrr_corpse_sync.cpp`), `VEHICLE_STATE` (`xrr_kin_push`, `take_state`), `HELI_STATE` (by its host
-  stamp, `xrr_handle_heli_state`) and `PLAYER_STATE` (`CXrrPeerAvatar::accept_state_seq`) drop reordered
-  packets. `ARTIFACT_POS` and `MOUNTED_GUN_STATE` do not; a late one gives one wrong correction or aim
-  frame, which the next packet overwrites.
+- **Unreliable streams drop reordered packets, by three hand-rolled shapes and one helper.** The NPC
+  bulk (by `server_tick`, `last_tick` in `mirror/xrr_mirror_apply.cpp`), `PHYS_STATE_BULK`
+  (`sync/xrr_physics_sync.cpp`), `CORPSE_POSE` (`sync/xrr_corpse_sync.cpp`), `VEHICLE_STATE`
+  (`xrr_kin_push`, `take_state`), `HELI_STATE` (by its host stamp, `xrr_handle_heli_state`) and
+  `PLAYER_STATE` (`CXrrPeerAvatar::accept_state_seq`) each compare by hand. `ARTIFACT_POS`,
+  `MOUNTED_GUN_STATE`, `PEER_DISGUISE_INPUT` and `DISGUISE_SUSPICION` carry the sender's
+  `Device.dwTimeGlobal` and use `XrrStampGate` (`net/xrr_host_clock.h`), which drops any stamp no
+  newer than the newest it took, however late, and never re-seeds †. `Device.dwTimeGlobal` restarts
+  only with the process, so each gate's storage is reset wherever its author or that clock can
+  change: the peer's `ARTIFACT_POS` gates are level state and its `DISGUISE_SUSPICION` gate session
+  state, both on the host's clock; `PEER_DISGUISE_INPUT`'s is reset at each avatar incarnation in
+  `restore_peer_session_state`; the host's `MOUNTED_GUN_STATE` gate is per gun and driver, reset
+  when another player's snapshot passes the driver check and when the replay tick drops the gun
+  (`xrr_mounted_gun_replay_tick`). The host restamps what it relays on its own clock, strictly
+  ascending (`next_send_stamp`), so a peer's per-gun gate sees one clock †. The older streams are
+  not moved onto it.
 - **The NPC bulk stretches emit intervals under overload.** Past `XRR_EXTRACT_CEIL` extractions or a full
   packet (`ai/xrr_ai_broadcast.*`), every NPC's interval grows by the same factor (roughly, with
   several peers), latest first

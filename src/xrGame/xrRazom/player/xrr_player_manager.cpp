@@ -8,6 +8,7 @@
 #include "xrr_player_roster.h"
 #include "../sync/xrr_wounded.h"
 #include "../sync/xrr_vehicle_sync.h"
+#include "../sync/xrr_heli_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_dispatch_ctx.h"
@@ -152,6 +153,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::torrid_zones   (conn, netid);
     XrrJoinSync::player_items      (conn, netid);
     xrr_vehicle_send_join(conn);
+    xrr_heli_send_join(conn);
     XrrJoinSync::artifact_paths    (conn, netid, L);
     XrrJoinSync::destroyed_objects  (conn, netid);
     XrrJoinSync::telekinesis_objects(conn, netid);

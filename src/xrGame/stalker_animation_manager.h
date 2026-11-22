@@ -71,6 +71,9 @@ private:
 	bool m_call_script_callback;
 	bool m_call_global_callback;
 	bool m_start_new_script_animation;
+	// xrRazom: the blend callback that empties the script queue can run on the bones
+	// worker, so the clear it owes peers is sent later from the game thread.
+	bool m_script_clear_pending;
 
 #ifdef USE_HEAD_BONE_PART_FAKE
 private:
@@ -163,6 +166,7 @@ private:
 	MotionID assign_torso_animation();
 	MotionID assign_legs_animation();
 	const CStalkerAnimationScript& assign_script_animation();
+	void send_pending_script_clear();  // xrRazom
 	void clear_unsafe_callbacks();
 
 public:

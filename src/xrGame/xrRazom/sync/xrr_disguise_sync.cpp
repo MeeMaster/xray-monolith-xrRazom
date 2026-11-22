@@ -6,6 +6,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_rpc_pda.h"
 #include "../net/xrr_dispatch_ctx.h"
+#include "../net/xrr_host_clock.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
 #include "../core/xrr_lua_call.h"
@@ -167,6 +168,7 @@ void xrr_send_peer_disguise_input(u8 item_factor, u8 spike)
     if (!peer) return;
 
     XrrWriter writer;
+    writer.w_u32(Device.dwTimeGlobal);
     writer.w_u8(item_factor);
     writer.w_u8(spike);
     peer->net.send_to_host_unreliable(XrrMsgType::PEER_DISGUISE_INPUT, writer.buf);
@@ -174,15 +176,15 @@ void xrr_send_peer_disguise_input(u8 item_factor, u8 spike)
 
 void xrr_handle_peer_disguise_input(XrrUp& up)
 {
+    const u32 stamp      = up.rd.r_u32();
     const u8 item_factor = up.rd.r_u8();
     const u8 spike       = up.rd.r_u8();
+    if (!up.rd.good()) return;
 
-    if (PeerPlayerData* pd = xrr_peer_data_for(up.host, up.sender))
-    {
-        pd->disguise_item_factor = item_factor;
-        pd->disguise_spike       = spike;
-        pd->disguise_input_seen  = true;
-    }
+    PeerPlayerData* pd = xrr_peer_data_for(up.host, up.sender);
+    if (!pd || !pd->disguise_input.accept(stamp)) return;
+    pd->disguise_item_factor = item_factor;
+    pd->disguise_spike       = spike;
 }
 
 void xrr_handle_disguise_expose(XrrReader& rd, lua_State* L)
@@ -267,12 +269,16 @@ static void host_expose_proxy(XrrHost& host, u16 proxy_id, u8 is_enem, const cha
 struct PeerDisguiseSessionState
 {
     u8 suspicion = 0;   // the host-computed meter, 0..100
+    XrrStampGate heard;
 };
 static XrrPerSession<PeerDisguiseSessionState> s_peer_session;
 
 void xrr_handle_disguise_suspicion(XrrReader& rd)
 {
-    s_peer_session->suspicion = rd.r_u8();
+    const u32 host_ms   = rd.r_u32();
+    const u8  suspicion = rd.r_u8();
+    if (!rd.good() || !s_peer_session->heard.accept(host_ms)) return;
+    s_peer_session->suspicion = suspicion;
 }
 
 u8 xrr_peer_disguise_suspicion()
@@ -290,6 +296,7 @@ static void host_send_disguise_suspicion(XrrHost& host, u16 proxy_id, u8 suspici
     {
         if (info.netid != netid) continue;
         XrrWriter writer;
+        writer.w_u32(Device.dwTimeGlobal);
         writer.w_u8(suspicion);
         host.net.send_rpc_to_conn_unreliable(info.conn, XrrMsgType::DISGUISE_SUSPICION, writer.buf);
         return;
@@ -646,7 +653,7 @@ void xrr_disguise_host_tick(XrrHost& host)
             // Wait for this proxy incarnation's first peer input: the load-time default
             // item_factor (100, maximum suspicion) could insta-expose a restored disguise.
             PeerPlayerData* pd = xrr_peer_data_for_proxy(hid);
-            if (pd && !pd->disguise_input_seen) continue;
+            if (pd && !pd->disguise_input.seen) continue;
             disg_eval_proxy(host, proxy_id, disg, tg);
         }
         else

@@ -143,6 +143,16 @@ void MirrorRegistry::mark_pending_setup_dead(u16 id)
             pending_setup.alive = 0;
 }
 
+void MirrorRegistry::note_invulnerable(u16 id, bool on)
+{
+    for (auto& entry : m_pending_spawns)
+        if (entry.host_id == id && entry.planner_state != XRR_PLANNER_PLAYER_DUMMY)
+            entry.invulnerable = on ? 1 : 0;
+    for (auto& pending_setup : m_pending_setups)
+        if (pending_setup.id == id)
+            pending_setup.invulnerable = on ? 1 : 0;
+}
+
 void MirrorRegistry::drop_pending_setup(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -189,7 +199,8 @@ void MirrorRegistry::note_script_anim(u16 id, pcstr name, u8 flags)
             entry.script_anim_flags = aflag;
         }
 
-    // A one-shot pops on the host with no edge, so keeping it would replay it stale.
+    // A one-shot with clips queued behind it pops on the host with no edge, so keeping
+    // it would replay it stale.
     if (xrr_live_host_creature_at(id) && (clear || (flags & XRR_SCRIPT_ANIM_LOOPED)))
         set_script_anim(id, anim, aflag);
 }
@@ -884,11 +895,11 @@ void MirrorRegistry::drain_pending_mirror_setups(XrrNetManager& net)
 
                 if (entry.planner_state != u8(-1))
                     st->animation().set_mirror_planner_state(static_cast<u32>(entry.planner_state));
-
-                // The _direct setter, because invulnerable() refuses writes on mirrors.
-                if (entry.invulnerable)
-                    st->set_invulnerable_direct(true);
             }
+
+            // The _direct setter, because invulnerable() refuses writes on mirrors.
+            if (auto* mon = smart_cast<CCustomMonster*>(obj))
+                mon->set_invulnerable_direct(entry.invulnerable != 0);
 
             // Idle override until the first state bulk, so local AI never animates it.
             if (auto* bm = smart_cast<CBaseMonster*>(obj))

@@ -1,6 +1,7 @@
 #pragma once
 #include "xrCore/_vector3d.h"
 #include "xrCore/_stl_extensions.h"
+#include "../net/xrr_host_clock.h"
 #include <cstring>
 #include <map>
 #include <set>
@@ -69,11 +70,11 @@ struct PeerPlayerData
     xr_string  disguise_faction;
 
     // Runtime-only suspicion inputs. The default item_factor of 100 is maximum
-    // suspicion, so the evaluator waits for disguise_input_seen (reset per proxy
+    // suspicion, so the evaluator waits for disguise_input.seen (reset per proxy
     // incarnation) instead of judging a restored disguise on it.
-    u8         disguise_item_factor{ 100 };
-    u8         disguise_spike{ 0 };
-    bool       disguise_input_seen{ false };
+    u8           disguise_item_factor{ 100 };
+    u8           disguise_spike{ 0 };
+    XrrStampGate disguise_input;
 
     // Runtime-only baseline the host forwards proxy_now − base against; reseeded
     // each proxy incarnation so a restored rank never diffs against a stale base.

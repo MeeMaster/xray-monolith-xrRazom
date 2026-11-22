@@ -1,8 +1,5 @@
 #pragma once
 
-// xrRazom: a bare declaration, so CustomMonster.h's includers do not get the bridge.
-bool xrr_peer_world();
-
 IC bool CCustomMonster::angle_lerp_bounds(float& a, float b, float c, float d)
 {
 	if (c * d >= angle_difference(a, b))
@@ -95,15 +92,6 @@ IC bool CCustomMonster::critically_wounded()
 IC void CCustomMonster::critical_wounded_state_stop()
 {
 	m_critical_wound_type = u32(-1);
-}
-
-IC void CCustomMonster::invulnerable(const bool& invulnerable)
-{
-	// xrRazom: a mirror's flag is the host's; only set_invulnerable_direct writes it.
-	// The peer's own [logic] condlist would evaluate against the peer's actor.
-	if (xrr_peer_world())
-		return;
-	m_invulnerable = invulnerable;
 }
 
 IC bool CCustomMonster::invulnerable() const

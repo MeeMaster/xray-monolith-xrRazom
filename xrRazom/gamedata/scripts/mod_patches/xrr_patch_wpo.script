@@ -72,7 +72,11 @@ xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
         for _, name in ipairs(names) do
             if parts and parts[name] and parts[name] ~= -1 then held[#held + 1] = name end
         end
-        if #held == 0 then return end
+        if #held == 0 then
+            printf("[xrRazom][wpo] fieldstrip %s from %s: none of '%s' is fitted — refused",
+                   tostring(obj_id), tostring(sender), args)
+            return
+        end
         names = held
     end
 
@@ -103,7 +107,11 @@ xrr_use_intent.register(VERB_REPLACE, function(obj_id, state, args, sender)
     local field = str_explode(args, "|")
     local sec, pcon, prev = field[1], tonumber(field[2]), tonumber(field[4])
     local wpn = level.object_by_id(obj_id)
-    if not (sec and pcon and prev and wpn) then return end
+    if not (sec and pcon and prev and wpn) then
+        printf("[xrRazom][wpo] replace %s from %s: %s — refused", tostring(obj_id), tostring(sender),
+               wpn and ("bad args '" .. tostring(args) .. "'") or "weapon is gone")
+        return
+    end
 
     local parts = item_parts.get_parts_con(wpn)
     if not (parts and parts[sec]) then
@@ -171,19 +179,19 @@ local function strip_landed(names)
     end
 end
 
--- Keyed on the slot CHANGING: a part whose condition already equals the slot's
--- would resolve before the request is sent, paying for a swap never made.
-local function replace_landed(sec, prev)
+-- true once the slot holds our part; false once it holds anything else, which is
+-- another player's swap the host saw first and refused ours over. A part already
+-- at the slot's condition resolves before the send: nothing would change.
+local function replace_landed(sec, prev, pcon)
     return function(wpn_id)
         local wpn = level.object_by_id(wpn_id)
         if not wpn then return nil end   -- weapon gone: never resolve, keep the part
         local parts = item_parts.get_parts_con(wpn)
-        if not parts or parts[sec] == prev then return nil end
-        return true
+        if not parts or (parts[sec] == prev and prev ~= pcon) then return nil end
+        return parts[sec] == pcon
     end
 end
 
--- Runs only once the host's mutation is visible here, so a refusal costs nothing.
 -- An occupied slot hands its old condition back through the same object, as vanilla.
 local function finish_replace(part_id, prev, sec)
     local part = level.object_by_id(part_id)
@@ -304,8 +312,10 @@ local function install()
             verb     = VERB_REPLACE,
             obj_id   = wpn:id(),
             args     = sec .. "|" .. pcon .. "|" .. (using_tool and "1" or "0") .. "|" .. prev,
-            resolve  = replace_landed(sec, prev),
-            on_ready = function() finish_replace(part_id, prev, sec) end,
+            resolve  = replace_landed(sec, prev, pcon),
+            on_ready = function(landed)
+                if landed then finish_replace(part_id, prev, sec) end
+            end,
         }
     end
     jamming_module.try_replace_part = routed_replace

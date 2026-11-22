@@ -7,6 +7,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "xrr_perf_probe.h"
 #include "xrr_host_transition.h"
+#include "xrr_net_level_change.h"
 #include "xrr_world_entry.h"
 #include "../sync/xrr_teleport_sync.h"
 #include "../sync/xrr_alife_teleport.h"
@@ -67,6 +68,7 @@ void xrr_handle_peer_npc_hit_echo (XrrReader& rd);
 void xrr_apply_monster_ability_effect(XrrDown& down);
 void xrr_handle_monster_control_edge(XrrDown& down);
 void xrr_handle_stalker_planner_edge(XrrDown& down);
+void xrr_handle_npc_state_edge(XrrDown& down);
 
 // Console cvar: per-type inbound + outbound volume, dumped every 5 s.
 int g_xrr_rpc_stats = 0;
@@ -510,24 +512,22 @@ void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>
 
 // Peer-delegated save/load
 
-static bool check_peer_save_load_allowed(XrrHost& host, const char* tag)
+// A refusal answers the requester: nothing else in its world would show it.
+static bool check_peer_save_load_allowed(XrrUp& up, const char* tag, u8 refused_kind)
 {
-    if (!xrr_setting(XRR_SET_ALLOW_PEER_SAVE_LOAD)) {
-        Msg("[xrRazom] %s denied by the host's settings", tag);
-        return false;
-    }
+    pcstr reason = !xrr_setting(XRR_SET_ALLOW_PEER_SAVE_LOAD)        ? "denied by the host's settings"
+                 : !up.host.net.check_peer_save_load_cooldown()      ? "throttled (cooldown)"
+                 : nullptr;
+    if (!reason) return true;
 
-    if (!host.net.check_peer_save_load_cooldown()) {
-        Msg("[xrRazom] %s throttled (cooldown)", tag);
-        return false;
-    }
-
-    return true;
+    Msg("[xrRazom] %s %s (peer %llu)", tag, reason, up.sender);
+    xrr_world_send_peer_screen_msg(up.host, up.sender, refused_kind, "");
+    return false;
 }
 
 static void handle_peer_quicksave_request(XrrUp& up)
 {
-    if (!check_peer_save_load_allowed(up.host, "PEER_QUICKSAVE_REQUEST")) return;
+    if (!check_peer_save_load_allowed(up, "PEER_QUICKSAVE_REQUEST", XRR_SCREEN_SAVE_REFUSED)) return;
     const u64 requester = up.sender;
 
     lua_State* L = up.L;
@@ -548,7 +548,17 @@ static void handle_peer_quicksave_request(XrrUp& up)
 
 static void handle_peer_load_last_save_request(XrrUp& up)
 {
-    if (!check_peer_save_load_allowed(up.host, "PEER_LOAD_LAST_SAVE_REQUEST")) return;
+    if (!check_peer_save_load_allowed(up, "PEER_LOAD_LAST_SAVE_REQUEST", XRR_SCREEN_LOAD_REFUSED)) return;
+    // The engine's own refusal (xrr_host_save_load_refused) cannot name the requester,
+    // and runs after the cooldown and the menu block below are spent.
+    xr_string waiting_nick;
+    if (xrr_level_any_peer_in_flight(up.host, waiting_nick))
+    {
+        Msg("! [xrRazom] PEER_LOAD_LAST_SAVE_REQUEST refused (peer %llu): waiting for '%s' to finish loading",
+            up.sender, waiting_nick.c_str());
+        xrr_world_send_peer_screen_msg(up.host, up.sender, XRR_SCREEN_LOAD_REFUSED, "");
+        return;
+    }
     up.host.net.stamp_peer_save_load_cooldown();
     Msg("[xrRazom] PEER_LOAD_LAST_SAVE_REQUEST accepted — executing load_last_save");
     // A menu opened mid-load (a dead host pressing Space) has its scripted page freed by
@@ -709,7 +719,7 @@ static void peer_receive_gift(XrrDown& down)
 
 // Inbound typed dispatch (main-thread only)
 
-// Only these three inner types: nested dispatch of an arbitrary type would bypass
+// Only these four inner types: nested dispatch of an arbitrary type would bypass
 // dispatch_typed's join-flow gating.
 static void xrr_handle_npc_edge_batch(XrrDown& down)
 {
@@ -742,6 +752,7 @@ static void xrr_handle_npc_edge_batch(XrrDown& down)
         {
         case XrrMsgType::MONSTER_CONTROL_EDGE:    xrr_handle_monster_control_edge(entry); break;
         case XrrMsgType::STALKER_PLANNER_EDGE:    xrr_handle_stalker_planner_edge(entry); break;
+        case XrrMsgType::NPC_STATE_EDGE:          xrr_handle_npc_state_edge(entry); break;
         case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE: xrr_handle_npc_weapon_change(entry); break;
         default:
             Msg("![xrRazom][RPC] NPC_EDGE_BATCH: unknown inner type 0x%02X — skipped", inner);
@@ -1014,6 +1025,7 @@ static void dispatch_residual_down(XrrMsgType type, XrrDown& down)
     case XrrMsgType::MUTANT_LOOT:          xrr_handle_mutant_loot(down); return;
     case XrrMsgType::MONSTER_CONTROL_EDGE: xrr_handle_monster_control_edge(down); return;
     case XrrMsgType::STALKER_PLANNER_EDGE: xrr_handle_stalker_planner_edge(down); return;
+    case XrrMsgType::NPC_STATE_EDGE:       xrr_handle_npc_state_edge(down); return;
     case XrrMsgType::HELI_STATE:           xrr_handle_heli_state(down.rd); return;
     case XrrMsgType::HELI_LIFECYCLE:       xrr_handle_heli_lifecycle(down.rd); return;
     case XrrMsgType::MOUNTED_GUN_STATE:    xrr_handle_mounted_gun_state(down); return;

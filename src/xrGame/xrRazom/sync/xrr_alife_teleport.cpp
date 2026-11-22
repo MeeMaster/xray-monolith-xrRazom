@@ -243,8 +243,8 @@ void xrr_alife_teleport_heal(u16 id, u16 gvid, u32 lvid, const Fvector& pos)
     peer_apply(se, gvid, lvid, pos);
 }
 
-// host is null on the receiving side. Null when the message moves nothing.
-static CSE_ALifeDynamicObject* read_teleport(XrrReader& rd, XrrHost* host, u16& gvid, u32& lvid, Fvector& pos)
+// up is null on the receiving side. Null when the message moves nothing.
+static CSE_ALifeDynamicObject* read_teleport(XrrReader& rd, const XrrUp* up, u16& gvid, u32& lvid, Fvector& pos)
 {
     const u16        id       = rd.r_u16();
     const XrrStrView wire_sec = rd.r_str();
@@ -253,20 +253,32 @@ static CSE_ALifeDynamicObject* read_teleport(XrrReader& rd, XrrHost* host, u16& 
     pos  = rd.r_vec3();
     if (!rd.good()) return nullptr;
 
-    // A join-flow message also drains at the menu, with no world to move it in.
-    if (!g_pGameLevel || !ai().get_alife()) return nullptr;
-    // Host mid-load: the request names the level it left.
-    if (host && !host->net.is_game_loaded()) return nullptr;
-    // Wire-controlled: vertex() does not bounds-check.
-    if (gvid >= ai().game_graph().header().vertex_count()) return nullptr;
-
     char sec[128];
     xrr_copy_strview(sec, wire_sec);
+    // A join-flow message also drains at the menu, with no world to move it in. On a host
+    // mid-load the request names the level it left.
+    if (!g_pGameLevel || !ai().get_alife() || (up && !up->host.net.is_game_loaded()))
+    {
+        if (up)
+            Msg("![xrRazom][teleport] request for %s(%u) from %llu refused: the host is loading",
+                sec, u32(id), up->sender);
+        return nullptr;
+    }
+    // Wire-controlled: vertex() does not bounds-check.
+    if (gvid >= ai().game_graph().header().vertex_count())
+    {
+        if (up)
+            Msg("![xrRazom][teleport] request for %s(%u) from %llu refused: gvid %u out of range",
+                sec, u32(id), up->sender, u32(gvid));
+        return nullptr;
+    }
+
     CSE_ALifeDynamicObject* se = ai().alife().objects().object(id, true);
     if (!se)
     {
-        if (host)
-            Msg("![xrRazom][teleport] request for %s(%u) refused: the host has no such object", sec, u32(id));
+        if (up)
+            Msg("![xrRazom][teleport] request for %s(%u) from %llu refused: the host has no such object",
+                sec, u32(id), up->sender);
         return nullptr;
     }
     if (xr_strcmp(se->s_name.c_str(), sec) != 0)
@@ -275,14 +287,20 @@ static CSE_ALifeDynamicObject* read_teleport(XrrReader& rd, XrrHost* host, u16& 
             u32(id), sec, se->s_name.c_str());
         return nullptr;
     }
-    if (!xrr_is_world_fixture_se(se)) return nullptr;
+    if (!xrr_is_world_fixture_se(se))
+    {
+        if (up)
+            Msg("![xrRazom][teleport] request for %s(%u) from %llu refused: not a world fixture",
+                sec, u32(id), up->sender);
+        return nullptr;
+    }
     return se;
 }
 
 void xrr_handle_alife_teleport(XrrUp& up)
 {
     u16 gvid; u32 lvid; Fvector pos;
-    if (CSE_ALifeDynamicObject* se = read_teleport(up.rd, &up.host, gvid, lvid, pos))
+    if (CSE_ALifeDynamicObject* se = read_teleport(up.rd, &up, gvid, lvid, pos))
         host_on_request(up.host, se, gvid, lvid, pos);
 }
 

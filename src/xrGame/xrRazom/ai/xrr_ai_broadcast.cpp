@@ -78,8 +78,6 @@ static u8 derive_flags_stalker(CAI_Stalker* stalker, CWeapon* weapon)
             flags |= FLAG_STRAPPED;
         if (weapon->IsWorking())
             flags |= FLAG_FIRING;
-        if (weapon->GetState() == CWeapon::eReload)
-            flags |= FLAG_RELOAD;
     }
 
     // Peers can't replay a script anim, and the body flags under one (often Crouch)
@@ -170,12 +168,9 @@ struct AiEntityState
     u8      slot         { 0xFF };
     u8      vtier        { 0 };
     u8      planner_state{ u8(-1) };
-    u8      weapon_state { 0 };
-    u8      weapon_substate{ 0 };
     u16     aim_target_host_id { 0xFFFF };
     pcstr   weapon_section{ "" };
     bool    scripted     { false };
-    bool    invulnerable { false };
     bool    torch_on     { false };  // stalker head-torch deployed + lit (AI_TORCH)
 };
 
@@ -194,12 +189,6 @@ static void extract_stalker_state(CAI_Stalker* stalker, AiEntityState& out, u32 
     out.slot  = derive_slot_stalker(stalker);
 
     out.weapon_section = aw ? aw->object().cNameSect().c_str() : "";
-
-    if (weapon)
-    {
-        out.weapon_state    = static_cast<u8>(weapon->GetState() & 0xFF);
-        out.weapon_substate = static_cast<u8>(weapon->GetReloadState() & 0xFF);
-    }
 
     if (!out.scripted)
     {
@@ -245,20 +234,6 @@ static void extract_stalker_state(CAI_Stalker* stalker, AiEntityState& out, u32 
     // body-aligned yaw and ~0 pitch.
     out.torso_yaw   = stalker->movement().m_head.current.yaw;
     out.torso_pitch = stalker->movement().m_head.current.pitch;
-
-    // A tracked target's id lets the mirror angle-track it live. Scripted NPCs
-    // skip: the wire angles already follow the script's head motion.
-    if (!out.scripted)
-    {
-        const CSightControlAction& sa = stalker->sight().current_action();
-        const SightManager::ESightType st = sa.sight_type();
-        if (st == SightManager::eSightTypeObject
-            || st == SightManager::eSightTypeFireObject)
-        {
-            // The engine never sets an object sight type without object_to_look.
-            out.aim_target_host_id = u16(sa.object().ID());
-        }
-    }
 
     // From movement_type(), not velocity: walking NPCs are
     // animation_movement_controlled, which suppresses their physics velocity.
@@ -527,13 +502,7 @@ static u16 compute_delta_mask(const AiEntityState& cur, const PeerSentState& pre
     // So a newly joined peer gets vtier without waiting for a 0→N transition.
     if ((mask & AI_POS) && cur.vtier > 0)
         mask |= AI_FLAGS;
-    u8 cur_invuln = cur.invulnerable ? 1u : 0u;
-    if (is_new || cur_invuln != prev.invulnerable)
-        mask |= AI_INVULN;
-    if (is_stalker && (is_new || cur.weapon_state != prev.weapon_state
-                     || cur.weapon_substate != prev.weapon_substate))
-        mask |= AI_WEAPON_STATE;
-    if (is_new || cur.aim_target_host_id != prev.aim_target_host_id)
+    if (!is_stalker && (is_new || cur.aim_target_host_id != prev.aim_target_host_id))
         mask |= AI_AIM_TARGET;
     if (is_stalker && (is_new || (cur.torch_on ? 1u : 0u) != prev.torch_on))
         mask |= AI_TORCH;
@@ -563,13 +532,6 @@ static void write_state_wire(XrrWriter& writer, u16 npc_id, u16 mask, const AiEn
         writer.w_u8(cur.slot);
         writer.w_u8(cur.vtier);
     }
-    if (mask & AI_WEAPON_STATE)
-    {
-        writer.w_u8(cur.weapon_state);
-        writer.w_u8(cur.weapon_substate);
-    }
-    if (mask & AI_INVULN)
-        writer.w_u8(cur.invulnerable ? 1u : 0u);
     if (mask & AI_TORCH)
         writer.w_u8(cur.torch_on ? 1u : 0u);
     if (mask & AI_AIM_TARGET)
@@ -586,9 +548,6 @@ static void update_cache(PeerSentState& prev, const AiEntityState& cur, u32 tick
     prev.flags          = cur.flags;
     prev.slot           = cur.slot;
     prev.velocity_tier  = cur.vtier;
-    prev.weapon_state   = cur.weapon_state;
-    prev.weapon_substate = cur.weapon_substate;
-    prev.invulnerable   = cur.invulnerable ? 1u : 0u;
     prev.torch_on       = cur.torch_on ? 1u : 0u;
     prev.aim_target_host_id = cur.aim_target_host_id;
     prev.last_sent_tick    = tick;
@@ -603,7 +562,6 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrHost& host, u32 host_id,
     AiSentState& prev = m_sent[host_id];
 
     cur.health       = mon->GetfHealth();
-    cur.invulnerable = mon->invulnerable() != 0;
     cur.pos          = mon->Position();
 
     CBaseMonster* bm = is_stalker ? nullptr : smart_cast<CBaseMonster*>(mon);
@@ -626,53 +584,6 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrHost& host, u32 host_id,
             cur.torso_yaw   = cur.body_yaw;
             cur.torso_pitch = 0.f;
         }
-    }
-
-    // Reliable edges to all peers, not view-gated.
-    if (!is_stalker)
-    {
-        const u8 act_now  = bm ? bm->xrr_action : u8(0);
-        const u8 act_prev = prev.last_xrr_action;
-
-        if (bm && act_now != act_prev)
-        {
-            // The mirror runs vanilla CControlJump itself from the resolved entry state.
-            if (act_now == ControlCom::eControlJump)
-            {
-                auto* jc = bm->com_man().get_jump_control();
-                if (jc)
-                {
-                    const u8 entry = u8((jc->get_anim_state_current_u8() & 0x0F) << 4)
-                                   | u8( jc->get_anim_state_prev_u8()    & 0x0F);
-                    xrr_send_monster_control_edge(u16(host_id), MCE_JUMP_BEGIN, entry);
-                }
-            }
-            else if (act_now == ControlCom::eControlRotationJump)
-            {
-                auto* jc_rot = bm->com_man().get_rotation_jump_control();
-                if (jc_rot)
-                {
-                    const u32 jf = jc_rot->setup_data().flags.flags;
-                    u8 flags = 0;
-                    if (bm->xrr_rotation_right)                              flags |= 0x01;
-                    if (jf & SControlRotationJumpData::eStopAtOnce)          flags |= 0x02;
-                    if (jf & SControlRotationJumpData::eRotateOnce)          flags |= 0x04;
-                    xrr_send_monster_control_edge(u16(host_id), MCE_ROT_JUMP_BEGIN, flags);
-                }
-            }
-            // CControllerPsyHit: the mirror advances its stages on eventAnimationEnd.
-            else if (act_now == ControlCom::eComCustom1)
-            {
-                xrr_send_monster_control_edge(u16(host_id), MCE_PSY_HIT_BEGIN);
-            }
-            // The mirror reads m_threaten_anim / m_threaten_time from its own com_man.
-            else if (act_now == ControlCom::eControlThreaten)
-            {
-                xrr_send_monster_control_edge(u16(host_id), MCE_THREATEN_BEGIN);
-            }
-        }
-
-        prev.last_xrr_action = act_now;
     }
 
     // Drives the mirror's torso animation override.

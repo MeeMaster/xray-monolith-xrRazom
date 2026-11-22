@@ -1,6 +1,11 @@
 # Declared message semantics
 
-**Status: proposed, nothing built.** This doc comes from reading every guide's Known gaps section
+**Status: proposed; Stage 0 (§3) and the direction and sender half of §4 are built.** The rest is
+unbuilt. Which of the gaps cited below still exist in the code is in
+[xrr_network_architecture.md §6.1](xrr_network_architecture.md#61-the-gaps-behind-each-track);
+several rows of the tables in §1 and §2 are corrected in place.
+
+This doc comes from reading every guide's Known gaps section
 and auditing six concerns in the tree: refusals, id lifetime, join vs live, deferral and peer gates,
 delivery, and authority and routing. Most of the gaps fall into a few recurring shapes, and those
 shapes come from three design flaws. This doc designs the fix for the first flaw.
@@ -8,12 +13,27 @@ shapes come from three design flaws. This doc designs the fix for the first flaw
 **[xrr_network_architecture.md](xrr_network_architecture.md) is the target model.** This doc is
 now its source for the diagnosis (§1–§2), the Stage 0 fixes (§3) and the envelope rules E1–E6
 (§4). Where the two differ, the architecture doc wins:
-- **§4.1, reliability:** three sends read `rel` from the row. Reliability is no longer chosen by
-  the routing primitive the call site names. Reach stays a send argument, not a column.
-- **§4.5, epoch:** the epoch is a `u16` frame field on every message, kept per peer, with a
-  `WORLD` / `LEVEL` / `NONE` row column. It is not an echo in two messages.
+- **§4.1, direction:** built, but as two switches per domain (an up half and a down half), not as
+  a pre-gate: a message arriving against its direction has no case and is dropped. The `relay`
+  column was left out because only one relay is unconditional, byte-identical and order-neutral.
+- **§4.1, reliability and relay:** the `rel` and `relay` columns are withdrawn. Measured, only
+  three of 173 types are sent both reliably and unreliably, each deliberately, so reliability
+  stays in the function name. What varies is reach, so the table gains a `reach` column, and the
+  sends become free functions overloaded on the role types. Every host → peer type is also
+  marked level-scoped or world-scoped, which replaces the hand-kept `is_world_family` list.
+- **§4.2, sender:** built as the dispatcher's context (`XrrUp::sender`). The check of a
+  payload-claimed sender before the handler is not built.
+- **§4.3, request and result:** withdrawn. An intent is answered by the host's change to the
+  world, which reaches the requester as the facts every peer gets. The answers that exist stay
+  (`MONEY_TRANSFER`'s `REFUND`, `NPC_LOCK_RESULT`, the vehicle seat answer,
+  `xrr_restate_item_to_sender`), and no refusal message is added beyond a refused save, load or
+  level request. No `RESULT` row, token or pending table is built.
+- **§4.5, epoch:** adopted as written: the echo in two messages. The frame-field form the
+  architecture doc once proposed is rejected there.
 - **§5, stages:** replaced by the architecture doc's migration.
-- **§6, F2 and F3:** replaced by its §3–§4.
+- **§6, F2 and F3:** replaced by its §3–§4. The drift digest of F3 is not built: the two proven
+  causes of drift are fixed where they arise, on the condition that no park drops a row on a
+  deadline.
 
 ## 1. The three flaws
 
@@ -29,14 +49,14 @@ now its source for the diagnosis (§1–§2), the Stage 0 fixes (§3) and the en
 | Refusal formats | 6 (`NPC_LOCK_RESULT`, `PLAYER_NAME_CHANGE` REJECT, `MUTANT_LOOT` verdict, `VEHICLE_SEAT` `~0`, `MONEY_TRANSFER` REFUND, `RESCUE_RESULT`) |
 | Stale-packet checks | 6, of which only `xrr_kin_push` is shared |
 | Echo-guard idioms | 3 (bool scopes, depth counts, a Lua global read from C++) |
-| Sources of the sender's identity | 2: the connection, or a netid the payload claims (`sent_by` checks 4 handlers) |
+| Sources of the sender's identity | 2: the connection (now resolved once, as `XrrUp::sender`), or a netid the payload claims (`xrr_sent_by` checks 5 messages; 15 handlers act on it unchecked) |
 | Relay code | hand-written in each handler |
 
 This is the ["two sources of truth for one engine concept"](../../../CONTRIBUTING.md#before-you-change-something) rule applied to the envelope.
 
 **F2. The peer runs a full simulation that a denylist mutes.**
-- In Lua, about 120 rows in `xrr_patch_client.script` plus about 100 patch files each mute one known
-  path.
+- In Lua, `xrr_patch_client.script` (66 table rows, about 47 more replacements and 8 callback
+  unregistrations) plus 86 patch files each mute one known path.
 - The engine refuses only entity create and release (`xrr_client_alife_create_blocked`,
   `xrr_peer_release_blocked_se`) and a few field writes.
 - An unknown mod's goodwill, info-portion, pstor, se_object, `kill_entity` and `set_switch_*` writes
@@ -54,15 +74,16 @@ This is the ["two sources of truth for one engine concept"](../../../CONTRIBUTIN
 
 | Shape | Mechanism in the tree | Gaps it explains |
 |---|---|---|
-| No request/result contract | Most refusals are a host log line. Peers wait forever (MAP_MARK, TIME_ADVANCE, ALIFE_TELEPORT, LEVEL_REQUEST, GIVE) or have already applied the change and are never told (MINE_PLANT, QUEST_ACCEPT, STASH_DEPLOY). Timeouts are 5 s, 12 s, 300 s, or none. | Silent save, load and use refusals; companion take; gifts; mines and stashes |
-| No lifetime tag, no world epoch | `ITEM_MOVE/REMOVE/STATE`, `NPC_DIED`, `ENTITY_RELEASED/OFFLINE` and `CORPSE_DRAG` carry a bare id. `s_world_gen` (`core/xrr_id_space.cpp`) never goes on the wire. `CLIENT_READY` compares level names. | `DROP` re-creating an item; `ITEM_MOVE` on a recycled id; a stale `PEER_LIVE` re-marking a peer live; a same-level save load passing `CLIENT_READY` |
-| Delivery class undeclared | Transitions ride unreliable delta bits that are marked sent on send and left out of the heartbeat (NPC weapon state, invulnerability, aim). Reliable BEGIN edges are found only when the NPC is extracted (at most `XRR_EXTRACT_CEIL` per tick, latest first). One fact can travel two paths with no ordering between them (heli dead bit vs `HELI_LIFECYCLE`). Pollers move their baseline whatever the send's result. | NPC reload missed; short monster actions losing BEGIN; heli explode vs death; last report window lost on a drop |
-| Routing undeclared | Each handler writes its own `if (is_host()) relay_*(sender, raw)`, choosing primitive, reach and reliability. | `PLAYER_DIED` relayed unreliably (§3); `PLAYER_CHAT` sent at two reaches; relayed state under-reporting its lag |
-| Sender identity unvalidated | GIVE, MONEY_TRANSFER, PEER_ACTOR_HIT and PEER_NPC_KILLED act on a netid from the payload. `handle_peer_give_item` never sees the connection. | A wrong-attribution class one bug away from use |
+| No request/result contract | Most refusals are a host log line. Peers wait forever (MAP_MARK, TIME_ADVANCE, ALIFE_TELEPORT, LEVEL_REQUEST, GIVE) or have already applied the change and are never told (MINE_PLANT, QUEST_ACCEPT, STASH_DEPLOY). Timeouts are 5 s, 12 s, 300 s, or none. | Silent save, load and use refusals; gifts; a level request that leaves the other players faded. Which refusals an unmodified client can reach is in [architecture §6.2](xrr_network_architecture.md#62-how-real-the-refusals-are): the map mark, time advance, mine and stash refusals are defensive only, and the companion take is rare |
+| No lifetime tag, no world epoch | `ITEM_MOVE/REMOVE/STATE`, `NPC_DIED`, `ENTITY_RELEASED/OFFLINE` and `CORPSE_DRAG` carry a bare id. `s_world_gen` (`core/xrr_id_space.cpp`) never goes on the wire. `CLIENT_READY` compares level names. | `ITEM_MOVE` on a recycled id; a stale `PEER_LIVE` re-marking a peer live †; a same-level save load passing `CLIENT_READY` †. (`DROP` re-creating an item is closed by the host's own check, with two early returns left.) |
+| Delivery class undeclared | Transitions ride unreliable delta bits that are marked sent on send and left out of the heartbeat (NPC weapon state and invulnerability; aim is in the heartbeat). Reliable BEGIN edges are found only when the NPC is extracted (at most `XRR_EXTRACT_CEIL` per tick, latest first). One fact can travel two paths with no ordering between them (heli dead bit vs `HELI_LIFECYCLE`). Pollers move their baseline whatever the send's result. | NPC weapon state or invulnerability lost with one packet (a reload only when it starts and ends inside one heartbeat interval); short monster actions losing BEGIN; heli explode vs death; last report window lost on a drop |
+| Routing undeclared | Each up handler that relays chooses its primitive, reach and reliability. | `PLAYER_CHAT` and thirteen more types sent at two reaches; relayed state under-reporting its lag. (`PLAYER_DIED` relayed unreliably is fixed, §3.) |
+| Sender identity unvalidated | The gift (`host_give_item`), `PEER_NPC_KILLED`, `PEER_CHARACTER_SELECT` and twelve more handlers act on a netid from the payload; `MONEY_TRANSFER` and `PEER_ACTOR_HIT` only relay or log it. | A wrong-attribution class one bug away from use; an unmodified client always writes its own netid |
 
 ## 3. Stage 0: defects to fix before any design
 
-These are local fixes with no protocol change. Each was checked against the code.
+**Built**, except the three-instance run of its gate. These are local fixes with no protocol
+change; the text below describes the code as it was before them.
 
 - **`handle_player_died` (`net/xrr_rpc_player_sync.cpp`) relays through
   `relay_player_state_to_all_except`.** That function sends with `reliable = false`. With three or
@@ -117,13 +138,18 @@ HELLO exists to reject.
 On the host, `dispatch_typed` resolves `netid_by_conn(sender)` once and passes it down.
 
 For the rows whose payload begins with a claimed sender netid (an inventory is part of this stage),
-the dispatcher runs `XrrPlayerManager::sent_by` before the handler and drops a mismatch. The four
+the dispatcher runs `XrrPlayerManager::sent_by` before the handler and drops a mismatch. The five
 hand-written `sent_by` calls are then deleted.
 
 There is no wire change. Removing the claimed netid from payloads is a later protocol bump and is
 not needed for correctness.
 
 ### 4.3 Request/result contract (protocol bump)
+
+**Withdrawn** by the architecture design
+([A2](xrr_network_architecture.md#32-rules)): the host's change to the world is the answer to an
+intent, the answers that exist stay, and no refusal message is added beyond a refused save, load
+or level request. The section is kept as the record of what was weighed.
 
 **The `RESULT` slot.** One new slot, `RESULT`, host → requester. Its payload:
 - `u8 request_type` (the `XrrMsgType` it answers);
@@ -143,17 +169,24 @@ A refusal and a timeout reach the same per-type callback, and the request's owne
 player sees.
 
 Each **optimistic** request (applied before it is sent) must name its rollback in the same commit
-that opts it in: QUEST_ACCEPT, MINE_PLANT, STASH_DEPLOY, PUT, SELL, DROP.
+that opts it in: QUEST_ACCEPT, MINE_PLANT, STASH_DEPLOY, PUT, SELL, DROP. The architecture design
+replaces this list ([A2](xrr_network_architecture.md#32-rules)): a drop is routed and applies on
+the host's answer; a put and a sell stay optimistic, and their rollback is
+`xrr_restate_item_to_sender` on every refusal arm; the quest accept and the stash deploy apply
+first with a refusal that is unreachable or cheap and name no rollback; a mine plant's refusal is
+defensive only.
 
 **What this replaces:**
 - the per-type refusal formats, once each type migrates;
 - the in-flight TTL `XRR_INTENT_INFLIGHT_TTL_MS` (`sync/xrr_possession.cpp`), which becomes the
-  table's timeout for item intents;
+  table's timeout for item intents (not under the architecture design's A2: the item ops take no
+  token and keep the in-flight mark);
 - the `xrr:save_refused` script event.
 
 **What stays:** answers that carry state of their own (`NPC_LOCK_RESULT` with the pstor snapshot,
 `CONTAINER_READY`, `MUTANT_LOOT` STATE). These keep their shape and add a token only if they need the
-timeout. `xrr_restate_item_to_sender` stays as well: it corrects divergence and is not a refusal.
+timeout. `xrr_restate_item_to_sender` stays as well: it corrects divergence, and under the
+architecture design it is also the put-back that answers a refused put, sell or buy.
 
 **Migration order** follows what the player sees:
 1. save/load;
@@ -193,9 +226,9 @@ bumped at release and carried by every spawn path, rows included. It closes the 
 but it changes the CSE row format, and no known gap needs it. Reconsider if a same-section recycle
 is ever seen.
 
-**Epoch echo, peer → host only.** Amended: replaced by the per-peer frame epoch in
-[architecture §2](xrr_network_architecture.md#2-the-envelope-f1). Kept here as the alternative it
-replaced. The host stamps a `u16` world epoch into `LOAD_LEVEL` /
+**Epoch echo, peer → host only.** Decided; the per-peer frame epoch that
+[architecture §2](xrr_network_architecture.md#2-the-envelope-f1) once put in its place is
+rejected. The host stamps a `u16` world epoch into `LOAD_LEVEL` /
 `WORLD_CREATE`, bumped at each level change and save load. The peer echoes it in `CLIENT_READY` and
 `PEER_LIVE`, and the host drops a mismatch.
 
@@ -223,9 +256,9 @@ the gates each stage names. One stage per commit, each a hard cut-over that dele
 | Stage | Content | Wire | Gate (host + 1 peer, plus a 3-player run where stated) |
 |---|---|---|---|
 | 0 | §3 fixes | none | peer death seen by a second peer (3 players); peer kill with no avatar |
-| 1 | §4.1 columns + direction gate + `RAW_*` relays in the dispatcher; §4.2 sender check | none (fingerprint changes) | a full session with the `dir` drop line never firing; the RPC-out stats per type unchanged from a baseline run |
+| 1 | §4.1 columns + direction gate + `RAW_*` relays in the dispatcher; §4.2 sender check — the `dir` column is built as two switches; `relay` and `rel` are withdrawn for a `reach` column and a level-or-world mark | none (fingerprint changes) | a full session with the `dir` drop line never firing; the RPC-out stats per type unchanged from a baseline run |
 | 2 | §4.4, one stream per commit | bump per stream | the gap each stream closes, reproduced before and after |
-| 3 | §4.3 `RESULT` + table, then requests in migration order | bump | each migrated request refused on purpose |
+| 3 | §4.3 `RESULT` + table, then requests in migration order — withdrawn | — | — |
 | 4 | §4.5 | bump | a recycled-id drop; save load on the same level during a peer's `PEER_LIVE` |
 | 5 | §4.6 | bump | 3-player lag readout |
 
@@ -239,14 +272,14 @@ Stage 1 is also the message-type classification that
 large reliable payloads at send and unwraps them in `XrrRpcDispatcher::enqueue`. These stages must
 keep it buildable:
 
-- **`enqueue` stays the first reader of the type byte.** Stage 1's receive-side reliable flag is
-  stored in `XrrRawMessage` there, beside where the unwrap would go. No later stage may read
-  `data[0]` before `enqueue` except `HELLO` and `HELLO_MODS_DIFF`, which are already exempt.
-- **Every `RAW_*` relay is one dispatcher path** (stage 1). That path is where a relayed packet
-  would be re-wrapped, so no relay may go back to a per-handler `send_raw`.
+- **`enqueue` stays the first reader of the type byte.** No later stage may read `data[0]`
+  before `enqueue` except `HELLO` and `HELLO_MODS_DIFF`, which are already exempt.
+- **Every relay goes through the relay helpers.** The relays stay in their handlers
+  ([architecture §2](xrr_network_architecture.md#2-the-envelope-f1)), so the helpers they call
+  are where a relayed packet would be re-wrapped; no relay may go back to a per-handler
+  `send_raw`.
 - **The relay frame (§4.6) sits after the type byte**, inside what the wrap compresses.
-- **The `PACKED` row** would be `dir=ANY, relay=NONE, rel=REL`. The direction gate only ever sees
-  the inner type.
+- **The `PACKED` row** would be `dir=ANY`. The direction gate only ever sees the inner type.
 
 ## 6. F2 and F3: direction only
 
@@ -269,11 +302,14 @@ is now that doc's row-owned park (C3).
 **F3: one writer per row, replace-not-merge, digests for drift.**
 - **Row flags.** The row-flags tail (`XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`) is written only by
   `xrr_write_creation_rows`. The cut's `write_subtree` and `xrr_write_creature_rows` should share
-  it. That one change closes the joiner's torch gap and the `fix()` pin gap.
+  it. That one change closes the `fix()` pin gap and the joiner's attach gap (a torch or a hand
+  prop attached before the join; never seen in play †).
 - **Snapshot receivers replace.** Stash spots and the task bulk should replace, as npcx `kClearAll`
   and the map-mark `apply_snapshot` already do.
 - **Drift detection.** A per-domain digest the host sends periodically would let a peer ask for a
-  resync on mismatch. Nothing today compares against the peer's own state.
+  resync on mismatch. Nothing today compares against the peer's own state. Not built, by
+  decision: the two proven causes of drift are fixed where they arise
+  ([architecture C4](xrr_network_architecture.md#42-rules)).
 - **Dependency parks.** The spawn-seam idiom (desired-state maps replayed in
   `on_mirror_net_spawn`) should become one per-id park, invalidated on release, covering the
   messages addressed to an avatar that is not there yet (`WPN_STATE_EDGE`, `ACTOR_SHOTS`,
@@ -286,13 +322,12 @@ is now that doc's row-owned park (C3).
 1. **Where the `dir` gate logs.** Should a drop be an error log line in release builds, or only under
    `DEBUG`? The `ANY` rows also need checking: a row the table comment calls "any↔any" may in fact be
    handled only on one side. Stage 1's baseline run shows which rows actually arrive where.
-2. **Opting in to `RESULT`.** Should the token ride every request row by stage 3's end, or only
-   the ones that opt in? Opt-in keeps payload churn small. Every row keeps one rule.
-3. **Unreported audit findings.** These were reported by the audits and not checked here; check
-   them before stage 1:
-   - `ARTIFACT_POS` is not chunked (up to 255 × 16 B per packet);
-   - a possible host-side loss: `xrr_on_container_item_arrived` skips the move while the row is
-     pending, then `skip_reason` drops a row whose root is an avatar;
+2. **Opting in to `RESULT`.** Closed: §4.3 is withdrawn, so no row carries a token.
+3. **Audit findings.** All three are confirmed in the code; none has been seen in a run †:
+   - `ARTIFACT_POS` is not chunked (up to 255 × 16 B per packet, `xrr_artifact_pos_host_tick`);
+   - a host-side loss: `xrr_on_container_item_arrived` skips the move while the row is pending,
+     a later take sends `ITEM_MOVE`, and `skip_reason` then drops a row whose root is an avatar,
+     so peers get a move for an id they never received;
    - the dispatcher's `PLAYER_STATE` join seed runs ahead of earlier reliable messages
-     (`dispatch_pending`). If one of those spawns the avatar, the seed is dropped in
+     (`dispatch_pending`). If no avatar is registered yet, the seed is dropped in
      `resolve_dummy_object`.

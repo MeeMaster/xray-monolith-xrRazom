@@ -106,6 +106,7 @@ void CControllerPsyHit::activate()
 		return;
 	}
 
+	xrr_send_monster_psy_hit_begin(u16(m_object->ID()));  // xrRazom
 	m_man->path_stop(this);
 	m_man->move_stop(this);
 

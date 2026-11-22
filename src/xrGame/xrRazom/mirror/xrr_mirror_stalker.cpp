@@ -6,6 +6,8 @@
 #include "stalker_movement_manager_smart_cover.h"
 #include "stalker_animation_manager.h"
 #include "sight_manager.h"
+#include "Inventory.h"
+#include "Weapon.h"
 #include "Level.h"
 
 // Walk/Run comes from the wire's vtier (apply_stalker_flags), which can lag a stop by a
@@ -46,33 +48,34 @@ static void mirror_stalker_gait_stop(CAI_Stalker* stalker)
     }
 }
 
+// The raw reload state is not the weapon's own: a finished burst's queued idle switch or
+// a shot animation ending overwrites it. A burst being replayed is left to finish.
+static void hold_mirror_reload(CAI_Stalker* stalker)
+{
+    if (stalker->m_xrr_reload_weapon == u16(-1)) return;
+
+    CWeapon* weapon = smart_cast<CWeapon*>(stalker->inventory().ActiveItem());
+    if (!weapon || weapon->ID() != stalker->m_xrr_reload_weapon)
+    {
+        stalker->m_xrr_reload_weapon = u16(-1);
+        return;
+    }
+    if (weapon->GetState() != CWeapon::eReload && !weapon->IsWorking())
+        weapon->SetState(CWeapon::eReload);
+}
+
 static void mirror_stalker_after_inherited(CAI_Stalker* stalker)
 {
+    hold_mirror_reload(stalker);
+
     stalker->movement().m_body.current.yaw   = stalker->NET_Last.o_model;
     stalker->movement().m_body.target.yaw    = stalker->NET_Last.o_model;
+    // The host's own head angles, never angles recomputed here from its sight target:
+    // an NPC can hold a target while facing away from it.
     stalker->movement().m_head.current.yaw   = stalker->NET_Last.o_torso.yaw;
     stalker->movement().m_head.target.yaw    = stalker->NET_Last.o_torso.yaw;
     stalker->movement().m_head.current.pitch = stalker->NET_Last.o_torso.pitch;
     stalker->movement().m_head.target.pitch  = stalker->NET_Last.o_torso.pitch;
-
-    // The target's position is live on this machine, so the head tracks it every frame
-    // between the host's angle samples; an unresolved id keeps the wire angles.
-    if (stalker->m_xrr_aim_target_host_id != 0xFFFF)
-    {
-        if (CObject* target_obj = xrr_resolve_aim_target(stalker->m_xrr_aim_target_host_id))
-        {
-            Fvector look_pos;
-            target_obj->Center(look_pos);
-            float yaw = 0.f, pitch = 0.f;
-            stalker->sight().SetPointLookAngles(look_pos, yaw, pitch,
-                                                stalker->eye_matrix.c,
-                                                smart_cast<CGameObject*>(target_obj));
-            stalker->movement().m_head.current.yaw   = yaw;
-            stalker->movement().m_head.target.yaw    = yaw;
-            stalker->movement().m_head.current.pitch = pitch;
-            stalker->movement().m_head.target.pitch  = pitch;
-        }
-    }
 
     stalker->movement().force_sync_anim_state();
 

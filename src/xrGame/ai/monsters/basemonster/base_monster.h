@@ -461,10 +461,8 @@ public:
 	}
 
 	// xrRazom: action state, sampled by the host's AI broadcast.
-	u8  xrr_action;   // active 3rd-level ControlCom::EControlType, or 0
 	u8  xrr_turn;     // 0 = none, 1 = left, 2 = right
 	u8  xrr_ability;  // current MonsterAbility enum, set by ability state machines
-	u8  xrr_rotation_right; // rotation jump side: 0=left, 1=right
 	bool xrr_mirror_anim;  // mirror-side: animation controller skips local AI guards
 	// Mirror-side: the host's stand-turn intent (0 = none, 1 = left, 2 = right); a mirror
 	// has no synced yaw_target to derive its own turn from.

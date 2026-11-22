@@ -305,7 +305,7 @@ void CHelicopter::DieHelicopter()
 {
 	if (state() == CHelicopter::eDead)
 		return;
-	// xrRazom: a mirror dies through MirrorVisualDeath, on the host's HELI_STATE dead bit.
+	// xrRazom: a mirror dies through MirrorVisualDeath, on the host's HELI_LIFECYCLE death edge.
 	if (xrr_is_peer_session())
 		return;
 	CEntity::Die(NULL);
@@ -353,6 +353,8 @@ void CHelicopter::DieHelicopter()
 	m_engineSound.stop();
 	processing_deactivate();
 	m_dead = true;
+
+	xrr_on_heli_die(this); // xrRazom
 }
 
 // xrRazom: DieHelicopter without the physics shell: the host streams the wreck's

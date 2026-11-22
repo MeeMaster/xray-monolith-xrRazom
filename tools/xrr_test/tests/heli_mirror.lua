@@ -1,6 +1,6 @@
 -- Host + peer: a helicopter the host spawns is mirrored on the peer. The host flies it
 -- past both players and publishes its position; the peer's copy must follow it. Then the
--- host kills it and blows it up; the peer's copy must die or go.
+-- host kills it under total packet loss and blows it up; the peer's copy must die or go.
 -- The spawn is utils_stpk.spawn_heli's, lifted 25 m and set 30 m ahead of the host.
 local HELI_VAR = "xrr_t_heli_id"     -- host -> peer: the heli's id
 local POS_VAR = "xrr_t_heli_pos"     -- host -> peer: "<seq>|x,y,z" while it flies
@@ -10,6 +10,7 @@ local HELI_DEAD = 1                  -- CHelicopter::eDead
 local FLY_SPEED = 8                  -- m/s, so the stream's lag stays a few metres
 local FLY_SEC = 12
 local FOLLOW_TOLERANCE = 10          -- metres between the host's published and the peer's pose
+local LOSS_SEC = 1.5
 
 local function peer_nick_and_avatar()
     local players = XrrPlayers()
@@ -68,6 +69,7 @@ return {
         local players = XrrPlayers()
         local nick, avatar, id
         t.defer(function()
+            t.cmd("xrr_net_sim off")
             if id and alife_object(id) then xrr_release_entity(id) end
             if nick then
                 for _, key in ipairs({ HELI_VAR, POS_VAR, PHASE_VAR, STAGE_VAR }) do
@@ -116,9 +118,13 @@ return {
         t.check(moved > 20, "host: the heli flew", string.format("%.1f m in %d s", moved, FLY_SEC))
         wait_stage("followed", 60)
 
+        -- Killed while every packet drops: only the reliable death edge can reach the peer.
         heli = heli_of(id)
+        t.cmd("xrr_net_sim 0 100")
         heli:Die()
         t.check(heli:GetState() == HELI_DEAD, "host: the heli is dead", tostring(heli:GetState()))
+        t.wait(LOSS_SEC)
+        t.cmd("xrr_net_sim off")
         players:SetPeerVarOf(nick, PHASE_VAR, "die")
         wait_stage("dead", 60)
 

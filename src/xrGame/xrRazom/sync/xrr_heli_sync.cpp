@@ -20,8 +20,8 @@
 static constexpr u32 EMIT_PERIOD_MS  = 55;   // ~18 Hz host broadcast
 static constexpr u32 INTERP_DELAY_MS = 100;  // peer renders this far behind real-time
 
-// Pending lifecycle codes, as xrr_heli_consume_lifecycle returns them (0 = none).
-// DEATH comes from HELI_STATE's dead bit; EXPLODE is the HELI_LIFECYCLE edge.
+// HELI_LIFECYCLE codes; the peer's pending slot holds them as a mask, so a death and
+// an explosion that land in one frame both replay, death first.
 static constexpr u8  HELI_EVT_DEATH   = 1;
 static constexpr u8  HELI_EVT_EXPLODE = 2;
 
@@ -51,13 +51,12 @@ struct HeliSnap
     bool        curr_has_enemy;
     Fvector     curr_enemy_pos;
     bool        curr_flaming;   // host's m_flame_started (damaged-and-smoking)
-    bool        curr_dead;
 };
 
 struct PeerHeliLevelState
 {
     xr_hash_map<u16, HeliSnap> snaps;
-    xr_hash_map<u16, u8> pending;   // id → pending HELI_EVT_*
+    xr_hash_map<u16, u8> pending;   // id → mask of pending HELI_EVT_*
     // Host stamp of the newest HELI_STATE accepted; the stream is unreliable and can reorder.
     u32  last_state_ms = 0;
     bool have_state_ms = false;
@@ -71,9 +70,10 @@ void xrr_on_heli_spawn(CHelicopter* heli)
     if (!heli) return;
     const u16 id = static_cast<u16>(heli->ID());
     s_level->helis.insert(id);
-    // A recycled id must not inherit the last heli's dead bit or edge.
+    // A recycled id must not inherit the last heli's pose. Its edges stay: one can
+    // arrive before the mirror spawns, and the release already forgot the old heli's.
     if (xrr_peer())
-        xrr_heli_forget(id);
+        s_peer_level->snaps.erase(id);
 }
 
 void xrr_on_heli_destroy(u16 id)
@@ -145,29 +145,50 @@ void xrr_send_peer_heli_hit(u16 id, const SHit& hit)
     peer->net.send_to_host_reliable(XrrMsgType::PEER_HELI_HIT, writer.buf);
 }
 
-void xrr_on_heli_explode(CHelicopter* heli)
+static void write_lifecycle(XrrWriter& writer, u16 id, u8 evt)
+{
+    writer.w_u16(id);
+    writer.w_u8(evt);
+}
+
+static void send_lifecycle(CHelicopter* heli, u8 evt)
 {
     XrrHost* host = xrr_host();
     if (!host || !heli || !host->net.has_active_peers()) return;
 
     XrrWriter writer;
-    writer.w_u16(static_cast<u16>(heli->ID()));
-    writer.w_u8(HELI_EVT_EXPLODE);
+    write_lifecycle(writer, static_cast<u16>(heli->ID()), evt);
     host->net.send_rpc_all(XrrMsgType::HELI_LIFECYCLE, writer.buf);
+}
+
+void xrr_on_heli_die(CHelicopter* heli)     { send_lifecycle(heli, HELI_EVT_DEATH); }
+void xrr_on_heli_explode(CHelicopter* heli) { send_lifecycle(heli, HELI_EVT_EXPLODE); }
+
+void xrr_heli_send_join(HSteamNetConnection conn)
+{
+    if (!xrr_host() || !g_pGameLevel) return;
+    for (u16 id : s_level->helis)
+    {
+        CHelicopter* heli = smart_cast<CHelicopter*>(Level().Objects.net_Find(id));
+        if (!heli || heli->state() != CHelicopter::eDead) continue;
+        XrrWriter writer;
+        write_lifecycle(writer, id, HELI_EVT_DEATH);
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELI_LIFECYCLE, writer.buf);
+    }
 }
 
 void xrr_heli_mirror_update_cl(CHelicopter* heli)
 {
     const u8 evt = xrr_heli_consume_lifecycle(heli->ID());
-    if (evt == 2 /*explode*/)
+    if (evt & HELI_EVT_DEATH)
+        heli->MirrorVisualDeath();
+    if (evt & HELI_EVT_EXPLODE)
     {
         heli->m_mirror_explode = true;
         heli->ExplodeHelicopter();
         heli->m_mirror_explode = false;
         return;   // object is transitioning to wreckage — stop touching it
     }
-    if (evt == 1 /*death*/)
-        heli->MirrorVisualDeath();
 
     Fmatrix xform;
     bool has_enemy = false, flaming = false;
@@ -228,10 +249,9 @@ void xrr_heli_host_tick(XrrHost& host, u32 dt_ms)
         const Fmatrix& xf = heli->XFORM();
         Fquaternion quat;
         quat.set(xf);
-        const bool dead      = (heli->state() == CHelicopter::eDead);
-        const bool has_enemy = !dead && heli->isOnAttack();
+        const bool has_enemy = heli->state() != CHelicopter::eDead && heli->isOnAttack();
         const bool flaming   = heli->m_flame_started;
-        const u8   flags      = (dead ? 0x1u : 0u) | (has_enemy ? 0x2u : 0u) | (flaming ? 0x4u : 0u);
+        const u8   flags      = (has_enemy ? 0x1u : 0u) | (flaming ? 0x2u : 0u);
 
         writer.w_u16(id);
         writer.w_vec3(xf.c);
@@ -263,10 +283,9 @@ void xrr_handle_heli_state(XrrReader& rd)
         const u16         id   = rd.r_u16();
         const Fvector     pos  = rd.r_vec3();
         const Fquaternion quat = rd.r_quat();
-        const u8 flags = rd.r_u8();  // bit0 = dead, bit1 = has_enemy, bit2 = flaming
-        const bool dead      = (flags & 0x1) != 0;
-        const bool has_enemy = (flags & 0x2) != 0;
-        const bool flaming   = (flags & 0x4) != 0;
+        const u8 flags = rd.r_u8();  // bit0 = has_enemy, bit1 = flaming
+        const bool has_enemy = (flags & 0x1) != 0;
+        const bool flaming   = (flags & 0x2) != 0;
         Fvector epos; epos.set(0.f, 0.f, 0.f);
         if (has_enemy)
             epos = rd.r_vec3();
@@ -284,12 +303,6 @@ void xrr_handle_heli_state(XrrReader& rd)
         snap.curr_flaming   = flaming;
         if (!snap.has_prev && snap.prev_ms != 0)
             snap.has_prev = true;
-
-        // A state, not an edge: a joiner learns of a dead hull from the stream alone.
-        // A pending EXPLODE outranks it.
-        if (dead && !snap.curr_dead)
-            level.pending.emplace(id, HELI_EVT_DEATH);
-        snap.curr_dead = dead;
     }
 }
 
@@ -297,8 +310,8 @@ void xrr_handle_heli_lifecycle(XrrReader& rd)
 {
     const u16 id  = rd.r_u16();
     const u8  evt = rd.r_u8();
-    if (!rd.good() || evt != HELI_EVT_EXPLODE) return;
-    s_peer_level->pending[id] = evt;
+    if (!rd.good() || (evt != HELI_EVT_DEATH && evt != HELI_EVT_EXPLODE)) return;
+    s_peer_level->pending[id] |= evt;
 }
 
 void xrr_handle_peer_heli_hit(XrrUp& up)

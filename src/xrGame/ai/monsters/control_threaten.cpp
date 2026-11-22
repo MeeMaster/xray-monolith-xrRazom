@@ -29,6 +29,7 @@ void CControlThreaten::activate()
 		return;
 	}
 
+	xrr_send_monster_threaten_begin(u16(m_object->ID()));  // xrRazom
 	m_man->subscribe(this, ControlCom::eventAnimationSignal);
 	m_man->path_stop(this);
 	m_man->move_stop(this);

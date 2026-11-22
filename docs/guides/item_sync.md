@@ -410,8 +410,9 @@ field, `INV_F_ATTACHED`, sent host → peer only. It is never persisted (vanilla
   calls `xrr_on_npc_item_attach` (`sync/xrr_alife_send.cpp`) for a stalker owner, which broadcasts
   `ITEM_STATE(ATTACHED)`. Every caller lands there: `state_mgr` props, `sr_light`'s head torch,
   `xr_effects` detectors. `g_xrr_trace_prop_sync` traces it.
-- **Snapshot:** filled from the owner's attached list, so NPC snapshots carry the state and a mirror
-  joining mid-song shows the prop.
+- **Snapshot:** filled from the owner's attached list (`XrrItemSnapshot::from_item`). A join does not
+  carry it: a mirror's items arrive as creature rows, which have no attach flag
+  ([world_sync_creatures.md](world_sync_creatures.md#known-gaps)).
 - **Peer apply** (`xrr_apply_mirror_item_attached`, `sync/xrr_item_snapshot.cpp`, from `apply_to`): only
   for a live npc mirror parent, never an avatar (whose attachments follow its slots). It compares
   `owner->attached(itm)`, not `enabled()`.
@@ -589,7 +590,21 @@ A peer acts on items in two directions:
 - **Moves out of the peer's own inventory are done first, then reported.** `DROP`, `PUT` and `SELL`
   move the peer's own item, which it owns. The host then moves the avatar's copy and leaves the sender
   out of the resulting fact (`xrr_suppress_world_item` for a drop, `fact_exclude_conn` for put and
-  sell).
+  sell). A put and a sell send no `REMOVE` behind the intent, and every refusal arm of
+  `xrr_apply_container_put` and `xrr_host_process_sell` answers the sender with
+  `xrr_put_back_item_to_sender` (`sync/xrr_item_facts_host.cpp`). While the avatar still holds the
+  item, that is an `ITEM_SPAWN` into `XRR_PARENT_OWN_ACTOR` carrying the intent's own snapshot, sent to
+  the sender alone: `spawn_item_into_parent` (`sync/xrr_item_facts_peer.cpp`) moves the sender's copy
+  back when it has one † and spawns it when its copy went down with its copy of a released container
+  or NPC. Otherwise it is the restate (`xrr_restate_item_to_sender`): an `ITEM_MOVE` to where the item
+  is, or a `RETIRE` of the sender's copy when the host has no entity for it †. The
+  host's transfer clears the sender's PeerDb row itself (`host_transfer_item`,
+  `sync/xrr_possession.cpp`); a promotion, or a put-back that lands anywhere but the sender's avatar,
+  clears it with `xrr_forget_sender_item_row` †. `xrr_host_process_buy` restates on its refusal arms
+  too; the buyer moved nothing, so that only clears its in-flight mark. The network design also routes the drop as a gift is, with the
+  host's fact as the answer
+  ([xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#32-rules),
+  rule A2); that is not built.
 - **Detach, unload and disassemble are requests.** Nothing changes locally; the answer comes back as
   facts (`ITEM_STATE`, or `ITEM_REMOVE` + `ITEM_SPAWN` when a scope detach swaps the weapon's section).
 - **A gift moves nothing on the giver** until the host's `ITEM_MOVE` returns.
@@ -627,7 +642,7 @@ a corpse. `GIVE` also travels host → recipient on the same slot.
 - **The in-flight guard** (`xrr_intent_mark_inflight` / `xrr_intent_inflight`,
   `sync/xrr_possession.cpp`): a routed take, ground pickup or disassemble marks the id, and a second
   click on it is swallowed until an `ITEM_MOVE` or `ITEM_REMOVE` for the id clears it, or 5 s pass (a
-  refused intent gets no answer). The inventory UI vetoes the cell move meanwhile
+  refused take gets no answer; a refused `BUY` is restated where the item is, which clears the mark). The inventory UI vetoes the cell move meanwhile
   (`XrrWorld():IsItemIntentPending`, read by `on_item_before_move` in `xrr_callbacks.script`). A world
   teardown clears every mark.
 - **Resolve by id only** (`xrr_held_item_by_id`, `sync/xrr_container_intent.cpp`), never by section. A
@@ -707,8 +722,13 @@ The handler API is in [modding_guide.md](modding_guide.md) §4.6.
 
 1. **Peer:** `xrr_on_actor_item_drop` (`net/xrr_item_intent_send.cpp`) sends `DROP` with the position,
    the shared id and a full snapshot, then `REMOVE` with reason `TRANSFERRED`. The drop seam reports
-   `REMOVE TRANSFERRED` instead of a drop for a move it did not make as a drop (trade, container,
-   gift, a host-stated move), and `REMOVE DEPLETED` when a drop callback already released the item.
+   `REMOVE TRANSFERRED` instead of a drop for a move it did not make as a drop (a gift, a host-stated
+   move), and `REMOVE DEPLETED` when a drop callback already released the item. A put or a sell
+   (`xrr_is_container_transfer`, `xrr_is_trade_transfer`) sends nothing: its intent moves the host's
+   copy †. The seam runs from the client event queue, after the in-process server has handled both
+   `GE_TRADE_SELL` and `GE_TRADE_BUY`, so a put's or sell's server entity already sits with its new
+   owner there. Only when a marked item's server entity is on the ground — a script dropped it right
+   after a take marked it — does the seam still send `REMOVE TRANSFERRED`.
 2. **Host** (`xrr_handle_player_item_drop`, `net/xrr_rpc_player_sync.cpp`), in this order:
    - the avatar holds the id: transfer it to the ground, at the same id;
    - the host has some other entity at the id: tell the peer the truth
@@ -719,7 +739,9 @@ The handler API is in [modding_guide.md](modding_guide.md) §4.6.
    (`xrr_net_server.script`) fires `xrr_on_peer_item_drop`. `xrr_patch_release_item_manager` uses it to
    age the peer's litter like the host's own.
 
-A sale to a host trader takes the same three arms (`xrr_host_process_sell`).
+A sale to a host trader takes the same three arms (`xrr_host_process_sell`), and like a put it
+restates the item to the seller on every refusal: the NPC gone, the transfer refused, the promotion
+refused †. The money the trade UI moved at the click stays moved.
 
 ### Gifts
 
@@ -1190,8 +1212,14 @@ Host:
   each re-keyed entry.
 - `skipped at floor`: a peer whose gear ids were not reserved at load.
 - `[xrRazom][INV] MUTATE for unknown pid=…`: a peer reported an item the host does not record.
-- `InvRemove no-op`: a `REMOVE` after the entity was already moved; expected after a drop.
+- `InvRemove no-op`: a `REMOVE` after the entity was already moved; expected after a drop, never
+  after a put or a sell, which send no `REMOVE` †.
+- `container-put: … put back to the sender`, `… restated to the sender`,
+  `trade-sell: … the sender's copy retired`: a refused put or sell put back, restated where the host
+  holds it, or retired with no host entity †.
 - `pickup: id … names nothing here — refused`, `id collision, ignored`: a ground pickup refused.
+- `drop: … names key …, not a shared id — refused`: a drop the host cannot tie to an entity, the
+  dropper's copy left untracked †.
 - `take: xrr_host_on_peer_item_take missing`: the item moved with no take callback.
 - `![xrRazom] container_mutate: refused item=… cont=… mask=…`: a container write with a wrong field,
   holder or parent.
@@ -1228,9 +1256,10 @@ still-spawning item, the item props timer) are in
 [world_sync_objects.md](world_sync_objects.md#known-gaps).
 
 Ids:
-- **A `DROP` for an id the host has already destroyed re-creates the item.** With no avatar-held entity
-  and nothing at the id, `xrr_promote_leased_id` adopts the free id. A host-side destroy of an avatar
-  item (a turn-in, a host script) racing the peer's drop would do it.
+- **A `DROP` for an id the host has already destroyed re-creates the item only at a leased id.**
+  `xrr_handle_player_item_drop` refuses an id the dropper neither leases nor reports, so a turn-in
+  racing the peer's drop is not re-created. An item at an id still leased to the dropper is promoted
+  again (`xrr_promote_leased_id`) †.
 - **A gear record can sit on a saved entity**: the after-load re-take logs it as taken and skips it each
   load (up to 8 lines), and nothing removes the record.
 - **The census samples only at session start**, so the id budget during a long session is not logged.
@@ -1244,10 +1273,15 @@ Possession:
 - **A host-issued move's client-side reactions are not silenced.** `xrr_verb_applying()` is
   call-scoped and the client events run a step later, so the mutation seams may report a host-issued
   move back. The host's `SLOT`/`PLACE` skip absorbs part of it.
-- **A drop whose transfer to the ground fails** leaves the dropper with an untracked copy: the paired
-  `REMOVE` destroys the avatar's entity (`xrr_handle_player_item_drop` logs it).
-- **`ADD` and `REMOVE` on the avatar do not check the section**: they act on whatever the avatar holds
-  at the id.
+- **A promotion the host refuses retires the sender's copy** (`RETIRE`) †, where it used to stay in
+  the peer's container.
+- **A drop the host cannot promote leaves the dropper with a ground copy the host does not track** †.
+  The "transfer failed" branch
+  `xrr_handle_player_item_drop` logs is not reachable: `xrr_avatar_holds_item` already guarantees
+  every precondition the transfer tests.
+- **A `REMOVE` with no PeerDb row for the id checks no section**: it names none, so it acts on
+  whatever the avatar holds at the id. `ADD`, and a `REMOVE` with a row, check the section the peer
+  named (`xrr_avatar_holds_item`).
 - **An `ADD` recorded before `CLIENT_READY`** (no avatar yet) is recorded without a promote.
 - **A mid-play bolt `ADD` never promotes**; only an inventory report does.
 - **`xrr_move_item`'s server-entity-to-world arm** writes position, node and game vertex but not the
@@ -1285,6 +1319,10 @@ Item data:
   re-attach fails `CanAttach` until the host's fact lands.
 
 Actions and loot:
+- **A trader buy the host refuses still costs the peer its money** †, and a second click on Buy
+  inside the 5 s in-flight window charges again. `UIInventory:TMode_Buy` (`ui_inventory.script`)
+  moves the whole sum after its item loop, whatever the host decides, and nothing wraps it. The
+  network design's rule A2 holds the money until the item's move is applied.
 - **A live NPC's weapon (a companion's inventory) has no unload or addon-detach channel.** On a peer
   `xrr_route_weapon_unload` and `xrr_route_container_addon_detach` refuse both with a log line and no
   feedback to the player; `weapon_addon_attach` is not routed at all †.

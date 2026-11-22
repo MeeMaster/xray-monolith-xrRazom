@@ -33,7 +33,10 @@ save test_place
 corpse_gates
 creature_mirror_fixes
 item_sync_gaps
+put_sell_put_back
 mirror_lifecycle
+npc_state_edges
+heli_mirror
 squad_rows
 squad_task_giver
 task_shadow
@@ -59,6 +62,10 @@ session_reentry
 ---
 save test_place
 host_solo_transition
+---
+# Last in its world: it changes level twice.
+save test_place
+peer_transition_latch
 ---
 # Alone in its world: the peer ends its own session in it.
 save 29

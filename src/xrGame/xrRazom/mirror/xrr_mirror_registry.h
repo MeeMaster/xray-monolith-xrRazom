@@ -288,6 +288,8 @@ public:
 
     void mark_pending_setup_dead(u16 id);
     void drop_pending_setup     (u16 id);
+    // An invulnerability edge for a mirror whose spawn or setup is still queued.
+    void note_invulnerable      (u16 id, bool on);
 
     // Every script-anim add (flags & 0x01) or clear (0xFF) edge: a mirror's CObject
     // comes and goes with the peer's distance, and a looped clip's edge is sent once.

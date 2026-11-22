@@ -97,6 +97,9 @@ void xrr_world_send_effector(u8 kind, pcstr name, u16 id, u8 loop, float param);
 void xrr_world_send_mine_plant(pcstr section, u8 mode, u8 delay,
                                float x, float y, float z, u32 lvid, u16 gvid);
 
+// The kinds OnPeerScreenMsg composes. A transition wait's arg is the nickname still loading.
+enum : u8 { XRR_SCREEN_TRANSITION_WAIT = 2, XRR_SCREEN_SAVE_REFUSED = 3, XRR_SCREEN_LOAD_REFUSED = 4 };
+
 // Composed in the peer's locale. C++ senders only; Lua notices use SCRIPT_EVENT.
 void xrr_world_send_peer_screen_msg(XrrHost& host, u64 target_netid, u8 kind, pcstr arg);
 

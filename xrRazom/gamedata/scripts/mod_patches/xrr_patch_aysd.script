@@ -25,11 +25,15 @@ local function receiver_ok(sid, stage)
 end
 
 -- Registered on every machine; only the host dispatches use intents.
-local function host_advance(npc_id, _, args)
+local function host_advance(npc_id, _, args, sender_netid)
     local expected = tonumber(args)
     local tsk      = task_entry()
     local current  = tsk and tonumber(tsk.stage)
-    if not (expected and current) then return end
+    if not (expected and current) then
+        printf("[xrRazom][aysd] advance from %s dropped: %s", tostring(sender_netid),
+               current and ("bad args '" .. tostring(args) .. "'") or "the task is not active")
+        return
+    end
 
     -- Doubles as the replay guard: requests from one peer snapshot carry the same
     -- expected stage. A repeat click on the still-listed topic never advances twice,

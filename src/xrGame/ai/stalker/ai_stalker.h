@@ -916,13 +916,12 @@ public:
 	bool use_HolderEx(CHolderCustom *object);
 #endif
 
-	// xrRazom: mirror-only. The host's sight target, tracked locally per frame;
-	// 0xFFFF = no object target, the wire's head angles stand.
 public:
-	u16 m_xrr_aim_target_host_id { 0xFFFF };
-
 	// xrRazom: mirror-only. When the wire speed first read "stopped"; 0 = moving.
 	u32 m_xrr_stop_since { 0 };
+
+	// xrRazom: mirror-only. The weapon the host is reloading; 0xFFFF = none.
+	u16 m_xrr_reload_weapon { u16(-1) };
 
 	// xrRazom: sets the protected CCustomMonster::m_update_rotation_on_frame.
 	friend void xrr_mirror_stalker_update_cl(CAI_Stalker* stalker, bool after_inherited);

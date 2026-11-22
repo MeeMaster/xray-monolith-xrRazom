@@ -376,23 +376,12 @@ void CControl_Manager::activate(ControlCom::EControlType type)
 	m_control_elems[type]->set_active();
 	check_active_com(m_control_elems[type], eAdd);
 	m_object->on_activate_control(type);
-
-	// xrRazom: the broadcast sends a BEGIN on this com's rising edge; eComCustom1 is the
-	// controller's psy-hit.
-	if ((type >= ControlCom::eControlJump && type <= ControlCom::eControlMeleeJump)
-		|| type == ControlCom::eComCustom1)
-	{
-		m_object->xrr_action = static_cast<u8>(type);
-	}
 }
 
 void CControl_Manager::deactivate(ControlCom::EControlType type)
 {
 	m_control_elems[type]->set_active(false);
 	check_active_com(m_control_elems[type], eRemove);
-
-	if (m_object->xrr_action == static_cast<u8>(type))
-		m_object->xrr_action = 0;
 }
 
 void CControl_Manager::deactivate(CControl_Com* com)

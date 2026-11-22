@@ -420,10 +420,19 @@ void xrr_apply_container_put(XrrHost&, u16 cont_id,
                              const XrrItemSnapshot& snap,
                              u16 taker_avatar_id, u32 sender_conn)
 {
+    if (snap.item_id == u16(-1))
+    {
+        Msg("![xrRazom][possess] container-put: %s named no id — refused, nothing spawned",
+            snap.section.c_str());
+        return;
+    }
+
+    // The sender moved its copy before asking, so every refusal below restates it.
     CObject* cont_obj = Level().Objects.net_Find(cont_id);
     if (!cont_obj)
     {
         Msg("[xrRazom] apply_container_put: container not found id=%u", cont_id);
+        xrr_put_back_item_to_sender(snap, sender_conn, "container-put");
         return;
     }
 
@@ -436,21 +445,13 @@ void xrr_apply_container_put(XrrHost&, u16 cont_id,
     u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
     // A duplicate PUT finds the item already in the container: refresh its props, nothing else.
-    if (snap.item_id != u16(-1))
-        if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
-            if (held->ID_Parent == cont_id
-                && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
-            {
-                xrr_defer_item_props(snap.item_id, snap, cont_id);
-                return;
-            }
-
-    if (snap.item_id == u16(-1))
-    {
-        Msg("![xrRazom][possess] container-put: %s named no id — refused, nothing spawned",
-            snap.section.c_str());
-        return;
-    }
+    if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
+        if (held->ID_Parent == cont_id
+            && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
+        {
+            xrr_defer_item_props(snap.item_id, snap, cont_id);
+            return;
+        }
 
     // Arm 1: the avatar holds the entity. Marked before the move, or
     // xrr_on_box_item_added double-claims the ITEM_MOVE.
@@ -464,27 +465,28 @@ void xrr_apply_container_put(XrrHost&, u16 cont_id,
             "— nothing moved anywhere", snap.section.c_str(), snap.item_id,
             taker_avatar_id, cont_id);
         s_session->suppressed_items.erase(snap.item_id);
+        xrr_put_back_item_to_sender(snap, sender_conn, "container-put");
+        return;
     }
-    else
+
+    if (xrr_server_entity(snap.item_id))
     {
-        if (xrr_server_entity(snap.item_id))
-        {
-            xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(), sender_conn,
-                                       "container-put");
-            return;
-        }
-        // Arm 2: no entity behind the id — the peer minted the item from
-        // its lease pool (bolt, craft, unload spill).
-        CSE_Abstract* se = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid,
-                                                 cont_id);
-        if (se)
-        {
-            xrr_defer_item_props(se->ID, snap, cont_id);
-            s_session->suppressed_items[se->ID] = Device.dwTimeGlobal;
-            return;
-        }
-        // Refused: never a fresh spawn under a number the peer can't reach.
+        xrr_put_back_item_to_sender(snap, sender_conn, "container-put");
+        return;
     }
+    // Arm 2: no entity behind the id — the peer minted the item from
+    // its lease pool (bolt, craft, unload spill).
+    CSE_Abstract* se = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid,
+                                             cont_id);
+    if (se)
+    {
+        xrr_defer_item_props(se->ID, snap, cont_id);
+        s_session->suppressed_items[se->ID] = Device.dwTimeGlobal;
+        xrr_forget_sender_item_row(sender_conn, se->ID);
+        return;
+    }
+    // Never a fresh spawn under a number the peer can't reach: its copy is retired.
+    xrr_put_back_item_to_sender(snap, sender_conn, "container-put");
 }
 
 // Container addon detach (ITEM_INTENT DETACH_ADDON)

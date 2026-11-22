@@ -136,7 +136,7 @@ still run.
 
 | Predicate | Sites |
 |---|---|
-| `xrr_peer_world()` (creature class, corpses included) | the `CAI_Stalker::Hit` / `CBaseMonster::Hit` relay; `CAI_Stalker::shedule_Update`; the planner skip in `OnItemTake` / `OnItemDrop` (`ai_stalker_fire.cpp`); the refused `invulnerable` setter (`CustomMonster_inline.h`); `CObjectHandler::weapon_bones` trusting the synced `strapped_mode` (`object_handler.cpp`); the poltergeist's `update_schedule`; the zombie's fake death; the psy-dog phantom's `net_Spawn` and `Hit`; `CAI_Stalker::Die` (below) |
+| `xrr_peer_world()` (creature class, corpses included) | the `CAI_Stalker::Hit` / `CBaseMonster::Hit` relay; `CAI_Stalker::shedule_Update`; the planner skip in `OnItemTake` / `OnItemDrop` (`ai_stalker_fire.cpp`); the refused `invulnerable` setter (`CustomMonster.cpp`); `CObjectHandler::weapon_bones` trusting the synced `strapped_mode` (`object_handler.cpp`); the poltergeist's `update_schedule`; the zombie's fake death; the psy-dog phantom's `net_Spawn` and `Hit`; `CAI_Stalker::Die` (below) |
 | `xrr_peer_world_live(this)` (live only) | `CCustomMonster::shedule_Update` and its `NET` queue handling (`CCustomMonster::UpdateCL`); `CBaseMonster::shedule_Update` (auras only) and `UpdateCL`; `GetCurrentEnemy` (`base_monster_script.cpp`; Lua `get_enemy()`, which the peer's phantom spawner reads); the poltergeist's `m_pp_factor`; the monster sound callback (`base_monster_feel.cpp`); the stalker animation manager |
 | `xrr_is_remote_authored(o)` (live mirror or avatar) | `CGameObject::shedule_Update` (binder); `CEntityAlive::shedule_Update` (condition); the five `CInventoryOwner` Lua item callbacks; `CBolt::Throw`; `CWeapon::CheckForMisfire`; `firer_is_mirror` in `WeaponRG6.cpp` and `WeaponMagazinedWGrenade.cpp` |
 | `xrr_is_remote_authored_or_corpse(o)` / `_se` / `_at` | `CEntityAlive::Die` (skips the relation `KILL`); `CMissile::spawn_fake_missile` and `CMissile::Throw`; `CShootingObject::SendHitAllowed`; `CExplosive` (below); `alife_trader_abstract.cpp` keeps a `!can_save` child for `_or_corpse_se`; `xrr_script_health_write_refused` |
@@ -211,11 +211,20 @@ NPC weapons is in [alife-objects-ids.md](alife-objects-ids.md#release-and-destro
 callback (`script_play_callback`, `stalker_animation_script.cpp`); a looped idle never does. So a stale
 entry slides the NPC along without leg animation.
 
-**xrRazom: `clear_script_animations()` is the one seam that broadcasts a clear.** The planner's action
+**xrRazom: the clear is broadcast from the two places the host's queue empties.** The planner's action
 `initialize` / `finalize` (`stalker_base_action.cpp`) and `attach_Holder` clear the queue in C++,
 bypassing Lua's `clear_animations`. So `CStalkerAnimationManager::clear_script_animations` sends
 `ALIFE_NPC_SCRIPT_ANIM`'s clear (flags 0xFF) itself when the queue was not empty, and
-`add_script_animation` sends each add. On the peer, `xrr_mirror_add_script_anim`
+`add_script_animation` sends each add. A pop in `script_play_callback` that empties the queue owes
+the same clear †: the planner's clear that follows is then an empty one and sends nothing, and a
+mirror whose own pop did not fire would keep the clip. A pop that leaves clips queued owes nothing.
+The callback is a blend callback, and blends also advance from `CKinematicsAnimated::OnCalculateBones`
+on `XRay::Engine::CalculateBonesThread`'s worker (`EngineThreading.cpp`) whenever `update_tracks`
+skips the stalker. So the callback only sets `m_script_clear_pending`, and the game thread sends it
+from `send_pending_script_clear` (`stalker_animation_script.cpp`): in `update_impl` after
+`update_tracks`, and in `add_script_animation` before the add's own send, since a mirror appends an
+add behind the clip it still holds †.
+On the peer, `xrr_mirror_add_script_anim`
 (`mirror/xrr_mirror_apply.cpp`) clears before adding when the mirror is **dormant**, that is when
 `processing_enabled()` is false and the engine runs no updates for it. A dormant mirror never pops, so
 appending would build a backlog.
@@ -337,10 +346,14 @@ which only `CPsyDog::spawn_phantom` (`psy_dog.cpp`) writes.
 the path's end without ever calling `grounding()`. A mirror fed only the ground edge would park in the
 glide loop, so the host sends both `MCE_JUMP_GROUND` and `MCE_JUMP_END`.
 
-**xrRazom: a jump's entry state is sampled before `select_next_anim_state`.** `CControlJump::start_jump`
-(`ai/monsters/control_jump.cpp`) caches `m_xrr_entry_cur` / `m_xrr_entry_prev` before that call,
-because the call advances the state past the first phase. Sampled after it, a snork's wind-up would be
-skipped on the mirror.
+**xrRazom: a jump's entry state is sent before `select_next_anim_state`.** `CControlJump::start_jump`
+(`ai/monsters/control_jump.cpp`) sends `MCE_JUMP_BEGIN` before that call, because the call advances the
+state past the first phase. Sent after it, a snork's wind-up would be skipped on the mirror.
+
+**xrRazom: a control com can end inside its own `activate()`.** `CControlRotationJump::build_line_first`
+calls `notify_end` when the path line fails to build. Each begin edge is therefore sent from the com's
+`activate()` before that point, not from `CControl_Manager::activate` after it, so the end can never
+precede its begin.
 
 **xrRazom: never `PlayCycle` an ability on a mirror while a control com holds `eControlAnimation`.** The
 next frame's `SelectAnimation` overwrites the clip. Replay the com instead, as above.

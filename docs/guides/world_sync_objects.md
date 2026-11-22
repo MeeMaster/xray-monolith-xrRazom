@@ -541,7 +541,7 @@ streamed. Two channels do it; cars have a third ([vehicle_sync.md](vehicle_sync.
 | Body | Host sender | Peer receiver |
 |---|---|---|
 | Physics prop, loose item, off-path artefact | `XrrPhysBroadcast::on_host_tick` (`PHYS_STATE_BULK`) | `xrr_handle_phys_state_bulk` → the kinematic ring (`xrr_kin_push`), played by `apply_kinematic_interp` |
-| Path artefact | `xrr_artifact_pos_host_tick` (`ARTIFACT_POS`, `sync/xrr_artifact_sync.cpp`) | `xrr_handle_artifact_pos`: the peer simulates it and is corrected |
+| Path artefact | `xrr_artifact_pos_host_tick` (`ARTIFACT_POS`, `sync/xrr_artifact_sync.cpp`) | `xrr_handle_artifact_pos`: the peer simulates it and is corrected; an entry no newer than that artefact's last taken one (`u32` host stamp, `XrrStampGate`) is dropped † |
 
 **What is a prop** (`is_physics_prop`, `sync/xrr_physics_sync.cpp`): a game object with an active
 physics shell and a sync item, not a creature, not a door. An artefact counts only parentless, and on
@@ -635,8 +635,9 @@ A peer's own box children survive an a-life offline: `CSE_ALifeInventoryBox::add
 Helis ride rows. A heli is born with `flSwitchOffline` off. Its a-life onlines it at any range while its
 level is current, and never offlines it by distance. So a heli row on the peer comes online and goes
 offline exactly when the host's does. On the peer every heli is a passive mirror (gated on
-`xrr_is_peer_session()`), driven by `HELI_STATE`. That message carries the dead flag as state, so a joiner
-learns about a shot-down hull. `HELI_LIFECYCLE` carries the explosion edge. Its release is the ordinary
+`xrr_is_peer_session()`), driven by `HELI_STATE`. `HELI_LIFECYCLE` carries the death and explosion
+edges, and a joiner learns about a shot-down hull from the death edges the host sends it at
+`CLIENT_READY` ([helicopters](npc_mirror_sync.md#helicopters)). Its release is the ordinary
 `STATIC_RELEASED`. On the peer, `patch_peer_heli_binder` (`xrr_patch_common.script`) mutes `xr_logic`,
 the smart-terrain setup and `heli_alife`: rows carry the heli's custom data, and its story logic must run
 only on the host.
