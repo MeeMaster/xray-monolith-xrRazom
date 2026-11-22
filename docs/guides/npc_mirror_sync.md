@@ -656,8 +656,8 @@ host is authoritative. On a peer every heli is a mirror, so the gate is
 
 1. **Host:** `xrr_heli_host_tick` sends `HELI_STATE` every 55 ms (~18 Hz), unreliable, to every ready
    peer: `u32` host time, `u16 count`, then per heli `u16 id`, position, quaternion, `u8 flags` (bit 0
-   dead, bit 1 has enemy, bit 2 flaming), then the enemy's position when bit 1 is set. The peer drops a
-   message whose host time is not newer than the last one it accepted.
+   has enemy, bit 1 flaming), then the enemy's position when bit 0 is set. The peer drops a message
+   whose host time is not newer than the last one it accepted.
 2. **Peer:** the mirror branch of `CHelicopter::UpdateCL` interpolates the pose 100 ms in the past
    (lerp and slerp), holding at the newest snapshot rather than extrapolating.
 3. **Peer, combat:** the mirror sets the streamed enemy position as its `m_enemy` and runs its own
@@ -671,10 +671,15 @@ host is authoritative. On a peer every heli is a mirror, so the gate is
    The peer's damage is the host's: the host heli's hits on the avatar arrive as `NPC_HIT_PEER`.
    `shedule_Update` keeps refilling the mirror's rockets.
 4. **Peer, damage smoke:** the flaming bit calls `StartFlame()` once.
-5. **Peer, death:** the dead bit becomes a pending visual death (`MirrorVisualDeath`, without enabling
-   physics).
-6. **Host → peer, explosion:** `ExplodeHelicopter` on the host sends `HELI_LIFECYCLE`, which carries
-   only the explosion edge. The peer sets `m_mirror_explode`, so its own guarded call runs once.
+5. **Host → peer, death and explosion:** both ride the reliable `HELI_LIFECYCLE` (`u16 id`, `u8` event),
+   so they arrive in the host's order. `DieHelicopter` sends the death edge (`xrr_on_heli_die`),
+   `ExplodeHelicopter` the explosion edge (`xrr_on_heli_explode`). The peer keeps them as a mask per
+   heli until the mirror's next `UpdateCL`, which plays the death first (`MirrorVisualDeath`, without
+   enabling physics), then the explosion: it sets `m_mirror_explode`, so its own guarded call runs
+   once. An edge that arrives before the mirror spawns waits for it; only the id's release
+   (`xrr_heli_forget`) drops it.
+6. **Joiner:** at `CLIENT_READY` the host sends the joiner the death edge of every heli already dead
+   (`xrr_heli_send_join`). The death edges are not run in-game †.
 7. **Peer → host, hits:** a hit by the peer's actor on a mirror heli is forwarded as `PEER_HELI_HIT`.
    The host applies it with the sender's avatar as attacker. `CHelicopter::Hit` raises
    `eHelicopterOnHit` for a `CActor` attacker, so the heli's brain turns on the peer.

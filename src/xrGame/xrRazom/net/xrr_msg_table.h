@@ -210,8 +210,8 @@ XRR_MSG( TELE_GRAB,               0, DOWN, "TELE_GRAB"     )
 XRR_MSG( TELE_RELEASE,            0, DOWN, "TELE_RLSE"     )  // released or fired
 
 // AI helicopter: a row on the peer, which mirrors the host's.
-XRR_MSG( HELI_STATE,              0, DOWN, "HELI_ST"       )  // unreliable ~18 Hz: pose + combat and dead flags; the peer interpolates and fires
-XRR_MSG( HELI_LIFECYCLE,          0, DOWN, "HELI_LIFE"     )  // EXPLODE edge; the peer replays it, suppressing its own
+XRR_MSG( HELI_STATE,              0, DOWN, "HELI_ST"       )  // unreliable ~18 Hz: pose + combat and flame flags; the peer interpolates and fires
+XRR_MSG( HELI_LIFECYCLE,          0, DOWN, "HELI_LIFE"     )  // DEATH and EXPLODE edges; the peer replays them, suppressing its own
 XRR_MSG( PEER_HELI_HIT,           0, UP,   "HELI_HIT"      )
 
 // Mounted guns

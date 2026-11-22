@@ -258,7 +258,7 @@ when `PEER_LIVE` arrives (the peer waits for the next track).
 | `ENTITY_RELEASED` / `NPC_DIED` | Ready | Creature release and death | [the edges](world_sync_creatures.md#the-edges) |
 | `ENTITY_OFFLINE` | every peer | Creature offline. Not gated on ready: a rejoining peer may already hold the creature | [the edges](world_sync_creatures.md#the-edges) |
 | `SQUAD_REGISTRY` | Ready | Squad upserts with member ids, moves and removes | [squads](world_sync_creatures.md#squads) |
-| `HELI_STATE` / `HELI_LIFECYCLE` | Ready | A heli's pose, combat and dead flags; the explosion edge | [special classes](world_sync_objects.md#classes-with-their-own-rules) |
+| `HELI_STATE` / `HELI_LIFECYCLE` | Ready; a death edge also to the joiner | A heli's pose, combat and flame flags; the death and explosion edges | [special classes](world_sync_objects.md#classes-with-their-own-rules) |
 
 ## Where the code lives
 

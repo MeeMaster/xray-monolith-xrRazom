@@ -635,8 +635,9 @@ A peer's own box children survive an a-life offline: `CSE_ALifeInventoryBox::add
 Helis ride rows. A heli is born with `flSwitchOffline` off. Its a-life onlines it at any range while its
 level is current, and never offlines it by distance. So a heli row on the peer comes online and goes
 offline exactly when the host's does. On the peer every heli is a passive mirror (gated on
-`xrr_is_peer_session()`), driven by `HELI_STATE`. That message carries the dead flag as state, so a joiner
-learns about a shot-down hull. `HELI_LIFECYCLE` carries the explosion edge. Its release is the ordinary
+`xrr_is_peer_session()`), driven by `HELI_STATE`. `HELI_LIFECYCLE` carries the death and explosion
+edges, and a joiner learns about a shot-down hull from the death edges the host sends it at
+`CLIENT_READY` ([helicopters](npc_mirror_sync.md#helicopters)). Its release is the ordinary
 `STATIC_RELEASED`. On the peer, `patch_peer_heli_binder` (`xrr_patch_common.script`) mutes `xr_logic`,
 the smart-terrain setup and `heli_alife`: rows carry the heli's custom data, and its story logic must run
 only on the host.
