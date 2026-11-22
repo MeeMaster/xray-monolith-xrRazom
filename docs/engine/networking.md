@@ -215,6 +215,10 @@ one is, three gates refuse, all in `net/xrr_net_level_change.cpp`
   with `PEER_SCREEN_MSG` kind 2. Its caller, `handle_peer_level_request` (`net/xrr_rpc_join.cpp`),
   then retracts the requester's transition notice the same way †.
 
+A peer's `PEER_LOAD_LAST_SAVE_REQUEST` is refused earlier, in `handle_peer_load_last_save_request`
+(`net/xrr_net_rpc.cpp`), on the same test, and answered with `PEER_SCREEN_MSG` kind 4: the save-load
+gate above cannot name the requester †.
+
 **xrRazom: a host level change sends `LOAD_LEVEL` before the host's own save and reload.**
 `on_host_level_change` (`net/xrr_net_level_change.cpp`) runs inside `CALifeUpdateManager::change_level`,
 before `Level().ClientSave`. In order:

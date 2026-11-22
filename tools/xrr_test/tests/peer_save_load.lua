@@ -1,10 +1,12 @@
 -- Host + peer: the peer's save and load requests.
 -- (load)   A load-gating mod's veto stops the peer's F9 request; without it the request
---          reaches the host (refused there by its own setting, so nothing reloads). The
---          setting is changed by console, never pushed, so the peer still holds "on".
+--          reaches the host (refused there by its own setting, so nothing reloads), and
+--          the refusal comes back. The setting is changed by console, never pushed, so
+--          the peer still holds "on".
 -- (save)   Two saves the host's save gate refuses, 1 s apart: both reach the gate (a
 --          refusal no longer spends the cooldown) and both refusals reach this peer.
--- (accept) An accepted save starts the cooldown: a second one right after is throttled.
+-- (accept) An accepted save starts the cooldown: a second one right after is throttled,
+--          and the throttle comes back to this peer.
 -- (off)    With the rule off pushed to the peer, its F5 and F9 send nothing.
 local GO  = "xrr_t_sl_go"    -- host -> peer: "load", "save", "accept", "off"
 local ACK = "xrr_t_sl_ack"   -- peer -> host: the phase it finished
@@ -38,6 +40,23 @@ local function peer_nick()
 end
 
 local function onoff(enabled) return enabled and "on" or "off" end
+
+-- Counts the HUD messages showing a string id's text while body runs, until want arrive.
+local function count_msgs(t, string_id, want, body)
+    local seen, text = 0, game.translate_string(string_id)
+    local orig_msg = actor_menu.set_msg
+    actor_menu.set_msg = function(kind, shown, ...)
+        if shown == text then seen = seen + 1 end
+        return orig_msg(kind, shown, ...)
+    end
+    local ok, err = pcall(function()
+        body()
+        t.wait_until(function() return seen >= want end, 20, want .. " x " .. string_id)
+    end)
+    actor_menu.set_msg = orig_msg
+    if not ok then error(err, 0) end
+    return seen
+end
 
 return {
     save    = "29",
@@ -109,32 +128,28 @@ return {
         t.check(xrr_travel_settings_authority.session_rule("allow_peer_save_load"),
                 "load: the peer still holds the rule on, so its F9 asks the host")
         local open = { ret = false }
-        SendScriptCallback("on_before_load_input", 0, 0, open)
+        local shown = count_msgs(t, "st_xrr_load_refused_by_host", 1, function()
+            SendScriptCallback("on_before_load_input", 0, 0, open)
+        end)
         t.check(open.ret == true, "load: the co-op handler claims an unvetoed F9")
+        t.check(shown == 1, "load: the host's settings refusal came back to this peer", shown .. " shown")
         players:SetPeerVar(ACK, "load")
 
         phase("save")
-        local refusals = 0
-        local refused_text = game.translate_string("st_xrr_save_refused_by_host")
-        local orig_msg = actor_menu.set_msg
-        actor_menu.set_msg = function(kind, text, ...)
-            if text == refused_text then refusals = refusals + 1 end
-            return orig_msg(kind, text, ...)
-        end
-        local ok, err = pcall(function()
+        local refusals = count_msgs(t, "st_xrr_save_refused_by_host", 2, function()
             t.cmd("save xrr_t_sl_a")
             t.wait(1)
             t.cmd("save xrr_t_sl_b")
-            t.wait_until(function() return refusals >= 2 end, 20, "two refusals")
         end)
-        actor_menu.set_msg = orig_msg
-        if not ok then error(err, 0) end
         t.check(refusals == 2, "save: both refusals came back to this peer", refusals .. " shown")
         players:SetPeerVar(ACK, "save")
 
         phase("accept")
-        t.cmd("save xrr_t_sl_c")
-        t.cmd("save xrr_t_sl_d")
+        local throttled = count_msgs(t, "st_xrr_save_refused_by_host", 1, function()
+            t.cmd("save xrr_t_sl_c")
+            t.cmd("save xrr_t_sl_d")
+        end)
+        t.check(throttled == 1, "accept: the throttled save came back to this peer", throttled .. " shown")
         players:SetPeerVar(ACK, "accept")
 
         phase("off")

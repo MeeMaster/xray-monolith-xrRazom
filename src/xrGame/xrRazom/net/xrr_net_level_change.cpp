@@ -1086,7 +1086,7 @@ bool xrr_level_handle_peer_request(XrrHost& host, u16 gvid, u32 lvid,
     {
         Msg("! [xrRazom] PEER_LEVEL_REQUEST: transition blocked — waiting for '%s' to finish loading",
             waiting_nick.c_str());
-        xrr_world_send_peer_screen_msg(host, requester_netid, 2, waiting_nick.c_str());
+        xrr_world_send_peer_screen_msg(host, requester_netid, XRR_SCREEN_TRANSITION_WAIT, waiting_nick.c_str());
         return false;
     }
 

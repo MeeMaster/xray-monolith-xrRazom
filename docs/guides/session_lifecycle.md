@@ -500,8 +500,11 @@ character in PeerDb and has not sent `PEER_LIVE` (`xrr_level_any_peer_in_flight`
 faction screen never blocks. While one is, the host refuses its own transition and its own save load
 (the two gates are in [gates around a transition](../engine/networking.md#gates-around-a-transition)),
 and a peer's `PEER_LEVEL_REQUEST` (`xrr_level_handle_peer_request`) is refused too: the requester gets
-`PEER_SCREEN_MSG` kind 2 with the waiting nickname, and `OnPeerScreenMsg` shows
-`st_xrr_transition_waiting` in the peer's own locale.
+`PEER_SCREEN_MSG` kind 2 (`XRR_SCREEN_TRANSITION_WAIT`) with the waiting nickname, and
+`OnPeerScreenMsg` shows `st_xrr_transition_waiting` in the peer's own locale. A peer's load request is
+refused the same way, with kind 4 (below). The level request's other two refusals answer nothing: a
+second request while a transition is already in flight is carried by that transition's `LOAD_LEVEL` †,
+and a game vertex out of range is unreachable from an unmodified client. Both log on the host.
 
 **`PEER_LIVE` is sent at the peer's first live tick.** `send_peer_live_if_settled` runs in
 `XrrNetManager::update`'s `game_live` block once per `set_game_loaded(true)`, when the gear restore has
@@ -603,10 +606,14 @@ returns. The host (`handle_peer_quicksave_request`, `net/xrr_net_rpc.cpp`):
 1. `check_peer_save_load_allowed`: its `xrr_allow_peer_save_load`, then a 3 s cooldown shared by every
    peer's saves and loads (`PEER_SAVE_LOAD_COOLDOWN_MS`, `net/xrr_net_manager.cpp`). It is one stamp
    because a save or load is host-wide, and only an accepted one stamps it
-   (`stamp_peer_save_load_cooldown`; `tests/peer_save_load.lua`);
-2. `OnPeerQuicksaveRequest` (`xrr_net_server.script`) fires the host's own `on_before_save_input`. A
-   veto logs `PEER_QUICKSAVE_REQUEST refused by host save gate` and sends the requester the script
-   event `xrr:save_refused`, shown as `st_xrr_save_refused_by_host`. Otherwise it writes the next
+   (`stamp_peer_save_load_cooldown`; `tests/peer_save_load.lua`). Either refusal logs one line naming
+   the requester's netid and answers it with `PEER_SCREEN_MSG` kind 3 (`XRR_SCREEN_SAVE_REFUSED`),
+   which `OnPeerScreenMsg` shows as `st_xrr_save_refused_by_host`. The cooldown answers too: the message
+   replaces the one before it on the HUD, so repeated presses do not stack †;
+2. `OnPeerQuicksaveRequest` (`xrr_net_server.script`) refuses while the host is dead, then fires the
+   host's own `on_before_save_input`. Either refusal logs (`PEER_QUICKSAVE_REQUEST refused: the host is
+   dead`, `PEER_QUICKSAVE_REQUEST refused by host save gate`) and sends the requester the script
+   event `xrr:save_refused`, shown as `st_xrr_save_refused_by_host` †. Otherwise it writes the next
    `quicksave_N` and returns true, which stamps the cooldown; a peer's save name is ignored.
 
 After a save, `HOST_GAME_SAVED` shows the native "Game saved" message on every peer.
@@ -615,10 +622,16 @@ After a save, `HOST_GAME_SAVED` shows the native "Game saved" message on every p
 `xrr_callbacks.script`, which vetoes and sends `SendPeerLoadLastSaveRequest()`. It is registered
 `RegisterScriptCallbackPost` and sends nothing when another handler already vetoed; the menu's "Last save"
 and an argument-less `load_last_save` (`CCC_LoadLastSave`) send the same `PEER_LOAD_LAST_SAVE_REQUEST`. A peer's
-`load <name>` (`CCC_ALifeLoadFrom`) is refused ("Load blocked"). The host refuses a settings denial silently,
-so the peer asks the host's `allow_peer_save_load` rule (read through `session_rule`) first:
-`xrr_menu.script` `on_main_menu_init` greys out "Last save" while it is off, and the F9 handler still
-vetoes but sends nothing, logging `peer load request not sent` (`tests/peer_save_load.lua`) †.
+`load <name>` (`CCC_ALifeLoadFrom`) is refused ("Load blocked"). The peer asks the host's
+`allow_peer_save_load` rule (read through `session_rule`) first: `xrr_menu.script` `on_main_menu_init`
+greys out "Last save" while it is off, and the F9 handler still vetoes but sends nothing, logging
+`peer load request not sent` (`tests/peer_save_load.lua`) †. The host (`handle_peer_load_last_save_request`,
+`net/xrr_net_rpc.cpp`) runs `check_peer_save_load_allowed`, then refuses while another peer is in
+flight (`xrr_level_any_peer_in_flight`) before it spends the cooldown or arms the menu block. Each
+refusal logs one line naming the requester's netid and answers it with `PEER_SCREEN_MSG` kind 4
+(`XRR_SCREEN_LOAD_REFUSED`), shown as `st_xrr_load_refused_by_host` †. Otherwise it stamps the
+cooldown and runs `load_last_save`; the engine's own refusal of a load (`xrr_host_save_load_refused`)
+stays behind it for the host's own loads.
 
 **The peer's smart terrains keep only geometry.** `xrr_patch_client.script` replaces
 `se_smart_terrain:update` on a peer with one that keeps `dist_to_actor` and
@@ -1192,9 +1205,9 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 - **Lists, inputs and radios stay clickable on a locked panel** (MCM, difficulty, travel, session);
   sliders and checkboxes are disabled. A value holds where a gate sits behind the control: the
   difficulty setters, the overlay's write gate.
-- **Host-side save and load denials are silent on the peer.** A refusal on the cooldown or while the
-  host is dead logs on the host only, and so does one on the setting for a request that skipped the
-  peer's own check of it: a typed or scripted `save`, the death screen's `load_last_save`.
+- **`load_last_save`'s own refusals on the host reach no peer.** `CCC_LoadLastSave` refuses with no
+  last save, a missing file, a corrupt one or an invalid name, and logs only on the host. By then a
+  peer's request has spent the cooldown and armed the 30 s menu block.
 - **The host's `load_last_save` runs no load chain.** The peer's own load-gating mods do veto its F9.
 - **A nickname rejected for a `%`, `"` or stray space reads "already in use"**: it reuses
   `ui_xrr_nickname_taken`, since a new string needs all three locales.

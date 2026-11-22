@@ -1578,7 +1578,7 @@ and one shared callback would run every listener for every event. Making the
 old `PEER_SCREEN_MSG` kinds registrable was rejected (one-byte kinds collide,
 host → one peer only, display only), and so was running use-intent both ways
 (it is host-gated, and its object id and state mean nothing for an event).
-`PEER_SCREEN_MSG` survives only for the one kind C++ sends at a level change.
+`PEER_SCREEN_MSG` survives only for the kinds C++ sends: a refused level change, save or load.
 The host is a valid target because the host is a player too; the contract
 above, not the wire, separates events from requests. There are no acks and no
 chunking: an event over 4096 bytes is refused, not split.

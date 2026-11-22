@@ -299,6 +299,9 @@
 	<string id="st_xrr_save_refused_by_host">
 		<text>The host cannot save right now</text>
 	</string>
+	<string id="st_xrr_load_refused_by_host">
+		<text>The host cannot load right now</text>
+	</string>
 
 	<!-- Task text floor (peer, when the host had no text either) -->
 	<string id="st_xrr_task_untitled">

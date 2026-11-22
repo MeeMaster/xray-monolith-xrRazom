@@ -7,6 +7,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "xrr_perf_probe.h"
 #include "xrr_host_transition.h"
+#include "xrr_net_level_change.h"
 #include "xrr_world_entry.h"
 #include "../sync/xrr_teleport_sync.h"
 #include "../sync/xrr_alife_teleport.h"
@@ -511,24 +512,22 @@ void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>
 
 // Peer-delegated save/load
 
-static bool check_peer_save_load_allowed(XrrHost& host, const char* tag)
+// A refusal answers the requester: nothing else in its world would show it.
+static bool check_peer_save_load_allowed(XrrUp& up, const char* tag, u8 refused_kind)
 {
-    if (!xrr_setting(XRR_SET_ALLOW_PEER_SAVE_LOAD)) {
-        Msg("[xrRazom] %s denied by the host's settings", tag);
-        return false;
-    }
+    pcstr reason = !xrr_setting(XRR_SET_ALLOW_PEER_SAVE_LOAD)        ? "denied by the host's settings"
+                 : !up.host.net.check_peer_save_load_cooldown()      ? "throttled (cooldown)"
+                 : nullptr;
+    if (!reason) return true;
 
-    if (!host.net.check_peer_save_load_cooldown()) {
-        Msg("[xrRazom] %s throttled (cooldown)", tag);
-        return false;
-    }
-
-    return true;
+    Msg("[xrRazom] %s %s (peer %llu)", tag, reason, up.sender);
+    xrr_world_send_peer_screen_msg(up.host, up.sender, refused_kind, "");
+    return false;
 }
 
 static void handle_peer_quicksave_request(XrrUp& up)
 {
-    if (!check_peer_save_load_allowed(up.host, "PEER_QUICKSAVE_REQUEST")) return;
+    if (!check_peer_save_load_allowed(up, "PEER_QUICKSAVE_REQUEST", XRR_SCREEN_SAVE_REFUSED)) return;
     const u64 requester = up.sender;
 
     lua_State* L = up.L;
@@ -549,7 +548,17 @@ static void handle_peer_quicksave_request(XrrUp& up)
 
 static void handle_peer_load_last_save_request(XrrUp& up)
 {
-    if (!check_peer_save_load_allowed(up.host, "PEER_LOAD_LAST_SAVE_REQUEST")) return;
+    if (!check_peer_save_load_allowed(up, "PEER_LOAD_LAST_SAVE_REQUEST", XRR_SCREEN_LOAD_REFUSED)) return;
+    // The engine's own refusal (xrr_host_save_load_refused) cannot name the requester,
+    // and runs after the cooldown and the menu block below are spent.
+    xr_string waiting_nick;
+    if (xrr_level_any_peer_in_flight(up.host, waiting_nick))
+    {
+        Msg("! [xrRazom] PEER_LOAD_LAST_SAVE_REQUEST refused (peer %llu): waiting for '%s' to finish loading",
+            up.sender, waiting_nick.c_str());
+        xrr_world_send_peer_screen_msg(up.host, up.sender, XRR_SCREEN_LOAD_REFUSED, "");
+        return;
+    }
     up.host.net.stamp_peer_save_load_cooldown();
     Msg("[xrRazom] PEER_LOAD_LAST_SAVE_REQUEST accepted — executing load_last_save");
     // A menu opened mid-load (a dead host pressing Space) has its scripted page freed by
