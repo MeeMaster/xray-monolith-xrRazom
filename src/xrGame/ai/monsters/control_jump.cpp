@@ -246,10 +246,9 @@ void CControlJump::start_jump(const Fvector& point)
 		}
 	}
 
-	// xrRazom: the entry state MCE_JUMP_BEGIN carries, taken before
-	// select_next_anim_state advances it past the first phase.
-	m_xrr_entry_cur  = (u8)m_anim_state_current;
-	m_xrr_entry_prev = (u8)m_anim_state_prev;
+	// xrRazom: the entry state, taken before select_next_anim_state advances it past the
+	// first phase.
+	xrr_send_monster_jump_begin(u16(m_object->ID()), (u8)m_anim_state_current, (u8)m_anim_state_prev);
 
 	select_next_anim_state();
 }

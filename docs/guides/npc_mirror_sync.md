@@ -119,8 +119,8 @@ looks like a known NPC. Avatars are never tracked.
 
 ### Two baselines
 
-- **`AiSentState`, per NPC:** the stalker planner state, the monster's control action, the held
-  weapon's section and the torch scan. Edges are detected against it, so each edge fires exactly once,
+- **`AiSentState`, per NPC:** the stalker planner state, the held weapon's section and the torch
+  scan. Edges are detected against it, so each edge fires exactly once,
   whatever the number of peers.
 - **`PeerSentState`, per NPC and per peer:** what that peer last received (pose, yaw, aim, health,
   flags with slot and velocity tier, torch, aim target), plus its tick and cone stamps. Deltas are computed against it.
@@ -165,10 +165,13 @@ The host queues these (`queue_edge`) into one `NPC_EDGE_BATCH` per frame:
   - `NSE_INVULNERABLE`: a stalker's or a monster's invulnerability;
 - `MONSTER_CONTROL_EDGE`: a monster's control-com edges.
 
-The planner, weapon-change and control-begin edges are detected during extraction. The others are
-queued by the engine code that makes the change:
-- the control-com end edges, the jump's grounding edge and the zombie's fake death:
-  `xrr_send_monster_control_edge`;
+The planner and weapon-change edges are detected during extraction. The others are queued by the
+engine code that makes the change:
+- the control-com edges, by the com itself (`xrr_send_monster_*` in `mirror/xrr_mirror_apply.cpp`):
+  each begin from the host branch of its `activate()` (the jump's from `CControlJump::start_jump`,
+  where its entry state is set), before anything there can end the com, so the com's own end edge
+  always follows it in the batch; the end from the com's end path; the jump's grounding edge from
+  `grounding`; the zombie's fake death from `zombie.cpp`;
 - the weapon state: `CWeapon::SwitchState` → `xrr_on_weapon_state_switch` →
   `xrr_send_npc_weapon_state_edge` (`mirror/xrr_mirror_apply.cpp`), every `SwitchState` of the held
   weapon. A holster's `eHiding` bypasses it (`CWeapon::SendHiddenItem` writes the event itself); the
@@ -1119,8 +1122,9 @@ timeout.
 - **Weapon-state and invulnerability edges are not run in-game** †: the lost-packet case is scripted
   for a monster's invulnerability only (`tools/xrr_test/tests/npc_state_edges.lua`; a stalker's
   motivator rewrites a scripted flag from its logic), never for a reload.
-- **A short control action loses its begin edge.** One that starts and ends between two extractions of
-  its NPC never sends its begin edge. Its end edge still arrives, and the peer ignores it.
+- **A mirror that comes online during a control action plays none of it.** The begin edge went out
+  before the mirror existed, and the end edge finds no com of its own to end. The hook-raised begin
+  edges are not run in-game †.
 - **A heli hit on a peer is judged on the host.** The tracers the peer sees come from its mirror and
   follow the streamed target, so they can miss where the host's shot hit, or the reverse.
 - **The stomp's prop impulse is the host's alone.** `ME_STOMP_FX` carries the sound, grass and dust;

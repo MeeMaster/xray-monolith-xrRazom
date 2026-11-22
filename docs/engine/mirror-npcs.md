@@ -337,10 +337,14 @@ which only `CPsyDog::spawn_phantom` (`psy_dog.cpp`) writes.
 the path's end without ever calling `grounding()`. A mirror fed only the ground edge would park in the
 glide loop, so the host sends both `MCE_JUMP_GROUND` and `MCE_JUMP_END`.
 
-**xrRazom: a jump's entry state is sampled before `select_next_anim_state`.** `CControlJump::start_jump`
-(`ai/monsters/control_jump.cpp`) caches `m_xrr_entry_cur` / `m_xrr_entry_prev` before that call,
-because the call advances the state past the first phase. Sampled after it, a snork's wind-up would be
-skipped on the mirror.
+**xrRazom: a jump's entry state is sent before `select_next_anim_state`.** `CControlJump::start_jump`
+(`ai/monsters/control_jump.cpp`) sends `MCE_JUMP_BEGIN` before that call, because the call advances the
+state past the first phase. Sent after it, a snork's wind-up would be skipped on the mirror.
+
+**xrRazom: a control com can end inside its own `activate()`.** `CControlRotationJump::build_line_first`
+calls `notify_end` when the path line fails to build. Each begin edge is therefore sent from the com's
+`activate()` before that point, not from `CControl_Manager::activate` after it, so the end can never
+precede its begin.
 
 **xrRazom: never `PlayCycle` an ability on a mirror while a control com holds `eControlAnimation`.** The
 next frame's `SelectAnimation` overwrites the clip. Replay the com instead, as above.

@@ -602,53 +602,6 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrHost& host, u32 host_id,
         }
     }
 
-    // Reliable edges to all peers, not view-gated.
-    if (!is_stalker)
-    {
-        const u8 act_now  = bm ? bm->xrr_action : u8(0);
-        const u8 act_prev = prev.last_xrr_action;
-
-        if (bm && act_now != act_prev)
-        {
-            // The mirror runs vanilla CControlJump itself from the resolved entry state.
-            if (act_now == ControlCom::eControlJump)
-            {
-                auto* jc = bm->com_man().get_jump_control();
-                if (jc)
-                {
-                    const u8 entry = u8((jc->get_anim_state_current_u8() & 0x0F) << 4)
-                                   | u8( jc->get_anim_state_prev_u8()    & 0x0F);
-                    xrr_send_monster_control_edge(u16(host_id), MCE_JUMP_BEGIN, entry);
-                }
-            }
-            else if (act_now == ControlCom::eControlRotationJump)
-            {
-                auto* jc_rot = bm->com_man().get_rotation_jump_control();
-                if (jc_rot)
-                {
-                    const u32 jf = jc_rot->setup_data().flags.flags;
-                    u8 flags = 0;
-                    if (bm->xrr_rotation_right)                              flags |= 0x01;
-                    if (jf & SControlRotationJumpData::eStopAtOnce)          flags |= 0x02;
-                    if (jf & SControlRotationJumpData::eRotateOnce)          flags |= 0x04;
-                    xrr_send_monster_control_edge(u16(host_id), MCE_ROT_JUMP_BEGIN, flags);
-                }
-            }
-            // CControllerPsyHit: the mirror advances its stages on eventAnimationEnd.
-            else if (act_now == ControlCom::eComCustom1)
-            {
-                xrr_send_monster_control_edge(u16(host_id), MCE_PSY_HIT_BEGIN);
-            }
-            // The mirror reads m_threaten_anim / m_threaten_time from its own com_man.
-            else if (act_now == ControlCom::eControlThreaten)
-            {
-                xrr_send_monster_control_edge(u16(host_id), MCE_THREATEN_BEGIN);
-            }
-        }
-
-        prev.last_xrr_action = act_now;
-    }
-
     // Drives the mirror's torso animation override.
     if (is_stalker
         && cur.planner_state != prev.planner_state

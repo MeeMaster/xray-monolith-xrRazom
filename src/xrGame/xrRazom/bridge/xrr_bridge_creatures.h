@@ -131,6 +131,10 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
 void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
                               float kick_damage, float dist_max, u16 target_id);
 
+// Host only. Each BEGIN comes from its com's activate(), before anything there can end it,
+// so the END the same com raises later always follows it in NPC_EDGE_BATCH.
+// entry_cur / entry_prev: the EStateAnimJump pair start_jump begins from.
+void xrr_send_monster_jump_begin(u16 host_id, u8 entry_cur, u8 entry_prev);
 // Host only; from CControlJump::grounding.
 void xrr_send_monster_jump_ground(u16 host_id);
 
@@ -138,11 +142,15 @@ void xrr_send_monster_jump_ground(u16 host_id);
 // including those that never ground.
 void xrr_send_monster_jump_end(u16 host_id);
 
+// flags: bit0 right side, bit1 eStopAtOnce, bit2 eRotateOnce.
+void xrr_send_monster_rotation_jump_begin(u16 host_id, u8 flags);
 void xrr_send_monster_rotation_jump_end(u16 host_id);
 
+void xrr_send_monster_psy_hit_begin(u16 host_id);
 // Call from CControllerPsyHit::deactivate: natural end and every early exit.
 void xrr_send_monster_psy_hit_end(u16 host_id);
 
+void xrr_send_monster_threaten_begin(u16 host_id);
 void xrr_send_monster_threaten_end(u16 host_id);
 
 // Host only. BEGIN after a confirmed ta_activate, with the chosen

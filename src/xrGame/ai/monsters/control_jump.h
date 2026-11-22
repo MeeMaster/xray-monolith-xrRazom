@@ -101,11 +101,6 @@ class CControlJump : public CControl_ComCustom<SControlJumpData>
 	EStateAnimJump m_anim_state_prev;
 	EStateAnimJump m_anim_state_current;
 
-	// xrRazom: the state start_jump begins from; replaying it on a mirror keeps the
-	// windup / run-prep motion the prepare slot plays.
-	u8 m_xrr_entry_cur  { 0xFF };
-	u8 m_xrr_entry_prev { 0xFF };
-
 	u32 m_last_time_added_impulse;
 
 public:
@@ -121,9 +116,6 @@ public:
 	bool in_auto_aim();
 	float get_auto_aim_factor() const { return m_auto_aim_factor; }
 	Fvector get_jump_start_pos() const { return m_jump_start_pos; }
-	// xrRazom: sent as MCE_JUMP_BEGIN.
-	u8 get_anim_state_current_u8() const { return m_xrr_entry_cur;  }
-	u8 get_anim_state_prev_u8()    const { return m_xrr_entry_prev; }
 	// xrRazom: public so a peer mirror can call it on MCE_JUMP_GROUND; the mirror
 	// doesn't tick update_frame, so vanilla's is_on_the_ground() never fires there.
 	void grounding();

@@ -65,7 +65,6 @@ struct PeerSentState
 struct AiSentState
 {
     u8        planner_state   { u8(-1) }; // STALKER_PLANNER_EDGE rising-edge baseline (u8(-1)=unknown)
-    u8        last_xrr_action { 0 };      // CBaseMonster::xrr_action — monster control-edge baseline
     xr_string last_weapon_section;        // weapon-change detection baseline
     // 0 = no torch; while 0, rescanned only every HEARTBEAT_TICKS.
     u16       torch_item_id     { 0 };

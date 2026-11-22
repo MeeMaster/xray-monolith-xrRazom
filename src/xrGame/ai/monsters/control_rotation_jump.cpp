@@ -33,7 +33,6 @@ void CControlRotationJump::activate()
 	{
 		const u8 flags = m_data.mirror_entry_flags;
 		m_right_side = (flags & 0x01) != 0;
-		m_object->xrr_rotation_right = m_right_side ? 1 : 0;
 
 		// on_event's eRotateOnce branch must see the host's flags.
 		m_data.flags.assign(0);
@@ -54,7 +53,13 @@ void CControlRotationJump::activate()
 
 	float yaw = Fvector().sub(m_object->EnemyMan.get_enemy()->Position(), m_object->Position()).getH();
 	m_right_side = m_man->direction().is_from_right(angle_normalize(-yaw));
-	m_object->xrr_rotation_right = m_right_side ? 1 : 0;
+
+	// xrRazom: the flags the mirror branch above decodes. Sent before build_line_first,
+	// whose failed path ends the jump at once.
+	xrr_send_monster_rotation_jump_begin(u16(m_object->ID()),
+		u8((m_right_side ? 0x01 : 0)
+			| (m_data.flags.is(SControlRotationJumpData::eStopAtOnce) ? 0x02 : 0)
+			| (m_data.flags.is(SControlRotationJumpData::eRotateOnce) ? 0x04 : 0)));
 
 	//////////////////////////////////////////////////////////////////////////
 	if (m_data.flags.is(SControlRotationJumpData::eStopAtOnce))

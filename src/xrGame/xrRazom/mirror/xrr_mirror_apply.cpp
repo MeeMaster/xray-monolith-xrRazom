@@ -922,10 +922,18 @@ void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg)
     host->net.ai_broadcast().queue_edge(*host, XrrMsgType::MONSTER_CONTROL_EDGE, writer.buf);
 }
 
+void xrr_send_monster_jump_begin(u16 id, u8 entry_cur, u8 entry_prev)
+{
+    xrr_send_monster_control_edge(id, MCE_JUMP_BEGIN, u8(((entry_cur & 0x0F) << 4) | (entry_prev & 0x0F)));
+}
+void xrr_send_monster_rotation_jump_begin(u16 id, u8 flags) { xrr_send_monster_control_edge(id, MCE_ROT_JUMP_BEGIN, flags); }
+
 void xrr_send_monster_jump_ground      (u16 id) { xrr_send_monster_control_edge(id, MCE_JUMP_GROUND); }
 void xrr_send_monster_jump_end         (u16 id) { xrr_send_monster_control_edge(id, MCE_JUMP_END); }
 void xrr_send_monster_rotation_jump_end(u16 id) { xrr_send_monster_control_edge(id, MCE_ROT_JUMP_END); }
+void xrr_send_monster_psy_hit_begin    (u16 id) { xrr_send_monster_control_edge(id, MCE_PSY_HIT_BEGIN); }
 void xrr_send_monster_psy_hit_end      (u16 id) { xrr_send_monster_control_edge(id, MCE_PSY_HIT_END); }
+void xrr_send_monster_threaten_begin   (u16 id) { xrr_send_monster_control_edge(id, MCE_THREATEN_BEGIN); }
 void xrr_send_monster_threaten_end     (u16 id) { xrr_send_monster_control_edge(id, MCE_THREATEN_END); }
 void xrr_send_zombie_fake_death_begin  (u16 id, u8 triple_idx) { xrr_send_monster_control_edge(id, MCE_FAKE_DEATH_BEGIN, triple_idx); }
 void xrr_send_zombie_fake_death_end    (u16 id) { xrr_send_monster_control_edge(id, MCE_FAKE_DEATH_END); }
