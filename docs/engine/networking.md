@@ -212,7 +212,8 @@ one is, three gates refuse, all in `net/xrr_net_level_change.cpp`
 - `xrr_block_host_save_load` refuses a host save load and queues a "waiting" notice; through
   `xrr_host_save_load_refused`, `CLevel::ClientReceive` then skips the load.
 - `xrr_level_handle_peer_request` refuses a peer's `PEER_LEVEL_REQUEST` and answers the requester
-  with `PEER_SCREEN_MSG` kind 2.
+  with `PEER_SCREEN_MSG` kind 2. Its caller, `handle_peer_level_request` (`net/xrr_rpc_join.cpp`),
+  then retracts the requester's transition notice the same way †.
 
 **xrRazom: a host level change sends `LOAD_LEVEL` before the host's own save and reload.**
 `on_host_level_change` (`net/xrr_net_level_change.cpp`) runs inside `CALifeUpdateManager::change_level`,

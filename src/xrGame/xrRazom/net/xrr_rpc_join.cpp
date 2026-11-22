@@ -1247,7 +1247,7 @@ void xrr_join_notify_transition_pending(XrrNetManager* mgr, HSteamNetConnection 
     xrr_host_transition().mark_notice_sent();
 }
 
-// No latch to touch: the abort that follows clears it.
+// Leaves the latch to the caller, which consumed it to learn a notice went out.
 void xrr_join_notify_transition_cancel(XrrNetManager* mgr)
 {
     XrrWriter writer;
@@ -1277,7 +1277,18 @@ static void handle_peer_level_request(XrrUp& up)
         // Not to the requester: its LOAD_LEVEL is already out, so the
         // notice would land after its reload and leave a stuck fade.
         xrr_join_notify_transition_pending(&up.host.net, up.conn);
+        // The transition has run and consumed its notice; this send re-latched it.
+        xrr_host_transition().consume_notice_sent();
         xrr_lua_call_safe(up.L, "OnTransitionPending", 0);
+        return;
+    }
+
+    // The requester's accept already faded the host and the others. A transition
+    // in flight reloads them all anyway, so there only the latch is cleared.
+    if (xrr_host_transition().consume_notice_sent() && !xrr_host_transition().in_flight())
+    {
+        xrr_join_notify_transition_cancel(&up.host.net);
+        xrr_lua_call_safe(up.L, "OnTransitionCancel", 0);
     }
 }
 

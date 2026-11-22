@@ -518,6 +518,14 @@ times the peer out.
 
 On the other machines a transition shows a fade and `level.disable_input()` from `xrr_patch_common`'s
 `OnTransitionPending`, with a 15 s real-time backstop and `OnTransitionCancel` on a refusal.
+The notice goes out at the Lua accept, before the request reaches any barrier: the host relays a
+peer's notice and fades itself (`handle_transition_pending`, `net/xrr_rpc_join.cpp`), and every send
+sets the host's latch (`XrrHostTransition::mark_notice_sent`). A refusal consumes the latch and, if a
+notice was out, sends the cancel: `xrr_level_change_refused` for the host's own change,
+`handle_peer_level_request` for a peer's request, which also lifts the host's own fade. A peer
+request refused because a transition is already in flight only clears the latch, since the reload
+follows anyway. After an accepted peer request the host's relay re-latches, and is consumed at once,
+so the next transition still announces itself (`tests/peer_transition_latch.lua`) †.
 
 ### Routes
 
