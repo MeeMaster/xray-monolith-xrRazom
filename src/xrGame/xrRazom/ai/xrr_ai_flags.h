@@ -12,7 +12,7 @@ enum AiFlagBit : u8
     FLAG_MENTAL_HI = 0x10,
     FLAG_STRAPPED  = 0x20,
     FLAG_FIRING    = 0x40,
-    FLAG_RELOAD    = 0x80,
+    FLAG_RELOAD    = 0x80,  // player-proxy path only: an NPC's reload is an NPC_STATE_EDGE
 };
 
 // A bit in the player proxy's trailing MovingState() word: EMoveCommand stops at

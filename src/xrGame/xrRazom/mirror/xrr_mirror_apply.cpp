@@ -309,7 +309,7 @@ bool xrr_dummy_is_scoped(CObject* dummy)
     return weapon && weapon->IsZoomed();
 }
 
-// Knife and reload edges only: bullets arrive on NPC_SHOTS.
+// The knife swing only: bullets arrive on NPC_SHOTS, a reload on NPC_STATE_EDGE.
 void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 id)
 {
     auto& last_flags = mgr->mirrors().last_flags();
@@ -331,49 +331,6 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 id)
             u32 state = knife->GetState();
             if (state == CWeapon::eFire || state == CWeapon::eFire2)
                 knife->SwitchState(CWeapon::eIdle);
-        }
-    }
-
-    bool was_reloading = (prev_flags & FLAG_RELOAD) != 0;
-    bool now_reloading = (flags & FLAG_RELOAD) != 0;
-    if (!was_reloading && now_reloading)
-    {
-        if (CMissile* missile = smart_cast<CMissile*>(st->inventory().ActiveItem()))
-        {
-            u32 cur = missile->GetState();
-            if (cur != CMissile::eIdle)
-                missile->OnStateSwitch(CMissile::eIdle, cur);
-            missile->OnStateSwitch(CMissile::eThrowStart, CMissile::eIdle);
-            st->animation().torso().make_inactual();
-        }
-        else
-        {
-            if (CWeapon* rw = smart_cast<CWeapon*>(st->inventory().ActiveItem()))
-            {
-                rw->SetState(CWeapon::eReload);
-                rw->SetReloadState(CWeapon::eSubstateReloadBegin);
-            }
-            // Stands in for the host's GOAP reload top-up, which is dead on the mirror.
-            mgr->mirrors().refill_weapon(st, true);
-        }
-    }
-    else if (was_reloading && !now_reloading)
-    {
-        if (CMissile* missile = smart_cast<CMissile*>(st->inventory().ActiveItem()))
-        {
-            u32 ms = missile->GetState();
-            if (ms == CMissile::eReady || ms == CMissile::eThrowStart)
-            {
-                missile->OnStateSwitch(CMissile::eIdle, ms);
-                st->animation().torso().make_inactual();
-            }
-        }
-        else
-        {
-            // An NPC_SHOTS replay may already have cut the reload into eFire.
-            if (CWeapon* rw = smart_cast<CWeapon*>(st->inventory().ActiveItem()))
-                if (rw->GetState() == CWeapon::eReload)
-                    rw->SetState(CWeapon::eIdle);
         }
     }
 
@@ -553,13 +510,14 @@ void xrr_handle_stalker_planner_edge(XrrDown& down)
     st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
 }
 
-static void apply_weapon_state_sync(CAI_Stalker* st, u8 weapon_state, u8 weapon_substate)
+static void apply_weapon_state_sync(MirrorRegistry& mirrors, CAI_Stalker* st,
+                                    u8 weapon_state, u8 weapon_substate)
 {
     CWeapon* weapon = smart_cast<CWeapon*>(st->inventory().ActiveItem());
     if (!weapon) return;
 
-    // Ends only a puppeted reload, as the FLAG_RELOAD fall does: whatever else the
-    // mirror's weapon is in, its own machine leaves.
+    // Ends only a puppeted reload (an NPC_SHOTS replay may already have cut it into
+    // eFire): whatever else the mirror's weapon is in, its own machine leaves.
     if (weapon_state == CWeapon::eIdle)
     {
         if (weapon->GetState() == CWeapon::eReload)
@@ -567,6 +525,9 @@ static void apply_weapon_state_sync(CAI_Stalker* st, u8 weapon_state, u8 weapon_
     }
     else if (weapon_state == CWeapon::eReload)
     {
+        // Stands in for the host's GOAP reload top-up, which is dead on the mirror.
+        if (weapon->GetState() != CWeapon::eReload)
+            mirrors.refill_weapon(st, /*force=*/true);
         // Raw writes for the torso animation selector, not SwitchState: the weapon's
         // own reload machine would finish at once on the force-filled magazine.
         // Cost: switch2_Reload never runs, so the mirror plays no reload sound.
@@ -621,7 +582,7 @@ void xrr_handle_npc_state_edge(XrrDown& down)
         if (!rd.good()) return;
         auto* st = smart_cast<CAI_Stalker*>(mirrors.resolve_obj(npc_id));
         if (st && st->g_Alive())
-            apply_weapon_state_sync(st, state, substate);
+            apply_weapon_state_sync(mirrors, st, state, substate);
         return;
     }
     case NSE_INVULNERABLE:

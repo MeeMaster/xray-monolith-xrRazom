@@ -78,8 +78,6 @@ static u8 derive_flags_stalker(CAI_Stalker* stalker, CWeapon* weapon)
             flags |= FLAG_STRAPPED;
         if (weapon->IsWorking())
             flags |= FLAG_FIRING;
-        if (weapon->GetState() == CWeapon::eReload)
-            flags |= FLAG_RELOAD;
     }
 
     // Peers can't replay a script anim, and the body flags under one (often Crouch)

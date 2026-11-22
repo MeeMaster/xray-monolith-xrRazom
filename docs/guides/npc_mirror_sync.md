@@ -185,7 +185,7 @@ engine code that makes the change:
 (`drain_pending_mirror_setups`). An edge that arrives while the mirror's spawn or setup is still
 queued writes into the queued entry (`MirrorRegistry::note_invulnerable`), so the setup never
 applies an older value over it. The weapon state has no seed: the mirror spawns idle, and a reload
-already running shows through `FLAG_RELOAD` in the first `AI_FLAGS` ([known gaps](#known-gaps)).
+already running is not shown ([known gaps](#known-gaps)).
 
 `XrrNetManager::flush_host_npc_edges` sends the batch to every ready peer (`send_rpc_all`), edges
 first, then [`NPC_SHOTS`](#weapon-fire-and-reload): a weapon drawn and fired in one frame must arrive in
@@ -314,17 +314,14 @@ carries at most 255 shells per NPC per frame.
 
 ### Reload
 
-Reload reaches the mirror on two paths. On the peer, two functions in `mirror/xrr_mirror_apply.cpp`
-replay it:
-- `apply_firing_state` replays the `FLAG_RELOAD` bit of the unreliable bulk: on the rise, raw
-  `SetState(eReload)` + `SetReloadState(eSubstateReloadBegin)` and a refill; on the fall,
-  `SetState(eIdle)`;
-- `apply_weapon_state_sync` applies the reliable `NSE_WEAPON_STATE` edge
-  ([reliable edges](#reliable-edges)) with the host's own reload sub-state. Its `eIdle` ends a
-  puppeted reload, as the bit's fall does; any other state goes through `SwitchState` when the
-  mirror's weapon is not already in it.
+Reload reaches the mirror on one path, the reliable `NSE_WEAPON_STATE` edge
+([reliable edges](#reliable-edges)), applied by `apply_weapon_state_sync`
+(`mirror/xrr_mirror_apply.cpp`) †. An `eReload` edge refills the magazine when it starts the reload,
+then writes `SetState(eReload)` and the host's own reload sub-state. An `eIdle` edge ends a puppeted
+reload; any other state goes through `SwitchState` when the mirror's weapon is not already in it.
+`FLAG_RELOAD` in an NPC's `AI_FLAGS` is never set; the bit belongs to the player stream.
 
-For reload, both use raw `SetState`, not `SwitchState`. Through `SwitchState`, the weapon's own reload
+The reload uses raw `SetState`, not `SwitchState`. Through `SwitchState`, the weapon's own reload
 machine would finish at once on the force-filled magazine.
 
 ## Hits
@@ -1118,12 +1115,8 @@ timeout.
 
 ## Known gaps
 
-- **Reload still has a second, unreliable path.** `FLAG_RELOAD` in `AI_FLAGS` replays the same reload
-  as the reliable `NSE_WEAPON_STATE` edge, with no ordering between them; each repairs what the other
-  leaves (a late bit by the next flags send, a late edge by the edge after it). Whether the bit's
-  replay can go once the edge has run in-game is not checked †.
-- **A mirror that spawns mid-reload gets no reload sub-state.** The online entry carries no weapon
-  state, so a tube reload already running starts from `eSubstateReloadBegin` (the `FLAG_RELOAD` rise).
+- **A mirror that spawns mid-reload shows no reload.** The online entry carries no weapon state, and
+  the edge went out before the mirror existed; the mirror stands idle until the host's next edge.
 - **Weapon-state and invulnerability edges are not run in-game** †: the lost-packet case is scripted
   for a monster's invulnerability only (`tools/xrr_test/tests/npc_state_edges.lua`; a stalker's
   motivator rewrites a scripted flag from its logic), never for a reload.
