@@ -777,7 +777,7 @@ the dispatcher needs the `rel` column first. Until then every relay stays in its
 
 Four paths do not pass through this entry and are stated, not hidden: `HELLO` and
 `HELLO_MODS_DIFF` are handled inline before a peer record exists; the boot cut feeds `WORLD_ROWS`
-straight to `xrr::worldrows::peer_handle`; `NPC_EDGE_BATCH` dispatches its three inner types
+straight to `xrr::worldrows::peer_handle`; `NPC_EDGE_BATCH` dispatches its four inner types
 itself; the three replays re-enter `dispatch_one` and get a fresh context.
 
 For `QUEST_ACCEPT`, `QUEST_LIST_REQUEST`, the stash deploy and the ranking request, the C++ case
