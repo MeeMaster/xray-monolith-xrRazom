@@ -27,8 +27,8 @@ void xrr_erase_monster_ability_state(u16 id);
 // carries jump entry-state / rotation-jump flags.
 void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg = 0);
 
-// Host only, from CWeapon::SwitchState: a live host stalker's held weapon entering
-// next_state, as an NPC_STATE_EDGE.
+// Host only, from CWeapon::SwitchState: a live host stalker's held weapon entering or
+// leaving a reload, as an NPC_STATE_EDGE.
 void xrr_send_npc_weapon_state_edge(CWeapon* weapon, u32 next_state);
 
 // Live mirror, each UpdateCL once XFORM holds the drawn pose. Missiles, props and the

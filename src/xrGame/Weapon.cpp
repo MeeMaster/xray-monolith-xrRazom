@@ -2272,7 +2272,7 @@ void CWeapon::SwitchState(u32 S)
 
 	SetNextState(S);
 
-	// xrRazom: relays a host NPC's held-weapon state, and the local player's reload, bore and knife
+	// xrRazom: relays a host NPC's reload edges, and the local player's reload, bore and knife
 	// edges (a swing never reaches FireStart, and light vs heavy pick different clips). The GL toggle
 	// relays from CWeaponMagazinedWGrenade::OnStateSwitch, where the flip happens.
 	xrr_on_weapon_state_switch(this, S);

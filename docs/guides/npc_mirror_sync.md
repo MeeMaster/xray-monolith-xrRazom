@@ -161,7 +161,8 @@ The host queues these (`queue_edge`) into one `NPC_EDGE_BATCH` per frame:
 - `ALIFE_NPC_WEAPON_CHANGE`: the held weapon's section. The baseline starts empty, so the first
   extraction of an NPC arms its mirror;
 - `NPC_STATE_EDGE`, sub-action first (`NpcStateEdge`, `ai/xrr_ai_flags.h`):
-  - `NSE_WEAPON_STATE`: the state a live stalker's held weapon enters, with its reload sub-state;
+  - `NSE_WEAPON_STATE`: a live stalker's held weapon entering, stepping through or leaving a reload,
+    as the state it enters and its reload sub-state;
   - `NSE_INVULNERABLE`: a stalker's or a monster's invulnerability;
 - `MONSTER_CONTROL_EDGE`: a monster's control-com edges.
 
@@ -173,9 +174,9 @@ engine code that makes the change:
   always follows it in the batch; the end from the com's end path; the jump's grounding edge from
   `grounding`; the zombie's fake death from `zombie.cpp`;
 - the weapon state: `CWeapon::SwitchState` → `xrr_on_weapon_state_switch` →
-  `xrr_send_npc_weapon_state_edge` (`mirror/xrr_mirror_apply.cpp`), every `SwitchState` of the held
-  weapon. A holster's `eHiding` bypasses it (`CWeapon::SendHiddenItem` writes the event itself); the
-  mirror's swap comes from `ALIFE_NPC_WEAPON_CHANGE`;
+  `xrr_send_npc_weapon_state_edge` (`mirror/xrr_mirror_apply.cpp`), for a `SwitchState` of the held
+  weapon into `eReload` or out of it. No other state is sent: shots ride `NPC_SHOTS`, a knife swing
+  `FLAG_FIRING`, and a swap or holster `ALIFE_NPC_WEAPON_CHANGE`;
 - invulnerability: the `CCustomMonster::invulnerable` setter, only on a change →
   `xrr_on_npc_invulnerable_set`. The host's own temporary writes around a relayed hit
   (`set_invulnerable_direct`, `net/xrr_rpc_npc_hit.cpp`) send nothing.
@@ -317,8 +318,8 @@ carries at most 255 shells per NPC per frame.
 Reload reaches the mirror on one path, the reliable `NSE_WEAPON_STATE` edge
 ([reliable edges](#reliable-edges)), applied by `apply_weapon_state_sync`
 (`mirror/xrr_mirror_apply.cpp`) †. An `eReload` edge refills the magazine when it starts the reload,
-then writes `SetState(eReload)` and the host's own reload sub-state. An `eIdle` edge ends a puppeted
-reload; any other state goes through `SwitchState` when the mirror's weapon is not already in it.
+then writes `SetState(eReload)` and the host's own reload sub-state. Any other state is the host's
+weapon leaving its reload, and ends a puppeted one.
 `FLAG_RELOAD` in an NPC's `AI_FLAGS` is never set; the bit belongs to the player stream.
 
 The reload uses raw `SetState`, not `SwitchState`. Through `SwitchState`, the weapon's own reload

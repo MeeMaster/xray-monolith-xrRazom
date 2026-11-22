@@ -516,14 +516,7 @@ static void apply_weapon_state_sync(MirrorRegistry& mirrors, CAI_Stalker* st,
     CWeapon* weapon = smart_cast<CWeapon*>(st->inventory().ActiveItem());
     if (!weapon) return;
 
-    // Ends only a puppeted reload (an NPC_SHOTS replay may already have cut it into
-    // eFire): whatever else the mirror's weapon is in, its own machine leaves.
-    if (weapon_state == CWeapon::eIdle)
-    {
-        if (weapon->GetState() == CWeapon::eReload)
-            weapon->SetState(CWeapon::eIdle);
-    }
-    else if (weapon_state == CWeapon::eReload)
+    if (weapon_state == CWeapon::eReload)
     {
         // Stands in for the host's GOAP reload top-up, which is dead on the mirror.
         if (weapon->GetState() != CWeapon::eReload)
@@ -534,14 +527,19 @@ static void apply_weapon_state_sync(MirrorRegistry& mirrors, CAI_Stalker* st,
         weapon->SetState(CWeapon::eReload);
         weapon->SetReloadState(weapon_substate);
     }
-    else if (static_cast<u32>(weapon->GetState()) != static_cast<u32>(weapon_state))
-        weapon->SwitchState(weapon_state);
+    // The host's weapon left its reload. An NPC_SHOTS replay may already have cut the
+    // puppeted one into eFire, which the mirror's own machine leaves.
+    else if (weapon->GetState() == CWeapon::eReload)
+        weapon->SetState(CWeapon::eIdle);
 }
 
 void xrr_send_npc_weapon_state_edge(CWeapon* weapon, u32 next_state)
 {
     XrrHost* host = xrr_host();
     if (!host) return;
+    // Entering, stepping through or leaving a reload: shots ride NPC_SHOTS and a weapon
+    // swap ALIFE_NPC_WEAPON_CHANGE, so no other state has a consumer on the mirror.
+    if (next_state != CWeapon::eReload && weapon->GetState() != CWeapon::eReload) return;
     // The held weapon only: the mirror applies the edge to its own active item.
     CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(weapon->H_Parent());
     if (!stalker || !stalker->g_Alive() || stalker->inventory().ActiveItem() != weapon) return;
