@@ -1,6 +1,6 @@
 # xrRazom network and sync architecture
 
-**Status: proposed; track A, part of track B, and steps 1 (except the trade money) and 2 of
+**Status: proposed; track A, part of track B, and steps 1 (except the trade money), 2 and 3 of
 [§6](#6-migration) are built.** This is the target model for the
 network and sync layer: the rules every message, every sync domain and every peer-side write
 follow, what enforces each rule, and the order in which the tree gets there. It joins the three
@@ -14,8 +14,9 @@ was read in the tree; † marks a claim about today's behaviour that was read bu
 fixes (track A), and the direction and sender half of the envelope (track B) as the `dir` column
 and the `XrrUp` / `XrrDown` contexts (`net/xrr_dispatch_ctx.h`). It also gave module state a
 declared lifetime (`core/xrr_lifetime.h`), which several rules below now lean on. Step 1 of the
-migration order (track E's behaviour fixes, except the trade money) and step 2 (track G's four
-streams) are built and not run in-game †; each still owes its gate ([§6](#6-migration)). Everything
+migration order (track E's behaviour fixes, except the trade money), step 2 (track G's four
+streams) and step 3 (track D step 2: no row park drops on a clock) are built and not run in-game †;
+each still owes its gate ([§6](#6-migration)). Everything
 else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
@@ -685,8 +686,8 @@ save row").
 What the tree does instead, in the places F3's gaps come from: a fact is applied to the *client
 object*, and parked when there is none — about 30 queues in four idioms, each with its own clock
 and its own loss on expiry ([xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md));
-a creation row waits as raw bytes (`ParkedEntry`, `sync/xrr_creation_rows.cpp`) and a fact about
-the object inside it finds nothing; and every resend diffs against the host's own last-sent cache,
+a creation row waits as raw bytes (`ParkedEntry`, `sync/xrr_creation_rows.cpp`), which holds only the
+item state of the objects inside it (C3); and every resend diffs against the host's own last-sent cache,
 so a peer-side divergence is never seen. The four rules below are the vanilla split applied to the
 peer. The first two are already the model; the third replaces the scattered parks, and the fourth
 fixes the proven causes of the caches' blind spot where they arise.
@@ -806,27 +807,59 @@ a phantom item in a box).
 **C3 — A fact writes the record; the client object is a view built from the record at online; a
 fact for a record still in transit waits with that record's row, and a fact for an object not yet
 online waits as that object's desired state.** The row is the record in
-transit, and the engine decides when it can be registered. A creation row waits today for five
-engine reasons (`apply_entry` / `peer_tick`, `sync/xrr_creation_rows.cpp`): no a-life or
-precache frame (`world_ready`), the post-load settle for a non-item root (`Apply::Settle`), an id
-whose old tenant is still being destroyed (`XrrIdClaim::Wait` on `xrr_client_slots_clear`), a
-parent that is online and needs the one-packet `spawn_online`, and a parked parent. Creature rows
-wait the same way (`MirrorClaim::Retry`, `mirror/xrr_mirror_spawn.cpp`). None of these is stream
-order, and none can be skipped. So:
+transit, and the engine decides when it can be registered. A creation row waits for four engine
+reasons (`apply_entry` / `peer_tick`, `sync/xrr_creation_rows.cpp`): the world is not ready (no
+a-life, no level, or a precache frame: `world_ready`); a non-item root waits out the post-load
+settle (`peer_settled`); an id claim waits; a parent's own entry is still parked. A parent that is online is not a wait: it
+selects the one-packet `spawn_online` path, which claims every row before it spawns any. None of
+these is stream order, and none can be skipped.
 
-- **A fact for a record in transit waits with the row.** A fact whose record is not registered
-  and whose row is parked attaches to that row's `ParkedEntry` and is applied to the record the
-  moment the row lands, before the online. A fact whose record is not registered and has no parked
-  row is dropped with the log line it has today: that is a channel gap (the host never announced
-  it), not a timing one. The park has the row's own wait and no deadline of its own; the deadlines
-  doc's "classify the three parks" is answered by this shape. What waits for a record today: the
-  creation-row and squad-row parks and the mirror claim retry (the rows themselves), a parented
-  item whose holder has no record yet (`pending_parented`), the world seed's pending mutations,
-  and the stash's parked adds (`anchor_held` asks the a-life registry). Two losses are of this
-  kind: an `ITEM_STATE` for a row still parked finds no record and is dropped, the `ATTACHED` flag
-  with it (`xrr_queue_client_flags` returns when the record is absent); and a ground `ITEM_SPAWN`
-  whose id claim must wait is dropped, where the parented arm parks (`spawn_ground_copy`,
-  `sync/xrr_item_facts_peer.cpp`).
+The claim has two outcomes besides success, and only one waits. `xrr_claim_host_id`
+(`sync/xrr_mirror_map.cpp`) returns **Wait** for an occupant whose release is in flight (the
+adopt finds the id not yet free), for an online spawn whose old client object still holds a slot
+(`xrr_client_slots_clear`), and with no server. It returns **Refused** for an id taken in the
+generator with neither a server entity nor a lease, logged †: a release frees an id only together
+with its entity (`xrServer::entity_Destroy`), so nothing in flight would free it, and a wait would
+never end ([alife-objects-ids.md](../../engine/alife-objects-ids.md#ids)). So a Wait is an
+occupant on its way out, and a park on it needs no clock; the one wait with no proven end is an old
+client object that never leaves its slot ([§8](#8-open-questions)).
+
+Only the creation-row park and the squad-row park (`s_parked`, `sync/xrr_squad_rows.cpp`) hold rows.
+The squad park waits for the claim alone. Creature rows are never parked: a root whose claim waits
+is discarded in `apply_creature_rows` (`mirror/xrr_mirror_spawn.cpp`) and the creature takes the
+create path, whose `PendingMirrorSpawn` retries the claim (`MirrorClaim::Retry`). A creature's child
+row whose claim waits is dropped at once, logged `child row … not registered`, in
+`apply_creature_rows` and in `refresh_from_rows` alike (`register_row`) †. Three other claim sites
+treat a Wait as final: the world object (`spawn_world_object`, `sync/xrr_world_objects.cpp`) and the
+peer grenade's first phase (`MirrorRegistry::drain_pending_grenades`) are not spawned. The gift
+(`xrr_spawn_gift_into_actor`, `sync/xrr_send_to_peer.cpp`) does park, in `pending_parented` under the
+peer's own actor, with that queue's 3600 frames. So:
+
+- **A fact for a record in transit waits with the row.** The two row parks have no deadline †: the
+  host sends a row once, and an entry ends only for a named reason. A creation entry ends when it
+  lands, when its root is refused here, when it is unreadable or its parent is neither held nor
+  parked, when the host releases its root (`creationrows::peer_forget` drops every entry with that
+  root), or when `worldseed::peer_drop_pending` abandons the world (a rows cut's `BEGIN`, a
+  superseded boot, session end); it survives a cross-level transition. A squad entry ends when it
+  lands or links no member, when it is refused, when a newer row for the id replaces it, when a
+  retry finds no level, when the host releases the id (`squadrows::peer_forget`), or when the peer
+  world begins or the session ends. A child of a creation entry is claimed before anything registers, on both the offline and the
+  online path, so a child's wait holds the whole entry; a child the host releases while it is parked,
+  or one refused here, is skipped and the rest lands. What is held with the creation entry: an
+  `ITEM_STATE` for any id in it (`peer_hold_item_state`), the `ATTACHED` flag and the pin with it,
+  replayed through `xrr_handle_item_state` in arrival order when `peer_tick` ends the entry; the
+  host's release of the root and `peer_drop_pending` discard them with the entry. An
+  `ITEM_MOVE` and a fixture's `SE_MUTATE` keep their own queues and re-arm while the row is parked
+  (`peer_parked`). A fact whose record is not registered and has no parked row keeps the log line it
+  has: that is a channel gap (the host never announced it), not a timing one.
+- **The other waits on a record are not row parks, and stay out of the entry.** A parented item
+  whose holder has no record yet (`pending_parented`, 3600 frames): its holders are mostly creatures
+  and avatars, whose rows never sit in the park. The stash's parked adds (`s_parked_adds`,
+  `sync/xrr_pda_stash.cpp`): the add is sent before its creation row, and its anchor can be an item
+  inside a creature's entry †, so "no parked row, drop" would lose adds that wait correctly. A ground
+  `ITEM_SPAWN` whose claim waits is not a row either: it parks in `pending_ground`
+  (`sync/xrr_item_facts_peer.cpp`, level lifetime) with no deadline, retried each tick, and a later
+  fact for the id ends or retargets it.
 - **A fact for an object that is not online yet is a different wait, and not the row's.** Most
   of the queues the first draft of this rule folded into the row park do not wait for a record.
   Their record exists; they wait for the *client object*: the row flags (`client_flags`: a pin and
@@ -870,14 +903,18 @@ messages, bounded as that doc says; the dispatcher's own holds (`m_deferred`, th
 ([code_architecture.md](../../guides/code_architecture.md#known-gaps)) and are untouched here.
 
 Enforced by: a fact handler has three paths — the record, the row's entry, or the desired state
-its object takes at spawn — and no fourth.
+its object takes at spawn — plus the fact's own wait where its holder is not a row (the parented
+and ground spawn parks, the stash's adds, the mutations).
 
-Closes: item state before its row lands and the `ATTACHED` prop lost with it, "a ground
-`ITEM_SPAWN` whose claim must wait is dropped", "state for an item whose client object is still
-spawning" for row-born copies ([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps));
-the three parks the deadlines doc asks to classify
-([xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md)), which still drop a row
-on a deadline with nothing to re-send it.
+Closes, built in track D step 2 and not run in-game †: item state before its row lands and the
+`ATTACHED` prop lost with it, now held with the entry; a ground `ITEM_SPAWN` whose claim must wait,
+now parked; a creation row or a squad row dropped on a clock with nothing to re-send it; a creation
+entry's child dropped for a claim wait; a child the host released while its entry was parked still
+registering; a squad row erased from the park by the local release of the occupant it was waiting on
+(`xrr_on_alife_entity_release` now calls `squadrows::peer_forget_links`).
+Still open: "state for an item whose client object is still spawning" for row-born copies
+([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)), which is D.3's; the new
+gaps the parks leave, in [§8](#8-open-questions).
 Already closed: the role icon lost across a stall frame (its entry now needs 30 s and 600 frames
 to expire).
 Does not close: the dispatcher holds; a fact whose record the host never announced; the wanted
@@ -901,11 +938,26 @@ differing cell †, so that drift ends at the next transition even before the ga
 open, by decision: a drift nobody has named yet lasts until the peer's next rebuild
 ([§7](#7-rejected-alternatives)).
 
-**The condition this rests on: no park drops a row on a deadline** (track D, step 2). A session
-that never loads a save never rebuilds a peer's non-creature world, so a row dropped on a
-deadline stays wrong for the rest of the session. The parks that drop on a deadline today are
-the creation-row park, the squad-row park, and `drain_pending_mutations`
-(`sync/xrr_world_seed.cpp`) †.
+**The condition this rests on: a row is dropped only for a named reason, never on a clock**
+(track D, step 2; built, not run in-game †). A session that never loads a save never rebuilds a
+peer's non-creature world, so a row dropped for nothing stays wrong for the rest of the session.
+The named reasons are the host's release of the row's id and a claim refused here (plus a row
+that is unreadable, whose parent is not held, that belongs to a world being abandoned, or, for a
+squad, that a newer row replaces, that links no member, or whose retry finds no level). Both row
+parks, the creation rows' and the squad rows', now hold that. A creature's rows do not: a child
+row whose claim waits is dropped at once (`register_row` in `apply_creature_rows` and
+`refresh_from_rows`) †, and the root falls back to the create path with no inventory. That child,
+like a world object and a grenade visual whose claim waits, is lost on a transient wait (§8). `drain_pending_mutations`
+(`sync/xrr_world_seed.cpp`) restarts its 3000 frames while the fixture's row is parked, so it waits
+as long as the row does; past a landed or dropped row its count still runs.
+
+One clock is left on a claim wait: the mirror claim retry's 5 s (`MIRROR_CLAIM_RETRY_MS`,
+`MirrorRegistry::drain_pending_mirror_spawns`). It drops a `PendingMirrorSpawn`, not a row, and it
+stays because that queue holds the join load screen (`MirrorRegistry::has_pending_spawns`, read
+by `XrrNetManager::world_sync_ready`), which has no timeout of its own. The id that nothing frees
+no longer reaches it: the claim refuses that one at once. Frame counts that drop facts, not rows,
+also stay: `pending_parented` (3600), `pending_moves` (120 or 3600, re-armed while the row is
+parked) and the mutations past their row (§4.3).
 
 Closes: "a pstor key the host holds but the peer failed to apply is missing from the peer's
 baseline" † ([session_lifecycle.md](../../guides/session_lifecycle.md#known-gaps)); the peer-side
@@ -914,24 +966,27 @@ community-matrix drift †.
 ### 4.3 Awaits and retries: the inventory
 
 Every queue, park, deferral and retry in `src/xrGame/xrRazom/` that waits for something, and
-what the model does with it. The last column gives today's bound, then what the model does; "not
+what the model does with it. The last column gives today's bound, then what the model does (for
+the first table, built in step D.2: the bound before it, then the bound now); "not
 read" means the entry was found by name and its expiry not traced. Transport-side queues in `net/xrr_link.cpp` (accepts, disconnects,
 the parked lost connection) are the socket thread's handoff, not state, and are not listed.
 
 Queue names are today's: most are fields of a per-lifetime struct in the named file, and a
 level-lifetime queue is also cleared at every `LOAD_LEVEL`.
 
-**Waits for a record in transit: folds into the row's park (C3, step D.2).** The fact attaches to
-the row's `ParkedEntry` and applies when the row lands.
+**Waits for a record in transit, or on an id claim (C3, step D.2).** Two are row parks; the
+creation-row park also holds the item state for its ids. The rest keep their own queues. Built, not
+run in-game †.
 
-| Queue | Where | Waits for | Bound today → under the model |
+| Queue | Where | Waits for | Bound before → now |
 |---|---|---|---|
-| `s_parked` (creation rows) | `xrr::creationrows::peer_tick`, `sync/xrr_creation_rows.cpp` | the five engine reasons of C3 | dropped once 10 s and 120 frames have both passed, the root with its children, and nothing re-sends it → the row's own wait, no deadline; becomes *the* park |
-| `s_parked` (squad rows) | `xrr::squadrows::peer_tick`, `sync/xrr_squad_rows.cpp` | the same | `PARK_ESCAPE_MS` 5 s, wall clock only; only the squad's next change re-sends the row → the same |
-| `m_pending_spawns` (mirror claim retry) | `MirrorRegistry::drain_pending_mirror_spawns`, `mirror/xrr_mirror_spawn.cpp` | the id's old tenant (`MirrorClaim::Retry`) | `MIRROR_CLAIM_RETRY_MS` 5 s, wall clock only; only the host's next online entry for the creature re-offers it → the creature row's own wait |
-| `pending_parented` | `sync/xrr_item_facts_peer.cpp` | the holder (a live client object, or an offline record, which gets a CSE spawn) and a claimable id | 3600 frames → a child of a parked parent attaches to that parent's row (already one of the five reasons) |
-| `s_pending_mutations` | `drain_pending_mutations`, `sync/xrr_world_seed.cpp` | the record, with a matching section | 3000 frames, the clock resetting while the creation row is parked; it has no declared lifetime and survives a cross-level `LOAD_LEVEL`; what its expiry drops is not read † → attaches to the row |
-| `s_parked_adds` (stash spots) | `sync/xrr_pda_stash.cpp` | the anchor's record (`anchor_held`) | none; cleared at session end only → attaches to the row, and ends with the world |
+| `s_parked` (creation rows) | `xrr::creationrows::peer_tick`, `sync/xrr_creation_rows.cpp` | the four engine reasons of C3 | dropped once 10 s and 120 frames had both passed, the root with its children, and nothing re-sent it → no deadline: ends when it lands, its root is refused, it is unreadable or its parent is neither held nor parked, the host releases its root (`peer_forget`), or `worldseed::peer_drop_pending` runs; survives a cross-level transition; holds `ITEM_STATE` for its ids |
+| `s_parked` (squad rows) | `xrr::squadrows::peer_tick`, `sync/xrr_squad_rows.cpp` | the id claim only | `PARK_ESCAPE_MS` 5 s, wall clock only; a local release of the occupant also erased it → no deadline: ends when it lands or links no member, is refused, a newer row replaces it, a retry finds no level, the host releases the id (`peer_forget`), or the peer world begins or the session ends; a local release keeps it (`peer_forget_links`) |
+| `m_pending_spawns` (mirror claim retry) | `MirrorRegistry::drain_pending_mirror_spawns`, `mirror/xrr_mirror_spawn.cpp` | an occupant's release in flight (`MirrorClaim::Retry`); not a row: creature rows are never parked | `MIRROR_CLAIM_RETRY_MS` 5 s, wall clock only → unchanged, as the escape of the join load hold; the id nothing frees is now refused by the claim and drops at once |
+| `pending_ground` (ground `ITEM_SPAWN`) | `xrr_place_ground_item`, `xrr_item_facts_peer_tick`, `sync/xrr_item_facts_peer.cpp` | an id claim that waits | did not exist: the spawn was refused → no deadline, level lifetime; a later fact for the id ends, retargets or merges into it |
+| `pending_parented` | `sync/xrr_item_facts_peer.cpp` | the holder (a live client object, or an offline record, which gets a CSE spawn) and a claimable id | 3600 frames → unchanged: its holders are mostly creatures and avatars, whose rows never sit in the park |
+| `s_pending_mutations` | `drain_pending_mutations`, `sync/xrr_world_seed.cpp` | the record, with a matching section | 3000 frames, the count restarting while the creation row is parked; no declared lifetime, survives a cross-level `LOAD_LEVEL` → unchanged: it already waits as long as a parked row; a fixture whose row was dropped for another reason still runs out † |
+| `s_parked_adds` (stash spots) | `sync/xrr_pda_stash.cpp` | the anchor's record (`anchor_held`) | none; cleared at session end only → unchanged: the add is sent before its creation row, so a "no parked row, drop" rule would lose adds that wait correctly; the world lifetime is F.1's |
 
 **Waits for the online client object: desired state applied at spawn (C3).** The record exists,
 so the row's entry cannot hold these. They keep their queues; what changes is the bound.
@@ -995,12 +1050,12 @@ and re-emits.
 | the deferred `CLIENT_READY` | `XrrHostTransition` | unchanged |
 | `requeue_superseded_boot`, `purge_type(PEER_LEVEL_REQUEST)` | `XrrNetManager` | unchanged: boot-flow edits, not waits |
 
-Count: of about 30 state queues, 6 wait for a record and fold into the row's park, 8 wait for the
-client object and keep a queue of their own, the mirror keeps its caches and its item wait, 4
-are a peer waiting for the host's answer (A2), and the rest keep an owner that re-emits or are
-the dispatcher's. Three deadlines are still wall clock only, so one stall frame can expire them:
-the squad-row park, the mirror claim retry and the weapon-arm queue. The first two go with step
-D.2; the third is a local fix that belongs with the deadlines doc.
+Count: of about 30 state queues, 7 wait for a record or an id claim (two of them row parks with no
+deadline, one holding item state), 8 wait for the client object and keep a queue of their own,
+the mirror keeps its caches and its item wait, 4 are a peer waiting for the host's answer (A2),
+and the rest keep an owner that re-emits or are the dispatcher's. Two deadlines are still wall
+clock only, so one stall frame can expire them: the mirror claim retry, kept as the load hold's
+escape (C4), and the weapon-arm queue, a local fix that belongs with the deadlines doc.
 
 ## 5. How the existing designs fit
 
@@ -1011,7 +1066,7 @@ D.2; the third is a local fix that belongs with the deadlines doc.
 | [xrr_packed_reliable.md](xrr_packed_reliable.md) | an envelope wrapper under E1 (`dir=ANY`); on hold until a GAMMA join is measured | none; §2 states why every addition here keeps it buildable |
 | [xrr_gns_lane_separation.md](xrr_gns_lane_separation.md) | a `lane` column under E1, if its trigger fires | it breaks "one ordered stream" ([world_sync_overview.md](../../guides/world_sync_overview.md#rules-every-path-follows)), which C3 leans on. Its own §4 names the ordering audit as the cost; E1's classification pass is that audit's first half |
 | [xrr_script_fingerprint.md](xrr_script_fingerprint.md) | the handshake, beside the table fingerprint | none |
-| [xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md) | C3 answers its "classify the three parks": one park, the row's. Its materialize and grenade rows stay as written | none |
+| [xrr_deferred_queue_deadlines.md](../ids/xrr_deferred_queue_deadlines.md) | C3 answers its "classify the three parks": two are row parks and lose their deadlines; the mirror claim retry is not a row and keeps its 5 s as the load hold's escape. Its materialize and grenade rows stay as written | none |
 | NPC-player parity (built: [NPCs against players](../../engine/npcs-against-players.md#npcs-against-players)) | the *perceived player* use of the identity primitive (A5) | the two uses share `XrrPlayerIdentityCall`; A5 names them so a site picks the right one |
 | [xrr_host_authoritative_ph_logic.md](../world/xrr_host_authoritative_ph_logic.md) | A1 applied to physics-object logic: a Lua-only simulation of host-owned state on the peer (A4 kind 1) replaced by a host fact. Psy phantoms were the same case and are built: the peer reads the host monster's current enemy ([world_sync_creatures.md](../../guides/world_sync_creatures.md#records-not-rows)) | none |
 
@@ -1033,7 +1088,8 @@ refactors that make those steps one-line changes, and each is listed under the s
    three refusal messages; `wpo:replace_part`. Built, not run in-game †, except the trade money,
    which waits for its design (A2).
 2. Track G's streams that need no send result. Built, not run in-game †.
-3. Track D step 2: rows stop being dropped on a deadline, the condition C4 rests on.
+3. Track D step 2: rows stop being dropped on a deadline, the condition C4 rests on. Built, not
+   run in-game †.
 4. Track C.
 5. Track B's send step: sends by role, the `reach` column, the level-or-world mark.
 6. Track G's pollers, which need the sends' `bool` return, and track F.
@@ -1042,10 +1098,10 @@ refactors that make those steps one-line changes, and each is listed under the s
 
 Step 1 holds the defects a refusal turns into a loss (a refused put or sell destroys the item, a
 refused buy takes the money, a refused level request locks the other players for 15 s), but they
-are not the only proven losses: [§6.1](#61-the-gaps-behind-each-track)'s live column has D
-dropping rows on a deadline, and had G losing NPC weapon state with one packet, which is why G's
-streams and D's park come next. Steps 1 and 2 owe their in-game gates, listed under tracks E
-and G. G's pollers need the `bool` return that lands with B's send step,
+are not the only proven losses: [§6.1](#61-the-gaps-behind-each-track)'s live column had D
+dropping rows on a deadline and G losing NPC weapon state with one packet, which is why G's
+streams and D's park come next. Steps 1, 2 and 3 owe their in-game gates, listed under tracks E,
+G and D. G's pollers need the `bool` return that lands with B's send step,
 and F's task fix reads the level-or-world mark, so both wait for step 5. The routed drop is the
 riskiest change in the design and fixes a rare case, so it comes late. B's other leftovers go
 with the track that needs them.
@@ -1068,7 +1124,7 @@ notice. So the tracks are ranked by the gaps proven in the code, in
 regular, so the relay and attribution steps and the "3p" gates are not rare-case work.
 
 A and the first half of B are built, so every remaining track can start; D never depended on
-either. E and G are built in part (steps 1 and 2). Two edges are left, both on B's unbuilt send step: G's pollers need the sends' `bool`
+either. E, G and D are built in part (steps 1, 2 and 3). Two edges are left, both on B's unbuilt send step: G's pollers need the sends' `bool`
 return, and F's task step needs the level-or-world mark.
 
 ```mermaid
@@ -1076,7 +1132,7 @@ flowchart LR
     A[A  Stage 0 fixes, built]
     B[B  Envelope and sender, built in part]
     C[C  Authority]
-    D[D  Rows and records]
+    D[D  Rows and records, built in part]
     E[E  Requests, built in part]
     F[F  Snapshot domains]
     G[G  Delivery, built in part]
@@ -1139,17 +1195,35 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    Gate: a registered name no longer crosses; no base-level restrictor changes its
    `block_is_shared` class.
 
-**D — Rows and records.** No dependency. Three steps; creatures already come online from their rows.
+**D — Rows and records. Step 2 built, not run in-game †.** No dependency. Three steps; creatures
+already come online from their rows.
 1. The flags tail into the shared row writer (C1); the flag queue keeps its lifetime. Gate: a
    `fix()` pin holds after a join; a torch attached before the join is attached on the joiner's mirror, read off the
    mirror's item, since the symptom has never been seen by eye. Wire: bump (rows).
-2. The row's park: a fact for a record in transit attaches to its `ParkedEntry`, and the six
-   record waits of §4.3 fold into it; the ground `ITEM_SPAWN` whose claim must wait parks as the
-   parented arm does (C3). No park drops a row on a deadline afterwards, `drain_pending_mutations`
-   included, which is the condition C4 rests on. Gate: "state before its row lands" reproduced before, gone after; a
-   stash spot whose object is offline on the peer appears at once; an id recycled while its old
-   tenant's GE_DESTROY is pending still lands its facts; a creation row, a squad row and a mirror
-   claim each survive a forced stall frame. The eight object waits are not part of this step.
+2. The row parks, built (C3, C4). As built:
+   - the claim refuses an id taken with no server entity and no lease, logged, so a Wait always
+     ends (`xrr_claim_host_id`);
+   - the creation-row park and the squad-row park have no deadline and end only for the reasons C3
+     names; a creation entry claims every child before anything registers, on the offline path too,
+     and skips a child the host released or the claim refused; `creationrows::peer_forget` drops
+     every entry with the released root and skips a released child, with its held states;
+   - an `ITEM_STATE` for an id in a parked creation entry is held there and replayed when
+     `peer_tick` ends the entry (`peer_hold_item_state`);
+   - a local release no longer erases the squad row parked at that id (`peer_forget_links`);
+   - a ground `ITEM_SPAWN` whose claim waits parks in `pending_ground`, which a later fact for the
+     id ends, retargets or merges into.
+
+   Unchanged on purpose: the mirror claim retry's 5 s (C4), `drain_pending_mutations` (it already
+   waits while the row is parked), `pending_parented` and the stash's parked adds (C3). Test-only
+   console hooks, registered only under `-xrr_test` / `-xrr_suite`: `xrr_test_claim_hold`
+   (claims of one id or section wait), `xrr_test_reserve_id` and `xrr_test_free_id`. Gate:
+   "state before its row lands" reproduced before, gone after (a creation row held by
+   `xrr_test_claim_hold`, an `ITEM_STATE` for it, then the hold released); a creation row, a squad
+   row and a ground `ITEM_SPAWN` held across a forced stall frame each land; an id recycled while
+   its old tenant's GE_DESTROY is pending still lands its facts; a squad row parked
+   behind a local squatter lands once the squatter is released; an id reserved with
+   `xrr_test_reserve_id` is refused at once with its log line, and a mirror on it drops without the
+   5 s wait. The object waits are not part of this step.
 3. Each fact kind writes its record, one kind per commit (C3). The inventory is read †:
    condition, ammo, addon state and upgrades already have a record field and are written when
    the copy is offline; GL rounds have a field (`CSE_ALifeItemWeapon::a_elapsed_grenades`) that
@@ -1292,7 +1366,7 @@ the entries this design first cited had been closed a week before it was written
 |---|---|---|---|
 | **B** leftovers | fifteen handlers act on a payload-claimed sender (hardening, E2); `PLAYER_CHAT` goes to Ready peers from the host (`xrr_chat_send`) and to Connected peers by relay (`handle_player_chat`), and twelve more relayed player types and `DETECTOR_BEEP` have the same split (E1) | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none |
 | **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); `kill_entity` and `set_switch_*` are ungated; an essential pstor key written on a peer stays local; NPC infos other than `npcx_` are written locally (`xrr_npc_info_write_blocked`); a delegated dialog credits the host; the faction-change fee is charged to the host; the host's save gate tests the host's actor; a mirror killed by a peer's script dies locally before the host's verdict | the create gate's window on a session's first world; a peer's write to the relation matrix | — |
-| **D** | no flags in the cut or in creature rows (the pin; an attach made before a join, never seen in play †); a ground `ITEM_SPAWN` whose claim must wait is dropped; the creation-row park, the squad-row park and the mirror claim retry drop a row on a deadline | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | item state before its row lands: the host withholds it now, the peer side is live; state for a spawning item: live for row-born copies only; the role icon lost on a stall frame: closed |
+| **D** | no flags in the cut or in creature rows (the pin; an attach made before a join, never seen in play †) | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only (D.3); the role icon lost on a stall frame: closed |
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, the "transfer to the ground failed" branch of a drop, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
 | **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | the pstor baseline missing a key the peer failed to apply | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world |
 | **G** | pollers move their baseline on a failed send; `ARTIFACT_POS` is unchunked | — | built in step 2, not run in-game †: NPC weapon state and invulnerability lost with one dropped packet; a short control action losing its begin edge; helicopter death on two unordered paths; four unreliable streams with no stale check. Aim: it rides the heartbeat |
@@ -1392,8 +1466,8 @@ save, load or level request.
   queues under one name. A row is already the record in transit, so the only park a fact needs is
   the row's own entry.
 - **"Register the record at dispatch, park nothing."** This doc's second answer. A row waits for
-  five engine reasons (C3), none of which stream order removes; the claim wait on an old tenant's
-  GE_DESTROY alone makes it impossible.
+  four engine reasons (C3), none of which stream order removes; the claim wait on an old tenant's
+  release alone makes it impossible.
 - **A `u16` epoch on every message**, with a `WORLD` / `LEVEL` / `NONE` column. It makes the
   fan-out per recipient: `XrrRpcDispatcher::broadcast_reliable` builds one packet for every
   recipient and the relays forward the sender's bytes unchanged, and under `PACKED` it would mean
@@ -1466,8 +1540,11 @@ save, load or level request.
   handlers ignore is worse than none (§2).
 - **An ambient acting player for xrRazom's own code.** The handler holds the sender; an ambient
   static is for an engine-side site that cannot take a parameter, and none is identified (A5).
-- **One park for every fact that arrives early.** Six queues wait for a record and eight for the
-  client object; the row's entry can hold only the first kind (C3).
+- **One park for every fact that arrives early.** Eight queues wait for the client object, and the
+  row's entry cannot hold them; of the waits on a record, only item state folds into the entry,
+  because the others' holders are not rows or their facts are sent ahead of the row (C3).
+- **No deadline on the mirror claim retry.** Its queue holds the join load screen with no timeout
+  of its own, so the 5 s is that hold's only escape from an occupant that never leaves (C4).
 - **Clear-and-rebuild as the snapshot apply.** Correct at join, visible mid-session: a rebuild
   would blink every spot and task. A reconcile touches only what differs.
 - **The acting player as a Lua global the C++ context sets** (or the reverse). A DLL → Lua → DLL
@@ -1489,7 +1566,7 @@ echoed epoch (E5), the world change as the answer, with the existing answers kep
 refusal message beyond a refused save, load or level request (A2), the routed drop and the
 put-back for a put and a sell (A2), the trade money moved at the click and settled per item (A2),
 the local infos registered by name (A1), every NPC info replicated and every peer write to one
-refused (A1), no drift detector, on the condition of track D step 2 (C4), the reconcile at every
+refused (A1), no drift detector, resting on the row parks of track D step 2 (C4), the reconcile at every
 transition and the task verdict delivered to a loading peer (C2), the flag queue's lifetime (C1),
 the record fields (track D) and the order of the steps (§6). What is left:
 
@@ -1529,7 +1606,7 @@ the record fields (track D) and the order of the steps (§6). What is left:
    target position (A2). A refused take, gift or use intent is logged on the host and stays silent for the peer (A2).
    The quest accept stays optimistic (A2). A corpse a peer searched keeps granting its story
    flag to later looters (A1).
-7. **Left by steps 1 and 2, read in the code, not fixed** †:
+7. **Left by steps 1, 2 and 3, read in the code, not fixed** †:
    - **The level request.** A queued `TRANSITION_PENDING` is not purged beside
      `purge_type(PEER_LEVEL_REQUEST)` (`XrrNetManager`); the accepted path's relay of the notice to
      the other peers goes out after their `LOAD_LEVEL` (`handle_peer_level_request`).
@@ -1539,6 +1616,22 @@ the record fields (track D) and the order of the steps (§6). What is left:
      raiser, and the one broadcast cancel un-fades both (`XrrHostTransition`).
    - **A lost `DISGUISE_SUSPICION`.** It is sent on change and unreliable, so a lost packet leaves
      the meter stale until the next change; the stale check does not help there.
+   - **The row parks with no deadline** (step 3). A creation entry whose root gets no release
+     message outlives that release: an online parentless non-item with no spawn id may get none
+     from the host (inferred, not traced). A child claimed on the offline path stays free in the
+     generator until it registers; a peer's own mint takes a host id only when its lease pool is
+     empty (`xrr_lease_draw` returns none and `xrServer::PerformIDgen` falls back to the
+     generator), so only a mint inside that window with a dry pool could take the child's id. A squad
+     squatter whose release never completes is released again every few frames. The online
+     client-slot wait has no bound. Held states replay when the entry lands, possibly ahead of an
+     `ITEM_MOVE` still pending for the same id. Parented parks for one id can pile up as duplicates
+     (`xrr_park_parented_spawn`). The role-spot wait and the other object waits are untouched.
+   - **A transient claim wait still loses a fact at three sites:** a creature's child row
+     (`register_row`, from `MirrorRegistry::apply_creature_rows` and `refresh_from_rows`), a world
+     object (`spawn_world_object`, `sync/xrr_world_objects.cpp`) and a peer grenade's visual
+     (`MirrorRegistry::drain_pending_grenades`). A gift with a host id is not one of them: it
+     parks under the peer's actor (`xrr_spawn_gift_into_actor`), bounded by `pending_parented`'s
+     3600 frames.
 
 **Claims a decision rests on, and the cheapest check.** Each was read, not run.
 
@@ -1747,12 +1840,12 @@ sequenceDiagram
     participant A as Peer a-life
 
     H->>P: row for X
-    Note over P: X's id still being freed
+    Note over P: X's id still being freed, no deadline
     P->>K: park the row
-    H->>P: fact about X
-    P->>K: attach to X's row
+    H->>P: ITEM_STATE for X
+    P->>K: held with X's row
     Note over A: old tenant gone
-    K->>R: register_object(X), apply the waiting facts
+    K->>R: register_object(X), replay the held states
     Note over A: X comes into range
     A->>R: net_Spawn from the record
 ```

@@ -418,7 +418,9 @@ field, `INV_F_ATTACHED`, sent host → peer only. It is never persisted (vanilla
   `owner->attached(itm)`, not `enabled()`.
 - **Before the item's client object exists**, the state is queued as a row flag
   (`xrr_queue_client_flags(id, XRR_ROW_ATTACHED, …)`, `xrr_handle_item_state`,
-  `sync/xrr_item_facts_peer.cpp`); a detach clears one.
+  `sync/xrr_item_facts_peer.cpp`); a detach clears one. **Before its record exists**, while its creation
+  row is parked, the whole `ITEM_STATE` is held with the row and replayed when it lands
+  ([creation rows](world_sync_objects.md#peer)) †.
 - **Teardown:** a server-driven destroy rejects children before the parent, and the orphan branch of
   `xrr_destroy_client_object` (`sync/xrr_entity_release.cpp`) detaches the owner's attached items first.
 
@@ -1251,8 +1253,8 @@ silently reads as "no bug".
 
 ## Known gaps
 
-The gaps shared with all non-creature sync (state before a row lands, client-only fields on a
-still-spawning item, the item props timer) are in
+The gaps shared with all non-creature sync (client-only fields on a still-spawning item, the item
+props timer, the parks with no deadline) are in
 [world_sync_objects.md](world_sync_objects.md#known-gaps).
 
 Ids:
@@ -1263,6 +1265,8 @@ Ids:
 - **A gear record can sit on a saved entity**: the after-load re-take logs it as taken and skips it each
   load (up to 8 lines), and nothing removes the record.
 - **The census samples only at session start**, so the id budget during a long session is not logged.
+- **A peer grenade's copy whose claim must wait shows no visual** (`MirrorRegistry::drain_pending_grenades`,
+  `not claimed here — no visual`): a transient wait loses it; the damage is the host's either way.
 - **A peer mint before the first grant logs nothing**: `xrr_lease_draw` returns no id silently and the
   caller mints a fresh local id. Only a dry pool after a grant logs `lease pool DRY`.
 - Older-sidecar residuals: a pre-v13 sidecar's re-take order is arbitrary; an inventory report after the

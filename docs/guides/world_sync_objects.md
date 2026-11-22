@@ -246,18 +246,36 @@ from `peer_tick`, only while the world is ready (an a-life, a level, no precache
 
 | The row's situation | What the peer does |
 |---|---|
-| A non-item while the world has not settled (`XRR_SEED_SETTLE_FRAMES`, 120 frames past precache, `peer_settled`) | Waits, with no clock running. A light whose client object is born before the settle stays dark all session |
-| Same id and same section already held | **Never overwritten**: the copy may be the peer's own newer prediction. A fixture's se blob still lands. Missing children are registered under an offline held root. A parent mismatch is logged |
+| A non-item while the world has not settled (`XRR_SEED_SETTLE_FRAMES`, 120 frames past precache, `peer_settled`) | Waits. A light whose client object is born before the settle stays dark all session |
+| Same id and same section already held | **Never overwritten**: the copy may be the peer's own newer prediction. A fixture's se blob still lands. Missing children are claimed, then registered, under an offline held root †. A parent mismatch is logged |
 | Parent not held | Waits while the parent's own entry is still parked, otherwise dropped. Nothing is lost: in the creature model, an absent parent is a creature the peer does not hold |
-| Parent online on the peer | Vanilla's spawn into an online parent: every row is claimed first (`spawns_online`), then each is spawned with one `Process_spawn` packet. Never registered first and onlined later: if the parent went offline in between, the engine asserts on the unknown child. A child whose own parent was refused is not spawned (`Process_spawn` returns null), logged `child row … not spawned` |
-| Otherwise | Claim the id (`xrr_host_row_claim_id`), register the record, store the se blob, queue the flags, register the children. A parentless non-item joins `s_row_owned` |
+| Parent online on the peer | Vanilla's spawn into an online parent: every row is claimed first (`spawns_online`), then each is spawned with one `Process_spawn` packet. Never registered first and onlined later: if the parent went offline in between, the engine asserts on the unknown child. A child whose own parent was refused or skipped is not spawned, logged `child row … not spawned` |
+| Otherwise | Claim the root's id (`xrr_host_row_claim_id`), then every child's (`claim_children`), and only then register the record, store the se blob, queue the flags and register the children, parent first (`register_claimed`) †. A parentless non-item joins `s_row_owned` |
 
-A claim that must wait (the id is still being freed) keeps the entry parked. **An entry still waiting
-after 10 s is dropped and logged**: its id stays held by whatever occupies it. Records keep the host's
+**An entry has no deadline** †. Every child is claimed before anything registers †. The host sends a
+row once, so an entry leaves the park only when:
+- it lands;
+- its root's claim is refused (`not taken — …`), or the row is unreadable, or its parent is not held and
+  not parked;
+- the host releases its root: `STATIC_RELEASED` or `ITEM_REMOVE` reach `peer_forget`, which drops every
+  entry with that root (a duplicate announcement parks a second one);
+- `xrr::worldseed::peer_drop_pending` drops every entry: a rows cut's `BEGIN`, a superseded boot, session
+  end. A cross-level transition sends no cut, so an entry survives it.
+
+A claim that must wait (an occupant's release is still in flight) keeps the whole entry parked, the
+root's and every child's alike: no child is dropped for a wait †. A child the host releases while its
+entry is parked (`peer_forget` on the child's id), or whose claim is refused here, is **skipped** for
+good: it is not registered, nor is anything it held, and the entry still lands †. Records keep the host's
 `flCanSave`, so the peer saves them.
 
-`ITEM_MOVE` for any id inside a parked entry waits for the entry (`peer_parked`), bounded by the same
-park time. `STATIC_RELEASED` drops a parked entry for its root (`peer_forget`).
+Facts for an id inside a parked entry wait with it (`peer_parked`):
+- `ITEM_MOVE` re-arms its wait while the entry is parked.
+- `ITEM_STATE` is held with the entry (`peer_hold_item_state`, logged `held with its parked row`) and
+  replayed through `xrr_handle_item_state` in arrival order when `peer_tick` ends the entry †. An entry
+  `peer_tick` ends without landing it (root refused, unreadable, parent not held) replays its states onto
+  nothing, and they take the ordinary refusal. The host's release of the root and `peer_drop_pending`
+  discard the held states with the entry; a released child's states are dropped with that child.
+- A fixture's `SE_MUTATE` restarts its frame count ([below](#fixture-se-data-se_mutate)).
 
 ## Fixture se data: `SE_MUTATE`
 
@@ -335,7 +353,7 @@ The release logs are budgeted at 16 lines a second per side: a trader restock de
 items in two short windows.
 
 On the peer, `STATIC_RELEASED` (`xrr_handle_static_released`) also forgets everything queued against the
-id: a parked creation row, a pending fixture mutation, zone state, a squad row
+id: a parked creation row (or a child inside one), a pending fixture mutation, zone state, a squad row
 (`xrr::squadrows::peer_forget`), the heli interpolation state, a parked stash spot.
 
 **A binder does not tick on a lost entity.** Vanilla `server_entity_on_unregister` nils
@@ -355,7 +373,10 @@ unguarded (`bind_light_furniture`) would crash in that frame. In a session `CGam
    lease-pool id with no server entity is withdrawn from the pool (`xrr::idspace::peer_pool_withdraw`):
    erased, and `FreeID`-ed only when the pool belongs to this world's generator. A pool from a previous
    world is forgotten, not freed: its reservation died with the old generator, and a `FreeID` on the
-   rebuilt one would overrun its free lists.
+   rebuilt one would overrun its free lists. An id taken with no server entity and no lease is
+   **Refused** †, logged `reserved here with no entity and no lease, refused`: a release frees an id
+   together with its entity ([alife-objects-ids.md](../engine/alife-objects-ids.md#ids)), so nothing in
+   flight would free it and a wait would never end. What reserves such an id was not found.
 3. `xrr_adopt_host_id(id)`. It also destroys an orphan client object at the id
    (`xrr_destroy_client_object`): an online release frees the id but only queues the old object's
    `GE_DESTROY`, and a left-over object would be read as the adopted class. If the id is still not free
@@ -381,15 +402,20 @@ claim only ever meets an absent id, or an occupant of another section.
 
 | Caller | `spawns_online` | On Wait |
 |---|---|---|
-| Creation rows (`xrr_host_row_claim_id`) | only into an online parent | the entry stays parked |
-| A squad row (`xrr::squadrows`, `sync/xrr_squad_rows.cpp`, through `xrr_host_row_claim_id`) | no | the row parks; any other refusal discards it (`squad row id=… not registered`) |
+| Creation rows (`xrr_host_row_claim_id`) | only into an online parent | the whole entry stays parked, no deadline |
+| A squad row (`xrr::squadrows`, `sync/xrr_squad_rows.cpp`, through `xrr_host_row_claim_id`) | no | the row parks, no deadline; any other refusal discards it (`squad row id=… not registered`) |
 | Parented `ITEM_SPAWN` (`spawn_copy`) | when the holder is live | parks in the parented queue |
-| Ground `ITEM_SPAWN` | yes | refused, logged |
+| Ground `ITEM_SPAWN` (`spawn_ground_copy`) | yes | parks in `pending_ground`, no deadline (`on the ground — id still being freed, parked`) † |
 | `WORLD_OBJECT_SPAWN` (before a split) | yes | refused, logged |
 | A peer grenade | yes | no visual (the damage is the host's) |
 | A gift with a host id | yes | parks under the peer's own actor; the gift notice still shows |
 | A creature row | no (the online drain waits separately) | falls back to the hand-built record (see the creatures guide) |
-| A mirror record (avatars, crows, phantoms, that fallback) | no | retried for 5 s (`MIRROR_CLAIM_RETRY_MS`), then dropped |
+| A mirror record (avatars, crows, phantoms, that fallback) | no | retried for 5 s (`MIRROR_CLAIM_RETRY_MS`), then dropped: the queue holds the join load screen |
+
+Under the scripted-test switches (`-xrr_test`, `-xrr_suite`) three console commands exist for forcing
+these waits: `xrr_test_claim_hold <id|section|off>` makes the claims of one id or section return Wait
+after step 2, and `xrr_test_reserve_id` / `xrr_test_free_id <id>` reserve or free a peer id with no
+entity behind it (`core/xrr_console_commands.cpp`, `sync/xrr_mirror_map.cpp`).
 
 `xrr_host_row_claim_id` adds one rule for rows: a story id the peer already holds is cleared from the
 row, and the row registers without it.
@@ -500,7 +526,17 @@ the host actor's avatar, where a miss means "not ready" and the spawn parks.
 **Parking and supersede** (`sync/xrr_item_facts_peer.cpp`). An unresolved parented spawn parks in
 `pending_parented` (`PeerItemFactsLevelState`) for `PARENTED_WAIT_FRAMES` (3600), then logs `never landed — fact dropped`. A newer
 fact supersedes it: a ground `ITEM_SPAWN` or an `ITEM_REMOVE` drops it (`drop_parked_spawn`), an
-`ITEM_MOVE` retargets it (`retarget_parked_spawn`), an `ITEM_STATE` merges into it (`merge_into_parked`).
+`ITEM_MOVE` retargets it (`retarget_parked_spawn`), an `ITEM_STATE` merges into it (`merge_into_parked`),
+except a pin alone, which the parented snapshot has no field for.
+
+A ground `ITEM_SPAWN` whose claim waits parks in `pending_ground` (same level state), one entry per id,
+newest wins, logged `on the ground — id still being freed, parked`. It has no deadline †: a Wait is an
+occupant on its way out. Each tick retries it, through the same-section link when an entity is at the id
+and straight to the spawn otherwise; on landing it defers the item props itself. A later fact for the id
+ends or changes it: an `ITEM_REMOVE` or a parented `ITEM_SPAWN` drops it, a ground `ITEM_MOVE` replaces
+its placement, a move into a holder turns it into a parented park, and an `ITEM_STATE` merges into its
+snapshot, a pin into its placement. While it is parked, an `ITEM_STATE` merges into it even when an
+entity still sits at the id: that is the old tenant.
 `xrr_handle_item_remove` drops a parked spawn, a parked move, a parked creation row and a parked stash
 spot before it looks for the entity, so a spawn parked for a holder not yet up cannot land later as a
 ghost. An in-flight move parks in `pending_moves` for `MOVE_WAIT_FRAMES` (120; 3600 when the
@@ -914,13 +950,15 @@ Peer:
 - `[rows] peer build: N of N rows registered (0 unknown section, 0 orphaned, 0 ids taken, 0 story
   duplicates) …`.
 - `[worldseed] deferred blobs flushed: N stored, M orphaned`.
-- `[creation] created: id=… parent=…`, `created online: … into …`, `already held — kept`.
+- `[creation] created: id=… parent=…, N children (K skipped)`, `created online: … into …`, `already held —
+  kept`.
+- `[diag] ItemState id=… -> held with its parked row`, and `held=` in the item-state census.
 - `[sestore] mutate applied: id=… sec=…`.
 - `[zonestate] queued id=… (offline)`, `apply id=… (on spawn)`.
 - `[idspace] STATIC_RELEASED: n/m applied`.
 
-Warning signs: `rx FAILED`, `WORLD_CREATE without a complete cut`, `still waiting after … ms, … frames —
-dropped`, `not taken — …`, a non-zero `ids taken` or `story duplicates` in the build line,
+Warning signs: `rx FAILED`, `WORLD_CREATE without a complete cut`, `reserved here with no entity and no
+lease, refused`, `not taken — …`, a non-zero `ids taken` or `story duplicates` in the build line,
 `ItemState … refused` outside the first seconds after a load, `mutation gave up`, `section crc mismatch`,
 `fact dropped, this is a divergence`.
 
@@ -938,8 +976,18 @@ path exists but has not been seen in-game.
 - **When the drain skips a queued row,** the state the host held back for it is never sent.
 - **The dropper's exclusion is popped before the entry is written,** so an entry that then has no rows or
   is over the cap still consumes it.
-- **`peer_forget` matches only an entry's root:** a child released while its entry is parked still
-  registers.
+- † **A parked entry whose root gets no release message** outlives the root's release on the host. An
+  online parentless non-item with no spawn id may be one: whether the host voices its release was not
+  traced. The entry then waits until the next rows cut or session end.
+- † **A child claimed in the offline path** stays free in the generator until it is registered, after the
+  root's registration in the same apply. A peer's fresh mint draws from its lease pool, never a host id;
+  only with the pool empty (none granted yet, or `lease pool DRY`) does `xrServer::PerformIDgen` fall back
+  to the generator's own free ids, and a mint run inside that window (from the root's registration
+  callbacks) could then take the child's id.
+- † **An online client-slot wait has no bound:** a creation row into an online parent, or a ground
+  `ITEM_SPAWN`, waits for as long as an old client object holds the id or a child id.
+- † **Held states replay when the entry lands,** possibly ahead of an `ITEM_MOVE` for the same id that is
+  still pending.
 - **A root the peer already holds** gets its children's flags queued, not its own.
 - † **The cut's deferred item se blobs** apply after the world goes live and may overwrite an `SE_DATA`
   applied in the first live frames.
@@ -947,9 +995,6 @@ path exists but has not been seen in-game.
   never been seen in-game †.
 
 **Item facts**
-- **Item state before its row lands.** A state sent while the item's creation row is still parked on the
-  peer (inside the precache hold) is refused and lost. That is a handful per load: `SE_DATA` on loot, or an
-  NPC's `ATTACHED` prop. The fix, a per-entry park replayed when the row lands, is not built.
 - **State for an item whose client object is still spawning** writes only the CSE side. Client-only fields
   (remaining uses, GL rounds) are lost. The `applied, no client object` diagnostic counts only fields that
   can be lost.
@@ -962,7 +1007,9 @@ path exists but has not been seen in-game.
 - **A phantom item on the peer** (one the host does not hold) is not swept when the box opens. It is
   corrected only when the peer acts on it.
 - **A host se var write on an item held offline** never leaves the host.
-- **A ground `ITEM_SPAWN` whose claim must wait** is dropped rather than parked.
+- † **Parented parks for one id can pile up:** `xrr_park_parented_spawn` appends without looking for an
+  entry already parked for the id, from a parented `ITEM_SPAWN` and from a parked ground spawn that a move
+  sends into a holder (`retarget_parked_spawn`).
 - **A host-actor item put into a box between the cut and `CLIENT_READY`** may be missing on the joiner (not
   traced).
 - **Peer trades never change the host trader's money.** The reply's money value hides this.
@@ -975,6 +1022,9 @@ path exists but has not been seen in-game.
 - **A peer mod that releases ground items** releases host items on the peer, which are then gone there:
   only `release_item_manager` is switched off.
 - **A peer squatter eviction erases a parked stash spot,** because the forget runs before the host gate.
+- **A `WORLD_OBJECT_SPAWN` whose claim must wait is dropped** (`spawn_world_object`, `not claimed here —
+  not spawned`), as is a peer grenade's visual ([item_sync.md](item_sync.md#known-gaps)): a transient wait
+  loses them. A gift with a host id parks instead.
 - **Evicting a host-named occupant is not flagged as an id-space break.** `xrr_release_squatter` refuses only
   this peer's own actor and items, host creatures and avatars; it evicts a world static or an item parented
   to a mirror or avatar with the same `id collision, releasing the local squatter` line as a genuine

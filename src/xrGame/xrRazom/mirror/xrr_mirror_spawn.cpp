@@ -57,8 +57,8 @@
 
 namespace
 {
-    // Nothing on a peer frees a reserved id with no entity and no lease, so a
-    // longer wait only holds the join load screen.
+    // A claim waits only on an occupant whose release is in flight. Still bounded:
+    // has_pending_spawns holds the join load screen with no timeout of its own.
     constexpr u32 MIRROR_CLAIM_RETRY_MS = 5000;
 
     // add_online brings each NPC's whole inventory onto the client, and an
@@ -259,7 +259,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(XrrNetManager& net, u64 inbound
         if (!entry.claim_retry_since_ms)
         {
             entry.claim_retry_since_ms = now;
-            Msg("[xrRazom][idspace] mirror claim waiting: host=%u sec=%s — id reserved locally",
+            Msg("[xrRazom][idspace] mirror claim waiting: host=%u sec=%s — the local occupant is still being released",
                 entry.host_id, entry.section.c_str());
             return true;
         }
@@ -267,7 +267,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(XrrNetManager& net, u64 inbound
             return true;
 
         const CSE_Abstract* occ = xrr_server_entity(u16(entry.host_id));
-        Msg("![xrRazom][idspace] mirror claim gave up: host=%u sec=%s — id still reserved after "
+        Msg("![xrRazom][idspace] mirror claim gave up: host=%u sec=%s — id still being freed after "
             "%u ms (occupant %s), entry dropped", entry.host_id, entry.section.c_str(),
             now - entry.claim_retry_since_ms, occ ? occ->s_name.c_str() : "none");
         return false;

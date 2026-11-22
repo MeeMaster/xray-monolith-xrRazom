@@ -343,8 +343,8 @@ All eleven are now folded into that design; the line after each arrow says what 
    (`sync/xrr_item_facts_peer.cpp`), the role-spot park tests `Level().Objects.net_Find`
    (`sync/xrr_pda_role.cpp`), and so does the zone-state park. The pin and the bone attach have no
    field on the record. Only the stash park waits for the record.
-   → C3 and §4.3 there sort the queues into six that wait for a record and eight that wait for
-   the object.
+   → C3 and §4.3 there sort the queues into seven that wait for a record or an id claim (two of
+   them row parks) and eight that wait for the object.
 2. **The per-peer frame epoch (E5 amended) breaks the one-packet fan-out.** ✓
    `XrrRpcDispatcher::broadcast_reliable` builds one packet for every recipient, and a `RAW_*`
    relay forwards bytes unchanged; a host-stamped per-peer epoch makes both per-recipient, and

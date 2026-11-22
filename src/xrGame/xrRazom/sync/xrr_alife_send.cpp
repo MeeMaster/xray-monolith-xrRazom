@@ -582,7 +582,7 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     XrrPdaSync::forget_stash_object(static_cast<u16>(se->ID));
 
     if (xrr_peer_world())
-        xrr::squadrows::peer_forget(static_cast<u16>(se->ID));
+        xrr::squadrows::peer_forget_links(static_cast<u16>(se->ID));
     XrrHost* host = xrr_host();
     if (!host) return;
 

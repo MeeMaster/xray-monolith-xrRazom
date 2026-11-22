@@ -115,7 +115,7 @@ pcstr xrr_host_row_claim_id(CALifeSimulator* alife, CSE_ALifeDynamicObject* obj,
     switch (xrr_claim_host_id(id, obj->s_name.c_str(), "host row", spawns_online))
     {
     case XrrIdClaim::Wait:    return CLAIM_WAITS;
-    case XrrIdClaim::Refused: return "the occupant is kept";
+    case XrrIdClaim::Refused: return "the id stays taken here";
     case XrrIdClaim::Claimed: break;
     }
 

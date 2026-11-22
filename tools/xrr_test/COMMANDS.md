@@ -99,6 +99,24 @@ UNCONFIRMED.
 (armed by `xrr_patch_client.apply()`). `XrrNet():SetPeerChainWindow(bool)` opens it
 and also forwards host-owned releases to the host.
 
+**Id-claim hooks** (read from the code, not run). Console commands registered only when the command line holds
+`-xrr_test ` or `-xrr_suite ` (`xrr_register_console_commands`), so `test.ps1` launches
+have them and a normal launch does not. They act on the peer's claim of a host id
+(`xrr_claim_host_id`, `src/xrGame/xrRazom/sync/xrr_mirror_map.cpp`) and log under
+`[xrRazom][test]`; none returns a value, so a test reads its log line.
+
+| Command | Role | Effect |
+| --- | --- | --- |
+| `t.cmd("xrr_test_claim_hold <section>")` / `<id>` | P | While set, every claim of that section, or of that one id, returns Wait. A site with a park holds the row: creation rows, squad rows, ground and parented `ITEM_SPAWN`, gifts. A site without one drops it (`WORLD_OBJECT_SPAWN`, a grenade's visual), so hold only a section the test alone creates. A bare number is an id. One slot, replaced by each call and kept across world loads. Logs `claim hold on <arg>`. |
+| `t.cmd("xrr_test_claim_hold off")` | P | Clears it; the parks retry on their next tick. Logs `claim hold off`. |
+| `t.cmd("xrr_test_reserve_id <id>")` | P | Takes a free id in the generator with no entity behind it. Logs `id=<id> reserved`, or `reserve id=<id> refused` when the id is taken. |
+| `t.cmd("xrr_test_free_id <id>")` | P | Gives it back. Refused (`free id=<id> refused`) for a free id, one an entity wears, or one in this peer's lease pool: an unchecked free corrupts the generator. |
+
+- The hold is checked after the refusal of an id reserved with no entity and no
+  lease, so a reserve refuses the parked row on the next tick even while the hold is
+  on (`reserved here with no entity and no lease, refused`).
+- Clear the hold and free a reserved id in `t.defer`.
+
 ## 5. Kills — `obj:kill(who)` is async on both sides
 
 `kill` sets `AlreadyDie` and sends `GE_DIE`. `obj:alive()` flips only when the client

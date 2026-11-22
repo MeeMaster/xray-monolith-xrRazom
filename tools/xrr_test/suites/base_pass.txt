@@ -38,6 +38,9 @@ mirror_lifecycle
 npc_state_edges
 heli_mirror
 squad_rows
+creation_row_park
+squad_row_park
+ground_spawn_park
 squad_task_giver
 task_shadow
 downed_player_targeting

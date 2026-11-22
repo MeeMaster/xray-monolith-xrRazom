@@ -33,8 +33,11 @@ void peer_member_registered(u16 id);
 // Peer: retries rows whose id was still being freed.
 void peer_tick();
 
-// Peer: an id leaving the registry, as a squad or as a listed member; also drops a
-// parked row.
+// Peer: an entity leaving the registry here, as a squad or as a listed member. A
+// parked row stays: it is for the id's next tenant.
+void peer_forget_links(u16 id);
+
+// Peer: the host released the id; peer_forget_links plus a row parked for it.
 void peer_forget(u16 id);
 
 // End of a world: the locked host sets. Empty on a peer.

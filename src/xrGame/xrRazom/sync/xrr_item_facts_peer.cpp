@@ -131,11 +131,20 @@ struct PendingMove : XrrDeferred
     shared_str       section;   // the item's when queued, or when its entity first shows
 };
 
+// A ground spawn whose id claim waits. No deadline: a Wait is an occupant on its way
+// out, and a newer fact for the id ends the entry.
+struct PendingGroundSpawn
+{
+    XrrItemSnapshot  snap;
+    XrrItemPlacement pl;
+};
+
 struct PeerItemFactsLevelState
 {
     xr_vector<PendingClientFlags>   client_flags;
     xr_vector<PendingFixup>         pending_fixups;
     xr_vector<PendingParentedSpawn> pending_parented;
+    xr_vector<PendingGroundSpawn>   pending_ground;
     xr_vector<PendingMove>          pending_moves;
     u32 move_defer_lines   = 0;
     u32 move_unknown_lines = 0;
@@ -230,35 +239,33 @@ static void apply_placement_to_copy(u16 id, const XrrItemPlacement& pl)
     if (pl.fixed) note_spawn_fixed(id);
 }
 
-// The one spawn: at the host's id or not at all. `waits` tells a caller that can
-// park whether the id is only still being freed.
+// The one spawn: at the host's id or not at all. `waits`: the id is only still being
+// freed, and the caller parks.
 static CSE_Abstract* spawn_copy(const XrrItemSnapshot& snap, const Fvector& pos,
                                 u32 lvid, u16 gvid, u16 parent_id, bool spawns_online,
-                                bool* waits = nullptr)
+                                bool& waits)
 {
+    waits = false;
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return nullptr;
 
     const XrrIdClaim claim = xrr_claim_host_id(snap.item_id, snap.section.c_str(),
                                                "ItemSpawn", spawns_online);
-    if (waits) *waits = claim == XrrIdClaim::Wait;
-    if (claim != XrrIdClaim::Claimed)
-    {
-        if (!waits || claim == XrrIdClaim::Refused)
-            Msg("![xrRazom] ItemSpawn: id=%u sec=%s parent=%u not claimed here (%s) — not spawned",
-                u32(snap.item_id), snap.section.c_str(), u32(parent_id),
-                claim == XrrIdClaim::Wait ? "still being freed" : "refused");
-        return nullptr;
-    }
+    waits = claim == XrrIdClaim::Wait;
+    if (claim == XrrIdClaim::Refused)
+        Msg("![xrRazom] ItemSpawn: id=%u sec=%s parent=%u not claimed here (refused) — not spawned",
+            u32(snap.item_id), snap.section.c_str(), u32(parent_id));
+    if (claim != XrrIdClaim::Claimed) return nullptr;
     return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id, snap.item_id);
 }
 
-static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement& pl)
+static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement& pl, bool& waits)
 {
+    waits = false;
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return u16(-1);
 
-    CSE_Abstract* se = spawn_copy(snap, pl.pos, pl.lvid, pl.gvid, u16(-1), /*spawns_online=*/true);
+    CSE_Abstract* se = spawn_copy(snap, pl.pos, pl.lvid, pl.gvid, u16(-1), /*spawns_online=*/true, waits);
     if (!se) return u16(-1);
 
     // Before going online: net_Spawn does setXYZ(o_Angle); a frame later loses the race.
@@ -359,8 +366,10 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItem
     return LinkOutcome::Linked;
 }
 
-u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl)
+// Never touches pending_ground, so the drain may call it while iterating.
+static u16 place_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement& pl, bool& waits)
 {
+    waits = false;
     const LinkOutcome out = link_existing_copy(snap, pl);
 
     if (out == LinkOutcome::Blocked)
@@ -371,7 +380,36 @@ u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& p
     }
     if (out == LinkOutcome::Linked) return snap.item_id;
 
-    return spawn_ground_copy(snap, pl);
+    return spawn_ground_copy(snap, pl, waits);
+}
+
+static PendingGroundSpawn* parked_ground_spawn(u16 item_id)
+{
+    for (PendingGroundSpawn& spawn : s_peer_level->pending_ground)
+        if (spawn.snap.item_id == item_id) return &spawn;
+    return nullptr;
+}
+
+static void forget_parked_ground(u16 item_id)
+{
+    xr_vector<PendingGroundSpawn>& ground = s_peer_level->pending_ground;
+    for (auto it = ground.begin(); it != ground.end(); )
+        it = (it->snap.item_id == item_id) ? ground.erase(it) : it + 1;
+}
+
+u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl)
+{
+    bool waits = false;
+    const u16 id = place_ground_copy(snap, pl, waits);
+    if (!waits) return id;
+
+    if (PendingGroundSpawn* parked = parked_ground_spawn(snap.item_id))
+        *parked = { snap, pl };
+    else
+        s_peer_level->pending_ground.push_back({ snap, pl });
+    Msg("[xrRazom] ItemSpawn: id=%u sec=%s on the ground — id still being freed, parked",
+        u32(snap.item_id), snap.section.c_str());
+    return u16(-1);
 }
 
 void xrr_release_ground_item_copy(u16 id)
@@ -457,7 +495,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     {
         bool waits = false;
         CSE_Abstract* se = spawn_copy(snap, offline->o_Position, offline->m_tNodeID,
-                                      offline->m_tGraphID, parent.id, /*spawns_online=*/false, &waits);
+                                      offline->m_tGraphID, parent.id, /*spawns_online=*/false, waits);
         if (!se)
         {
             if (waits) return false;
@@ -477,7 +515,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     CSE_Abstract* se = spawn_copy(snap, pgo->Position(),
                                   pgo->ai_location().level_vertex_id(),
                                   pgo->ai_location().game_vertex_id(), parent.id,
-                                  /*spawns_online=*/true, &waits);
+                                  /*spawns_online=*/true, waits);
     if (!se)
     {
         if (waits) return false;
@@ -546,25 +584,34 @@ void xrr_release_bolts_of(u16 holder_id)
                 xrr_release_entity(child_id);
 }
 
-// A newer fact supersedes a parented spawn still waiting for its holder, which would
-// otherwise land later and pull the item back (the host avatar spawns seconds late).
-static bool drop_parked_spawn(u16 item_id)
+// A newer fact supersedes a parked spawn, which would otherwise land later and pull
+// the item back (the host avatar spawns seconds late).
+static void drop_parked_spawn(u16 item_id)
 {
     xr_vector<PendingParentedSpawn>& parented = s_peer_level->pending_parented;
-    bool dropped = false;
     for (auto it = parented.begin(); it != parented.end(); )
-    {
-        if (it->id != item_id) { ++it; continue; }
-        it = parented.erase(it);
-        dropped = true;
-    }
-    return dropped;
+        it = (it->id == item_id) ? parented.erase(it) : it + 1;
+    forget_parked_ground(item_id);
 }
 
 // The join bundle's host-actor items wait in pending_parented for the avatar's
 // mirror, so a move of one lands on the parked spawn instead of a missing entity.
 static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement& pl)
 {
+    const u16 parent_wire = (dest == XRR_ITEM_DEST_SELF) ? XRR_PARENT_OWN_ACTOR : dest;
+    if (PendingGroundSpawn* ground = parked_ground_spawn(item_id))
+    {
+        if (dest == u16(-1))
+        {
+            ground->pl = pl;
+            return true;
+        }
+        const XrrItemSnapshot snap = std::move(ground->snap);
+        forget_parked_ground(item_id);
+        xrr_park_parented_spawn(item_id, snap, parent_wire);
+        return true;
+    }
+
     xr_vector<PendingParentedSpawn>& parented = s_peer_level->pending_parented;
     auto it = std::find_if(parented.begin(), parented.end(),
                            [item_id](const PendingParentedSpawn& spawn) { return spawn.id == item_id; });
@@ -572,7 +619,7 @@ static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement&
 
     if (dest != u16(-1))
     {
-        it->parent_wire = (dest == XRR_ITEM_DEST_SELF) ? XRR_PARENT_OWN_ACTOR : dest;
+        it->parent_wire = parent_wire;
         return true;
     }
 
@@ -648,6 +695,7 @@ static XrrMoveResult apply_item_move(const PendingMove& pending)
 static u32 s_state_applied = 0;
 static u32 s_state_refused = 0;
 static u32 s_state_parked  = 0;   // merged into a not-yet-materialised spawn
+static u32 s_state_held    = 0;   // kept with a parked creation row; its replay counts again
 static u32 s_state_unloaded = 0;
 static u32 s_state_lines   = 0;
 static u32 s_unloaded_lines = 0;
@@ -661,10 +709,26 @@ static bool online_without_client(u16 id, CSE_Abstract* se)
     return !obj || obj->getDestroy();
 }
 
-// A parented spawn waiting for its holder has no entity yet, so its state facts
-// merge into the parked spawn.
+// A parked spawn has no entity yet, so its state facts merge into it. The snapshot has
+// no pin field: a ground spawn takes the pin as its placement.
 static bool merge_into_parked(u16 item_id, u16 field_mask, const PeerInventoryItem& diff)
 {
+    if (PendingGroundSpawn* ground = parked_ground_spawn(item_id))
+    {
+        xrr_merge_inv_fields(field_mask, diff, ground->snap);
+        if (field_mask & INV_F_FIXED)
+        {
+            ground->pl.fixed = diff.fixed;
+            if (diff.fixed)
+            {
+                ground->pl.pos   = diff.fixed_pos;
+                ground->pl.angle = diff.fixed_angle;
+            }
+        }
+        ++s_state_parked;
+        return true;
+    }
+    if (field_mask == INV_F_FIXED) return false;   // a parented snapshot has nowhere to put a pin
     for (auto& spawn : s_peer_level->pending_parented)
     {
         if (spawn.id != item_id) continue;
@@ -731,6 +795,7 @@ void xrr_handle_item_spawn(XrrReader& rd)
 
     if (parent != u16(-1))
     {
+        forget_parked_ground(item_id);
         if (!spawn_item_into_parent(snap, item_id, parent))
             xrr_park_parented_spawn(item_id, snap, parent);
         return;
@@ -822,12 +887,31 @@ void xrr_handle_item_remove(XrrDown& down)
 
 void xrr_handle_item_state(XrrReader& rd)
 {
+    const u8* payload    = rd.cursor;
     const u16 item_id    = rd.r_u16();
     const u16 field_mask = rd.r_u16();
     if (!rd.good()) return;
 
     PeerInventoryItem diff{};
     if (!xrr_read_inv_fields(rd, field_mask, diff)) return;
+
+    // A parked ground spawn or creation row is the id's newest fact, so it wins over an
+    // entity still at the id: that is the old tenant on its way out.
+    if ((!fact_entity(item_id) || parked_ground_spawn(item_id))
+        && merge_into_parked(item_id, field_mask, diff))
+    {
+        ++s_state_applied;
+        if (xrr_log_budget(s_state_lines, 40))
+            Msg("[xrRazom][diag] ItemState id=%u mask=0x%03X -> merged into a parked spawn", item_id, field_mask);
+        return;
+    }
+    if (xrr::creationrows::peer_hold_item_state(item_id, payload, size_t(rd.cursor - payload)))
+    {
+        ++s_state_held;
+        if (xrr_log_budget(s_state_lines, 40))
+            Msg("[xrRazom][diag] ItemState id=%u mask=0x%03X -> held with its parked row", item_id, field_mask);
+        return;
+    }
 
     if (field_mask == INV_F_FIXED)
     {
@@ -889,11 +973,12 @@ static void print_link_census(const char* reason)
 
 static void print_state_census(const char* reason)
 {
-    if (s_state_applied || s_state_refused)
+    if (s_state_applied || s_state_refused || s_state_held)
         Msg("[xrRazom][diag] item-state census (%s): applied=%u (parked=%u, no client object=%u) "
-            "refused=%u", reason, s_state_applied, s_state_parked, s_state_unloaded, s_state_refused);
+            "held=%u refused=%u", reason, s_state_applied, s_state_parked, s_state_unloaded,
+            s_state_held, s_state_refused);
 
-    s_state_applied = s_state_refused = s_state_parked = s_state_unloaded = 0;
+    s_state_applied = s_state_refused = s_state_parked = s_state_held = s_state_unloaded = 0;
     s_state_lines = s_unloaded_lines = 0;
 }
 
@@ -915,10 +1000,26 @@ void xrr_item_facts_peer_tick()
         return true;
     });
 
+    // An entity at the id gets the link, as on the first try; with none, the link would
+    // only count a miss every tick.
+    xr_vector<PendingGroundSpawn>& ground = s_peer_level->pending_ground;
+    for (size_t i = 0; i < ground.size(); )
+    {
+        bool waits = false;
+        const u16 id = fact_entity(ground[i].snap.item_id)
+            ? place_ground_copy(ground[i].snap, ground[i].pl, waits)
+            : spawn_ground_copy(ground[i].snap, ground[i].pl, waits);
+        if (waits) { ++i; continue; }
+
+        const XrrItemSnapshot snap = std::move(ground[i].snap);
+        ground.erase(ground.begin() + i);
+        if (id != u16(-1)) xrr_defer_item_props(id, snap);
+    }
+
     xrr_drain_deferred(s_peer_level->pending_moves, "item-move", [](PendingMove& pending, bool last)
     {
         if (apply_item_move(pending) != XrrMoveResult::InFlight) return true;
-        // Bounded by the row's own park limit.
+        // Re-armed while the row is parked: it waits as long as the row does.
         if (!fact_entity(pending.id) && xrr::creationrows::peer_parked(pending.id))
         {
             pending.deadline = Device.dwFrame + MOVE_WAIT_FRAMES;

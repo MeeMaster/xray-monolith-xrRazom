@@ -9,6 +9,7 @@
 #include "../net/xrr_transport.h"
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_join_sync.h"
+#include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_rows.h"
 #include "../sync/xrr_wounded.h"
@@ -68,6 +69,25 @@ class CCC_XrrUnsavedInteger : public CCC_Integer
 public:
     CCC_XrrUnsavedInteger(LPCSTR name, int* value, int _min, int _max) : CCC_Integer(name, value, _min, _max) {};
     virtual void Save(IWriter*) {}
+};
+
+class CCC_XrrTestClaimHold : public IConsole_Command
+{
+public:
+    CCC_XrrTestClaimHold(LPCSTR name) : IConsole_Command(name) { bEmptyArgsHandled = TRUE; };
+    virtual void Execute(LPCSTR args) { xrr_test_claim_hold_cmd(args); }
+    virtual void Save(IWriter*) {}
+};
+
+class CCC_XrrTestReserveId : public IConsole_Command
+{
+public:
+    CCC_XrrTestReserveId(LPCSTR name, bool reserve) : IConsole_Command(name), m_reserve(reserve) {};
+    virtual void Execute(LPCSTR args) { xrr_test_reserve_id_cmd(args, m_reserve); }
+    virtual void Save(IWriter*) {}
+
+private:
+    bool m_reserve;
 };
 
 class CCC_XrrPlayerName : public CCC_String
@@ -144,4 +164,12 @@ void xrr_register_console_commands()
     CMD1(CCC_XrrWoundedDebug, "xrr_wounded_debug");
     CMD3(CCC_XrrMask, "xrr_debug_relations", &g_xrr_flags, XRR_SET_DEBUG_RELATIONS);
     CMD1(CCC_XrrGoto, "xrr_goto");
+
+    // The scripted-test runner's id-claim hooks; absent from a normal launch.
+    if (strstr(Core.Params, "-xrr_test ") || strstr(Core.Params, "-xrr_suite "))
+    {
+        CMD1(CCC_XrrTestClaimHold, "xrr_test_claim_hold");
+        CMD2(CCC_XrrTestReserveId, "xrr_test_reserve_id", true);
+        CMD2(CCC_XrrTestReserveId, "xrr_test_free_id", false);
+    }
 }

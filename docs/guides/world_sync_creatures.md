@@ -148,11 +148,12 @@ id, registration only, no online) → script animation → `can_switch_online(fa
 is either this entity (`holds_entity`: same section, and for an avatar also the same owner netid, because
 every avatar is `xrr_avatar`) or a release this peer missed: the host releases an id before re-minting it.
 The missed one is torn down (`teardown_registered`, `mirror stale teardown`). Then:
-- **Retry** (the id is reserved and nothing frees it): tried again each drain frame for 5 s
-  (`MIRROR_CLAIM_RETRY_MS`, timed past the precache gate, because precache alone can hold the drain
-  longer), then `mirror claim gave up … entry dropped`.
-- **Refused** (the peer's own actor or item, a host creature, an avatar at the id): the entry is dropped,
-  `mirror claim refused`. Nothing falls back to a fresh id: a creature exists on the peer at the host's id
+- **Retry** (an occupant's release is still in flight, or no server): tried again each drain frame for
+  5 s (`MIRROR_CLAIM_RETRY_MS`, timed past the precache gate, because precache alone can hold the drain
+  longer), then `mirror claim gave up … entry dropped`. The clock stays because this queue holds the
+  join load screen (`MirrorRegistry::has_pending_spawns`), which has no timeout of its own.
+- **Refused** (the peer's own actor or item, a host creature, an avatar at the id, or an id reserved
+  with no entity and no lease, which nothing would free †): the entry is dropped, `mirror claim refused`. Nothing falls back to a fresh id: a creature exists on the peer at the host's id
   or not at all.
 
 `teardown_registered` never touches the queue of pending onlines, so it is safe inside the drain; only the
@@ -415,7 +416,10 @@ squad once per member, for example during a host load's unregister pass. `xrr::s
   claim the id, link the members the row lists that are host creatures here, register it, copy the
   commander's position, and write `m_bOnline` from the row. The claim runs before the link, because
   releasing a squatter runs Lua. A row with no member held creates nothing. A row whose claim must wait is
-  parked (newest per id) and retried each tick for 5 s, then dropped.
+  parked (newest per id) and retried each tick, with no deadline †: the host sends a row once. It ends
+  when it lands, when its claim is refused, when a newer row for the id arrives, when the host releases
+  the id (`peer_forget`), or when the peer world begins again or the session ends (`peer_clear`). A retry
+  that finds no level drops it (`arrived with no level`), and one that links no member creates nothing.
 - **Position:** `follow_commander` copies the commander's position, level vertex and game vertex without
   `graph().update`, so the squad stays out of the graph and level registries. That is what keeps
   `redundant()` from releasing it and the switch pass off it.
@@ -434,8 +438,10 @@ squad once per member, for example during a host load's unregister pass. `xrr::s
   (`peer_member_registered`, from `apply_creature_rows` and `register_mirror`). Each member id has one
   owning squad.
 - **Release:** `xrr_release_entity` releases a squad synchronously, since it has no client object to
-  answer `GE_DESTROY`. Any release (the a-life release, `STATIC_RELEASED`, and `xrr_teardown_mirror` for a
-  listed member this peer never held) drops the id from the wanted lists and the parked rows.
+  answer `GE_DESTROY`. Any release drops the id from the wanted lists. A release by the host
+  (`STATIC_RELEASED`, and `xrr_teardown_mirror` for a listed member this peer never held) also drops a row
+  parked for the id (`peer_forget`); a local a-life release does not (`peer_forget_links`, from
+  `xrr_on_alife_entity_release`), because the row parked at that id waits for exactly that occupant to go †.
 - **Engine gates** keep the peer's a-life off it: `switch_online`, `switch_offline`, `register_member` and
   `force_change_position` return; `unregister_member` skips the registry re-adds; a peer teleport of a
   host-owned id is refused (`xrr_alife_teleport_routed`, `sync/xrr_alife_teleport.cpp`). `try_switch_online`
@@ -543,9 +549,8 @@ Peer:
 
 Warning signs: `is on another level — dropped`, `not registered — …; it mirrors through the create
 path`, `unreadable`, `over the message cap`, `MirrorSpawn failed`, `mirror stale teardown`,
-`mirror claim refused`, `mirror claim gave up`, `squad row id=… not registered — …`,
-`squad row id=…: the id was still taken after … ms — dropped`, `squad row id=… arrived with no level —
-dropped`, `squad row id=… sec=…: the squad here is … — released`.
+`mirror claim refused`, `mirror claim gave up`, `reserved here with no entity and no lease, refused`,
+`squad row id=… not registered — …`, `squad row id=… arrived with no level — dropped`, `squad row id=… sec=…: the squad here is … — released`.
 
 **Forcing edges.** A creature goes offline only when **every** player is far from it. Teleport both
 players away with `xrr_goto <id>` to a far object, wait a few seconds, and teleport back. The proof is
@@ -611,7 +616,13 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
   a fresh squad member in the same call is missed until the next online.
 - **A root whose claim must wait is treated as final** and falls back to the hand-built record, with no
   inventory until its next online.
+- **A child row whose claim must wait is dropped,** logged `child row … not registered`, both in
+  `apply_creature_rows` and when children are added to a held creature (`refresh_from_rows`): a transient
+  wait loses that item until the creature's next row †.
 - **Children of items are released and re-registered on every refresh.** Rare and harmless.
+- † **A squad row's squatter whose release never completes** is released again on every retry of the
+  parked row once its in-flight mark (`xrr_release_in_flight`) rolls off, every few frames, for as long as
+  the row stays parked: the park has no deadline.
 - **Creature rows carry no attach tail,** so an attach made before a join (a head torch, a hand prop)
   is missing on the joiner's mirror until the host's next attach edge †. Never seen in play.
 - **`CSE_ALifeMonsterBase::on_spawn` is ungated on the peer** (`alife_monster_base.cpp`): it rolls the

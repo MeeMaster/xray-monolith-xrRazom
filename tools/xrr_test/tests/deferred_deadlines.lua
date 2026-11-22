@@ -18,13 +18,14 @@ local BURN_MS     = 500
 local DROP_LINES = {
     "gave up on role",
     "PeerGrenade timeout",
-    "still waiting after",
     "mirror online stopped waiting",
     "mirror claim gave up",
     "mutation gave up",
     "this is a divergence",
     "chain-window create",
     "released before it came online",
+    -- A claim refused on an id nothing will free; creation_row_park forces it, in a later world.
+    "with no entity and no lease",
 }
 
 local function obj(id) return id and level.object_by_id(id) end

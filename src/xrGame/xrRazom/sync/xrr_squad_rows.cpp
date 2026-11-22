@@ -62,15 +62,9 @@ namespace
     xr_map<u16, xr_vector<u16>> s_wanted;
     xr_map<u16, u16>            s_owner;
 
-    struct Parked
-    {
-        xr_vector<u8> entry;
-        u32           since_ms = 0;
-    };
-    xr_map<u16, Parked> s_parked;
-
-    // The online drain's destroy-window escape.
-    constexpr u32 PARK_ESCAPE_MS = 5000;
+    // A row whose id's old occupant is still being released. The host sends a row once,
+    // so an entry ends only when it lands, is refused, or is forgotten with the id or the world.
+    xr_map<u16, xr_vector<u8>> s_parked;
 
     Squad* held_host_squad(u16 id)
     {
@@ -144,13 +138,6 @@ namespace
         xrr_host_row_discard(squad);
     }
 
-    void park(u16 id, const u8* raw, size_t len, u32 since_ms)
-    {
-        Parked& parked = s_parked[id];
-        parked.entry.assign(raw, raw + len);
-        parked.since_ms = since_ms;
-    }
-
     // Unlinked first: STATE_Read re-inserts every listed id with a null pointer, and
     // the insert overwrites a linked one. False leaves it unlinked, to be replaced.
     bool refresh(Squad* squad, const XrrHostRow& row, bool online)
@@ -169,7 +156,7 @@ namespace
         return true;
     }
 
-    void create(CALifeSimulator* alife, Squad* squad, bool online, const u8* raw, size_t raw_len, u32 since_ms)
+    void create(CALifeSimulator* alife, Squad* squad, bool online, const u8* raw, size_t raw_len)
     {
         const u16 id = static_cast<u16>(squad->ID);
         pin(squad);
@@ -179,7 +166,7 @@ namespace
         {
             discard(squad);
             if (xrr_host_row_claim_waits(why))
-                park(id, raw, raw_len, since_ms);
+                s_parked[id].assign(raw, raw + raw_len);
             else
                 Msg("![xrRazom][rows] squad row id=%u not registered — %s", u32(id), why);
             return;
@@ -200,7 +187,7 @@ namespace
             u32(id), squad->s_name.c_str(), online ? "online" : "offline", count, u32(ids.size()));
     }
 
-    void apply(const XrrHostRow& row, bool online, const u8* raw, size_t raw_len, u32 since_ms)
+    void apply(const XrrHostRow& row, bool online, const u8* raw, size_t raw_len)
     {
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
         // With no level registry graph().add would park the squad in m_temp, and from
@@ -231,7 +218,7 @@ namespace
                 u32(row.id), fresh->s_name.c_str(), held->s_name.c_str());
             xrr_release_entity(row.id);
         }
-        create(alife, fresh, online, raw, raw_len, since_ms);
+        create(alife, fresh, online, raw, raw_len);
     }
 }
 
@@ -317,7 +304,7 @@ bool xrr::squadrows::peer_apply(XrrReader& rd)
     if (!xrr_host_row_read(rd, row)) return false;
     const bool online = rd.r_u8() != 0;
     if (!rd.good()) return false;
-    apply(row, online, begin, size_t(rd.cursor - begin), Device.dwTimeGlobal);
+    apply(row, online, begin, size_t(rd.cursor - begin));
     return true;
 }
 
@@ -338,31 +325,27 @@ void xrr::squadrows::peer_member_registered(u16 id)
 void xrr::squadrows::peer_tick()
 {
     if (s_parked.empty()) return;
-    xr_map<u16, Parked> parked;
+    xr_map<u16, xr_vector<u8>> parked;
     parked.swap(s_parked);
-    const u32 now = Device.dwTimeGlobal;
     for (const auto& kv : parked)
     {
-        const Parked& parked_entry = kv.second;
-        XrrReader rd(parked_entry.entry.data(), parked_entry.entry.size());
+        const xr_vector<u8>& entry = kv.second;
+        XrrReader rd(entry.data(), entry.size());
         XrrHostRow row;
         if (!xrr_host_row_read(rd, row)) continue;
         const bool online = rd.r_u8() != 0;
-        apply(row, online, parked_entry.entry.data(), parked_entry.entry.size(), parked_entry.since_ms);
-
-        const auto again = s_parked.find(kv.first);
-        if (again != s_parked.end() && now - again->second.since_ms > PARK_ESCAPE_MS)
-        {
-            Msg("![xrRazom][rows] squad row id=%u: the id was still taken after %u ms — dropped",
-                u32(kv.first), now - again->second.since_ms);
-            s_parked.erase(again);
-        }
+        apply(row, online, entry.data(), entry.size());
     }
 }
 
 void xrr::squadrows::peer_forget(u16 id)
 {
     s_parked.erase(id);
+    peer_forget_links(id);
+}
+
+void xrr::squadrows::peer_forget_links(u16 id)
+{
     drop_wanted(id);
     const auto owner = s_owner.find(id);
     if (owner == s_owner.end()) return;
