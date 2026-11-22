@@ -56,9 +56,10 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
 // its avatar.
 void xrr_forget_sender_item_row(u32 sender_conn, u16 item_id);
 
-// A refused put or sell, which the sender applied first: restated, and the row goes
-// unless the item is back in the sender's inventory.
-void xrr_put_back_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam);
+// A refused put or sell, which the sender applied first. An item still in the sender's
+// avatar goes back as a spawn, so it lands with or without a copy there; any other is
+// restated and its row goes.
+void xrr_put_back_item_to_sender(const XrrItemSnapshot& snap, u32 sender_conn, pcstr seam);
 
 // Sends `src` as received, never re-read from the entity: the host's capture would
 // name none of the peer's m_data entries and wipe them on every other machine.

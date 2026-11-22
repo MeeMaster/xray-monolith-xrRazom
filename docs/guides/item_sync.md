@@ -592,9 +592,12 @@ A peer acts on items in two directions:
   out of the resulting fact (`xrr_suppress_world_item` for a drop, `fact_exclude_conn` for put and
   sell). A put and a sell send no `REMOVE` behind the intent, and every refusal arm of
   `xrr_apply_container_put` and `xrr_host_process_sell` answers the sender with
-  `xrr_put_back_item_to_sender` (`sync/xrr_item_facts_host.cpp`), the restate
-  (`xrr_restate_item_to_sender`) that puts the item back: an `ITEM_MOVE` to `XRR_ITEM_DEST_SELF` while
-  the avatar still holds it, a `RETIRE` of the sender's copy when the host has no entity for it †. The
+  `xrr_put_back_item_to_sender` (`sync/xrr_item_facts_host.cpp`). While the avatar still holds the
+  item, that is an `ITEM_SPAWN` into `XRR_PARENT_OWN_ACTOR` carrying the intent's own snapshot, sent to
+  the sender alone: `spawn_item_into_parent` (`sync/xrr_item_facts_peer.cpp`) moves the sender's copy
+  back when it has one † and spawns it when its copy went down with its copy of a released container
+  or NPC. Otherwise it is the restate (`xrr_restate_item_to_sender`): an `ITEM_MOVE` to where the item
+  is, or a `RETIRE` of the sender's copy when the host has no entity for it †. The
   host's transfer clears the sender's PeerDb row itself (`host_transfer_item`,
   `sync/xrr_possession.cpp`); a promotion, or a put-back that lands anywhere but the sender's avatar,
   clears it with `xrr_forget_sender_item_row` †. `xrr_host_process_buy` restates on its refusal arms
@@ -1211,8 +1214,9 @@ Host:
 - `[xrRazom][INV] MUTATE for unknown pid=…`: a peer reported an item the host does not record.
 - `InvRemove no-op`: a `REMOVE` after the entity was already moved; expected after a drop, never
   after a put or a sell, which send no `REMOVE` †.
-- `container-put: … restated to the sender`, `trade-sell: … the sender's copy retired`: a refused
-  put or sell put back (or retired, with no host entity) †.
+- `container-put: … put back to the sender`, `… restated to the sender`,
+  `trade-sell: … the sender's copy retired`: a refused put or sell put back, restated where the host
+  holds it, or retired with no host entity †.
 - `pickup: id … names nothing here — refused`, `id collision, ignored`: a ground pickup refused.
 - `drop: … names key …, not a shared id — refused`: a drop the host cannot tie to an entity, the
   dropper's copy left untracked †.
@@ -1269,14 +1273,8 @@ Possession:
 - **A host-issued move's client-side reactions are not silenced.** `xrr_verb_applying()` is
   call-scoped and the client events run a step later, so the mutation seams may report a host-issued
   move back. The host's `SLOT`/`PLACE` skip absorbs part of it.
-- **A put into a container the peer releases too finds no copy to put back** †. When the host's
-  release of the container reaches the peer before the restate, `CALifeSimulatorBase::release` takes
-  the put item down with the container's children, and the restate's `ITEM_MOVE` lands on no local
-  copy (`apply_item_move`: "no local copy … fact dropped"). The host's avatar still holds the item
-  and the peer's PeerDb row stays until the peer's next full inventory report, so the two disagree
-  about it; how a rejoin settles that was not traced. The same holds for a sell
-  to an NPC whose mirror the peer released. A promotion the host refuses retires the sender's copy
-  (`RETIRE`), where it used to stay in the peer's container.
+- **A promotion the host refuses retires the sender's copy** (`RETIRE`) †, where it used to stay in
+  the peer's container.
 - **A drop the host cannot promote leaves the dropper with a ground copy the host does not track** †.
   The "transfer failed" branch
   `xrr_handle_player_item_drop` logs is not reachable: `xrr_avatar_holds_item` already guarantees

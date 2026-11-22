@@ -235,7 +235,7 @@ void xrr_host_process_sell(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& sna
     CGameObject* go = obj ? smart_cast<CGameObject*>(obj) : nullptr;
     if (!go)
     {
-        xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), seller_conn, "trade-sell");
+        xrr_put_back_item_to_sender(snap, seller_conn, "trade-sell");
         return;
     }
 
@@ -257,13 +257,13 @@ void xrr_host_process_sell(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& sna
         Msg("![xrRazom][possess] trade-sell: %s(%u) avatar %u -> npc %u FAILED — "
             "nothing moved anywhere", snap.section.c_str(), snap.item_id,
             seller_avatar_id, npc_id);
-        xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), seller_conn, "trade-sell");
+        xrr_put_back_item_to_sender(snap, seller_conn, "trade-sell");
         return;
     }
 
     if (xrr_server_entity(snap.item_id))
     {
-        xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), seller_conn, "trade-sell");
+        xrr_put_back_item_to_sender(snap, seller_conn, "trade-sell");
         return;
     }
     // No entity behind the id: the peer minted this item itself. Other
@@ -274,7 +274,7 @@ void xrr_host_process_sell(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& sna
         xrr_forget_sender_item_row(seller_conn, pse->ID);
         return;
     }
-    xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), seller_conn, "trade-sell");
+    xrr_put_back_item_to_sender(snap, seller_conn, "trade-sell");
 }
 
 // Trade transfer suppression

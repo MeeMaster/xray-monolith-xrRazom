@@ -1,12 +1,12 @@
 -- Host + peer: a peer's put and sell move its copy first and send no REMOVE behind the intent.
 --   put        a granted put lands in the host's box and stays there on both machines
 --   sell       a granted sell lands on the host's stalker and stays there on both machines
---   race put   a put into a box the host released a moment earlier leaves the avatar's copy alive
+--   race put   a put into a box the host released a moment earlier comes back to the peer
 --   race sell  a sell to a stalker the host released a moment earlier does the same
 -- The races are forced by the peer's fake lag (each way): the peer acts LAG_MS * 1.5 after it
 -- says "lagged", after the host's release left the host and before it reaches the peer.
--- Where the peer's copy ends after a race is only logged: the peer's own release of the box or
--- stalker takes the item down with it before the host's restate lands.
+-- The peer's own release of the box or stalker takes its copy of the item down first, so the
+-- put-back has to land with no copy there.
 local LAG_MS = 1500
 local IDS  = "xrr_t_psb_ids"    -- host -> peer: "box,npc,put,sell,race_put,race_sell"
 local STEP = "xrr_t_psb_step"   -- host -> peer: the step to run
@@ -69,7 +69,6 @@ return {
         t.defer(function()
             if box and alife_object(box) then alife_release_id(box) end
             if npc and alife_object(npc) then xrr_release_entity(npc) end
-            -- A refused race item the peer lost stays in the avatar.
             for _, id in ipairs(items) do
                 if parent_of(id) == avatar then alife_release_id(id) end
             end
@@ -201,9 +200,8 @@ return {
             if target then db.actor:transfer_item(level.object_by_id(race.item), target) end
             t.wait((LAG_MS * 4) / 1000)
             t.cmd("xrr_net_sim off")
-            t.wait(2)
-            t.log(string.format("%s: item %d ends at local parent %s (alive here: %s)", race.name, race.item,
-                  tostring(local_parent(race.item)), tostring(alife_object(race.item) ~= nil)))
+            t.wait_until(function() return local_parent(race.item) == me end, 20,
+                         race.name .. ": the refused item back in our inventory")
             done(race.name)
         end
         t.wait(3)

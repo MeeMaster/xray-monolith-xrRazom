@@ -432,7 +432,7 @@ void xrr_apply_container_put(XrrHost&, u16 cont_id,
     if (!cont_obj)
     {
         Msg("[xrRazom] apply_container_put: container not found id=%u", cont_id);
-        xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), sender_conn, "container-put");
+        xrr_put_back_item_to_sender(snap, sender_conn, "container-put");
         return;
     }
 
@@ -465,14 +465,13 @@ void xrr_apply_container_put(XrrHost&, u16 cont_id,
             "— nothing moved anywhere", snap.section.c_str(), snap.item_id,
             taker_avatar_id, cont_id);
         s_session->suppressed_items.erase(snap.item_id);
-        xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), sender_conn, "container-put");
+        xrr_put_back_item_to_sender(snap, sender_conn, "container-put");
         return;
     }
 
     if (xrr_server_entity(snap.item_id))
     {
-        xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), sender_conn,
-                                    "container-put");
+        xrr_put_back_item_to_sender(snap, sender_conn, "container-put");
         return;
     }
     // Arm 2: no entity behind the id — the peer minted the item from
@@ -487,7 +486,7 @@ void xrr_apply_container_put(XrrHost&, u16 cont_id,
         return;
     }
     // Never a fresh spawn under a number the peer can't reach: its copy is retired.
-    xrr_put_back_item_to_sender(snap.item_id, snap.section.c_str(), sender_conn, "container-put");
+    xrr_put_back_item_to_sender(snap, sender_conn, "container-put");
 }
 
 // Container addon detach (ITEM_INTENT DETACH_ADDON)

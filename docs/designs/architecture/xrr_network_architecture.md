@@ -377,25 +377,28 @@ the cancelled state. Two points, both settled:
   ground: the container mark is also set by a peer's own take, and a script may drop the item
   right after it (the wallet). And every refusal arm of `xrr_apply_container_put`
   (`sync/xrr_container_intent.cpp`) and `xrr_host_process_sell` (`sync/xrr_trade_sync.cpp`) that
-  names an id answers the sender with `xrr_put_back_item_to_sender`, the existing restate
-  `xrr_restate_item_to_sender` plus the row erase when the item does not come back to the sender;
+  names an id answers the sender with `xrr_put_back_item_to_sender`: an `ITEM_SPAWN` into the
+  sender's own actor while the avatar still holds the item, else the existing restate
+  `xrr_restate_item_to_sender` plus the row erase;
   a promotion the host refuses now retires the sender's copy (`RETIRE`) where it used to stay as a
   phantom. `xrr_host_process_buy` restates on its refusal arms too, which only clears the buyer's
   in-flight mark. This is the optimistic shape with a
   rollback that §7 rejects in general, accepted for these two ([§7](#7-rejected-alternatives)):
-  the rollback is the restate the other item seams already share, the refusal is a rare
+  the rollback is two existing facts, the owner's `ITEM_SPAWN` and the restate the other item
+  seams share, the refusal is a rare
   race, and routing would make mods' `actor_on_item_put_in_box` callback, fired at the click by
   `callbacks_gameobject`, record a move that has not happened †. The standing item_sync decision
   "`REMOVE` decides from the parent, not the reason byte" is why the loss is closed by not sending
   the `REMOVE`, not by teaching the handler to spare the item. `move_item_from_to`
   (`ui/UIActorMenuDeadBodySearch.cpp`) is not a live seam: every opening of the engine's own
   actor menu is cancelled by `ui_inventory`'s `init_mode`, and the loot panel redraws from the
-  inventories, not from the click. Read, not fixed †: when the peer's copy of the container or
-  NPC is released before the put-back lands, the host's release reaches the peer first and takes
-  the put item down with the container's children, so the restate's `ITEM_MOVE` finds no local
-  copy (`apply_item_move`, `sync/xrr_item_facts_peer.cpp`). The host's avatar keeps the item and
-  the sender's PeerDb row stays until its next full inventory report, but the peer no longer
-  sees it ([§8](#8-open-questions)).
+  inventories, not from the click. The put-back is a spawn, not an `ITEM_MOVE`, because of one
+  race: when the peer's copy of the container or NPC is released before the put-back lands, the
+  host's release reaches the peer first and takes the put item down with the container's
+  children, and a move finds no local copy (`apply_item_move`, `sync/xrr_item_facts_peer.cpp`;
+  seen in a scripted run). `spawn_item_into_parent` spawns a copy that is not there, which the
+  scripted race runs, and moves one that is †. The spawn carries the intent's own snapshot, since the host's capture of a
+  peer's item lacks its `m_data`.
 
   How each part is built (read in the code, none of it run †):
   - **The drop's seam** is one hook in `xrServer::Process_event` (`xrServer_process_event.cpp`),
@@ -1188,8 +1191,7 @@ host's log has one line for the refusal, and for a save, load or level request t
 shows; a dropped item lands on the ground only with the host's fact; a wallet a peer picks up
 leaves no ground item on the host; a thrown grenade, an emptied ammo box and a destroyed item
 still leave the inventory as before; a put into a container released a moment earlier comes back
-to the inventory, which the built put-back does not meet: the host keeps the item, but a peer
-whose copy of the container is already released has no copy to put it back on ([§8](#8-open-questions));
+to the inventory, also when the peer's copy of the container went first and took the item with it;
 a refused sell takes back its money, a refused buy refunds it, and a second
 click on Buy inside the round trip charges once; after a refused level request the other
 players' fade lifts and the host's next transition announces itself; a refused
@@ -1440,7 +1442,8 @@ save, load or level request.
 - **Optimistic intents, each with a rollback, as the general shape.** A second code path per
   request type. Rejected for the drop, which vanilla's client does not apply before the server's
   broadcast (A2), and for `MINE_PLANT`, which has no reason to apply first. Accepted for a put and
-  a sell: the rollback is the restate the other item seams already share, the refusal is a
+  a sell: the rollback is two existing facts (the owner's `ITEM_SPAWN`, and the restate the other
+  item seams share), the refusal is a
   rare race, and routing them would make mods' `actor_on_item_put_in_box` callback, fired at the
   click, record a move that has not happened (A2). The quest accept, `PEER_STASH_DEPLOY` and the
   apply-first use-intent verbs keep applying first with no rollback, because their refusal is
@@ -1527,13 +1530,6 @@ the record fields (track D) and the order of the steps (§6). What is left:
    The quest accept stays optimistic (A2). A corpse a peer searched keeps granting its story
    flag to later looters (A1).
 7. **Left by steps 1 and 2, read in the code, not fixed** †:
-   - **A put-back with nothing to land on.** When the peer's copy of the container or NPC is
-     released before the put-back arrives, the host's release takes the put item down with the
-     container's children on the peer, and the restate's `ITEM_MOVE` finds no local copy
-     (`apply_item_move`). The host's avatar keeps the item and the sender's PeerDb row stays until
-     its next full inventory report, but the peer no longer sees it, so track E's gate "a put into
-     a container released a moment earlier comes back to the inventory" is not met. Closing it
-     needs a spawn fallback for a peer with no copy; not designed (A2).
    - **The level request.** A queued `TRANSITION_PENDING` is not purged beside
      `purge_type(PEER_LEVEL_REQUEST)` (`XrrNetManager`); the accepted path's relay of the notice to
      the other peers goes out after their `LOAD_LEVEL` (`handle_peer_level_request`).

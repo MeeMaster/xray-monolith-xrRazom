@@ -411,10 +411,32 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
     return false;
 }
 
-void xrr_put_back_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam)
+void xrr_put_back_item_to_sender(const XrrItemSnapshot& snap, u32 sender_conn, pcstr seam)
 {
-    if (!xrr_restate_item_to_sender(item_id, wire_section, sender_conn, seam))
-        xrr_forget_sender_item_row(sender_conn, item_id);
+    XrrHost* host = level_host();
+    CSE_Abstract* se = xrr_server_entity(snap.item_id);
+    const bool in_sender = host && sender_conn && se && se->ID_Parent != u16(-1)
+        && xr_strcmp(se->s_name.c_str(), snap.section.c_str()) == 0
+        && avatar_owner_conn(*host, se->ID_Parent) == sender_conn
+        && !xrr_item_withheld_from_peers(snap.section.c_str(), se->ID_Parent);
+    if (!in_sender)
+    {
+        if (!xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(), sender_conn, seam))
+            xrr_forget_sender_item_row(sender_conn, snap.item_id);
+        return;
+    }
+
+    // A spawn, not a move: the sender's copy may have gone down with its copy of the
+    // target. The sender's own snapshot, since the host's capture lacks its m_data.
+    XrrWriter writer;
+    writer.w_u16(snap.item_id);
+    snap.write(writer);
+    writer.w_u16(XRR_PARENT_OWN_ACTOR);
+    XrrItemPlacement().write(writer);
+    host->net.send_rpc_to_conn(static_cast<HSteamNetConnection>(sender_conn),
+                               XrrMsgType::ITEM_SPAWN, writer.buf);
+    Msg("![xrRazom][possess] %s: id %u (%s) is still in the sender's avatar on the host — "
+        "put back to the sender", seam, snap.item_id, snap.section.c_str());
 }
 
 // ITEM_STATE
