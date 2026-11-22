@@ -78,6 +78,11 @@ return {
         end
 
         local ok, err = pcall(function()
+            -- The install's own setting may be off; the peer must hold "on" before the console
+            -- flips it. The push is debounced and reads the variable when it fires: wait it out.
+            t.cmd("xrr_allow_peer_save_load on")
+            SendScriptCallback("on_option_change")
+            t.wait(1)
             t.cmd("xrr_allow_peer_save_load off")
             local mark = run("load")
             t.check(hits(t, mark, "PEER_LOAD_LAST_SAVE_REQUEST denied by the host's settings") == 1,
@@ -125,8 +130,9 @@ return {
         local vetoed = { ret = false }
         SendScriptCallback("on_before_load_input", 0, 0, vetoed)
         UnregisterScriptCallback("on_before_load_input", veto_load)
-        t.check(xrr_travel_settings_authority.session_rule("allow_peer_save_load"),
-                "load: the peer still holds the rule on, so its F9 asks the host")
+        t.wait_until(function() return xrr_travel_settings_authority.session_rule("allow_peer_save_load") end,
+                     30, "the host's rule on on the overlay")
+        t.check(true, "load: the peer still holds the rule on, so its F9 asks the host")
         local open = { ret = false }
         local shown = count_msgs(t, "st_xrr_load_refused_by_host", 1, function()
             SendScriptCallback("on_before_load_input", 0, 0, open)

@@ -93,6 +93,8 @@ return {
         toggle_under_loss(false)
         judge(3)
         XrrPlayers():SetPeerVarOf(nick, PHASE, "done")
+        -- The defer clears PHASE; a peer that has not yet read "done" would wait forever.
+        t.wait_until(function() return XrrPlayers():GetPeerVarOf(nick, ACK) == "" end, 30, "the peer reading done")
     end,
 
     peer = function(t)
