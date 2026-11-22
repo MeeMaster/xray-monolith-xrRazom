@@ -215,9 +215,15 @@ entry slides the NPC along without leg animation.
 `initialize` / `finalize` (`stalker_base_action.cpp`) and `attach_Holder` clear the queue in C++,
 bypassing Lua's `clear_animations`. So `CStalkerAnimationManager::clear_script_animations` sends
 `ALIFE_NPC_SCRIPT_ANIM`'s clear (flags 0xFF) itself when the queue was not empty, and
-`add_script_animation` sends each add. `script_play_callback` sends the same clear when its pop
-empties the queue †: the planner's clear that follows is then an empty one and sends nothing, and a
-mirror whose own pop did not fire would keep the clip. A pop that leaves clips queued sends nothing.
+`add_script_animation` sends each add. A pop in `script_play_callback` that empties the queue owes
+the same clear †: the planner's clear that follows is then an empty one and sends nothing, and a
+mirror whose own pop did not fire would keep the clip. A pop that leaves clips queued owes nothing.
+The callback is a blend callback, and blends also advance from `CKinematicsAnimated::OnCalculateBones`
+on `XRay::Engine::CalculateBonesThread`'s worker (`EngineThreading.cpp`) whenever `update_tracks`
+skips the stalker. So the callback only sets `m_script_clear_pending`, and the game thread sends it
+from `send_pending_script_clear` (`stalker_animation_script.cpp`): in `update_impl` after
+`update_tracks`, and in `add_script_animation` before the add's own send, since a mirror appends an
+add behind the clip it still holds †.
 On the peer, `xrr_mirror_add_script_anim`
 (`mirror/xrr_mirror_apply.cpp`) clears before adding when the mirror is **dormant**, that is when
 `processing_enabled()` is false and the engine runs no updates for it. A dormant mirror never pops, so

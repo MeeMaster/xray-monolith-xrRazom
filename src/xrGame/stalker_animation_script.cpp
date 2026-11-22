@@ -46,7 +46,7 @@ void CStalkerAnimationManager::script_play_callback(CBlend* blend)
 		// xrRazom: a queue emptied here makes the planner's later clear an empty one, which
 		// sends nothing; a mirror whose own pop did not fire would keep the clip.
 		if (animations.empty())
-			xrr_send_npc_script_anim_clear(object->ID());
+			animation_manager.m_script_clear_pending = true;
 	}
 
 	animation_manager.m_call_script_callback = true;
@@ -78,6 +78,7 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	transform.setXYZ(rotation);
 	transform.c = position;
 	m_script_animations.push_back(CStalkerAnimationScript(motion, hand_usage, true, &transform, local_animation));
+	send_pending_script_clear();  // xrRazom
 	// xrRazom: the transform is not sent: a mirror lacks the world-position context.
 	xrr_send_npc_script_anim(object().ID(), animation, 0x01u | (hand_usage ? 0x02u : 0u));
 }
@@ -94,8 +95,20 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 
 	m_script_animations.push_back(CStalkerAnimationScript(motion, hand_usage, use_movement_controller));
 	// xrRazom
+	send_pending_script_clear();
 	xrr_send_npc_script_anim(object().ID(), animation,
 	                         0x01u | (hand_usage ? 0x02u : 0u) | (use_movement_controller ? 0x04u : 0u));
+}
+
+// xrRazom: on a mirror an add appends behind the clip it still holds, so a clear owed
+// from an earlier emptying must reach peers before the next add.
+void CStalkerAnimationManager::send_pending_script_clear()
+{
+	if (!m_script_clear_pending)
+		return;
+
+	m_script_clear_pending = false;
+	xrr_send_npc_script_anim_clear(object().ID());
 }
 
 void CStalkerAnimationManager::clear_script_animations()

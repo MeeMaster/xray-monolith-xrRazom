@@ -259,6 +259,7 @@ void CStalkerAnimationManager::update_impl()
 		return;
 
 	update_tracks();
+	send_pending_script_clear();  // xrRazom
 	play_delayed_callbacks();
 #ifdef HOLDERCUSTOM_NEW
 	if (object().Holder())
