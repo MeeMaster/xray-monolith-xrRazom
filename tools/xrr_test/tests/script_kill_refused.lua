@@ -182,7 +182,7 @@ local function peer_offline(t, npc)
 end
 
 local function peer_host_kill(t, npc, mark)
-    t.wait_until(function() local o = obj(npc) return o ~= nil and not o:alive() end, 30, "the host's kill on the mirror")
+    t.wait_until(function() local mirror = obj(npc) return mirror ~= nil and not mirror:alive() end, 30, "the host's kill on the mirror")
     -- The [RPC-out] summary logs every 5 s.
     t.wait(7)
     local lines = log_lines(t)
@@ -237,7 +237,7 @@ return {
 
         host_phase(t, nick, "arm", tostring(victim))
         obj(victim):kill(obj(victim))
-        t.wait_until(function() local o = obj(victim) return o ~= nil and not o:alive() end, 10, "the host's own kill")
+        t.wait_until(function() local stalker = obj(victim) return stalker ~= nil and not stalker:alive() end, 10, "the host's own kill")
         t.check(true, "host: npc:kill(npc) kills its own stalker")
         host_phase(t, nick, "host", tostring(victim))
     end,

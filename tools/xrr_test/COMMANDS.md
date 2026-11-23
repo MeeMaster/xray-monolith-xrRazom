@@ -81,8 +81,8 @@ Index 0 or anything past the count returns the "missing" value.
 | --- | --- | --- | --- |
 | `alife():create(sec, pos, lvid, gvid [, parent])` | H | se sync; object frame+ | Parentless: online on a later switch pass. Parented to an online object: appears when the client handles M_SPAWN (antifreeze can delay it). Poll `level.object_by_id(id)`. |
 | same, on the peer | P | — | **Create gate** (`xrr_client_alife_create_blocked`, `src/xrGame/xrRazom/sync/xrr_entity_release.cpp`): returns `nil` and logs `!XRR: alife():<sec> blocked on client`, except `parent == 0` (the local actor) or while `XrrNet():PeerChainWindow()` is open. |
-| `alife():xrr_create_direct(...)` | P | se sync | Ungated. A parentless creature made this way counts as host-owned **by class**: `alife_release` refuses it, killing it sends `PEER_NPC_K`. Its id can collide with an incoming host id, which releases it. |
-| `alife_create(sec, pos, lvid, gvid [, parent])` | H; P only with a parent | as above | Peer, no parent: returns `nil` silently (`xrRazom/gamedata/scripts/xrr_patch_client.script:143-159`). |
+| `alife():xrr_create_direct(...)` | P | se sync | Ungated. A parentless creature made this way counts as host-owned **by class**: `alife_release` refuses it, and so do a script's `obj:kill`, `se:kill` and `alife():kill_entity` on it; only a lethal hit kills it, and that sends `PEER_NPC_K`. Its id can collide with an incoming host id, which releases it. |
+| `alife_create(sec, pos, lvid, gvid [, parent])` | H; P only with a parent | as above | Peer, no parent: returns `nil` silently (the `_G.alife_create` replacement in `xrr_patch_client.script` `apply`). |
 | `alife_create_item(sec, db.actor)` | P | RPC | Goes through the host; returns an id or -1. Other owners: `nil`. |
 | `level.spawn_item(sec, pos, lvid, parent)` | both | frame+ | No gate, returns nothing. On a peer it makes an entity the host never learns of — don't use it in tests. |
 | `alife_release(se_or_obj)` / `alife_release_id(id)` | both | sync for se | Creatures leave through their squad. On a peer a host-owned entity is refused (`false`). |

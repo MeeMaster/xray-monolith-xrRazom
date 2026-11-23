@@ -165,13 +165,13 @@ return {
         t.check(alive(peer_stalker), "the refused stalker mirror is alive here")
 
         -- A lethal hit kills a crow locally, as a shot does; CAI_Crow::Hit is not relayed.
-        local h = hit()
-        h.power = 100
-        h.impulse = 0
-        h.direction = vector():set(0, -1, 0)
-        h.draftsman = db.actor
-        h.type = hit.fire_wound
-        obj(crow):hit(h)
+        local shot = hit()
+        shot.power = 100
+        shot.impulse = 0
+        shot.direction = vector():set(0, -1, 0)
+        shot.draftsman = db.actor
+        shot.type = hit.fire_wound
+        obj(crow):hit(shot)
         t.wait_until(function() return dead(crow) end, 10, "the peer's hit to kill the crow locally")
         t.check(true, "peer's lethal hit killed the crow locally")
         XrrPlayers():SetPeerVar(DONE, "killed")
