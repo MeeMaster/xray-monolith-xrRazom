@@ -703,8 +703,7 @@ bool XrrNetManager::service_session_lifecycle(lua_State* L)
         else
         {
             Msg("[xrRazom] Steam overlay join → join_host(steam64=%llu)", sid);
-            join_host(sid);
-            if (m_link.is_peer_connected())
+            if (join_host(sid))
                 xrr_world_entry().arm_show_connecting();
         }
     }
@@ -1519,22 +1518,23 @@ void XrrNetManager::start_host(u16 virtual_port)
     }
 }
 
-void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
+bool XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
 {
     if (xrr_join_refused_in_world("join_host"))
-        return;
+        return false;
     if (!xrr::transport::has_p2p())
     {
         Msg("![xrRazom] join_host: P2P unavailable in current transport (mode=%d) — use join_host_lan",
             (int)xrr::transport::mode());
-        return;
+        return false;
     }
     // Without a handle nothing may be armed: a forced always-active flag with no
     // session to restore it would reach cfg_save.
     if (!m_link.connect_steam(host_steam64, virtual_port))
-        return;
+        return false;
 
     enter_session(/*as_host=*/false, "ui_xrr_presence_joined");
+    return true;
 }
 
 void XrrNetManager::start_host_lan(u16 port)
@@ -1551,20 +1551,21 @@ void XrrNetManager::start_host_lan(u16 port)
     xrr::idspace::host_reserve_wire_sentinels("session start");
 }
 
-void XrrNetManager::join_host_lan(pcstr addr_port)
+bool XrrNetManager::join_host_lan(pcstr addr_port)
 {
     if (xrr_join_refused_in_world("join_host_lan"))
-        return;
+        return false;
     if (xrr::transport::mode() == xrr::transport::Mode::None)
     {
         Msg("![xrRazom] join_host_lan: no transport available — co-op disabled this run");
-        return;
+        return false;
     }
     // A failed connect leaves the LAN identity unlatched: self_id() stays the Steam id.
     if (!m_link.connect_lan(addr_port))
-        return;
+        return false;
 
     enter_session(/*as_host=*/false, "ui_xrr_presence_joined_lan");
+    return true;
 }
 
 int XrrNetManager::start_host_auto(u16 port, bool want_steam)
@@ -1736,21 +1737,19 @@ void XrrNetManager::reset_owned_subsystems()
 void XrrNetManager::connect(pcstr input)
 {
     // Direct IP only; SteamID joins come through the overlay into join_host.
-    if (strchr(input, '.'))
-    {
-        // CUIMessageBox::GetHost() reformats "IP:PORT" as "IP/port=PORT".
-        char buf[64];
-        xr_strcpy(buf, sizeof(buf), input);
-        if (char* slash = strstr(buf, "/port="))
-        {
-            *slash = ':';
-            memmove(slash + 1, slash + 6, strlen(slash + 6) + 1);
-        }
-        if (!strchr(buf, ':'))
-            xr_strcat(buf, sizeof(buf), ":27015");
-        join_host_lan(buf);
-    }
+    if (!strchr(input, '.'))
+        return;
 
-    if (m_link.is_peer_connected())
+    // CUIMessageBox::GetHost() reformats "IP:PORT" as "IP/port=PORT".
+    char buf[64];
+    xr_strcpy(buf, sizeof(buf), input);
+    if (char* slash = strstr(buf, "/port="))
+    {
+        *slash = ':';
+        memmove(slash + 1, slash + 6, strlen(slash + 6) + 1);
+    }
+    if (!strchr(buf, ':'))
+        xr_strcat(buf, sizeof(buf), ":27015");
+    if (join_host_lan(buf))
         xrr_world_entry().arm_show_connecting();
 }

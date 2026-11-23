@@ -186,7 +186,9 @@ The build keeps two peer-side sets:
 `xrr_client_alife_create_blocked` (`sync/xrr_entity_release.cpp`), which is armed by the peer
 session itself (`xrr_peer()`), from the moment the link exists, so it covers the whole boot of a
 peer world, `on_game_start` included †. A join is refused while a world is loaded
-(`xrr_join_refused_in_world`, `net/xrr_net_manager.cpp`), so no peer session sits over a solo world.
+(`xrr_join_refused_in_world`, `net/xrr_net_manager.cpp`), and a world started while a join is in
+flight ends that session before it builds (`xrr_await_world_cut`), so no peer session sits over a
+solo world †.
 On a peer it returns nil except for a create parented to the peer's own actor (`id_parent == 0`)
 and inside the peer-chain window ([item_sync.md](item_sync.md#container-held-writes-the-chain-window)).
 It logs three blocked creates a frame by name, then a count. After the link drops or the session

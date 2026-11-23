@@ -116,6 +116,20 @@ the player to quit to the main menu and join from there (`tests/join_refused_in_
 session's moves never join: the fresh rejoin and the DETACH rebuild keep the link, and the auto-rejoin
 and the test runner's reconnect run at the menu.
 
+**A world started under a peer session ends it.** The connecting box takes the menu's mouse and keys
+(`CDialogHolder::IR_UIOnKeyboardPress` serves only the top dialog), but not the console
+(`CMainMenu::IR_OnKeyboardPress` opens it ahead of the dialogs), and a
+Steam join served while a sub-dialog hides the menu raises no box until the menu returns, so the
+load dialog's save or `UINewGame`'s Start can still begin a world. The link can take the transport's
+initial-connect timeout to come up (`k_ESteamNetworkingConfig_TimeoutInitial`, which xrRazom leaves at
+the library default), and after that the peer waits at the
+faction screen for as long as the player stays there. Every peer boot enters `Booting` before its world
+starts (`handle_load_level`, `consume_pending_auto_rejoin`), so `xrr_await_world_cut`
+(`net/xrr_net_level_change.cpp`), the first loading event of every world, ends a peer session whose
+phase is not `booting()` before any server exists: it logs `a world is starting with no LOAD_LEVEL
+behind it — the peer session ends` and the world boots solo †. The same holds for a joined peer that
+starts a world from the console †. The host sees the peer leave.
+
 **A peer's menu has no saves.** `btn_save` / `btn_load` are greyed on a peer in game and their handlers
 return; "Last save" sends `SendPeerLoadLastSaveRequest()` (see [Saves](#saves)).
 

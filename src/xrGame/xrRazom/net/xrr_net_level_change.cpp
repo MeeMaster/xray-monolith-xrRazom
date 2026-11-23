@@ -363,6 +363,15 @@ XrrBootHold xrr_await_world_cut()
     // Tested before the pull: on the host a pull handles HELLO inline, into Lua.
     if (!mgr || mgr->is_host()) return XRR_BOOT_PROCEED;
 
+    // Every peer boot is a LOAD_LEVEL's; any other start is a solo world, which would
+    // otherwise boot as a peer's (a console start, or a join still connecting).
+    if (mgr->is_session_active() && !xrr_world_entry().booting())
+    {
+        Msg("![xrRazom] a world is starting with no LOAD_LEVEL behind it — the peer session ends");
+        mgr->end_session();
+        return XRR_BOOT_PROCEED;
+    }
+
     // WORLD_CREATE dispatched at the menu: its cut came ahead of it on the same stream.
     if (!xrr_world_entry().awaiting_world_create())
         return xrr::worldrows::peer_rows_missing() ? boot_abort_no_cut(mgr) : XRR_BOOT_PROCEED;

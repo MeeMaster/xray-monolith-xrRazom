@@ -65,7 +65,8 @@ XrrBootHold xrr_boot_hold();
 
 // Before net_start1: a peer booting for a host world waits here for WORLD_CREATE's
 // head and the world cut the build needs. Dispatches only the cut, into pure C++.
-// PROCEED at once on the host, solo, and with no bundle expected.
+// PROCEED at once on the host, solo, and with no bundle expected; a peer session
+// with no LOAD_LEVEL boot in progress is ended first.
 XrrBootHold xrr_await_world_cut();
 
 // Call before M_LOAD_GAME / M_RELOAD_GAME processing begins. True = refuse this

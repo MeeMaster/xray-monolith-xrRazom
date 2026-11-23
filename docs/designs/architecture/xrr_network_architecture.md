@@ -542,12 +542,16 @@ world script the host runs as well. Shape:
 gate is armed by the peer session itself: `xrr_client_alife_create_blocked`
 (`sync/xrr_entity_release.cpp`) asks `xrr_peer()` and the chain window, nothing else. The static
 that `xrr_patch_client.apply()` armed and its cleanup hook disarmed is deleted, with both Lua lines.
-The bare role is correct because a peer session never exists over a solo world. `xrr_peer()` is
-non-null while the link's client connection is up (`XrrNetManager::is_session_active`,
-`XrrLink::is_peer_connected`), and the only callers of `XrrLink::connect_steam` /
-`connect_lan` are `join_host` and `join_host_lan`, which `xrr_join_refused_in_world`
-(`net/xrr_net_manager.cpp`) refuses while `g_pGameLevel` is set, as it refuses the Steam overlay
-join ahead of its `join_host`. So the gate is up for the whole boot of every peer world:
+The bare role is correct because no world is built under a peer session unless a `LOAD_LEVEL`
+asked for it. `xrr_peer()` is non-null from the moment the link's client connection handle
+exists, connecting included (`XrrNetManager::is_session_active`, `XrrLink::is_peer_connected`).
+The only callers of `XrrLink::connect_steam` / `connect_lan` are `join_host` and `join_host_lan`,
+which `xrr_join_refused_in_world` (`net/xrr_net_manager.cpp`) refuses while `g_pGameLevel` is set,
+as it refuses the Steam overlay join ahead of its `join_host`. A world started from the menu while
+a join is connecting or waiting at the faction screen is ended out of the session at its first
+loading event, before any server exists: `xrr_await_world_cut` (`net/xrr_net_level_change.cpp`)
+runs `end_session` when the peer's entry phase is not `booting()`, which every `LOAD_LEVEL` boot
+sets first †. So the gate is up for the whole boot of every peer world:
 `CALifeSimulator::CALifeSimulator` (`alife_simulator.cpp`) runs the `start_game_callback` functor,
 which runs every script's `on_game_start`, and then `load(...)`.
 
