@@ -99,6 +99,24 @@ UNCONFIRMED.
 (armed by `xrr_patch_client.apply()`). `XrrNet():SetPeerChainWindow(bool)` opens it
 and also forwards host-owned releases to the host.
 
+**Id-claim hooks** (read from the code, not run). Console commands registered only when the command line holds
+`-xrr_test ` or `-xrr_suite ` (`xrr_register_console_commands`), so `test.ps1` launches
+have them and a normal launch does not. They act on the peer's claim of a host id
+(`xrr_claim_host_id`, `src/xrGame/xrRazom/sync/xrr_mirror_map.cpp`) and log under
+`[xrRazom][test]`; none returns a value, so a test reads its log line.
+
+| Command | Role | Effect |
+| --- | --- | --- |
+| `t.cmd("xrr_test_claim_hold <section>")` / `<id>` | P | While set, every claim of that section, or of that one id, returns Wait. A site with a park holds the row: creation rows, an NPC's child rows (parked as creation rows), squad rows, ground and parented `ITEM_SPAWN`, `WORLD_OBJECT_SPAWN`, gifts. A grenade's copy waits 2 s and 60 frames, or until its section's `destroy_time` has passed in real time if that comes first, then is dropped. Hold only a section the test alone creates. A bare number is an id. One slot, replaced by each call and kept across world loads. Logs `claim hold on <arg>`. |
+| `t.cmd("xrr_test_claim_hold off")` | P | Clears it; the parks retry on their next tick. Logs `claim hold off`. |
+| `t.cmd("xrr_test_reserve_id <id>")` | P | Takes a free id in the generator with no entity behind it. Logs `id=<id> reserved`, or `reserve id=<id> refused` when the id is taken. |
+| `t.cmd("xrr_test_free_id <id>")` | P | Gives it back. Refused (`free id=<id> refused`) for a free id, one an entity wears, or one in this peer's lease pool: an unchecked free corrupts the generator. |
+
+- The hold is checked after the refusal of an id reserved with no entity and no
+  lease, so a reserve refuses the parked row on the next tick even while the hold is
+  on (`reserved here with no entity and no lease, refused`).
+- Clear the hold and free a reserved id in `t.defer`.
+
 ## 5. Kills — `obj:kill(who)` is async on both sides
 
 `kill` sets `AlreadyDie` and sends `GE_DIE`. `obj:alive()` flips only when the client
@@ -164,6 +182,18 @@ before that logs "attempt to kill dead object".
   Otherwise it opens the faction screen, and the test stalls.
 - Reconnecting while the host still lists the old link is ignored, or refused as
   "nickname taken". Always `EndSession` first.
+
+**HELLO hold hook** (read from the code, not run; registered only under the test switches,
+like the id-claim hooks in §4).
+`t.cmd("xrr_test_hold_hello 1")` (H) holds every incoming HELLO, its connection left open:
+the transport logs `Host accepted incoming conn=<n>:`, the handshake `HELLO held: conn=<n> —
+test hold`, and nobody is registered. `xrr_test_hold_hello 0` lifts it; a held HELLO is then
+answered on the next net tick unless the host's world is being replaced (a transition, or a
+save load past its gate), and logs `HELLO released: conn=<n> — the host's world is live`. A
+held connection that closes logs `HELLO released: conn=<n> — dropped, ...`. The command
+itself logs `[xrRazom][test] HELLO hold on` / `off`. A peer waiting on a held HELLO sits at the menu with
+`XrrNet():IsConnected()` true, so the runner does not reconnect it. Set it back to 0 in
+`t.defer`. `hello_during_load.lua` uses it.
 
 **Host ends hosting.**
 - Each peer gets SESSION_RESET(0). It logs `SESSION_RESET received — reason=0`

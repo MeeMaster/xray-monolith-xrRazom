@@ -67,7 +67,12 @@ Rules that follow:
 
 **xrRazom: only the main thread reads the sockets.** `XrrNetManager::pull_inbound_messages`
 (`net/xrr_net_manager.cpp`) receives from GNS and calls `XrrRpcDispatcher::enqueue`. On the way in:
-- A `HELLO` on the host is handled inline, at the pull, by `xrr_on_hello_received`, which calls into Lua.
+- A `HELLO` on the host is taken inline, at the pull, by `xrr_on_hello_received`, which calls into Lua.
+  It is answered only while the host has a live level and no host transition or save load is
+  replacing it (`hello_wait_reason`, `net/xrr_net_handshake.cpp`); otherwise it is held, its
+  connection open, and answered by `xrr_release_held_hellos` at the top of a later pull, ahead of the
+  new messages †. A disconnect drops a held one (`xrr_drop_held_hello`). See
+  [the HELLO checks](../guides/session_lifecycle.md#connect-the-hello-checks).
 - A `HELLO_MODS_DIFF` on the peer is handled inline (`xrr_peer_msg_handled_inline`). It arrives just
   before the host closes the connection to reject the peer. Queued, it would be dropped unlogged by
   `end_session`'s flush.
@@ -214,6 +219,11 @@ one is, three gates refuse, all in `net/xrr_net_level_change.cpp`
 - `xrr_level_handle_peer_request` refuses a peer's `PEER_LEVEL_REQUEST` and answers the requester
   with `PEER_SCREEN_MSG` kind 2. Its caller, `handle_peer_level_request` (`net/xrr_rpc_join.cpp`),
   then retracts the requester's transition notice the same way †.
+
+A save load the gate lets through enters the host transition's `SaveLoading` phase
+(`XrrHostTransition::begin_save_load`) until the loaded world's first update †. While that phase or
+`Transitioning` holds, `xrr_level_handle_peer_request` drops a `PEER_LEVEL_REQUEST` with no answer
+(`level change or save load already in flight — dropped`) and a `HELLO` is held (above).
 
 A peer's `PEER_LOAD_LAST_SAVE_REQUEST` is refused earlier, in `handle_peer_load_last_save_request`
 (`net/xrr_net_rpc.cpp`), on the same test, and answered with `PEER_SCREEN_MSG` kind 4: the save-load

@@ -86,6 +86,7 @@ return {
             local avatar_obj = avatar and level.object_by_id(avatar)
             return avatar_obj and t.flat_distance(avatar_obj:position(), db.actor:position()) < 15
         end, 90, "the peer's avatar next to the host")
+        t.clear_hostiles()
 
         local actor_pos, dir = db.actor:position(), db.actor:direction()
         dir.y = 0

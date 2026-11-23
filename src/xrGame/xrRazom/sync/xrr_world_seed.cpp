@@ -209,7 +209,7 @@ namespace
                 continue;
             }
 
-            // The fixture's creation row is still waiting; that park has its own limit.
+            // The fixture's creation row is still waiting; the mutation waits as long as it does.
             if (!read_pos->first_frame || xrr::creationrows::peer_parked(read_pos->id)) read_pos->first_frame = now;
             if (now - read_pos->first_frame > XRR_SEED_RETRY_FRAMES)
             {

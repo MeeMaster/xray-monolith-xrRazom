@@ -1,0 +1,17 @@
+# base_pass's test_place run from npc_state_edges to rescuer_downed_mid_hold, in suite
+# order: the stretch where the host's weapon slots locked.
+#   .\test.ps1 -Suite test_place_hands -Peer
+save test_place
+npc_state_edges
+heli_mirror
+squad_rows
+creation_row_park
+squad_row_park
+ground_spawn_park
+creature_child_park
+world_object_park
+grenade_claim_wait
+squad_task_giver
+task_shadow
+downed_player_targeting
+rescuer_downed_mid_hold

@@ -18,13 +18,14 @@ local BURN_MS     = 500
 local DROP_LINES = {
     "gave up on role",
     "PeerGrenade timeout",
-    "still waiting after",
     "mirror online stopped waiting",
     "mirror claim gave up",
     "mutation gave up",
     "this is a divergence",
     "chain-window create",
     "released before it came online",
+    -- A claim refused on an id nothing will free; creation_row_park forces it, in a later world.
+    "with no entity and no lease",
 }
 
 local function obj(id) return id and level.object_by_id(id) end
@@ -158,10 +159,21 @@ return {
             t.check(landed, "gear: the avatar was given a real inventory")
         end
 
+        local sq, squad_removed, real_remove, switch_was, home
+        t.defer(function()
+            if real_remove then level.map_remove_object_spot = real_remove end
+            if switch_was then alife():set_switch_distance(switch_was) end
+            if home then db.actor:set_actor_position(home) end
+            if sq and not squad_removed then sq:remove_squad() end
+        end)
+
         local actor = db.actor
         local lvid = level.vertex_in_direction(actor:level_vertex_id(), actor:direction(), 8)
-        local sq = alife_create(SQUAD_SECTION, level.vertex_position(lvid), lvid, actor:game_vertex_id())
+        sq = alife_create(SQUAD_SECTION, level.vertex_position(lvid), lvid, actor:game_vertex_id())
         if not sq then t.fail("squad create failed") end
+        -- Targeting itself keeps the squad where it spawned (sim_squad_scripted:get_script_target);
+        -- with no smart it picks a random sim target and walks out of the 40 m radius offline.
+        sq.scripted_target = tostring(sq.id)
         sq:create_npc(nil, level.vertex_position(lvid), lvid, actor:game_vertex_id())
         local members = member_ids(sq)
         t.check(#members >= 2, "host squad has two members", tostring(#members))
@@ -184,11 +196,11 @@ return {
         host_phase(t, nick, "live_remove", payload)
 
         -- Both players leave; a short switch distance keeps the walk inside the level.
-        local switch_was = alife():switch_distance()
+        switch_was = alife():switch_distance()
         alife():set_switch_distance(40)
         local away = far_point(actor, 120)
         if not away then t.fail("no point 120 m away") end
-        local home = vector():set(actor:position())
+        home = vector():set(actor:position())
         local function at(point) return string.format("%f,%f,%f", point.x, point.y, point.z) end
         db.actor:set_actor_position(away)
         host_phase(t, nick, "leave", at(away))
@@ -204,19 +216,25 @@ return {
 
         -- stalker_generic.remove_level_spot clears every role spot of an NPC with no
         -- map_spot of its own as it comes online; that removal would cancel the wait.
-        local real_remove = level.map_remove_object_spot
+        real_remove = level.map_remove_object_spot
         level.map_remove_object_spot = function(id, spot)
             if id == keep and spot == SPOT_KEEP then return end
             return real_remove(id, spot)
         end
+        t.log(string.format("squad %.1f m from home before the return", sq.position:distance_to(home)))
+        local returned_at = time_global()
         db.actor:set_actor_position(home)
         t.wait_until(function() return sq.online end, 90, "the squad online again on the host")
+        t.log(string.format("squad online %d ms after the return, %.1f m from home",
+            time_global() - returned_at, sq.position:distance_to(home)))
         alife():set_switch_distance(switch_was)
         host_phase(t, nick, "landed", payload .. "|" .. at(home), 240)
         level.map_remove_object_spot = real_remove
+        real_remove = nil
 
         level.map_remove_object_spot(keep, SPOT_KEEP)
         sq:remove_squad()
+        squad_removed = true
         check_no_drops(t, log_lines(t))
         host_phase(t, nick, "logs", "", 60)
 
@@ -229,6 +247,7 @@ return {
         local host_avatar_id = host_avatar()
         t.check(host_avatar_id ~= nil, "host avatar found", tostring(host_avatar_id))
         t.cmd("xrr_goto " .. host_avatar_id)
+        t.defer(function() t.cmd("xrr_goto " .. host_avatar_id) end)
 
         local function pair(name, timeout)
             local ids = split_ids(peer_wait_phase(t, name, timeout))

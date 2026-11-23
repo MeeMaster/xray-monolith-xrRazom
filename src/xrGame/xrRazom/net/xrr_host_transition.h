@@ -16,8 +16,9 @@ struct XrrPendingSaveLoadNotify
     Fvector   pos;
 };
 
-// Transitioning: from begin() until the new level's first update.
-enum class XrrTransitionPhase : u8 { Steady, Transitioning };
+// Transitioning: from begin() until the new level's first update. SaveLoading: from a
+// host save load the gate let through until the loaded world's first update.
+enum class XrrTransitionPhase : u8 { Steady, Transitioning, SaveLoading };
 
 // One host level transition, from the injected change to the new level going live.
 // Session state, plus a level part (the deferred CLIENT_READY, the notice latch):
@@ -27,8 +28,11 @@ struct XrrHostTransition
     // Once LOAD_LEVEL is out to every peer.
     void begin();
 
-    // True when a transition went live: the caller then purges the stale
-    // PEER_LEVEL_REQUESTs its inbound queue carried through the load.
+    // Once a host save load has passed the in-flight gate and been handed its peers.
+    void begin_save_load();
+
+    // Ends either phase. True when a transition went live: the caller then purges the
+    // stale PEER_LEVEL_REQUESTs its inbound queue carried through the load.
     bool on_level_live();
 
     // A change that never reached begin(): barrier refusal, or the last peer left.
@@ -37,6 +41,9 @@ struct XrrHostTransition
 
     // Only one changer request is acted on per transition.
     bool in_flight() const { return m_phase == XrrTransitionPhase::Transitioning; }
+
+    // No transition and no save load is replacing the world.
+    bool settled() const { return m_phase == XrrTransitionPhase::Steady; }
 
     // TRANSITION_PENDING fade notice and the connection whose accept raised it (Invalid =
     // the host's own). Peers set the latch too and never consume it.

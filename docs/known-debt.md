@@ -30,19 +30,20 @@ queues in `sync/xrr_item_facts_host.cpp` and `sync/xrr_item_facts_peer.cpp`, and
 in `sync/xrr_destroyable_sync.cpp`. Every other queue rolls its own expiry, in one of these ways:
 - a wall-clock deadline on `Device.dwTimeGlobal`: `pending_refresh`, `pending_props` and
   `deferred_trader_ready` in `sync/xrr_container_sync.cpp`;
-- a millisecond and a frame bound together: `deferred_box_sends` (`sync/xrr_container_sync.cpp`),
-  the creation-row `s_parked` (`sync/xrr_creation_rows.cpp`) and the role-spot `pending`
-  (`sync/xrr_pda_role.cpp`);
+- a millisecond and a frame bound together: `deferred_box_sends` (`sync/xrr_container_sync.cpp`)
+  and the role-spot `pending` (`sync/xrr_pda_role.cpp`);
 - a frame stamp or frame deadline outside `XrrDeferred`: `window_creates`
   (`sync/xrr_container_intent.cpp`), `s_pending_avatar_drops` and `s_pending_settles`
   (`sync/xrr_possession.cpp`), `pending_fixups` (`sync/xrr_world_objects.cpp`) and
   `s_pending_mutations` (`sync/xrr_world_seed.cpp`);
-- a millisecond-stamped map: the squad-row `s_parked` (`sync/xrr_squad_rows.cpp`), and the TTL maps
-  `suppressed_items` (`sync/xrr_container_intent.cpp`), `synced_containers`
+- a millisecond-stamped map: the TTL maps `suppressed_items` (`sync/xrr_container_intent.cpp`), `synced_containers`
   (`sync/xrr_container_sync.cpp`), `intent_inflight` and `s_gear_inflight` (`sync/xrr_possession.cpp`);
 - no deadline, cleared by an event: `s_pending` in `sync/xrr_zone_state_sync.cpp`, `pending` in
   `sync/xrr_heli_sync.cpp`, `s_parked_adds` (`sync/xrr_pda_stash.cpp`), `s_pending_materialize`
-  (`sync/xrr_possession.cpp`), `s_pending_blobs` (`sync/xrr_world_seed.cpp`).
+  (`sync/xrr_possession.cpp`), `s_pending_blobs` (`sync/xrr_world_seed.cpp`), the creation-row and
+  squad-row `s_parked` (`sync/xrr_creation_rows.cpp`, `sync/xrr_squad_rows.cpp`) and the ground-spawn
+  `pending_ground` (`sync/xrr_item_facts_peer.cpp`) and the world-object `parked_spawns`
+  (`sync/xrr_world_objects.cpp`).
 
 Each scheme drops, retries and logs differently, so two queues waiting for the same thing can behave
 differently under a slow join.

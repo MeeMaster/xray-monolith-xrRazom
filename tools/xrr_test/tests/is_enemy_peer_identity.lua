@@ -77,7 +77,10 @@ return {
 
     host = function(t)
         local av
-        t.wait_until(function() av = peer_avatar() return av ~= nil end, 90, "the peer's avatar")
+        t.wait_until(function()
+            av = peer_avatar()
+            return av ~= nil and t.flat_distance(av:position(), db.actor:position()) < 15
+        end, 90, "the peer's avatar next to the host")
         local squads = spawn_nearby(t, av)
         local npc = first_stalker()
         if not npc then t.fail("no online stalker") end
@@ -144,6 +147,13 @@ return {
     end,
 
     peer = function(t)
+        local host_avatar_id
+        local players = XrrPlayers()
+        for i = 1, players:GetPeerCount() do
+            if players:IsPeerHostAt(i) then host_avatar_id = players:GetPeerLocalIdAt(i) end
+        end
+        t.check(host_avatar_id ~= nil, "host avatar found", tostring(host_avatar_id))
+        t.cmd("xrr_goto " .. host_avatar_id)
         t.wait(60)
     end,
 }

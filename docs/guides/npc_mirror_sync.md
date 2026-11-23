@@ -1253,7 +1253,7 @@ timeout.
 
 **Companions.**
 - **A companion mirror without its squad.** Since squad rows, a peer holds a squad whenever it holds a
-  member, so a mirror lacks its squad only while the row is parked or dropped
+  member, so a mirror lacks its squad only while the row is parked, or after it was refused or dropped
   ([squads](world_sync_creatures.md#squads)). In that window, a mod dialog precondition that indexes
   `get_object_squad(npc)` unguarded, past `is_actor_companion`, crashes the peer. `tasks_guide`'s two
   such checks are patched.

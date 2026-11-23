@@ -58,11 +58,14 @@ void xrr_host_transition_end_session()   { s_host_transition.reset(); }
 void XrrHostTransition::enter(XrrTransitionPhase next, pcstr why)
 {
     using Phase = XrrTransitionPhase;
-    static constexpr pcstr names[] = { "Steady", "Transitioning" };
+    static constexpr pcstr names[] = { "Steady", "Transitioning", "SaveLoading" };
     static constexpr struct { Phase from, to; } legal_edges[] = {
         { Phase::Steady,        Phase::Transitioning },
         { Phase::Transitioning, Phase::Transitioning },
         { Phase::Transitioning, Phase::Steady        },
+        { Phase::Steady,        Phase::SaveLoading   },
+        { Phase::SaveLoading,   Phase::SaveLoading   },
+        { Phase::SaveLoading,   Phase::Steady        },
     };
     bool legal = false;
     for (const auto& edge : legal_edges)
@@ -78,11 +81,17 @@ void XrrHostTransition::begin()
     m_peerdb_keep_live = true;
 }
 
+void XrrHostTransition::begin_save_load()
+{
+    enter(XrrTransitionPhase::SaveLoading, "host save load");
+}
+
 bool XrrHostTransition::on_level_live()
 {
-    if (!in_flight()) return false;
+    if (settled()) return false;
+    const bool was_transition = in_flight();
     enter(XrrTransitionPhase::Steady, "level live");
-    return true;
+    return was_transition;
 }
 
 void XrrHostTransition::abort()
@@ -149,7 +158,7 @@ void XrrHostTransition::reset_for_level()
 
 void XrrHostTransition::reset()
 {
-    if (in_flight())
+    if (!settled())
         enter(XrrTransitionPhase::Steady, "session end");
     m_notice_sent      = false;
     m_peerdb_keep_live = false;
@@ -845,8 +854,8 @@ void xrr_level_on_host_save_load(pcstr save_name)
         host->net.get_player_manager()->clear_world(peer.netid);
     }
 
-    // Never set game_loaded false here: a same-level QuickLoad never fires
-    // actor_on_first_update, so dispatch would stay gated forever.
+    // Never set game_loaded false here: under -keep_lua the load keeps the Lua VM, and
+    // _G.GameLoaded stops actor_on_first_update from ever setting it true again.
     host->net.set_game_loaded(true);
 
     // Rerun once the load has restored its ids; idempotent.
@@ -1016,7 +1025,14 @@ bool xrr_host_save_load_refused(const char* save_name)
     if (xrr_block_host_save_load())
         return true;
     if (save_name && xr_strlen(save_name))
+    {
         xrr_on_host_save_load(save_name);
+        // After it: its own set_game_loaded(true) would end the phase at once. Past this
+        // gate the engine always tears the world down: the load commands vet the save
+        // before M_LOAD_GAME is sent, and ClientReceive then QuickLoads or reconnects.
+        if (xrr_host())
+            xrr_host_transition().begin_save_load();
+    }
     return false;
 }
 
@@ -1074,10 +1090,11 @@ bool xrr_level_handle_peer_request(XrrHost& host, u16 gvid, u32 lvid,
                                    const Fvector& pos, const Fvector& angles,
                                    u64 requester_netid)
 {
-    // Catches a second peer at the same changer in the same dispatch batch.
-    if (xrr_host_transition().in_flight())
+    // Catches a second peer at the same changer in the same dispatch batch, and a
+    // request landing after a host save load committed, whose world is going away.
+    if (!xrr_host_transition().settled())
     {
-        Msg("[xrRazom] PEER_LEVEL_REQUEST: level change already in flight — dropped");
+        Msg("[xrRazom] PEER_LEVEL_REQUEST: level change or save load already in flight — dropped");
         return false;
     }
 

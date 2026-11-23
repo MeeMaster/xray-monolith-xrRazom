@@ -126,6 +126,15 @@ the id on the way (`add_online`: `entity_Destroy`, then `Process_spawn` on the e
 `remove_online`: `Perform_destroy`, then `PerformIDgen(object_id)`), so every switch restamps that block
 with `TimerAsync()` and pushes it to the back of fresh-mint order.
 
+**Vanilla: a release frees an id together with its entity.** `xrServer::entity_Destroy` (`xrServer.cpp`)
+erases the entity from `entities` and calls `vfFreeID` on its id in the same call. So a release in
+flight never leaves an id taken with no entity at it: an id taken in the generator while neither the
+a-life registry nor the server's `entities` holds anything there was reserved directly (a
+`PerformIDgen` with no entity, such as the peer's lease pool), and only a direct `FreeID` frees it. On a
+peer, `xrr_claim_host_id` withdraws a lease-pool id and refuses any other such id at once instead of
+waiting (`reserved here with no entity and no lease, refused`) †. What else reserves such an id on a
+peer was not found.
+
 **xrRazom: the peer uses the host's ids.** The peer's world is the host's registry at the host's ids. A
 peer never creates a host object under an id of its own (`xrr_claim_host_id`, `sync/xrr_mirror_map.cpp`;
 see [the claim](../guides/world_sync_objects.md#the-claim)). Every fresh mint the peer does make
@@ -407,6 +416,20 @@ xrRazom encodes this rule once, in `xrr_release_entity(id)` (`sync/xrr_entity_re
 registry entry). For an orphan (a client object with no server entity) it falls back to
 `xrr_destroy_client_object`. Route every teardown through it; never call `alife():release` on something
 that may be online.
+
+**Vanilla: the offline switch's destroy never enters `Process_event_destroy`.**
+`xrServer::Perform_destroy` (`xrServer_sls_clear.cpp`), which `remove_online` calls, rejects the
+children, calls `entity_Destroy` and broadcasts `GE_DESTROY` itself. Hooks placed in
+`xrServer::Process_event_destroy` (`xrServer_process_event_destroy.cpp`) therefore see a real destroy
+but not an online → offline switch. xrRazom's `xrr_on_server_object_destroy` sits there, so no
+`ITEM_REMOVE` goes out at the host's offline edge and peers keep their copy of a ground item across it
+([item_sync.md](../guides/item_sync.md#the-runtime-voice-of-se-data)).
+
+**xrRazom: a detonated missile's release says nothing to peers.** `xrr_on_world_item_destroy`
+(`sync/xrr_item_facts_host.cpp`) skips a thrown grenade that is detonating
+(`is_thrown_grenade_detonating`: no `flCanSave`, a `CMissile` that is a `CExplosive`), so a peer learns
+nothing when the host frees its id; the peer bounds a copy still waiting on that id by the section's
+fuse (`destroy_time`, `MirrorRegistry::drain_grenades`) †.
 
 **Online release is asynchronous.** The server frees the CSE at once, inside `Process_event_destroy`.
 `CGameObject::OnEvent(GE_DESTROY)` only `setDestroy(TRUE)`s the object later, when the broadcast
@@ -862,6 +885,38 @@ the whole queue each frame, so its client handler runs within a frame or two. A 
 its holder is one: `PendingParentedSpawn` with `PARENTED_WAIT_FRAMES` 3600 (about 25 s at 144 fps; `xrr_park_parented_spawn`,
 `sync/xrr_item_facts_peer.cpp`), invalidated by `drop_parked_spawn`, `retarget_parked_spawn` and
 `xrr_release_bolts_of`, and dropped with `ItemSpawn(parent) ... never landed`.
+
+**A wait on an id claim has no deadline where the host sends the fact once.** With the stuck id refused
+by the claim (above), a claim's Wait is an occupant whose release is in flight, a client slot not yet
+clear, or no server, so waiting for it ends once the occupant is gone; an old client object that never
+leaves its slot has no bound. Four peer queues wait on it with no clock, each ended by named edges †:
+- the creation-row park (`s_parked`, `xrr::creationrows::peer_tick`, `sync/xrr_creation_rows.cpp`): the
+  entry lands, its root is refused, it is unreadable or its parent is neither held nor parked, the host
+  releases its root (`peer_forget`), or the world it belongs to is abandoned
+  (`xrr::worldseed::peer_drop_pending`). It has no declared lifetime and survives a
+  cross-level transition. A creature's child row whose claim waits is parked here too
+  (`MirrorRegistry::register_child_rows`);
+- the squad-row park (`s_parked`, `xrr::squadrows::peer_tick`, `sync/xrr_squad_rows.cpp`): the row lands
+  (or links no member and creates nothing), is refused, a newer row for the id replaces it, a retry finds
+  no level, the host releases the id (`peer_forget`), or the peer world begins again or the session ends
+  (`peer_clear`). A local release of the id's occupant keeps it
+  (`peer_forget_links`);
+- the ground `ITEM_SPAWN` park (`pending_ground`, level lifetime, `sync/xrr_item_facts_peer.cpp`): the
+  spawn lands or is refused, or a later fact for the id ends or retargets it;
+- the `WORLD_OBJECT_SPAWN` park (`parked_spawns`, level lifetime, `sync/xrr_world_objects.cpp`): the
+  spawn lands, is linked or refused, or `WORLD_OBJECT_REMOVE`, `STATIC_RELEASED` or a newer spawn for the
+  id ends it.
+
+Each of the four traces a wait it cannot end: `XrrParkWaitLog::due` (`sync/xrr_entity_release.cpp`)
+logs one `still waiting after N s on <cause>` line once the oldest entry has waited 10 s, then one a
+minute, with `xrr_claim_wait_cause` naming the occupant, the old client object or the bare claim.
+
+The grenade's first phase retries its claim for 2 s and 60 frames or the section's fuse, whichever is
+first (`MirrorRegistry::drain_grenades`), before it drops only the visual: the host's id may be
+re-minted once the fuse has run, since its release is not announced (above).
+
+The mirror claim retry keeps its 5 s (`MIRROR_CLAIM_RETRY_MS`, `mirror/xrr_mirror_spawn.cpp`): its queue
+holds the join load screen through `MirrorRegistry::has_pending_spawns`, which has no timeout of its own.
 
 **Mirror setup waits with no deadline.** `PendingMirrorSetup` (`mirror/xrr_mirror_registry.h`) has no
 deadline field; `MirrorRegistry::drain_pending_mirror_setups` (`mirror/xrr_mirror_spawn.cpp`) keeps an

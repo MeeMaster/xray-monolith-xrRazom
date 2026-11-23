@@ -62,15 +62,16 @@ namespace
     xr_map<u16, xr_vector<u16>> s_wanted;
     xr_map<u16, u16>            s_owner;
 
-    struct Parked
+    // A row whose id's old occupant is still being released. The host sends a row once,
+    // so an entry ends only when it lands, is refused, or is forgotten with the id or the world.
+    struct ParkedRow
     {
-        xr_vector<u8> entry;
-        u32           since_ms = 0;
+        xr_vector<u8> bytes;
+        shared_str    section;
+        u32           since_ms = 0;   // carried across retries, which re-park the row
     };
-    xr_map<u16, Parked> s_parked;
-
-    // The online drain's destroy-window escape.
-    constexpr u32 PARK_ESCAPE_MS = 5000;
+    xr_map<u16, ParkedRow> s_parked;
+    XrrParkWaitLog         s_parked_wait_log;
 
     Squad* held_host_squad(u16 id)
     {
@@ -144,13 +145,6 @@ namespace
         xrr_host_row_discard(squad);
     }
 
-    void park(u16 id, const u8* raw, size_t len, u32 since_ms)
-    {
-        Parked& parked = s_parked[id];
-        parked.entry.assign(raw, raw + len);
-        parked.since_ms = since_ms;
-    }
-
     // Unlinked first: STATE_Read re-inserts every listed id with a null pointer, and
     // the insert overwrites a linked one. False leaves it unlinked, to be replaced.
     bool refresh(Squad* squad, const XrrHostRow& row, bool online)
@@ -177,9 +171,15 @@ namespace
         // would name an unregistered squad.
         if (pcstr why = xrr_host_row_claim_id(alife, squad))
         {
+            const shared_str section = squad->s_name;
             discard(squad);
             if (xrr_host_row_claim_waits(why))
-                park(id, raw, raw_len, since_ms);
+            {
+                ParkedRow& parked = s_parked[id];
+                parked.bytes.assign(raw, raw + raw_len);
+                parked.section  = section;
+                parked.since_ms = since_ms;
+            }
             else
                 Msg("![xrRazom][rows] squad row id=%u not registered — %s", u32(id), why);
             return;
@@ -338,31 +338,36 @@ void xrr::squadrows::peer_member_registered(u16 id)
 void xrr::squadrows::peer_tick()
 {
     if (s_parked.empty()) return;
-    xr_map<u16, Parked> parked;
+    xr_map<u16, ParkedRow> parked;
     parked.swap(s_parked);
-    const u32 now = Device.dwTimeGlobal;
     for (const auto& kv : parked)
     {
-        const Parked& parked_entry = kv.second;
-        XrrReader rd(parked_entry.entry.data(), parked_entry.entry.size());
+        const xr_vector<u8>& entry = kv.second.bytes;
+        XrrReader rd(entry.data(), entry.size());
         XrrHostRow row;
         if (!xrr_host_row_read(rd, row)) continue;
         const bool online = rd.r_u8() != 0;
-        apply(row, online, parked_entry.entry.data(), parked_entry.entry.size(), parked_entry.since_ms);
-
-        const auto again = s_parked.find(kv.first);
-        if (again != s_parked.end() && now - again->second.since_ms > PARK_ESCAPE_MS)
-        {
-            Msg("![xrRazom][rows] squad row id=%u: the id was still taken after %u ms — dropped",
-                u32(kv.first), now - again->second.since_ms);
-            s_parked.erase(again);
-        }
+        apply(row, online, entry.data(), entry.size(), kv.second.since_ms);
     }
+    if (s_parked.empty()) return;
+    const auto oldest = std::min_element(s_parked.begin(), s_parked.end(),
+                                         [](const auto& lhs, const auto& rhs)
+                                         { return lhs.second.since_ms < rhs.second.since_ms; });
+    if (!s_parked_wait_log.due(oldest->second.since_ms)) return;
+    string256 cause;
+    Msg("![xrRazom][rows] squad row id=%u sec=%s still waiting after %u s on %s (%u rows waiting)",
+        u32(oldest->first), oldest->second.section.c_str(), (Device.dwTimeGlobal - oldest->second.since_ms) / 1000,
+        xrr_claim_wait_cause(oldest->first, cause), u32(s_parked.size()));
 }
 
 void xrr::squadrows::peer_forget(u16 id)
 {
     s_parked.erase(id);
+    peer_forget_links(id);
+}
+
+void xrr::squadrows::peer_forget_links(u16 id)
+{
     drop_wanted(id);
     const auto owner = s_owner.find(id);
     if (owner == s_owner.end()) return;

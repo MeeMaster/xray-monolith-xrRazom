@@ -78,6 +78,32 @@ bool xrr_client_slots_clear(u16 id)
     return true;
 }
 
+pcstr xrr_claim_wait_cause(u16 id, string256& out)
+{
+    if (const CSE_Abstract* occupant = xrr_server_entity(id))
+        xr_sprintf(out, "the release of %s at id=%u", occupant->s_name.c_str(), u32(id));
+    else if (!xrr_client_slots_clear(id))
+        xr_sprintf(out, "the old client object at id=%u", u32(id));
+    else
+        xr_sprintf(out, "the claim of id=%u, no occupant or client object left", u32(id));
+    return out;
+}
+
+bool XrrParkWaitLog::due(u32 oldest_since_ms)
+{
+    constexpr u32 FIRST_MS  = 10000;
+    constexpr u32 REPEAT_MS = 60000;
+    const u32 now = Device.dwTimeGlobal;
+    if (now - oldest_since_ms < FIRST_MS)
+    {
+        next_ms = 0;
+        return false;
+    }
+    if (now < next_ms) return false;
+    next_ms = now + REPEAT_MS;
+    return true;
+}
+
 bool xrr_peer_online_waits(u16 id)
 {
     if (!xrr_is_peer_session()) return false;

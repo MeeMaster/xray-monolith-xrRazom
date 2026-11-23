@@ -207,6 +207,20 @@ Role functions run as coroutines from `actor_on_update`, so they can block:
 | `t.defer(fn)` | run `fn` when the test ends, passed, failed or aborted |
 | `t.main(fn)` | run `fn` on the main Lua thread at the next tick, wait, return its results (errors re-raised) |
 | `t.flat_distance(a, b)` | horizontal distance between two positions |
+| `t.clear_hostiles(radius, opts)` | host: release every squad hostile to the actor (a monster squad, or a faction at war with the player) with a member within `radius` m (default 250), online or offline; logs one `clear_hostiles` line naming each and returns the count |
+
+`t.clear_hostiles` releases rather than kills, so nothing leaves a corpse, loot, news or a
+death callback in the logs a test reads. It keeps every squad spawned since the test's
+`BEGIN` (`opts.own = true` includes them), any squad holding a player's avatar, any story
+squad or squad with a story member (traders, quest NPCs), and the ids
+in `opts.keep` (a set). Lone creatures are never touched: a test spawns those itself. The
+simulation respawns squads, so a test calls it right before the part a hostile could
+disturb, not once per world. `test_place` keeps a controller (squad `simulation_controller`)
+near the test spot; its psy attack blocks the host's weapon slots, and only the attack's
+end (`CControllerPsyHit::deactivate`) unblocks them. Tests that teleport the host,
+hold it in place or count on its weapon slots use a 250 m radius: the controller's sight
+(`eye_range` 60 x `max_view_distance` 2.0 in `m_controller.ltx`) plus the 120 m `away` point
+those tests send the players to, which is the default.
 
 Every line is flushed immediately, so a crashed run still shows how far it got.
 Saves are per-machine; a test's `save` must exist in the host install.

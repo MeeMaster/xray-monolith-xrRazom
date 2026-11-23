@@ -31,8 +31,9 @@ void xrr_park_parented_spawn(u16 item_id, const XrrItemSnapshot& snap, u16 paren
 // peer's copy, live or still parked, at the host's offline or release of the holder.
 void xrr_release_bolts_of(u16 holder_id);
 
-// Returns 0xFFFF when the fact reached neither a link nor a spawn. The caller owns
-// xrr_defer_item_props.
+// Returns 0xFFFF when the fact reached neither a link nor a spawn, a spawn parked on
+// its id claim included. The caller owns xrr_defer_item_props; a parked spawn's tick
+// does its own.
 u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl);
 
 // Refuses anything but a free-standing item: a raw host id may name an unrelated entity.

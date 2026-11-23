@@ -3,6 +3,8 @@
 #include "xrr_net_handshake.h"
 #include "xrr_net_manager.h"
 #include "xrr_net_rpc.h"
+#include "xrr_host_transition.h"
+#include "../core/xrr_lifetime.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
@@ -445,9 +447,9 @@ void xrr_on_mods_diff_received(const xr_vector<u8>& raw)
     xrr_log_config_manifest_diff(host_manifest, "host");
 }
 
-void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
-                            const xr_vector<u8>& raw,
-                            XrrNetManager& mgr)
+static void answer_hello(lua_State* L, HSteamNetConnection conn,
+                         const xr_vector<u8>& raw,
+                         XrrNetManager& mgr)
 {
     // An unreadable HELLO comes from a skewed build, so the player gets the version wording.
     if (raw.size() <= 1)
@@ -625,4 +627,72 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         lua_pushlstring(L, nickname.ptr, nickname.len);
         xrr_lua_call_safe(L, "OnPlayerConnected", 2);
     }
+}
+
+// One per connection, its connection left open.
+static XrrPerSession<xr_vector<XrrRawMessage>> s_held_hellos;
+static bool                                    s_test_hold_hello = false;
+
+// Null when the host can answer a HELLO, else why not. The answer is served from the
+// live world (level, actor, PeerDb, id generator and leases), so that world must exist
+// and no save load or transition may be replacing it.
+static pcstr hello_wait_reason(const XrrNetManager& mgr)
+{
+    if (s_test_hold_hello)                      return "test hold";
+    if (!xrr_host_transition().settled())       return "the host's world is being replaced";
+    if (!mgr.is_game_loaded() || !g_pGameLevel) return "the host has no live level";
+    return nullptr;
+}
+
+void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
+                            const xr_vector<u8>& raw,
+                            XrrNetManager& mgr)
+{
+    const pcstr reason = hello_wait_reason(mgr);
+    if (!reason)
+    {
+        answer_hello(L, conn, raw, mgr);
+        return;
+    }
+    xr_vector<XrrRawMessage>& held = *s_held_hellos;
+    auto same = std::find_if(held.begin(), held.end(),
+                             [conn](const XrrRawMessage& msg) { return msg.sender == conn; });
+    if (same != held.end())
+        same->data = raw;
+    else
+        held.push_back(XrrRawMessage{ conn, raw });
+    Msg("[xrRazom] HELLO held: conn=%u — %s", conn, reason);
+}
+
+void xrr_release_held_hellos(lua_State* L, XrrNetManager& mgr)
+{
+    if (s_held_hellos->empty() || hello_wait_reason(mgr))
+        return;
+    // Swapped out first: an answer can end the session, which clears the list.
+    xr_vector<XrrRawMessage> held;
+    held.swap(*s_held_hellos);
+    for (const XrrRawMessage& msg : held)
+    {
+        Msg("[xrRazom] HELLO released: conn=%u — the host's world is live", msg.sender);
+        answer_hello(L, msg.sender, msg.data, mgr);
+    }
+}
+
+void xrr_drop_held_hello(HSteamNetConnection conn)
+{
+    xr_vector<XrrRawMessage>& held = *s_held_hellos;
+    auto same = std::find_if(held.begin(), held.end(),
+                             [conn](const XrrRawMessage& msg) { return msg.sender == conn; });
+    if (same == held.end())
+        return;
+    held.erase(same);
+    Msg("[xrRazom] HELLO released: conn=%u — dropped, the connection closed while it was held", conn);
+}
+
+void xrr_test_hold_hello_cmd(pcstr args)
+{
+    int value = 0;
+    if (args) sscanf(args, "%d", &value);
+    s_test_hold_hello = value != 0;
+    Msg("[xrRazom][test] HELLO hold %s", s_test_hold_hello ? "on" : "off");
 }

@@ -57,9 +57,34 @@ struct PendingObjectFixup
     u32     frame;
 };
 
+// The wire's WORLD_OBJECT_SPAWN. `visual` is a debris piece's destroyed_vis_name
+// override; empty for a plain physic object, whose visual comes from its section.
+struct WorldObjectSpawn
+{
+    u16         id;
+    shared_str  section;
+    shared_str  visual;
+    Fvector     pos;
+    Fquaternion quat;
+    u32         lvid;
+    u16         gvid;
+    u16         source_id;
+    u16         split_bone;
+};
+
+struct ParkedWorldObjectSpawn
+{
+    WorldObjectSpawn spawn;
+    u32              since_ms = 0;
+};
+
 struct PeerWorldObjectsLevelState
 {
-    xr_vector<PendingObjectFixup> pending_fixups;
+    xr_vector<PendingObjectFixup>     pending_fixups;
+    // Spawns whose id claim waits, one per id. No deadline: a Wait is an occupant
+    // on its way out, and the host sends a spawn once.
+    xr_vector<ParkedWorldObjectSpawn> parked_spawns;
+    XrrParkWaitLog                    parked_wait_log;
 };
 static XrrPerLevel<PeerWorldObjectsLevelState> s_peer_level;
 
@@ -177,44 +202,45 @@ static void release_local_object(u16 id)
     xrr_release_entity(id);
 }
 
-// `visual` is a debris piece's destroyed_vis_name override; empty for a plain
-// physic object, whose visual comes from its section.
-static void spawn_world_object(u32 host_id, const char* section, const char* visual,
-                                const Fvector& pos, const Fquaternion& quat,
-                                u32 lvid, u16 gvid, u16 source_id, u16 split_bone)
+// True when the id's claim waits and the caller parks the spawn.
+static bool spawn_world_object(const WorldObjectSpawn& spawn)
 {
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!alife) return;
+    if (!alife) return false;
 
     // Before the split: it mutates the source, which an unclaimed id would strand.
-    const u16 id = host_id < 0xFFFFu ? static_cast<u16>(host_id) : u16(-1);
-    if (xrr_claim_host_id(id, section, "world object", /*spawns_online=*/true) != XrrIdClaim::Claimed)
+    const XrrIdClaim claim = xrr_claim_host_id(spawn.id, spawn.section.c_str(), "world object",
+                                               /*spawns_online=*/true);
+    if (claim == XrrIdClaim::Wait) return true;
+    if (claim == XrrIdClaim::Refused)
     {
-        Msg("![xrRazom] WorldObject %u (%s) not claimed here — not spawned", host_id, section);
-        return;
+        Msg("![xrRazom] WorldObject %u (%s) not claimed here (refused) — not spawned",
+            u32(spawn.id), spawn.section.c_str());
+        return false;
     }
 
     // A split copy claims the part its source parks here, exactly as the host's did;
     // spawned without one it would come up as the whole source.
-    const bool split_copy = source_id != u16(-1);
+    const bool split_copy = spawn.source_id != u16(-1);
     if (split_copy)
     {
-        CPHSkeleton* src = g_pGameLevel ? smart_cast<CPHSkeleton*>(Level().Objects.net_Find(source_id)) : nullptr;
-        if (!src || split_bone == u16(-1) || !src->xrr_split_at(split_bone))
+        CPHSkeleton* src = smart_cast<CPHSkeleton*>(Level().Objects.net_Find(spawn.source_id));
+        if (!src || spawn.split_bone == u16(-1) || !src->xrr_split_at(spawn.split_bone))
         {
             Msg("![xrRazom] WorldObject split copy %u skipped: source %u has no part at bone %u",
-                host_id, source_id, split_bone);
-            return;
+                u32(spawn.id), spawn.source_id, spawn.split_bone);
+            return false;
         }
     }
 
-    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, id);
-    if (!se) return;
+    CSE_Abstract* se = alife->spawn_item(spawn.section.c_str(), spawn.pos, spawn.lvid, spawn.gvid,
+                                         u16(-1), true, spawn.id);
+    if (!se) return false;
 
-    if (visual && visual[0])
+    if (spawn.visual.size())
     {
         if (CSE_Visual* se_visual = smart_cast<CSE_Visual*>(se))
-            se_visual->set_visual(visual);
+            se_visual->set_visual(spawn.visual.c_str());
     }
 
     if (split_copy)
@@ -222,7 +248,7 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
         if (CSE_PHSkeleton* phs = smart_cast<CSE_PHSkeleton*>(se))
         {
             phs->_flags.set(CSE_PHSkeleton::flSpawnCopy, TRUE);
-            phs->source_id = source_id;
+            phs->source_id = spawn.source_id;
         }
     }
 
@@ -240,26 +266,36 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
         alife->add_online(dyn, true);
         // The wire pose is the source's pivot; a split part already stands where it broke off.
         if (!split_copy)
-            s_peer_level->pending_fixups.push_back({ se->ID, pos, quat, Device.dwFrame });
+            s_peer_level->pending_fixups.push_back({ se->ID, spawn.pos, spawn.quat, Device.dwFrame });
     }
+    return false;
 }
 
-static bool try_link_existing_world_object(u32 host_id, const char* section)
+static CSE_Abstract* local_root(u16 id)
 {
     const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return false;
+    CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
+    return se && se->ID_Parent == u16(-1) ? se : nullptr;
+}
 
-    CSE_Abstract* existing = alife->objects().object(static_cast<u16>(host_id), true);
+static bool try_link_existing_world_object(u16 id, const char* section)
+{
+    const CSE_Abstract* existing = local_root(id);
     if (!existing) return false;
-    if (existing->ID_Parent != u16(-1)) return false;
     if (xr_strcmp(existing->s_name.c_str(), section) != 0)
     {
         Msg("![xrRazom] WorldObject link: section mismatch id=%u local=%s wire=%s",
-            host_id, existing->s_name.c_str(), section);
+            u32(id), existing->s_name.c_str(), section);
         return false;
     }
-
     return true;
+}
+
+void xrr_world_objects_peer_forget(u16 id)
+{
+    xr_vector<ParkedWorldObjectSpawn>& parked = s_peer_level->parked_spawns;
+    for (auto it = parked.begin(); it != parked.end(); )
+        it = (it->spawn.id == id) ? parked.erase(it) : it + 1;
 }
 
 // Host-side hooks
@@ -362,8 +398,37 @@ static void apply_pending_fixups()
     fixups.erase(write, fixups.end());
 }
 
+// Another section at the id is the occupant still leaving: the claim waits on it, and
+// the link's mismatch line would repeat every tick.
+static void retry_parked_spawns()
+{
+    xr_vector<ParkedWorldObjectSpawn>& parked = s_peer_level->parked_spawns;
+    for (size_t i = 0; i < parked.size(); )
+    {
+        const WorldObjectSpawn& spawn = parked[i].spawn;
+        const CSE_Abstract* existing = local_root(spawn.id);
+        if (existing && existing->s_name == spawn.section)
+            xrr_alife_teleport_heal(spawn.id, spawn.gvid, spawn.lvid, spawn.pos);
+        else if (spawn_world_object(spawn))
+        {
+            ++i;
+            continue;
+        }
+        parked.erase(parked.begin() + i);
+    }
+    if (!parked.empty() && s_peer_level->parked_wait_log.due(parked.front().since_ms))
+    {
+        const ParkedWorldObjectSpawn& oldest = parked.front();
+        string256 cause;
+        Msg("![xrRazom] WorldObject %u (%s) still waiting after %u s on %s (%u spawns waiting)",
+            u32(oldest.spawn.id), oldest.spawn.section.c_str(), (Device.dwTimeGlobal - oldest.since_ms) / 1000,
+            xrr_claim_wait_cause(oldest.spawn.id, cause), u32(parked.size()));
+    }
+}
+
 void xrr_world_objects_tick()
 {
+    retry_parked_spawns();
     apply_pending_fixups();
 }
 
@@ -374,25 +439,32 @@ void xrr_handle_world_object_spawn(XrrReader& rd)
     const u32 host_id = rd.r_u32();
     XrrStrView section = rd.r_str();
     XrrStrView visual  = rd.r_str();
-    const Fvector     pos  = rd.r_vec3();
-    const Fquaternion quat = rd.r_quat();
-    const u32 lvid = rd.r_u32();
-    const u16 gvid = rd.r_u16();
-    const u16 source_id  = rd.r_u16();
-    const u16 split_bone = rd.r_u16();
+    WorldObjectSpawn spawn;
+    spawn.pos        = rd.r_vec3();
+    spawn.quat       = rd.r_quat();
+    spawn.lvid       = rd.r_u32();
+    spawn.gvid       = rd.r_u16();
+    spawn.source_id  = rd.r_u16();
+    spawn.split_bone = rd.r_u16();
     if (!rd.good()) return;
 
     char sec_buf[128], vis_buf[256];
     xrr_copy_strview(sec_buf, section);
     xrr_copy_strview(vis_buf, visual);
+    spawn.id      = host_id < 0xFFFFu ? static_cast<u16>(host_id) : u16(-1);
+    spawn.section = sec_buf;
+    spawn.visual  = vis_buf;
 
-    if (try_link_existing_world_object(host_id, sec_buf))
+    xrr_world_objects_peer_forget(spawn.id);
+    if (try_link_existing_world_object(spawn.id, sec_buf))
     {
-        xrr_alife_teleport_heal(static_cast<u16>(host_id), gvid, lvid, pos);
+        xrr_alife_teleport_heal(spawn.id, spawn.gvid, spawn.lvid, spawn.pos);
         return;
     }
 
-    spawn_world_object(host_id, sec_buf, vis_buf, pos, quat, lvid, gvid, source_id, split_bone);
+    if (!spawn_world_object(spawn)) return;
+    s_peer_level->parked_spawns.push_back({ spawn, Device.dwTimeGlobal });
+    Msg("[xrRazom] WorldObject %u (%s) — id still being freed, parked", u32(spawn.id), sec_buf);
 }
 
 void xrr_handle_world_object_remove(XrrReader& rd)
@@ -400,6 +472,9 @@ void xrr_handle_world_object_remove(XrrReader& rd)
     const u32 host_id = rd.r_u32();
     XrrStrView wire_sec = rd.r_str();
     if (!rd.good()) return;
+
+    // Before the entity checks: a parked spawn has no entity at the id, or the occupant's.
+    xrr_world_objects_peer_forget(static_cast<u16>(host_id));
 
     char sec_buf[128];
     xrr_copy_strview(sec_buf, wire_sec);

@@ -117,9 +117,19 @@ return; "Last save" sends `SendPeerLoadLastSaveRequest()` (see [Saves](#saves)).
 1. **Peer:** the GNS connection comes up. The link's poll thread sends `HELLO` (protocol version,
    message-table fingerprint, config fingerprint and per-file manifest, task-ltx crc, world
    fingerprint, the persisted LAN id, nickname, mod version).
-2. **Host:** `xrr_on_hello_received` (`net/xrr_net_handshake.cpp`) handles it inline, at the pull, and
-   runs the checks below in order. A failed check closes the connection with a reason string, which
-   the peer's menu shows through `PendingError()`.
+2. **Host:** `xrr_on_hello_received` (`net/xrr_net_handshake.cpp`) takes it inline, at the pull, and
+   answers it only when it can serve the joiner from a live world that nothing is replacing †. The
+   answer is built from the live world (level, actor, PeerDb, id generator and leases), so
+   `hello_wait_reason` holds the `HELLO` while a host transition or a host save load is in flight
+   (`XrrHostTransition::settled` is false: phase `Transitioning` or `SaveLoading`), while there is no
+   live level, or under the test hook `xrr_test_hold_hello 1` (registered only under `-xrr_test` /
+   `-xrr_suite`). A held `HELLO` keeps its connection open and is logged `HELLO held: conn=… — <reason>`;
+   one per connection, a second replacing the first; the list has a session lifetime.
+   `xrr_release_held_hellos`, at the top of `XrrNetManager::pull_inbound_messages`, answers every held
+   one once the host can (`HELLO released: … the host's world is live`), ahead of anything its
+   connection sent since; `xrr_drop_held_hello`, in the disconnect drain, drops one whose connection
+   closed. The answer runs the checks below in order. A failed check closes the connection with a
+   reason string, which the peer's menu shows through `PendingError()`.
 3. **Host:** on success it adds the peer, creates or reuses its PeerDb record
    (`peer_db().ensure(nick, …)`, see [the nickname is the identity](#the-nickname-is-the-identity)),
    sends the MCM snapshot (`XrrMcmSync::send_snapshot`, see [the MCM overlay](#the-mcm-overlay)), then
@@ -503,8 +513,10 @@ and a peer's `PEER_LEVEL_REQUEST` (`xrr_level_handle_peer_request`) is refused t
 `PEER_SCREEN_MSG` kind 2 (`XRR_SCREEN_TRANSITION_WAIT`) with the waiting nickname, and
 `OnPeerScreenMsg` shows `st_xrr_transition_waiting` in the peer's own locale. A peer's load request is
 refused the same way, with kind 4 (below). The level request's other two refusals answer nothing: a
-second request while a transition is already in flight is carried by that transition's `LOAD_LEVEL` †,
-and a game vertex out of range is unreachable from an unmodified client. Both log on the host.
+request while a transition or a host save load is already in flight (`!XrrHostTransition::settled`,
+logged `level change or save load already in flight — dropped`) is carried by that transition's
+`LOAD_LEVEL`, or by the save load's `DETACH` †, and a game vertex out of range is unreachable from an
+unmodified client. Both log on the host.
 
 **`PEER_LIVE` is sent at the peer's first live tick.** `send_peer_live_if_settled` runs in
 `XrrNetManager::update`'s `game_live` block once per `set_game_loaded(true)`, when the gear restore has
@@ -580,6 +592,16 @@ every host load:
    loaded world's generator. The host's actor does not exist yet; `xrr_get_actor_pstor`
    (`xrr_core.script`) falls back to the loaded save's `game_object[0].pstor_all`, and the other
    collectors read the registry and PeerDb.
+
+**The save load has its own transition phase** †. Once `xrr_host_save_load_refused` lets a named load
+through, it runs `xrr_on_host_save_load` and then `XrrHostTransition::begin_save_load`, entering
+`SaveLoading`; the loaded world's first update (`on_level_live`) or session end returns it to `Steady`.
+The order matters: `xrr_on_host_save_load` sets the game loaded itself, which would end the phase at
+once. The phase cannot outlive a load that did not happen: the console load commands
+(`CCC_ALifeLoadFrom`, `CCC_LoadLastSave`, `console_commands.cpp`) vet the save before `M_LOAD_GAME` is
+sent, and past the gate `CLevel::ClientReceive` (`Level_network_messages.cpp`) always tears the world
+down, through a same-level `Game:QuickLoad` or otherwise `MakeReconnect`. While the phase holds, a
+`HELLO` is held and a `PEER_LEVEL_REQUEST` is dropped.
 
 A peer's "Load Last Save" (`handle_peer_load_last_save_request`, `net/xrr_net_rpc.cpp`) arms the menu
 block, runs `main_menu off`, then `load_last_save`.
@@ -1035,6 +1057,7 @@ left out.
 | `menu: 12 methods installed on ui_main_menu.main_menu` / `menu: injected btn_multiplayer into …` | both | The menu patch is in (the install line once per Lua VM) |
 | `config fingerprint: … (N files in manifest)` | both, at startup | Compare the file counts of two installs |
 | `HELLO accepted: peer_id=… nick=…` / `HELLO rejected: …` | host | The handshake verdict and which check failed |
+| `HELLO held: conn=… — <reason>` / `HELLO released: conn=… — …` | host | A joiner waited for a live world nothing was replacing, and when it was answered or dropped † |
 | `cfg-diff: DIFFERS …` / `cfg-diff vs <side>: N differ, …` | both | The files behind a config mismatch, and the summary |
 | `mcm authority: collected N keys (M skipped key_bind/cmd)` | host | The authored set at each level load |
 | `mcm authority: snapshot N keys → peer …` | host | The overlay went out before `OnPlayerConnected` |
@@ -1241,6 +1264,28 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 
 **Defects and risks**
 - **`register_player_dummy` is not idempotent** on rejoin or respawn.
+- † **A connect that starts during a long host load can time out.** The host accepts connections on its
+  main thread, so a connect begun while the host is on a load screen can hit the transport's
+  initial-connect timeout; the peer sees `Timed out attempting to connect`. A `HELLO` that arrives once
+  the connection is up is held, not lost.
+- † **The level-mismatch redirect re-mints the lease.** `handle_client_ready` (`net/xrr_rpc_join.cpp`,
+  `CLIENT_READY … on '<level>' but host is on '<level>' — redirect`) sends a `TRANSITION` `LOAD_LEVEL`
+  with no cut, whose `xrr_level_send_world_create` calls `xrr::idspace::host_mint_lease_inline`, which
+  first frees the peer's lease (`host_free_lease`). After a world swap that is unsafe: the peer's
+  cross-level transition keeps its old world, with entities at the freed ids. Inferred, not
+  established, which paths still reach it after a swap: a `CLIENT_READY` from a `fake_start` landing,
+  which `client_ready_passes_discard` lets through during a save load's `DETACH`, and a peer whose
+  redirected or cross-level boot lands on another level than the host's.
+- † **`-keep_lua` on the host leaves `SaveLoading` set after a same-level load.** A same-level load
+  rebuilds the Lua VM (`restart_all` → `script_engine().init()`, `alife_simulator.cpp`) unless the launch
+  has `-keep_lua`. Under that developer switch the VM survives with `_G.GameLoaded` set, so
+  `actor_on_first_update` never sets game-loaded again, the phase does not end, and every later
+  `HELLO` is held. A known limit of an unsupported switch; `xrr_level_on_host_save_load` never clears
+  game-loaded for the same reason.
+- † **The host's own scripted `change_level` between a save load's commit and its teardown** would take
+  the edge `SaveLoading → Transitioning`, which `XrrHostTransition::enter` does not allow: it asserts
+  (`xrr_phase_log`, with `xrr_phase_assert` at its default 1), or with the switch off logs `illegal
+  edge … taken`.
 - **A `PEER_LIVE` already in flight when the host sends a `LOAD_LEVEL` re-marks the peer live** †.
   Closing it needs a world epoch in `PEER_LIVE`, a payload change.
 - **A pstor key the host holds but the peer failed to apply is missing from the peer's baseline** †,

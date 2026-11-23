@@ -49,10 +49,11 @@ then lands instead of dropping.
 | creation-row park (`xrr::creationrows::peer_tick`, `sync/xrr_creation_rows.cpp`), `PARK_MS` 10 s | a parked parent, or an old client object leaving the id's slot | resolution is tested first. Exposed only when the wait is still pending at the first check after a frame over 10 s | none | expire only when the ms and a frame count have both passed |
 | mirror claim retry (`keep_retrying` in `MirrorRegistry::drain_pending_mirror_spawns`, `mirror/xrr_mirror_spawn.cpp`), `MIRROR_CLAIM_RETRY_MS` 5 s | the id claim; the same constant also bounds the client-slot wait before a mirror goes online | resolution is tested first. The queue feeds `MirrorRegistry::has_pending_spawns()`, the join load hold, which has no timeout: this deadline is the load screen's only escape from a claim that cannot succeed. The slot half onlines anyway on expiry | none | keep the claim deadline; expire the slot wait only when the ms and a frame count have both passed |
 
-The three parks are also covered by [xrr_network_architecture.md](../architecture/xrr_network_architecture.md)
-(C3, track D step 2), which is not built. The fixes above are local and do not conflict with it. Its
-"no deadline" for the row's park has to keep an escape for the claim that cannot succeed and for the
-load hold.
+[xrr_network_architecture.md](../architecture/xrr_network_architecture.md) (C3, track D step 2) took
+the creation-row and squad-row parks further than the fixes above: their deadlines are gone, because the
+claim now refuses the id that nothing frees, so a claim's wait is an occupant on its way out (an old
+client object that never leaves its slot is the one unbounded case, under Open). The mirror claim keeps its
+deadline as the load hold's escape (Built, below).
 
 ## Other deadlines at risk
 
@@ -101,13 +102,20 @@ The tables above describe the code before these changes.
 | `PendingRole` | resolution is tested first; `apply_remove_local` cancels a pending entry; one entry per id and spot. The TTL stays, and expires only after 30 s **and** 600 frames: the wire names no section and the creature row's release does not reach this file |
 | grenade phase 2 | waits while the server entity keeps the entry's section and while `xrr_client_spawn_queued` holds; otherwise expires after 2 s **and** 60 frames (unmeasured) and releases the entity. An entity gone or re-minted to another section drops the entry |
 | `s_pending_materialize` | no deadline. The drain drops an entry whose avatar is no longer that player's (`dummies().avatar_id`); `xrr_possession_drop_level_pending` clears it at world teardown; `xrr_avatar_gear_pending` reads the queue. An avatar that stays registered and never spawns waits with no log |
-| squad-row park | retries first, then drops an entry that parked again past 5 s |
-| creation-row park | expires after 10 s **and** 120 frames |
-| mirror slot wait | expires after 5 s **and** 30 frames; the claim half is unchanged |
+| the id claim (`xrr_claim_host_id`, `sync/xrr_mirror_map.cpp`) | an id taken with no server entity and no lease is refused at once, logged: the engine frees an id only with its entity (`xrServer::entity_Destroy`), so nothing in flight would free it. A Wait is now an occupant whose release is in flight, a client slot not yet clear, or no server |
+| squad-row park | no deadline †. It ends when the row lands or is refused, a newer row for the id arrives, the host releases the id (`squadrows::peer_forget`), or the peer world begins or the session ends; a local release of the occupant keeps it (`peer_forget_links`) |
+| creation-row park | no deadline †. It ends when the entry lands, its root is refused, the host releases its root (`creationrows::peer_forget`), or `worldseed::peer_drop_pending` runs. A child's wait holds the whole entry; a child released or refused is skipped; an `ITEM_STATE` for an id in the entry is held, baked into the entity before a spawn into an online parent, replayed when the entry lands and discarded when it ends without landing |
+| mirror claim retry | unchanged, 5 s: it is the escape of the join load hold (`MirrorRegistry::has_pending_spawns`). A stuck id no longer reaches it: the claim refuses it, and the entry drops at once |
+| mirror slot wait | expires after 5 s **and** 30 frames |
+| a creature's child row whose claim waits | was dropped; now parked as a creation-row entry with the rows under it (`MirrorRegistry::register_child_rows`), so it takes that park's bounds, held states and release handling †; it does not hold the load screen (`has_pending_spawns`) |
+| `WORLD_OBJECT_SPAWN` whose claim waits | was refused; now parks in `parked_spawns` (level lifetime, `sync/xrr_world_objects.cpp`) with no deadline †, retried each tick (`retry_parked_spawns`), ended by success, a refusal, `WORLD_OBJECT_REMOVE`, `STATIC_RELEASED` or a newer spawn for the id |
+| grenade phase 1 | a waiting claim is retried until 2 s **and** 60 frames have passed (`GRENADE_WAIT_MS`, `GRENADE_WAIT_FRAMES`) or the section's `destroy_time` has passed in real time, whichever is first (`MirrorRegistry::drain_grenades`), then the visual is dropped (`not claimed here in time`) †. The fuse bounds it because the host sends nothing when a detonated missile is released (`is_thrown_grenade_detonating`). Another object taking the id during the wait drops the entry; an `ITEM_REMOVE` for the host's id ends it (`drop_waiting_grenade`) |
+| the four parks with no deadline | each traces a long wait (`XrrParkWaitLog::due`, `sync/xrr_entity_release.cpp`): one line once its oldest entry has waited 10 s, then once a minute, naming what it waits on (`xrr_claim_wait_cause`); nothing is dropped for it † |
+| ground `ITEM_SPAWN` whose claim waits | was refused; now parks in `pending_ground` (level lifetime) with no deadline †, retried each tick, ended or retargeted by a later fact for the id |
 | `XRR_AWAIT_BUNDLE_MS` | 180 s |
 | `CLIENT_FLAGS_WAIT_FRAMES` | past its 600 online frames the entry keeps waiting only while `xrr_client_spawn_queued` holds, then drops |
 | `MOVE_WAIT_FRAMES`, `WINDOW_CREATE_WAIT_FRAMES`, `XRR_CREATION_PARENT_WAIT_FRAMES` | extended by a full window while `xrr_client_spawn_queued` holds (`CLevel::SpawnQueued`, which also sees the prefetch thread's batch). The move and window-create entries carry a section fingerprint; the window-create drop logs; the creation drop names its reason (`parent online, but no live client object` or `parent never came online`) |
-| `XRR_SEED_RETRY_FRAMES` | the count restarts while the fixture's creation row is parked |
+| `XRR_SEED_RETRY_FRAMES` | the count restarts while the fixture's creation row is parked, so the mutation waits as long as the row does |
 | `VERB_MOVED_OWN_TTL_MS` | replaced by `VERB_MOVED_OWN_FRAMES` 3 |
 
 ## Open
@@ -130,6 +138,14 @@ The tables above describe the code before these changes.
 - `xrr_client_spawn_queued` is defined in `sync/xrr_item_facts_peer.cpp` and called on the host too.
 - `FIXUP_WAIT_FRAMES`: its queue has no section fingerprint, so it does not take the spawn-queued hold.
 - `xrr_client_slots_clear` still uses `CLevel::PostponedSpawn`, which misses the prefetch thread's batch.
-- The grenade's first phase treats a claim that waits as a failure and drops the visual.
+- The parks with no deadline have no bound where their ending edge never comes: a creation entry whose
+  root gets no release message from the host (an online parentless non-item with no spawn id may be one,
+  not traced), and the online client-slot wait of a creation row, a ground spawn or a world object.
+  A creature's parked child row does not fingerprint its parent, so a creature id re-minted before
+  the next retry can take it. A squad squatter whose
+  release never completes is released again every few frames. Such a wait is no longer silent: its park
+  logs `still waiting after N s on <cause>` once a minute, but nothing ends it.
+- None of the parks above has been forced by hand in-game †. The console hooks for forcing them
+  (`xrr_test_claim_hold`, `xrr_test_reserve_id`, `xrr_test_free_id`) exist under the test switches.
 - The 2757 `parent never came online` lines come from older builds and cannot be split into real and
   expected; about half are `bolt` and `device_pda` created into offline NPCs.

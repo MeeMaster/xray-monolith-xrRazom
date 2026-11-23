@@ -554,6 +554,7 @@ void xrr_handle_static_released(XrrReader& rd)
         xrr_heli_forget(id);
         XrrPdaSync::forget_stash_object(id);
         xrr::squadrows::peer_forget(id);
+        xrr_world_objects_peer_forget(id);
 
         CSE_Abstract* se = ai().alife().objects().object(id, true);
         if (!se) continue;
@@ -582,7 +583,7 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     XrrPdaSync::forget_stash_object(static_cast<u16>(se->ID));
 
     if (xrr_peer_world())
-        xrr::squadrows::peer_forget(static_cast<u16>(se->ID));
+        xrr::squadrows::peer_forget_links(static_cast<u16>(se->ID));
     XrrHost* host = xrr_host();
     if (!host) return;
 

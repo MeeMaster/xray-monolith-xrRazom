@@ -40,6 +40,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_host_row.h"
+#include "../sync/xrr_creation_rows.h"
 #include "../sync/xrr_online_bulk.h"
 #include "../core/xrr_buf.h"
 #include "xrMessages.h"
@@ -57,8 +58,8 @@
 
 namespace
 {
-    // Nothing on a peer frees a reserved id with no entity and no lease, so a
-    // longer wait only holds the join load screen.
+    // A claim waits only on an occupant whose release is in flight. Still bounded:
+    // has_pending_spawns holds the join load screen with no timeout of its own.
     constexpr u32 MIRROR_CLAIM_RETRY_MS = 5000;
 
     // add_online brings each NPC's whole inventory onto the client, and an
@@ -69,8 +70,9 @@ namespace
     // in frames too: one long frame must not use it up.
     constexpr u32 MIRROR_SLOTS_WAIT_FRAMES = 30;
 
-    // Covers the peer copy's a-life switch online (spawn_item only registers it); the
-    // spawn prefetch is waited on separately. Unmeasured.
+    // Each phase's bound: the id's old occupant leaving, then the peer copy's a-life
+    // switch online (spawn_item only registers it); the spawn prefetch is waited on
+    // separately. Unmeasured.
     constexpr u32 GRENADE_WAIT_MS     = 2000;
     constexpr u32 GRENADE_WAIT_FRAMES = 60;
 }
@@ -259,7 +261,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(XrrNetManager& net, u64 inbound
         if (!entry.claim_retry_since_ms)
         {
             entry.claim_retry_since_ms = now;
-            Msg("[xrRazom][idspace] mirror claim waiting: host=%u sec=%s — id reserved locally",
+            Msg("[xrRazom][idspace] mirror claim waiting: host=%u sec=%s — the local occupant is still being released",
                 entry.host_id, entry.section.c_str());
             return true;
         }
@@ -267,7 +269,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(XrrNetManager& net, u64 inbound
             return true;
 
         const CSE_Abstract* occ = xrr_server_entity(u16(entry.host_id));
-        Msg("![xrRazom][idspace] mirror claim gave up: host=%u sec=%s — id still reserved after "
+        Msg("![xrRazom][idspace] mirror claim gave up: host=%u sec=%s — id still being freed after "
             "%u ms (occupant %s), entry dropped", entry.host_id, entry.section.c_str(),
             now - entry.claim_retry_since_ms, occ ? occ->s_name.c_str() : "none");
         return false;
@@ -567,8 +569,14 @@ XrrRowsApply MirrorRegistry::apply_creature_rows(XrrReader& rd, PendingMirrorSpa
     // A row is at least 7 bytes: a garbage count must not size the allocation.
     if (!count || count > rd.remaining() / 7) return XrrRowsApply::Malformed;
     xr_vector<XrrHostRow> rows(count);
-    for (XrrHostRow& row : rows)
-        if (!xrr_host_row_read(rd, row)) return XrrRowsApply::Malformed;
+    // Each row's first byte, then the last row's end.
+    xr_vector<const u8*> row_bytes(count + 1u);
+    for (size_t i = 0; i < count; ++i)
+    {
+        row_bytes[i] = rd.cursor;
+        if (!xrr_host_row_read(rd, rows[i])) return XrrRowsApply::Malformed;
+    }
+    row_bytes[count] = rd.cursor;
     if (!out.read_tail(rd)) return XrrRowsApply::Malformed;
 
     const CALifeSimulator* ca = ai().get_alife();
@@ -627,7 +635,7 @@ XrrRowsApply MirrorRegistry::apply_creature_rows(XrrReader& rd, PendingMirrorSpa
             {
                 xrr_host_row_discard(root);
                 if (!rec->m_bOnline)
-                    refresh_from_rows(alife, rec, rows, alive);
+                    refresh_from_rows(alife, rec, rows, row_bytes, alive);
                 return XrrRowsApply::Enqueue;
             }
             Msg("![xrRazom][rows] creature row id=%u sec=%s: the record here is another creature (%s) — torn down",
@@ -646,34 +654,79 @@ XrrRowsApply MirrorRegistry::apply_creature_rows(XrrReader& rd, PendingMirrorSpa
 
     xr_set<u16> kept;
     kept.insert(id);
-    u32 children = 0, dropped = 0;
-    for (size_t i = 1; i < rows.size(); ++i)
-    {
-        CSE_ALifeDynamicObject* child = xrr_host_row_create(rows[i]);
-        pcstr why = !child ? "unreadable"
-                  : !kept.count(static_cast<u16>(child->ID_Parent)) ? "parent not registered"
-                  : register_row(alife, child, /*root*/ false);
-        if (why)
-        {
-            if (s_row_drop_lines++ < ROW_DROP_LINES)
-                Msg("![xrRazom][rows] creature %u: child row id=%u %s not registered — %s", u32(id),
-                    u32(rows[i].id), child ? child->s_name.c_str() : "?", why);
-            if (child) xrr_host_row_discard(child);
-            ++dropped;
-            continue;
-        }
-        kept.insert(static_cast<u16>(child->ID));
-        xrr_host_row_store_blob(static_cast<u16>(child->ID), rows[i].blob);
-        ++children;
-    }
-    Msg("[xrRazom][rows] creature created: id=%u sec=%s %s, %u children (%u dropped)",
-        u32(id), out.section.c_str(), alive ? "alive" : "dead", children, dropped);
+    const ChildRowCounts children = register_child_rows(alife, id, rows, row_bytes, kept);
+    Msg("[xrRazom][rows] creature created: id=%u sec=%s %s, %u children (%u dropped, %u parked)",
+        u32(id), out.section.c_str(), alive ? "alive" : "dead", children.registered, children.dropped,
+        children.parked);
     xrr::squadrows::peer_member_registered(id);
     return XrrRowsApply::Enqueue;
 }
 
+MirrorRegistry::ChildRowCounts MirrorRegistry::register_child_rows(CALifeSimulator* alife, u16 creature,
+    const xr_vector<XrrHostRow>& rows, const xr_vector<const u8*>& row_bytes, xr_set<u16>& held)
+{
+    ChildRowCounts counts;
+    xr_vector<xr_vector<size_t>> parked;   // row indices, the waiting child first
+    xr_map<u16, size_t> parked_under;      // row id -> its entry in `parked`
+    for (size_t i = 1; i < rows.size(); ++i)
+    {
+        if (held.count(rows[i].id)) continue;
+        CSE_ALifeDynamicObject* child = xrr_host_row_create(rows[i]);
+        const auto under = child ? parked_under.find(static_cast<u16>(child->ID_Parent)) : parked_under.end();
+        if (under != parked_under.end())
+        {
+            parked[under->second].push_back(i);
+            parked_under[rows[i].id] = under->second;
+            xrr_host_row_discard(child);
+            continue;
+        }
+        pcstr why = !child ? "unreadable"
+                  : !held.count(static_cast<u16>(child->ID_Parent)) ? "parent not registered"
+                  : register_row(alife, child, /*root*/ false);
+        if (!why)
+        {
+            held.insert(rows[i].id);
+            xrr_host_row_store_blob(rows[i].id, rows[i].blob);
+            ++counts.registered;
+            continue;
+        }
+        const bool waits = child && xrr_host_row_claim_waits(why);
+        if (s_row_drop_lines++ < ROW_DROP_LINES)
+            Msg("![xrRazom][rows] creature %u: child row id=%u %s not registered — %s%s", u32(creature),
+                u32(rows[i].id), child ? child->s_name.c_str() : "?", why,
+                waits ? "; parked as a creation row" : "");
+        if (child) xrr_host_row_discard(child);
+        if (!waits)
+        {
+            ++counts.dropped;
+            continue;
+        }
+        parked_under[rows[i].id] = parked.size();
+        parked.emplace_back();
+        parked.back().push_back(i);
+    }
+    if (parked.empty()) return counts;
+
+    // The creation-row park lands each into this creature whether it is offline or
+    // online by then, holds the item facts naming it, and ends it with a release.
+    XrrWriter entries;
+    entries.w_u16(u16(parked.size()));
+    for (const xr_vector<size_t>& subtree : parked)
+    {
+        entries.w_u16(u16(subtree.size()));
+        for (const size_t i : subtree)
+            entries.buf.insert(entries.buf.end(), row_bytes[i], row_bytes[i + 1]);
+        entries.buf.insert(entries.buf.end(), subtree.size(), u8(0));   // creature rows carry no client flags
+        counts.parked += u32(subtree.size());
+    }
+    XrrReader rd(entries.buf.data(), entries.buf.size());
+    xrr::creationrows::peer_handle(rd);
+    return counts;
+}
+
 void MirrorRegistry::refresh_from_rows(CALifeSimulator* alife, CSE_ALifeDynamicObject* rec,
-                                       const xr_vector<XrrHostRow>& rows, bool alive)
+                                       const xr_vector<XrrHostRow>& rows,
+                                       const xr_vector<const u8*>& row_bytes, bool alive)
 {
     const u16 id = static_cast<u16>(rec->ID);
     // The vertex stays the registry's; reonline_mirror teleports to the row's pose.
@@ -692,7 +745,7 @@ void MirrorRegistry::refresh_from_rows(CALifeSimulator* alife, CSE_ALifeDynamicO
         wanted[rows[i].id] = &rows[i];
 
     const CALifeSimulator* ca = alife;
-    u32 kept_n = 0, released = 0, registered = 0, dropped = 0;
+    u32 kept_n = 0, released = 0;
     xr_set<u16> present;
     present.insert(id);
     const xr_vector<ALife::_OBJECT_ID> had = rec->children;
@@ -711,32 +764,14 @@ void MirrorRegistry::refresh_from_rows(CALifeSimulator* alife, CSE_ALifeDynamicO
         xrr_release_entity(static_cast<u16>(child_id));
         ++released;
     }
-    for (size_t i = 1; i < rows.size(); ++i)
-    {
-        if (present.count(rows[i].id)) continue;
-        CSE_ALifeDynamicObject* child = xrr_host_row_create(rows[i]);
-        pcstr why = !child ? "unreadable"
-                  : !present.count(static_cast<u16>(child->ID_Parent)) ? "parent not registered"
-                  : register_row(alife, child, /*root*/ false);
-        if (why)
-        {
-            if (s_row_drop_lines++ < ROW_DROP_LINES)
-                Msg("![xrRazom][rows] creature %u: child row id=%u %s not registered — %s", u32(id),
-                    u32(rows[i].id), child ? child->s_name.c_str() : "?", why);
-            if (child) xrr_host_row_discard(child);
-            ++dropped;
-            continue;
-        }
-        present.insert(static_cast<u16>(child->ID));
-        xrr_host_row_store_blob(static_cast<u16>(child->ID), rows[i].blob);
-        ++registered;
-    }
+    const ChildRowCounts children = register_child_rows(alife, id, rows, row_bytes, present);
 
     if (!alive)
         on_mirror_died(id);
 
-    Msg("[xrRazom][rows] creature refreshed: id=%u sec=%s %s, children kept=%u registered=%u released=%u dropped=%u",
-        u32(id), rec->s_name.c_str(), alive ? "alive" : "dead", kept_n, registered, released, dropped);
+    Msg("[xrRazom][rows] creature refreshed: id=%u sec=%s %s, children kept=%u registered=%u released=%u "
+        "dropped=%u parked=%u", u32(id), rec->s_name.c_str(), alive ? "alive" : "dead", kept_n,
+        children.registered, released, children.dropped, children.parked);
 }
 
 void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 id, u64 inbound_netid)
@@ -959,8 +994,21 @@ void MirrorRegistry::drain_grenades(const std::function<void(CObject* obj, u16 i
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
+    const auto waited_out = [](const PendingPeerGrenade& grenade)
+    {
+        return Device.dwTimeGlobal - grenade.since_ms > GRENADE_WAIT_MS
+            && Device.dwFrame - grenade.since_frame > GRENADE_WAIT_FRAMES;
+    };
+    // The host releases a detonated missile without a word to peers, so its fuse is the
+    // only sign that the host's id is free to re-mint. Real time: the fuse ignores frames.
+    const auto past_fuse = [](const PendingPeerGrenade& grenade)
+    {
+        const u32 fuse_ms = READ_IF_EXISTS(pSettings, r_u32, grenade.section.c_str(), "destroy_time", GRENADE_WAIT_MS);
+        return Device.dwTimeGlobal - grenade.since_ms >= fuse_ms;
+    };
+
     auto it = std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
-        [this, alife, &expired, &on_thrown](PendingPeerGrenade& grenade)
+        [this, alife, &expired, &on_thrown, &waited_out, &past_fuse](PendingPeerGrenade& grenade)
         {
             // Peers only (the host pre-fills entity_id). The copy flies at the host's
             // id or not at all: its damage is the host's either way.
@@ -968,11 +1016,36 @@ void MirrorRegistry::drain_grenades(const std::function<void(CObject* obj, u16 i
             {
                 const u16 id = u16(grenade.host_grenade_id);
                 const bool named = grenade.host_grenade_id != 0 && grenade.host_grenade_id < 0xFFFFu;
-                if (!named || xrr_claim_host_id(id, grenade.section.c_str(), "grenade", /*spawns_online=*/true)
-                                  != XrrIdClaim::Claimed)
+                // The first try's occupant left inline, so one found on a retry arrived
+                // since, maybe the host's re-mint: the claim would evict it as stale.
+                const CSE_Abstract* arrival = grenade.since_ms ? xrr_server_entity(id) : nullptr;
+                if (arrival && !xrr_release_in_flight(id))
                 {
-                    Msg("![xrRazom][grenade] host id %u (%s) not claimed here — no visual",
-                        grenade.host_grenade_id, grenade.section.c_str());
+                    Msg("![xrRazom][grenade] host id %u (%s) taken here by %s while waiting — no visual",
+                        grenade.host_grenade_id, grenade.section.c_str(), arrival->s_name.c_str());
+                    return true;
+                }
+                const XrrIdClaim claim = named
+                    ? xrr_claim_host_id(id, grenade.section.c_str(), "grenade", /*spawns_online=*/true)
+                    : XrrIdClaim::Refused;
+                if (claim == XrrIdClaim::Wait)
+                {
+                    if (!grenade.since_ms)
+                    {
+                        grenade.since_ms    = Device.dwTimeGlobal;
+                        grenade.since_frame = Device.dwFrame;
+                        Msg("[xrRazom][grenade] host id %u (%s) still being freed here — waiting",
+                            grenade.host_grenade_id, grenade.section.c_str());
+                        return false;
+                    }
+                    if (!waited_out(grenade) && !past_fuse(grenade))
+                        return false;
+                }
+                if (claim != XrrIdClaim::Claimed)
+                {
+                    Msg("![xrRazom][grenade] host id %u (%s) not claimed here%s — no visual",
+                        grenade.host_grenade_id, grenade.section.c_str(),
+                        claim == XrrIdClaim::Wait ? " in time" : "");
                     return true;
                 }
                 CSE_Abstract* se = alife->spawn_item(grenade.section.c_str(), grenade.pos, grenade.lvid, grenade.gvid, u16(-1), true, id);
@@ -1001,8 +1074,7 @@ void MirrorRegistry::drain_grenades(const std::function<void(CObject* obj, u16 i
                     return true;
                 }
                 if (xrr_client_spawn_queued(grenade.entity_id)) return false;
-                if (Device.dwTimeGlobal - grenade.since_ms > GRENADE_WAIT_MS
-                    && Device.dwFrame - grenade.since_frame > GRENADE_WAIT_FRAMES)
+                if (waited_out(grenade))
                 {
                     Msg("![xrRazom] PeerGrenade timeout: entity=%u sec=%s — released",
                         grenade.entity_id, grenade.section.c_str());
@@ -1027,6 +1099,16 @@ void MirrorRegistry::drain_grenades(const std::function<void(CObject* obj, u16 i
         });
 
     m_pending_grenades.erase(it, m_pending_grenades.end());
+}
+
+void MirrorRegistry::drop_waiting_grenade(u32 host_id)
+{
+    m_pending_grenades.erase(std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
+        [host_id](const PendingPeerGrenade& grenade)
+        {
+            return grenade.entity_id == 0 && grenade.host_grenade_id == host_id;
+        }),
+        m_pending_grenades.end());
 }
 
 void MirrorRegistry::drain_pending_grenades(XrrHost& host)
