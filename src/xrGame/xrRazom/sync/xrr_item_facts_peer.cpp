@@ -137,6 +137,7 @@ struct PendingGroundSpawn
 {
     XrrItemSnapshot  snap;
     XrrItemPlacement pl;
+    u32              since_ms = 0;
 };
 
 struct PeerItemFactsLevelState
@@ -146,6 +147,7 @@ struct PeerItemFactsLevelState
     xr_vector<PendingParentedSpawn> pending_parented;
     xr_vector<PendingGroundSpawn>   pending_ground;
     xr_vector<PendingMove>          pending_moves;
+    XrrParkWaitLog                  ground_wait_log;
     u32 move_defer_lines   = 0;
     u32 move_unknown_lines = 0;
 };
@@ -404,9 +406,12 @@ u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& p
     if (!waits) return id;
 
     if (PendingGroundSpawn* parked = parked_ground_spawn(snap.item_id))
-        *parked = { snap, pl };
+    {
+        parked->snap = snap;
+        parked->pl   = pl;
+    }
     else
-        s_peer_level->pending_ground.push_back({ snap, pl });
+        s_peer_level->pending_ground.push_back({ snap, pl, Device.dwTimeGlobal });
     Msg("[xrRazom] ItemSpawn: id=%u sec=%s on the ground — id still being freed, parked",
         u32(snap.item_id), snap.section.c_str());
     return u16(-1);
@@ -854,6 +859,7 @@ void xrr_handle_item_remove(XrrDown& down)
     xrr::creationrows::peer_forget(item_id);
     XrrPdaSync::forget_stash_object(item_id);
     drop_parked_spawn(item_id);
+    down.peer.net.mirrors().drop_waiting_grenade(item_id);
 
     CSE_Abstract* se = fact_entity(item_id);
     if (!se) return;
@@ -895,8 +901,8 @@ void xrr_handle_item_state(XrrReader& rd)
     PeerInventoryItem diff{};
     if (!xrr_read_inv_fields(rd, field_mask, diff)) return;
 
-    // A parked ground spawn or creation row is the id's newest fact, so it wins over an
-    // entity still at the id: that is the old tenant on its way out.
+    // A parked ground spawn is the id's newest fact, so it wins over an entity still at
+    // the id: that is the old tenant on its way out.
     if ((!fact_entity(item_id) || parked_ground_spawn(item_id))
         && merge_into_parked(item_id, field_mask, diff))
     {
@@ -1000,13 +1006,14 @@ void xrr_item_facts_peer_tick()
         return true;
     });
 
-    // An entity at the id gets the link, as on the first try; with none, the link would
-    // only count a miss every tick.
+    // Only an entity of the spawn's own section gets the link: another section is the
+    // occupant still leaving, and the link would log its mismatch every tick.
     xr_vector<PendingGroundSpawn>& ground = s_peer_level->pending_ground;
     for (size_t i = 0; i < ground.size(); )
     {
         bool waits = false;
-        const u16 id = fact_entity(ground[i].snap.item_id)
+        const CSE_Abstract* occupant = fact_entity(ground[i].snap.item_id);
+        const u16 id = occupant && !xr_strcmp(occupant->s_name.c_str(), ground[i].snap.section.c_str())
             ? place_ground_copy(ground[i].snap, ground[i].pl, waits)
             : spawn_ground_copy(ground[i].snap, ground[i].pl, waits);
         if (waits) { ++i; continue; }
@@ -1014,6 +1021,14 @@ void xrr_item_facts_peer_tick()
         const XrrItemSnapshot snap = std::move(ground[i].snap);
         ground.erase(ground.begin() + i);
         if (id != u16(-1)) xrr_defer_item_props(id, snap);
+    }
+    if (!ground.empty() && s_peer_level->ground_wait_log.due(ground.front().since_ms))
+    {
+        const PendingGroundSpawn& oldest = ground.front();
+        string256 cause;
+        Msg("![xrRazom] ItemSpawn: id=%u sec=%s still waiting after %u s on %s (%u ground spawns waiting)",
+            u32(oldest.snap.item_id), oldest.snap.section.c_str(), (Device.dwTimeGlobal - oldest.since_ms) / 1000,
+            xrr_claim_wait_cause(oldest.snap.item_id, cause), u32(ground.size()));
     }
 
     xrr_drain_deferred(s_peer_level->pending_moves, "item-move", [](PendingMove& pending, bool last)

@@ -1,14 +1,15 @@
 -- Host + peer: the peer's squad-row park, held open by xrr_test_claim_hold on the squad
 -- section. Run with -Peer. Before each case the peer holds; the host then spawns a squad
 -- beside both players and waits for its own "squad sent" line.
---   park      the row held for over 6 s of half-second frames lands, every member linked
+--   park      the row held for over 11 s of half-second frames lands, every member linked,
+--             and the park's still-waiting trace logged exactly one line for it, at 10 s or later
 --   newer     a member dies while the row is held: the newer row lands, survivors only
 --   released  the host removes the squad while its row is held: it never lands
 local PHASE  = "xrr_srp_phase"    -- host -> peer: "<name>|<payload>"
 local RESULT = "xrr_srp_result"   -- peer -> host: "<name>|ok" or "<name>|fail"
 local SQUAD_SECTION = "stalker_sim_squad_novice_3_4"
--- A park that gave up after 5 s fails the park case.
-local HOLD_MS  = 6500
+-- A park that gave up after 5 s fails the park case; the trace's first line comes at 10 s.
+local HOLD_MS  = 11500
 local BURN_MS  = 500
 local ABSENT_MS = 3000
 
@@ -77,6 +78,14 @@ local function wait_count(t, from, needle, want, sec, what)
     local deadline = time_global() + sec * 1000
     while count_since(log_lines(t), from, needle) < want do
         if time_global() > deadline then t.fail("no log line: " .. what) end
+    end
+end
+
+-- The "<n> s" wait of the first line after `from` that starts with `prefix`.
+local function first_wait_s(lines, from, prefix)
+    for i = from + 1, #lines do
+        local at = lines[i]:find(prefix, 1, true)
+        if at then return tonumber(lines[i]:match("^(%d+) s", at + #prefix)) end
     end
 end
 
@@ -258,13 +267,20 @@ return {
             end, 30, "the squad landed with " .. #members .. " members")
         end
 
-        hold()
         do
+            local mark = hold()
             local sid, members = parse(peer_wait_phase(t, "park"))
             local frames = 0
             local ok = absent_for(t, sid, HOLD_MS, function() burn(BURN_MS) frames = frames + 1 end, "the slow hold")
             t.log("park: held " .. HOLD_MS .. " ms in " .. frames .. " frames")
             ok = t.check(ok, "park: no squad at the id while held") and ok
+            -- The row waits from its arrival, before this phase: 10 s have passed by now.
+            local lines = log_lines(t)
+            local prefix = "[xrRazom][rows] squad row id=" .. sid .. " sec=" .. SQUAD_SECTION .. " still waiting after "
+            local waiting, after_s = count_since(lines, mark, prefix), first_wait_s(lines, mark, prefix)
+            ok = t.check(waiting == 1 and after_s ~= nil and after_s >= 10,
+                "park: the still-waiting trace logged one line for the row, at 10 s or later",
+                waiting .. " lines, the first after " .. tostring(after_s) .. " s") and ok
             t.cmd("xrr_test_claim_hold off")
             landed(sid, members)
             ok = check_linked(t, sid, members, "park") and ok

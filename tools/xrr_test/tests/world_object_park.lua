@@ -4,12 +4,16 @@
 -- edge sends a WORLD_OBJECT_SPAWN (xrr_on_world_object_online).
 --   land    the parked spawn lands at the host's id near the host's pose once the hold
 --           clears, not before
+--   long    held 11 s from its parked line: the park's still-waiting trace logged exactly
+--           one line for it, at 10 s or later, and it still lands once the hold clears
 --   remove  a WORLD_OBJECT_REMOVE while parked ends the park: the prop never lands
 local PHASE  = "xrr_wop_phase"    -- host -> peer: "<name>|<payload>"
 local RESULT = "xrr_wop_result"   -- peer -> host: "<name>|ok" or "<name>|fail"
 local PROP = "bidon"
 local NOT_SAVE = 8                -- CSE_PHSkeleton::flNotSave
 local ABSENT_MS = 3000
+-- Past the trace's first line at 10 s, well short of its repeat a minute later.
+local LONG_HOLD_MS = 11000
 
 local function obj(id) return id and level.object_by_id(id) end
 
@@ -63,6 +67,19 @@ local function wait_logged(t, from, sec, what, ...)
     while not logged_since(log_lines(t), from, ...) do
         if time_global() > deadline then t.fail("no log line: " .. what) end
     end
+end
+
+-- The lines after `from` that start with `prefix`, and the first one's "<n> s" wait.
+local function waiting_lines(lines, from, prefix)
+    local count, first = 0, nil
+    for i = from + 1, #lines do
+        local at = lines[i]:find(prefix, 1, true)
+        if at then
+            count = count + 1
+            first = first or tonumber(lines[i]:match("^(%d+) s", at + #prefix))
+        end
+    end
+    return count, first
 end
 
 -- Host
@@ -158,6 +175,11 @@ return {
         local pos = obj(prop):position()
         host_phase(t, nick, "land", string.format("%d|%f,%f,%f", prop, pos.x, pos.y, pos.z), 90)
 
+        -- long
+        host_phase(t, nick, "hold")
+        local waiting = place_prop(-80)
+        host_phase(t, nick, "long", tostring(waiting), 90)
+
         -- remove
         host_phase(t, nick, "hold")
         local doomed = place_prop(40)
@@ -201,6 +223,26 @@ return {
             local distance = t.flat_distance(copy:position(), host_pos)
             ok = t.check(distance < 3, "land: the copy is at the host's pose", string.format("%.1f m", distance)) and ok
             peer_report("land", ok)
+        end
+
+        hold()
+        do
+            local prop = tonumber(peer_wait_phase(t, "long"))
+            -- The park's clock starts at its parked line, so the hold counts from seeing it.
+            wait_logged(t, mark, 10, "the parked spawn", parked_line(prop))
+            local ok = t.check(absent_for(t, LONG_HOLD_MS, function() return prop_here(prop) end, "the long hold"),
+                "long: no copy while held")
+            local waiting, after_s = waiting_lines(log_lines(t), mark,
+                "[xrRazom] WorldObject " .. prop .. " (" .. PROP .. ") still waiting after ")
+            ok = t.check(waiting == 1 and after_s ~= nil and after_s >= 10,
+                "long: the still-waiting trace logged one line for the prop, at 10 s or later",
+                waiting .. " lines, the first after " .. tostring(after_s) .. " s") and ok
+            t.cmd("xrr_test_claim_hold off")
+            t.wait_until(function() return obj(prop) ~= nil end, 15, "the long-held prop landed")
+            local copy = obj(prop)
+            ok = t.check(copy:section() == PROP and copy:parent() == nil, "long: the copy stands free at the host's id",
+                copy:section()) and ok
+            peer_report("long", ok)
         end
 
         hold()

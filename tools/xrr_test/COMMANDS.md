@@ -107,7 +107,7 @@ have them and a normal launch does not. They act on the peer's claim of a host i
 
 | Command | Role | Effect |
 | --- | --- | --- |
-| `t.cmd("xrr_test_claim_hold <section>")` / `<id>` | P | While set, every claim of that section, or of that one id, returns Wait. A site with a park holds the row: creation rows, an NPC's child rows (parked as creation rows), squad rows, ground and parented `ITEM_SPAWN`, `WORLD_OBJECT_SPAWN`, gifts. A grenade's copy waits 2 s and 60 frames, then is dropped. Hold only a section the test alone creates. A bare number is an id. One slot, replaced by each call and kept across world loads. Logs `claim hold on <arg>`. |
+| `t.cmd("xrr_test_claim_hold <section>")` / `<id>` | P | While set, every claim of that section, or of that one id, returns Wait. A site with a park holds the row: creation rows, an NPC's child rows (parked as creation rows), squad rows, ground and parented `ITEM_SPAWN`, `WORLD_OBJECT_SPAWN`, gifts. A grenade's copy waits 2 s and 60 frames, or until its section's `destroy_time` has passed in real time if that comes first, then is dropped. Hold only a section the test alone creates. A bare number is an id. One slot, replaced by each call and kept across world loads. Logs `claim hold on <arg>`. |
 | `t.cmd("xrr_test_claim_hold off")` | P | Clears it; the parks retry on their next tick. Logs `claim hold off`. |
 | `t.cmd("xrr_test_reserve_id <id>")` | P | Takes a free id in the generator with no entity behind it. Logs `id=<id> reserved`, or `reserve id=<id> refused` when the id is taken. |
 | `t.cmd("xrr_test_free_id <id>")` | P | Gives it back. Refused (`free id=<id> refused`) for a free id, one an entity wears, or one in this peer's lease pool: an unchecked free corrupts the generator. |

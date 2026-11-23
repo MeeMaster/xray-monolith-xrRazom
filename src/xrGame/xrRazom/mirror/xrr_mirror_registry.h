@@ -273,6 +273,8 @@ public:
     // drain. Registers a non-avatar entry's mirror; a Drop is not queued.
     void enqueue_spawn  (PendingMirrorSpawn  entry);
     void enqueue_grenade(PendingPeerGrenade  grenade) { m_pending_grenades.push_back(std::move(grenade)); }
+    // The host released host_id: a throw not yet copied here would fly a missile that is gone.
+    void drop_waiting_grenade(u32 host_id);
 
     // Dispatch only, at an XRR_ONLINE_ROWS entry past its kind byte: creates the
     // creature's record from its rows, or refreshes the offline one kept since its

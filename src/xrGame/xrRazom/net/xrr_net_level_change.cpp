@@ -854,8 +854,8 @@ void xrr_level_on_host_save_load(pcstr save_name)
         host->net.get_player_manager()->clear_world(peer.netid);
     }
 
-    // Never set game_loaded false here: a same-level QuickLoad never fires
-    // actor_on_first_update, so dispatch would stay gated forever.
+    // Never set game_loaded false here: under -keep_lua the load keeps the Lua VM, and
+    // _G.GameLoaded stops actor_on_first_update from ever setting it true again.
     host->net.set_game_loaded(true);
 
     // Rerun once the load has restored its ids; idempotent.

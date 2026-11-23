@@ -525,9 +525,21 @@ Every `se_save_var` write in a session reaches the other machines through one se
 
 The host sends no `ITEM_STATE`, this one or any other, for an item whose announcing fact is still
 queued or has yet to go out (`item_state_target`, `sync/xrr_item_facts_host.cpp`): a queued creation row
-or creation fact (`creation_queued`), or a free-standing item the rows do not carry and whose client
-object does not exist yet (`unannounced_ground_item`) †. Such an item reaches peers only as the
-`ITEM_SPAWN` at its online edge (`xrr_on_world_item_online`), and that snapshot carries its se data.
+or creation fact (`creation_queued`), or a free-standing item the rows do not carry that is
+unannounced: not yet sent to peers as a ground `ITEM_SPAWN` and with no client object
+(`unannounced_ground_item`) †. Such an item reaches peers as the ground `ITEM_SPAWN` at its online edge
+(`xrr_on_world_item_online`), and that snapshot carries its se data. "Sent" is a per-level set,
+`announced_ground` (`HostItemFactsLevelState`): `broadcast_item_spawn_to` adds an item it sends with a
+ground parent, `xrr_on_world_item_online` adds one whose spawn was announced elsewhere
+(`spawn_announced_elsewhere`), and `xrr_on_world_item_destroy`, `xrr_on_host_alife_item_release` and
+the level's end remove it.
+
+**Peers keep their copy of a ground item across the host's offline switch.** The engine's offline
+switch destroys the object through `xrServer::Perform_destroy` (`xrServer_sls_clear.cpp`), which
+broadcasts `GE_DESTROY` itself and never enters `xrServer::Process_event_destroy`, where
+`xrr_on_server_object_destroy` hooks `xrr_on_world_item_destroy`. So no `ITEM_REMOVE` goes out at the
+host's offline edge ([alife-objects-ids.md](../engine/alife-objects-ids.md#release-and-destroy)), and an
+announced item stays announced while it is offline: its state keeps going to the peers' copy.
 
 ### Parts
 
@@ -1272,11 +1284,18 @@ Ids:
   load (up to 8 lines), and nothing removes the record.
 - **The census samples only at session start**, so the id budget during a long session is not logged.
 - **A peer grenade's copy whose claim waits** is retried until 2 s and 60 frames have both passed
-  (`GRENADE_WAIT_MS`, `GRENADE_WAIT_FRAMES`, `MirrorRegistry::drain_grenades`), then shows no visual
-  (`not claimed here in time — no visual`) †; the damage is the host's either way.
-- † **An unsaved ground item going offline on the host:** whether it sends a remove was not traced. If it
-  does not, state changed while it is offline is withheld (`unannounced_ground_item`) and dropped until
-  its next online `ITEM_SPAWN`.
+  (`GRENADE_WAIT_MS`, `GRENADE_WAIT_FRAMES`) or the section's `destroy_time` has passed in real time,
+  whichever comes first (`MirrorRegistry::drain_grenades`), then shows no visual (`not claimed here in
+  time — no visual`) †; the damage is the host's either way. The fuse is the bound because the host says
+  nothing to peers when a detonated missile is released: `xrr_on_world_item_destroy` skips one
+  (`is_thrown_grenade_detonating`), so the host's id may be re-minted after the fuse. A copy whose id is
+  taken by another object during the wait (one not being released) is dropped, `taken here by … while
+  waiting — no visual`, so the claim never evicts what may be the host's re-mint; an `ITEM_REMOVE` for
+  the host's id ends a waiting copy (`MirrorRegistry::drop_waiting_grenade`, from
+  `xrr_handle_item_remove`). A copy that lands late still gets a fresh full fuse from
+  `peer_activate_throw` †.
+- † **A re-announced ground item's se data is merged, not replaced,** on a copy the peer already holds, so
+  a key the host deleted survives.
 - † **The item-parts resync queue is keyed by id alone** (`xrr_enqueue_parts_resync`), so a mark left by an
   id's previous tenant may fire on the new one. Not verified.
 - **A peer mint before the first grant logs nothing**: `xrr_lease_draw` returns no id silently and the

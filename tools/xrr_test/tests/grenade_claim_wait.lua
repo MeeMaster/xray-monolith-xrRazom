@@ -3,12 +3,20 @@
 -- grenade's section. Run with -Peer. The host throws a smoke grenade, which does no damage.
 --   land  the hold clears inside the wait: the copy flies at the host's id, not before
 --   late  the hold outlasts the 2 s and 60 frames: the copy never appears
+--   blast the peer runs slow frames, so 60 of them outlast the section's destroy_time: the
+--         wait gives up at the fuse, the hold clears under 60 frames, and no copy appears
+--         through the host's release of its missile and 3 s after
 local PHASE  = "xrr_gcw_phase"    -- host -> peer: "<name>|<payload>"
 local RESULT = "xrr_gcw_result"   -- peer -> host: "<name>|ok" or "<name>|fail"
 local SMOKE = "grenade_smoke"
 local LAND_HOLD_MS = 500
 local LATE_HOLD_MS, LATE_HOLD_FRAMES = 4000, 90
 local ABSENT_MS = 3000
+-- The hold clears this long past the fuse, within BLAST_MAX_FRAMES of the waiting line:
+-- short of the wait's 60-frame bound by more than a log poll's lag.
+local BLAST_SLACK_MS = 1000
+local BLAST_FRAMES = 30
+local BLAST_MAX_FRAMES = 45
 local LAST_SLOT = 13
 local DETECTOR_SLOT = 9
 local HUD_IDLE, HUD_HIDDEN = 0, 3   -- CHUDState::eIdle, eHidden
@@ -52,11 +60,39 @@ local function host_avatar()
     end
 end
 
+local function log_path()
+    return getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log")
+end
+
+-- One frame that lasts at least `ms`.
+local function burn(ms)
+    local start = os.clock()
+    while (os.clock() - start) * 1000 < ms do end
+end
+
+local function log_size()
+    local file = io.open(log_path(), "rb")
+    if not file then return 0 end
+    local size = file:seek("end")
+    file:close()
+    return size
+end
+
+-- Read every few slow frames: the tail since `from_byte`, not the whole suite's log.
+local function log_tail(from_byte)
+    local file = io.open(log_path(), "rb")
+    if not file then return "" end
+    file:seek("set", from_byte)
+    local text = file:read("*a") or ""
+    file:close()
+    return text
+end
+
 -- flush() only asks the logger thread; the wait lets it write before the read.
 local function log_lines(t)
     flush()
     t.wait(1)
-    local file = io.open(getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log"), "r")
+    local file = io.open(log_path(), "r")
     if not file then return {} end
     local out = {}
     for line in file:lines() do out[#out + 1] = line end
@@ -256,11 +292,16 @@ return {
         end
 
         slots_switch()
-        for _, name in ipairs({ "land", "late" }) do
+        for _, name in ipairs({ "land", "late", "blast" }) do
             smoke_in_hand()
             host_phase(t, nick, "hold")
             local thrown = throw()
             host_phase(t, nick, name, tostring(thrown), 60)
+            if name == "blast" then
+                -- Its fuse, then the smoke's explode_duration.
+                t.wait_until(function() return not free_smoke(thrown) end, 60, "the host's thrown missile released")
+                host_phase(t, nick, "blast_gone", tostring(thrown), 60)
+            end
         end
 
         -- The throw drew the next grenade from the ruck into the hands; putting the original
@@ -324,6 +365,64 @@ return {
                 "[xrRazom][grenade] host id " .. thrown .. " (" .. SMOKE .. ") not claimed here in time"),
                 "late: the wait gave up") and ok
             peer_report("late", ok)
+        end
+
+        hold()
+        do
+            local destroy_ms = ini_sys:r_u32(SMOKE, "destroy_time")
+            local burn_ms = math.ceil((destroy_ms + BLAST_SLACK_MS) / BLAST_FRAMES)
+            local from_byte = log_size()
+            local thrown, waiting_needle, gave_up_needle
+            local waiting_ms, waiting_frame, gave_up_ms, cleared_frame, flushed_frame
+            local copy_seen = false
+            -- Slow from the hold on, so the frames before the waiting line is read are slow too.
+            t.wait_until(function()
+                burn(burn_ms)
+                local frame = device().frame
+                if not thrown then
+                    local phase_name, rest = XrrPlayers():GetPeerVar(PHASE):match("^([^|]+)|(.*)$")
+                    if phase_name ~= "blast" then return false end
+                    thrown = tonumber(rest)
+                    waiting_needle = waiting_line(thrown)
+                    gave_up_needle = "[xrRazom][grenade] host id " .. thrown .. " (" .. SMOKE .. ") not claimed here in time"
+                end
+                if free_smoke(thrown) then copy_seen = true end
+                if not flushed_frame then
+                    flush()
+                    flushed_frame = frame
+                elseif frame - flushed_frame >= 2 then
+                    flushed_frame = nil
+                    local text = log_tail(from_byte)
+                    if not waiting_ms and text:find(waiting_needle, 1, true) then
+                        waiting_ms, waiting_frame = time_global(), frame
+                    end
+                    if not gave_up_ms and text:find(gave_up_needle, 1, true) then gave_up_ms = time_global() end
+                end
+                if waiting_ms and time_global() - waiting_ms >= destroy_ms + BLAST_SLACK_MS then
+                    cleared_frame = frame
+                    t.cmd("xrr_test_claim_hold off")
+                    return true
+                end
+                return false
+            end, 60, "the blast's fuse window")
+            t.log(string.format("blast: destroy_time %d ms, %d ms frames, gave up %s ms and cleared %d frames after the waiting line",
+                destroy_ms, burn_ms, gave_up_ms and tostring(gave_up_ms - waiting_ms) or "never", cleared_frame - waiting_frame))
+            -- Under 60 frames and no copy after the clear, only the fuse can have written it.
+            local ok = t.check(logged_since(log_lines(t), mark, gave_up_needle),
+                "blast: the wait gave up at the fuse, before the hold cleared")
+            ok = t.check(cleared_frame - waiting_frame <= BLAST_MAX_FRAMES,
+                "blast: the hold cleared before the wait's 60-frame bound, so only the fuse ended it",
+                tostring(cleared_frame - waiting_frame) .. " frames") and ok
+            ok = t.check(not copy_seen, "blast: no copy while held") and ok
+            peer_report("blast", ok)
+
+            t.wait_until(function()
+                if free_smoke(thrown) then copy_seen = true end
+                return XrrPlayers():GetPeerVar(PHASE):match("^([^|]+)|") == "blast_gone"
+            end, 90, "the host's blast_gone phase")
+            local after = absent_for(t, ABSENT_MS, 0, function() return free_smoke(thrown) end, "after the host's release")
+            peer_report("blast_gone", t.check(not copy_seen and after,
+                "blast: no copy through the host's release of its missile and 3 s after"))
         end
         t.wait(3)
     end,

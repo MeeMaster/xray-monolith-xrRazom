@@ -1276,6 +1276,12 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   established, which paths still reach it after a swap: a `CLIENT_READY` from a `fake_start` landing,
   which `client_ready_passes_discard` lets through during a save load's `DETACH`, and a peer whose
   redirected or cross-level boot lands on another level than the host's.
+- † **`-keep_lua` on the host leaves `SaveLoading` set after a same-level load.** A same-level load
+  rebuilds the Lua VM (`restart_all` → `script_engine().init()`, `alife_simulator.cpp`) unless the launch
+  has `-keep_lua`. Under that developer switch the VM survives with `_G.GameLoaded` set, so
+  `actor_on_first_update` never sets game-loaded again, the phase does not end, and every later
+  `HELLO` is held. A known limit of an unsupported switch; `xrr_level_on_host_save_load` never clears
+  game-loaded for the same reason.
 - † **The host's own scripted `change_level` between a save load's commit and its teardown** would take
   the edge `SaveLoading → Transitioning`, which `XrrHostTransition::enter` does not allow: it asserts
   (`xrr_phase_log`, with `xrr_phase_assert` at its default 1), or with the switch off logs `illegal

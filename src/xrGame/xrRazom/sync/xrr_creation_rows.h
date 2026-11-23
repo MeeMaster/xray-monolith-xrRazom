@@ -43,9 +43,9 @@ void peer_forget(u16 id);
 // Peer: a row for `id` arrived and still waits, so a fact naming it should too.
 bool peer_parked(u16 id);
 
-// Peer: keeps an ITEM_STATE payload for an id whose row still waits, replayed through
-// xrr_handle_item_state once the row lands and dropped if it never does. False when no
-// row waits for the id.
+// Peer: keeps an ITEM_STATE for an id whose row waits, replayed once the row lands.
+// False when no row waits for it, or when its own object is here and stays: the
+// caller applies it now, after this replays the id's held states.
 bool peer_hold_item_state(u16 id, const u8* payload, size_t size);
 
 void peer_drop_pending();

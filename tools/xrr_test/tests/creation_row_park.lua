@@ -1,6 +1,7 @@
 -- Host + peer: the peer's creation-row park, held open by xrr_test_claim_hold on the
 -- box section. Run with -Peer. Before each case the peer holds; the host then creates.
---   long     a box with a gun and a filler in one entry, held 15 s and 120+ frames: it lands
+--   long     a box with a gun and a filler in one entry, held 15 s and 120+ frames: it lands,
+--            and the park's still-waiting trace logged exactly one line for it, at 10 s or later
 --   state    the host sets the parked gun's condition: the landed gun has it
 --   child    the host releases the parked filler: it is skipped at landing
 --   parent   an item made into the parked box a few frames later, a second entry: both land
@@ -80,6 +81,19 @@ local function wait_logged(t, from, sec, what, ...)
     while not logged_since(log_lines(t), from, ...) do
         if time_global() > deadline then t.fail("no log line: " .. what) end
     end
+end
+
+-- The lines after `from` that start with `prefix`, and the first one's "<n> s" wait.
+local function waiting_lines(lines, from, prefix)
+    local count, first = 0, nil
+    for i = from + 1, #lines do
+        local at = lines[i]:find(prefix, 1, true)
+        if at then
+            count = count + 1
+            first = first or tonumber(lines[i]:match("^(%d+) s", at + #prefix))
+        end
+    end
+    return count, first
 end
 
 -- Host
@@ -243,6 +257,12 @@ return {
             ok = t.check(logged_since(lines, mark, "child id=" .. filler .. " of " .. box .. " released by the host before it landed"),
                 "child: the filler's release reached the parked entry") and ok
             t.log("state: held line " .. tostring(logged_since(lines, mark, "ItemState id=" .. gun .. " ", "held with its parked row")))
+            -- The entry waits from its arrival, before this phase: 10 s have passed by now.
+            local waiting, after_s = waiting_lines(lines, mark,
+                "[xrRazom][creation] id=" .. box .. " sec=" .. BOX .. " still waiting after ")
+            ok = t.check(waiting == 1 and after_s ~= nil and after_s >= 10,
+                "long: the still-waiting trace logged one line for the box, at 10 s or later",
+                waiting .. " lines, the first after " .. tostring(after_s) .. " s") and ok
 
             t.cmd("xrr_test_claim_hold off")
             t.wait_until(function() return holds_section(box, BOX) end, 15, "the box landed")

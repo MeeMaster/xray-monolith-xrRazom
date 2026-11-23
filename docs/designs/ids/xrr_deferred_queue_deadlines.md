@@ -109,7 +109,8 @@ The tables above describe the code before these changes.
 | mirror slot wait | expires after 5 s **and** 30 frames |
 | a creature's child row whose claim waits | was dropped; now parked as a creation-row entry with the rows under it (`MirrorRegistry::register_child_rows`), so it takes that park's bounds, held states and release handling †; it does not hold the load screen (`has_pending_spawns`) |
 | `WORLD_OBJECT_SPAWN` whose claim waits | was refused; now parks in `parked_spawns` (level lifetime, `sync/xrr_world_objects.cpp`) with no deadline †, retried each tick (`retry_parked_spawns`), ended by success, a refusal, `WORLD_OBJECT_REMOVE`, `STATIC_RELEASED` or a newer spawn for the id |
-| grenade phase 1 | a waiting claim is retried until 2 s **and** 60 frames have passed (`GRENADE_WAIT_MS`, `GRENADE_WAIT_FRAMES`, `MirrorRegistry::drain_grenades`), then the visual is dropped (`not claimed here in time`) † |
+| grenade phase 1 | a waiting claim is retried until 2 s **and** 60 frames have passed (`GRENADE_WAIT_MS`, `GRENADE_WAIT_FRAMES`) or the section's `destroy_time` has passed in real time, whichever is first (`MirrorRegistry::drain_grenades`), then the visual is dropped (`not claimed here in time`) †. The fuse bounds it because the host sends nothing when a detonated missile is released (`is_thrown_grenade_detonating`). Another object taking the id during the wait drops the entry; an `ITEM_REMOVE` for the host's id ends it (`drop_waiting_grenade`) |
+| the four parks with no deadline | each traces a long wait (`XrrParkWaitLog::due`, `sync/xrr_entity_release.cpp`): one line once its oldest entry has waited 10 s, then once a minute, naming what it waits on (`xrr_claim_wait_cause`); nothing is dropped for it † |
 | ground `ITEM_SPAWN` whose claim waits | was refused; now parks in `pending_ground` (level lifetime) with no deadline †, retried each tick, ended or retargeted by a later fact for the id |
 | `XRR_AWAIT_BUNDLE_MS` | 180 s |
 | `CLIENT_FLAGS_WAIT_FRAMES` | past its 600 online frames the entry keeps waiting only while `xrr_client_spawn_queued` holds, then drops |
@@ -142,8 +143,9 @@ The tables above describe the code before these changes.
   not traced), and the online client-slot wait of a creation row, a ground spawn or a world object.
   A creature's parked child row does not fingerprint its parent, so a creature id re-minted before
   the next retry can take it. A squad squatter whose
-  release never completes is released again every few frames.
-- None of the parks above has been forced in-game †. The console hooks for forcing them
+  release never completes is released again every few frames. Such a wait is no longer silent: its park
+  logs `still waiting after N s on <cause>` once a minute, but nothing ends it.
+- None of the parks above has been forced by hand in-game †. The console hooks for forcing them
   (`xrr_test_claim_hold`, `xrr_test_reserve_id`, `xrr_test_free_id`) exist under the test switches.
 - The 2757 `parent never came online` lines come from older builds and cannot be split into real and
   expected; about half are `bolt` and `device_pda` created into offline NPCs.

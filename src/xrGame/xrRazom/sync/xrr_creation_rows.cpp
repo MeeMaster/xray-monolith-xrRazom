@@ -12,6 +12,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_item_wire.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lifetime.h"
 #include "Level.h"
@@ -302,6 +303,7 @@ namespace
         u16           id;
         xr_vector<u8> payload;   // one ITEM_STATE body
     };
+    enum class WaitsOn : u8 { Settle, Parent, Claim };
     struct ParkedEntry
     {
         u16            id;
@@ -309,11 +311,15 @@ namespace
         xr_vector<u8>  bytes;     // u16 n_rows + rows + flags
         xr_vector<u16> skipped;   // children that never land: released by the host, refused or failed here
         xr_vector<HeldState> states;   // replayed in arrival order once the entry lands
+        u32            since_ms = 0;   // its first Wait: an entry is not tried while a level loads
+        WaitsOn        waits_on = WaitsOn::Claim;
+        u16            waits_id = u16(-1);   // the parent's id, or the id whose claim waits
     };
     // Not declared: peer_drop_pending logs what it drops, also at a rows cut and a boot abort.
     // The host sends a row once, so an entry ends only when it lands, with its root's
     // release, or when its root is refused here.
     xr_vector<ParkedEntry> s_parked;
+    XrrParkWaitLog         s_parked_wait_log;
 
     bool holds(const xr_vector<u16>& ids, u16 id)
     {
@@ -374,9 +380,10 @@ namespace
 
     // Item children, parent first, under an offline root: every one is claimed before
     // any registers, so a wait for one holds the whole entry. A child already held stays
-    // as it is; one refused here is skipped for good. False on a wait.
-    bool claim_children(CALifeSimulator* alife, const xr_vector<XrrHostRow>& rows, xr_vector<u16>& skipped,
-                        xr_set<u16>& kept, xr_vector<CSE_ALifeDynamicObject*>& claimed)
+    // as it is; one refused here is skipped for good. The id whose claim waits, or
+    // u16(-1) once every child is claimed, kept or skipped.
+    u16 claim_children(CALifeSimulator* alife, const xr_vector<XrrHostRow>& rows, xr_vector<u16>& skipped,
+                       xr_set<u16>& kept, xr_vector<CSE_ALifeDynamicObject*>& claimed)
     {
         claimed.assign(rows.size(), nullptr);
         for (size_t i = 1; i < rows.size(); ++i)
@@ -402,13 +409,13 @@ namespace
             if (waits)
             {
                 discard_claimed(claimed);
-                return false;
+                return rows[i].id;
             }
             if (line_budget(s_drop_lines))
                 Msg("![xrRazom][creation] child row id=%u not registered — %s", u32(rows[i].id), why);
             skipped.push_back(rows[i].id);
         }
-        return true;
+        return u16(-1);
     }
 
     // register_object attaches an inventory item to its parent's record, so parent first.
@@ -463,7 +470,8 @@ namespace
     // one row holds the whole entry instead of dropping that child.
     Apply spawn_entry_online(CALifeSimulator* alife, const xr_vector<XrrHostRow>& rows,
                              const xr_vector<u8>& flags, xr_vector<u16>& skipped,
-                             const xr_vector<HeldState>& states, CSE_ALifeDynamicObject* root, u16 parent)
+                             const xr_vector<HeldState>& states, CSE_ALifeDynamicObject* root, u16 parent,
+                             u16& waits_id)
     {
         const u16 id = static_cast<u16>(root->ID);
         const shared_str section = root->s_name;
@@ -492,6 +500,7 @@ namespace
             if (ents[i] && xrr_host_row_claim_waits(why))
             {
                 discard_all();
+                waits_id = rows[i].id;
                 return Apply::Wait;
             }
             if (!i)
@@ -570,6 +579,7 @@ namespace
         if (!smart_cast<CSE_ALifeItem*>(root) && !xrr::worldseed::peer_settled())
         {
             xrr_host_row_discard(root);
+            entry.waits_on = WaitsOn::Settle;
             return Apply::Wait;
         }
         const u16 id = static_cast<u16>(root->ID);
@@ -594,7 +604,12 @@ namespace
                 if (rows.size() > 1 && held && !held->m_bOnline)
                 {
                     xr_vector<CSE_ALifeDynamicObject*> children;
-                    if (!claim_children(alife, rows, skipped, kept, children)) return Apply::Wait;
+                    entry.waits_id = claim_children(alife, rows, skipped, kept, children);
+                    if (entry.waits_id != u16(-1))
+                    {
+                        entry.waits_on = WaitsOn::Claim;
+                        return Apply::Wait;
+                    }
                     register_claimed(alife, rows, flags, children);
                 }
                 if (held_parent != parent_of_row)
@@ -612,19 +627,26 @@ namespace
         if (parent != u16(-1) && !prec)
         {
             xrr_host_row_discard(root);
-            if (parked_holds(parent)) return Apply::Wait;
+            if (parked_holds(parent))
+            {
+                entry.waits_on = WaitsOn::Parent;
+                entry.waits_id = parent;
+                return Apply::Wait;
+            }
             if (line_budget(s_drop_lines))
                 Msg("[xrRazom][creation] id=%u sec=%s dropped — parent %u not held here",
                     u32(id), section.c_str(), u32(parent));
             return Apply::Ended;
         }
 
+        entry.waits_on = WaitsOn::Claim;
         if (prec && prec->m_bOnline)
-            return spawn_entry_online(alife, rows, flags, skipped, entry.states, root, parent);
+            return spawn_entry_online(alife, rows, flags, skipped, entry.states, root, parent, entry.waits_id);
 
         if (pcstr why = xrr_host_row_claim_id(alife, root))
         {
             xrr_host_row_discard(root);
+            entry.waits_id = id;
             if (xrr_host_row_claim_waits(why)) return Apply::Wait;
             Msg("![xrRazom][creation] id=%u sec=%s not taken — %s", u32(id), section.c_str(), why);
             return Apply::Ended;
@@ -632,7 +654,8 @@ namespace
         xr_set<u16> kept;
         kept.insert(id);
         xr_vector<CSE_ALifeDynamicObject*> children;
-        if (!claim_children(alife, rows, skipped, kept, children))
+        entry.waits_id = claim_children(alife, rows, skipped, kept, children);
+        if (entry.waits_id != u16(-1))
         {
             xrr_host_row_discard(root);
             return Apply::Wait;
@@ -696,13 +719,79 @@ void xrr::creationrows::peer_forget(u16 id)
     }
 }
 
+namespace
+{
+    // Only the spawn packet names a row's section, so the row is built to read it.
+    shared_str row_section(const xr_vector<XrrHostRow>& rows, u16 id)
+    {
+        for (const XrrHostRow& row : rows)
+        {
+            if (row.id != id) continue;
+            CSE_ALifeDynamicObject* row_entity = xrr_host_row_create(row);
+            if (!row_entity) return shared_str();
+            const shared_str section = row_entity->s_name;
+            xrr_host_row_discard(row_entity);
+            return section;
+        }
+        return shared_str();
+    }
+
+    // The entity at `id` is its row's own object and stays: with the root held here as
+    // its row's section, the entry lands through "already held — kept", which leaves
+    // every held entity as it is. A root not held lands through spawns that replace it.
+    bool keeps_own_object(const ParkedEntry& entry, u16 id)
+    {
+        const CSE_Abstract* root = xrr_server_entity(entry.id);
+        const CSE_Abstract* held = xrr_server_entity(id);
+        if (!root || !held || xrr_release_in_flight(entry.id) || xrr_release_in_flight(id)) return false;
+        XrrReader rd(entry.bytes.data(), entry.bytes.size());
+        xr_vector<XrrHostRow> rows;
+        xr_vector<u8> flags;
+        if (!read_rows(rd, rows, flags) || root->s_name != row_section(rows, entry.id)) return false;
+        return id == entry.id || held->s_name == row_section(rows, id);
+    }
+
+    u16 state_mask(const xr_vector<u8>& payload)
+    {
+        XrrReader rd(payload.data(), payload.size());
+        rd.r_u16();
+        return rd.r_u16();
+    }
+}
+
 bool xrr::creationrows::peer_hold_item_state(u16 id, const u8* payload, size_t size)
 {
     for (ParkedEntry& entry : s_parked)
     {
         if (!holds(entry.ids, id) || holds(entry.skipped, id)) continue;
-        entry.states.push_back({ id, {} });
-        entry.states.back().payload.assign(payload, payload + size);
+        const auto for_id = [id](const HeldState& state) { return state.id == id; };
+        if (keeps_own_object(entry, id))
+        {
+            // The id's earlier held states go first, so the caller's newer one lands last.
+            xr_vector<HeldState> earlier;
+            std::copy_if(entry.states.begin(), entry.states.end(), std::back_inserter(earlier), for_id);
+            entry.states.erase(std::remove_if(entry.states.begin(), entry.states.end(), for_id), entry.states.end());
+            for (const HeldState& state : earlier)
+            {
+                XrrReader rd(state.payload.data(), state.payload.size());
+                xrr_handle_item_state(rd);
+            }
+            return false;
+        }
+        // A later state carrying all of an earlier one's fields overwrites them, except
+        // SE_DATA: its keys merge into the record, so a key only the earlier one has
+        // would survive. A merged payload would not round-trip: a pin routes alone.
+        HeldState held{ id, {} };
+        held.payload.assign(payload, payload + size);
+        const u16 mask = state_mask(held.payload);
+        entry.states.erase(std::remove_if(entry.states.begin(), entry.states.end(),
+                                          [&for_id, mask](const HeldState& state)
+                                          {
+                                              const u16 earlier = state_mask(state.payload);
+                                              return for_id(state) && !(earlier & INV_F_SE_DATA) && !(earlier & ~mask);
+                                          }),
+                           entry.states.end());
+        entry.states.push_back(std::move(held));
         return true;
     }
     return false;
@@ -724,6 +813,7 @@ void xrr::creationrows::peer_tick()
         const Apply outcome = apply_entry(s_parked[i]);
         if (outcome == Apply::Wait)
         {
+            if (!s_parked[i].since_ms) s_parked[i].since_ms = Device.dwTimeGlobal;
             ++i;
             continue;
         }
@@ -744,6 +834,23 @@ void xrr::creationrows::peer_tick()
             xrr_handle_item_state(rd);
         }
     }
+    // Entries wait in arrival order, so the front has waited longest.
+    if (s_parked.empty() || !s_parked.front().since_ms || !s_parked_wait_log.due(s_parked.front().since_ms)) return;
+    const ParkedEntry& oldest = s_parked.front();
+    string256 cause;
+    switch (oldest.waits_on)
+    {
+    case WaitsOn::Settle: xr_strcpy(cause, "the settle"); break;
+    case WaitsOn::Parent: xr_sprintf(cause, "the row of its parent id=%u", u32(oldest.waits_id)); break;
+    case WaitsOn::Claim:  xrr_claim_wait_cause(oldest.waits_id, cause); break;
+    }
+    XrrReader rd(oldest.bytes.data(), oldest.bytes.size());
+    xr_vector<XrrHostRow> rows;
+    xr_vector<u8> flags;
+    const shared_str section = read_rows(rd, rows, flags) ? row_section(rows, oldest.id) : shared_str();
+    Msg("![xrRazom][creation] id=%u sec=%s still waiting after %u s on %s (%u entries waiting)",
+        u32(oldest.id), section.size() ? section.c_str() : "?", (Device.dwTimeGlobal - oldest.since_ms) / 1000,
+        cause, u32(s_parked.size()));
 }
 
 bool xrr::creationrows::peer_parked(u16 id)

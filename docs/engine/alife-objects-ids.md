@@ -417,6 +417,20 @@ registry entry). For an orphan (a client object with no server entity) it falls 
 `xrr_destroy_client_object`. Route every teardown through it; never call `alife():release` on something
 that may be online.
 
+**Vanilla: the offline switch's destroy never enters `Process_event_destroy`.**
+`xrServer::Perform_destroy` (`xrServer_sls_clear.cpp`), which `remove_online` calls, rejects the
+children, calls `entity_Destroy` and broadcasts `GE_DESTROY` itself. Hooks placed in
+`xrServer::Process_event_destroy` (`xrServer_process_event_destroy.cpp`) therefore see a real destroy
+but not an online → offline switch. xrRazom's `xrr_on_server_object_destroy` sits there, so no
+`ITEM_REMOVE` goes out at the host's offline edge and peers keep their copy of a ground item across it
+([item_sync.md](../guides/item_sync.md#the-runtime-voice-of-se-data)).
+
+**xrRazom: a detonated missile's release says nothing to peers.** `xrr_on_world_item_destroy`
+(`sync/xrr_item_facts_host.cpp`) skips a thrown grenade that is detonating
+(`is_thrown_grenade_detonating`: no `flCanSave`, a `CMissile` that is a `CExplosive`), so a peer learns
+nothing when the host frees its id; the peer bounds a copy still waiting on that id by the section's
+fuse (`destroy_time`, `MirrorRegistry::drain_grenades`) †.
+
 **Online release is asynchronous.** The server frees the CSE at once, inside `Process_event_destroy`.
 `CGameObject::OnEvent(GE_DESTROY)` only `setDestroy(TRUE)`s the object later, when the broadcast
 drains, and does nothing while the object still has a parent. During that window the object:
@@ -893,8 +907,13 @@ leaves its slot has no bound. Four peer queues wait on it with no clock, each en
   spawn lands, is linked or refused, or `WORLD_OBJECT_REMOVE`, `STATIC_RELEASED` or a newer spawn for the
   id ends it.
 
-The grenade's first phase retries its claim for 2 s and 60 frames (`MirrorRegistry::drain_grenades`)
-before it drops only the visual.
+Each of the four traces a wait it cannot end: `XrrParkWaitLog::due` (`sync/xrr_entity_release.cpp`)
+logs one `still waiting after N s on <cause>` line once the oldest entry has waited 10 s, then one a
+minute, with `xrr_claim_wait_cause` naming the occupant, the old client object or the bare claim.
+
+The grenade's first phase retries its claim for 2 s and 60 frames or the section's fuse, whichever is
+first (`MirrorRegistry::drain_grenades`), before it drops only the visual: the host's id may be
+re-minted once the fuse has run, since its release is not announced (above).
 
 The mirror claim retry keeps its 5 s (`MIRROR_CLAIM_RETRY_MS`, `mirror/xrr_mirror_spawn.cpp`): its queue
 holds the join load screen through `MirrorRegistry::has_pending_spawns`, which has no timeout of its own.

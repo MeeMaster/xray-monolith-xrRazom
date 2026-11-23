@@ -4,13 +4,16 @@
 --   land    the parked spawn lands at the host's id once the hold clears, not before, and
 --           carries the condition an ITEM_STATE set while it was parked, the se_object var
 --           saved before its online edge (no ITEM_STATE refused for it) and the one saved
---           while it was parked
+--           while it was parked; no section-mismatch link line was logged for it
+--   offline the host lets the landed bolt switch offline, switches it offline and saves an se_object var: the
+--           peer's copy stays and takes the var while the host still holds it offline,
+--           and keeps it across the host's next online edge
 --   remove  an ITEM_REMOVE while parked ends the park: the bolt never lands
 local PHASE  = "xrr_gsp_phase"    -- host -> peer: "<name>|<payload>"
 local RESULT = "xrr_gsp_result"   -- peer -> host: "<name>|ok" or "<name>|fail"
 local BOLT = "bolt_bullet"        -- not "bolt": every NPC mirror brings one, and those would park too
 local CONDITION = 0.37
-local SE_BEFORE, SE_PARKED = "xrr_gsp_before", "xrr_gsp_parked"   -- se_object var names
+local SE_BEFORE, SE_PARKED, SE_OFFLINE = "xrr_gsp_before", "xrr_gsp_parked", "xrr_gsp_offline"   -- se_object var names
 local ABSENT_MS = 3000
 
 local function obj(id) return id and level.object_by_id(id) end
@@ -120,6 +123,7 @@ return {
                 if bolt_here(id) then
                     se_save_var(id, nil, SE_BEFORE, nil)
                     se_save_var(id, nil, SE_PARKED, nil)
+                    se_save_var(id, nil, SE_OFFLINE, nil)
                     alife_release_id(id)
                 end
             end
@@ -163,6 +167,18 @@ return {
             tostring(obj(bolt):condition()))
         se_save_var(bolt, nil, SE_PARKED, "parked")
         host_phase(t, nick, "land", tostring(bolt), 90)
+
+        -- offline: the landed bolt was announced, so its state goes out with no client object here.
+        -- A bolt's record clears flSwitchOffline (CSE_ALifeItemBolt), so without this it never switches offline.
+        alife():set_switch_offline(bolt, true)
+        alife():set_switch_online(bolt, false)
+        t.wait_until(function() return obj(bolt) == nil end, 30, "the bolt offline here")
+        se_save_var(bolt, nil, SE_OFFLINE, "offline")
+        host_phase(t, nick, "offline", tostring(bolt), 60)
+        t.check(obj(bolt) == nil, "host: the bolt stayed offline through the peer's check")
+        alife():set_switch_online(bolt, true)
+        t.wait_until(function() return obj(bolt) ~= nil end, 30, "the bolt online again here")
+        host_phase(t, nick, "online", tostring(bolt), 60)
 
         -- remove
         host_phase(t, nick, "hold")
@@ -210,9 +226,39 @@ return {
                 "the parked se_object var on the landed copy")
             ok = t.check(se_load_var(bolt, nil, SE_BEFORE) == "before", "land: the pre-online se_object var landed",
                 tostring(se_load_var(bolt, nil, SE_BEFORE))) and ok
-            ok = t.check(not logged_since(log_lines(t), mark, "ItemState id=" .. bolt .. " ", "-> refused"),
+            local lines = log_lines(t)
+            ok = t.check(not logged_since(lines, mark, "ItemState id=" .. bolt .. " ", "-> refused"),
                 "land: no ItemState for the bolt was refused") and ok
+            -- The hold leaves no occupant at the id, so this only guards the retry's link.
+            ok = t.check(not logged_since(lines, mark, "WorldItem link: section mismatch id=" .. bolt .. " local="),
+                "land: no section-mismatch link line for the bolt") and ok
             peer_report("land", ok)
+        end
+
+        do
+            local bolt = tonumber(peer_wait_phase(t, "offline"))
+            local kept = true
+            t.wait_until(function()
+                if not bolt_here(bolt) then kept = false end
+                return se_load_var(bolt, nil, SE_OFFLINE) == "offline"
+            end, 15, "the se_object var the host saved while holding the bolt offline")
+            local ok = t.check(kept and obj(bolt) ~= nil, "offline: the copy stayed while the host held the bolt offline")
+            ok = t.check(not logged_since(log_lines(t), mark, "ItemState id=" .. bolt .. " ", "-> refused"),
+                "offline: no ItemState for the bolt was refused") and ok
+            peer_report("offline", ok)
+        end
+        do
+            local bolt = tonumber(peer_wait_phase(t, "online"))
+            -- The host's online edge sends the bolt's spawn again, ahead of this phase.
+            t.wait(2)
+            local copy = obj(bolt)
+            local ok = t.check(copy ~= nil and copy:section() == BOLT and copy:parent() == nil,
+                "online: the copy is still on the ground at the host's id")
+            ok = t.check(se_load_var(bolt, nil, SE_OFFLINE) == "offline", "online: the var survived the online edge",
+                tostring(se_load_var(bolt, nil, SE_OFFLINE))) and ok
+            ok = t.check(not logged_since(log_lines(t), mark, "ItemState id=" .. bolt .. " ", "-> refused"),
+                "online: no ItemState for the bolt was refused") and ok
+            peer_report("online", ok)
         end
 
         hold()

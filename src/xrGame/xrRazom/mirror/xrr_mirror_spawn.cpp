@@ -999,9 +999,16 @@ void MirrorRegistry::drain_grenades(const std::function<void(CObject* obj, u16 i
         return Device.dwTimeGlobal - grenade.since_ms > GRENADE_WAIT_MS
             && Device.dwFrame - grenade.since_frame > GRENADE_WAIT_FRAMES;
     };
+    // The host releases a detonated missile without a word to peers, so its fuse is the
+    // only sign that the host's id is free to re-mint. Real time: the fuse ignores frames.
+    const auto past_fuse = [](const PendingPeerGrenade& grenade)
+    {
+        const u32 fuse_ms = READ_IF_EXISTS(pSettings, r_u32, grenade.section.c_str(), "destroy_time", GRENADE_WAIT_MS);
+        return Device.dwTimeGlobal - grenade.since_ms >= fuse_ms;
+    };
 
     auto it = std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
-        [this, alife, &expired, &on_thrown, &waited_out](PendingPeerGrenade& grenade)
+        [this, alife, &expired, &on_thrown, &waited_out, &past_fuse](PendingPeerGrenade& grenade)
         {
             // Peers only (the host pre-fills entity_id). The copy flies at the host's
             // id or not at all: its damage is the host's either way.
@@ -1009,6 +1016,15 @@ void MirrorRegistry::drain_grenades(const std::function<void(CObject* obj, u16 i
             {
                 const u16 id = u16(grenade.host_grenade_id);
                 const bool named = grenade.host_grenade_id != 0 && grenade.host_grenade_id < 0xFFFFu;
+                // The first try's occupant left inline, so one found on a retry arrived
+                // since, maybe the host's re-mint: the claim would evict it as stale.
+                const CSE_Abstract* arrival = grenade.since_ms ? xrr_server_entity(id) : nullptr;
+                if (arrival && !xrr_release_in_flight(id))
+                {
+                    Msg("![xrRazom][grenade] host id %u (%s) taken here by %s while waiting — no visual",
+                        grenade.host_grenade_id, grenade.section.c_str(), arrival->s_name.c_str());
+                    return true;
+                }
                 const XrrIdClaim claim = named
                     ? xrr_claim_host_id(id, grenade.section.c_str(), "grenade", /*spawns_online=*/true)
                     : XrrIdClaim::Refused;
@@ -1022,7 +1038,7 @@ void MirrorRegistry::drain_grenades(const std::function<void(CObject* obj, u16 i
                             grenade.host_grenade_id, grenade.section.c_str());
                         return false;
                     }
-                    if (!waited_out(grenade))
+                    if (!waited_out(grenade) && !past_fuse(grenade))
                         return false;
                 }
                 if (claim != XrrIdClaim::Claimed)
@@ -1083,6 +1099,16 @@ void MirrorRegistry::drain_grenades(const std::function<void(CObject* obj, u16 i
         });
 
     m_pending_grenades.erase(it, m_pending_grenades.end());
+}
+
+void MirrorRegistry::drop_waiting_grenade(u32 host_id)
+{
+    m_pending_grenades.erase(std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
+        [host_id](const PendingPeerGrenade& grenade)
+        {
+            return grenade.entity_id == 0 && grenade.host_grenade_id == host_id;
+        }),
+        m_pending_grenades.end());
 }
 
 void MirrorRegistry::drain_pending_grenades(XrrHost& host)

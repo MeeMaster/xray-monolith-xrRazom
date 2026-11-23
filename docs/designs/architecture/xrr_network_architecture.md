@@ -836,7 +836,10 @@ park's held `ITEM_STATE`, release handling and ends apply to it; it does not cou
 `MirrorRegistry::has_pending_spawns`. The other claim sites wait too, outside the row park: the
 world object parks in `parked_spawns` (`sync/xrr_world_objects.cpp`, level lifetime, no deadline)
 †, the peer grenade's first phase retries within `GRENADE_WAIT_MS` and `GRENADE_WAIT_FRAMES` (2 s
-and 60 frames, both) before it gives up the visual (`MirrorRegistry::drain_grenades`) †, and the
+and 60 frames, both) or the section's `destroy_time` in real time, whichever is first, before it
+gives up the visual (`MirrorRegistry::drain_grenades`) †: the host says nothing when a detonated
+missile is released, so the fuse is the bound, and the copy is dropped when another object takes
+the id meanwhile; and the
 gift parks in `pending_parented` under the peer's own actor with that queue's 3600 frames
 (`xrr_spawn_gift_into_actor`, `sync/xrr_send_to_peer.cpp`). So:
 
@@ -850,9 +853,15 @@ gift parks in `pending_parented` under the peer's own actor with that queue's 36
   retry finds no level, when the host releases the id (`squadrows::peer_forget`), or when the peer
   world begins or the session ends. A child of a creation entry is claimed before anything registers, on both the offline and the
   online path, so a child's wait holds the whole entry; a child the host releases while it is parked,
-  or one refused here, is skipped and the rest lands. What is held with the creation entry: an
-  `ITEM_STATE` for any id in it (`peer_hold_item_state`), the `ATTACHED` flag and the pin with it.
-  `apply_entry` ends as `Landed`, `Ended` or `Wait` †. On a landing into an online parent,
+  or one refused here, is skipped and the rest lands. Every park traces a long wait without ending
+  it (`XrrParkWaitLog::due`, `sync/xrr_entity_release.cpp`): one `still waiting after N s on
+  <cause>` line once its oldest entry has waited 10 s, then once a minute †. What is held with the
+  creation entry: an `ITEM_STATE` for any id in it (`peer_hold_item_state`), the `ATTACHED` flag
+  and the pin with it, unless the item's own object is here and stays (`keeps_own_object`: the
+  root is held as its row's section and the id as its own, neither being released), in which case
+  the id's earlier held states replay and the new one applies at once. A held state is replaced
+  only by a later one for the same id that carries all of its fields, and never when it carries
+  `SE_DATA`, whose keys merge into the record. `apply_entry` ends as `Landed`, `Ended` or `Wait` †. On a landing into an online parent,
   `spawn_entry_online` first bakes each held state's record fields into the row's entity
   (`bake_held_states`), because `xrServer::Process_spawn` builds the client object's packet from the
   entity and a record write after it never reaches the object. On `Landed` (online, offline or
@@ -967,8 +976,9 @@ root row whose claim waits still falls back to the create path with no inventory
 as long as the row does; past a landed or dropped row its count still runs.
 
 Two clocks are left on a claim wait, neither on a row. The grenade's first phase gives up its
-visual after 2 s and 60 frames (`MirrorRegistry::drain_grenades`): the damage is the host's
-either way. The mirror claim retry's 5 s (`MIRROR_CLAIM_RETRY_MS`,
+visual after 2 s and 60 frames or the section's fuse, whichever is first
+(`MirrorRegistry::drain_grenades`): the damage is the host's either way, and the host sends nothing
+when a detonated missile is released, so past the fuse its id may be re-minted. The mirror claim retry's 5 s (`MIRROR_CLAIM_RETRY_MS`,
 `MirrorRegistry::drain_pending_mirror_spawns`) drops a `PendingMirrorSpawn`, and it
 stays because that queue holds the join load screen (`MirrorRegistry::has_pending_spawns`, read
 by `XrrNetManager::world_sync_ready`), which has no timeout of its own. The id that nothing frees
@@ -997,11 +1007,11 @@ run in-game †.
 
 | Queue | Where | Waits for | Bound before → now |
 |---|---|---|---|
-| `s_parked` (creation rows) | `xrr::creationrows::peer_tick`, `sync/xrr_creation_rows.cpp` | the four engine reasons of C3 | dropped once 10 s and 120 frames had both passed, the root with its children, and nothing re-sent it → no deadline: ends when it lands, its root is refused, it is unreadable or its parent is neither held nor parked, the host releases its root (`peer_forget`), or `worldseed::peer_drop_pending` runs; survives a cross-level transition; holds `ITEM_STATE` for its ids; also takes a creature's child row whose claim waits (`MirrorRegistry::register_child_rows`), which was dropped |
-| `s_parked` (squad rows) | `xrr::squadrows::peer_tick`, `sync/xrr_squad_rows.cpp` | the id claim only | `PARK_ESCAPE_MS` 5 s, wall clock only; a local release of the occupant also erased it → no deadline: ends when it lands or links no member, is refused, a newer row replaces it, a retry finds no level, the host releases the id (`peer_forget`), or the peer world begins or the session ends; a local release keeps it (`peer_forget_links`) |
+| `s_parked` (creation rows) | `xrr::creationrows::peer_tick`, `sync/xrr_creation_rows.cpp` | the four engine reasons of C3 | dropped once 10 s and 120 frames had both passed, the root with its children, and nothing re-sent it → no deadline: ends when it lands, its root is refused, it is unreadable or its parent is neither held nor parked, the host releases its root (`peer_forget`), or `worldseed::peer_drop_pending` runs; survives a cross-level transition; holds `ITEM_STATE` for its ids; also takes a creature's child row whose claim waits (`MirrorRegistry::register_child_rows`), which was dropped; a long wait is traced once a minute (`XrrParkWaitLog`) |
+| `s_parked` (squad rows) | `xrr::squadrows::peer_tick`, `sync/xrr_squad_rows.cpp` | the id claim only | `PARK_ESCAPE_MS` 5 s, wall clock only; a local release of the occupant also erased it → no deadline: ends when it lands or links no member, is refused, a newer row replaces it, a retry finds no level, the host releases the id (`peer_forget`), or the peer world begins or the session ends; a local release keeps it (`peer_forget_links`); a long wait is traced once a minute |
 | `m_pending_spawns` (mirror claim retry) | `MirrorRegistry::drain_pending_mirror_spawns`, `mirror/xrr_mirror_spawn.cpp` | an occupant's release in flight (`MirrorClaim::Retry`); not a row: creature rows are never parked | `MIRROR_CLAIM_RETRY_MS` 5 s, wall clock only → unchanged, as the escape of the join load hold; the id nothing frees is now refused by the claim and drops at once |
-| `parked_spawns` (`WORLD_OBJECT_SPAWN`) | `retry_parked_spawns`, `sync/xrr_world_objects.cpp` | an id claim that waits | did not exist: the spawn was refused → no deadline, level lifetime; ends on success (or a same-section entity at the id, linked), a refusal, `WORLD_OBJECT_REMOVE`, `STATIC_RELEASED` (`xrr_world_objects_peer_forget`) or a newer spawn for the id |
-| `pending_ground` (ground `ITEM_SPAWN`) | `xrr_place_ground_item`, `xrr_item_facts_peer_tick`, `sync/xrr_item_facts_peer.cpp` | an id claim that waits | did not exist: the spawn was refused → no deadline, level lifetime; a later fact for the id ends, retargets or merges into it |
+| `parked_spawns` (`WORLD_OBJECT_SPAWN`) | `retry_parked_spawns`, `sync/xrr_world_objects.cpp` | an id claim that waits | did not exist: the spawn was refused → no deadline, level lifetime; ends on success (or a same-section entity at the id, linked), a refusal, `WORLD_OBJECT_REMOVE`, `STATIC_RELEASED` (`xrr_world_objects_peer_forget`) or a newer spawn for the id; a long wait is traced once a minute |
+| `pending_ground` (ground `ITEM_SPAWN`) | `xrr_place_ground_item`, `xrr_item_facts_peer_tick`, `sync/xrr_item_facts_peer.cpp` | an id claim that waits | did not exist: the spawn was refused → no deadline, level lifetime; a later fact for the id ends, retargets or merges into it; a long wait is traced once a minute |
 | `pending_parented` | `sync/xrr_item_facts_peer.cpp` | the holder (a live client object, or an offline record, which gets a CSE spawn) and a claimable id | 3600 frames → unchanged: its holders are mostly creatures and avatars, whose rows never sit in the park |
 | `s_pending_mutations` | `drain_pending_mutations`, `sync/xrr_world_seed.cpp` | the record, with a matching section | 3000 frames, the count restarting while the creation row is parked; no declared lifetime, survives a cross-level `LOAD_LEVEL` → unchanged: it already waits as long as a parked row; a fixture whose row was dropped for another reason still runs out † |
 | `s_parked_adds` (stash spots) | `sync/xrr_pda_stash.cpp` | the anchor's record (`anchor_held`) | none; cleared at session end only → unchanged: the add is sent before its creation row, so a "no parked row, drop" rule would lose adds that wait correctly; the world lifetime is F.1's |
@@ -1235,11 +1245,16 @@ already come online from their rows.
    - a creature's child row whose claim waits is parked as a creation-row entry with the rows under
      it (`MirrorRegistry::register_child_rows`), and lands into the creature offline or online;
    - a `WORLD_OBJECT_SPAWN` whose claim waits parks in `parked_spawns` (`retry_parked_spawns`);
-   - the grenade's first phase retries a waiting claim for 2 s and 60 frames
-     (`MirrorRegistry::drain_grenades`);
-   - the host withholds `ITEM_STATE` for a free-standing item the rows do not carry until its
-     client object exists (`unannounced_ground_item`, `sync/xrr_item_facts_host.cpp`): the
-     `ITEM_SPAWN` at its online edge announces it, with its se data.
+   - the grenade's first phase retries a waiting claim for 2 s and 60 frames or the fuse, drops
+     the copy when another object takes the id meanwhile, and ends on an `ITEM_REMOVE` for the id
+     (`MirrorRegistry::drain_grenades`, `drop_waiting_grenade`);
+   - every park traces a long wait once a minute, never dropping for it (`XrrParkWaitLog`);
+   - an `ITEM_STATE` for an id in a parked entry whose own object is here and stays applies at once
+     (`keeps_own_object`); a held state is replaced only by a later one carrying all its fields,
+     and one with `SE_DATA` never;
+   - the host withholds `ITEM_STATE` for a free-standing item the rows do not carry until it has
+     been sent to peers as a ground `ITEM_SPAWN` (`announced_ground`, `unannounced_ground_item`,
+     `sync/xrr_item_facts_host.cpp`): that spawn announces it, with its se data.
 
    Unchanged on purpose: the mirror claim retry's 5 s (C4), `drain_pending_mutations` (it already
    waits while the row is parked), `pending_parented` and the stash's parked adds (C3). Test-only
@@ -1255,7 +1270,9 @@ already come online from their rows.
    `xrr_test_reserve_id` is refused at once with its log line, and a mirror on it drops without the
    5 s wait; a creature's child row held by `xrr_test_claim_hold` lands in the creature after the
    hold is released, both with the creature offline and online; a world object and a peer grenade
-   held the same way spawn once released (the grenade within 2 s); an `ITEM_STATE` on a runtime
+   held the same way spawn once released (the grenade within 2 s or its fuse); a world object, a
+   ground spawn and a creation row held past 10 s each log one `still waiting after N s on …` line;
+   an `ITEM_STATE` on a ground item the host announced and then took offline reaches the peer; an `ITEM_STATE` on a runtime
    ground item before its online reaches no peer and its se data arrives with the `ITEM_SPAWN`. The
    object waits are not part of this step.
 3. Each fact kind writes its record, one kind per commit (C3). The inventory is read †:
@@ -1662,7 +1679,8 @@ the record fields (track D) and the order of the steps (§6). What is left:
      empty (`xrr_lease_draw` returns none and `xrServer::PerformIDgen` falls back to the
      generator), so only a mint inside that window with a dry pool could take the child's id. A squad
      squatter whose release never completes is released again every few frames. The online
-     client-slot wait has no bound. Held states replay when the entry lands, possibly ahead of an
+     client-slot wait has no bound. Each of these waits is traced once a minute by its park's
+     `still waiting` line, but none ends. Held states replay when the entry lands, possibly ahead of an
      `ITEM_MOVE` still pending for the same id; after a landing into an online parent the replay
      still logs `applied, no client object` for fields already baked into the spawn; an
      already-held online root does not register its missing children, whose held states are
@@ -1675,7 +1693,8 @@ the record fields (track D) and the order of the steps (§6). What is left:
      lit (a `DESTROYABLE_DESTROY` for an absent object is dropped); physics state that settles
      during the park is not replayed, so the copy lands at the spawn pose; a split copy whose source
      is itself parked is skipped. The grenade visual and the gift still have a bound (2 s and 60
-     frames; `pending_parented`'s 3600 frames).
+     frames or the fuse; `pending_parented`'s 3600 frames); a grenade copy that lands late still
+     gets a fresh full fuse (`peer_activate_throw`).
    - **The join after a world swap.** The `HELLO` hold closes a joiner served from a world being
      replaced, but three items remain ([session_lifecycle.md](../../guides/session_lifecycle.md#known-gaps)).
      The level-mismatch redirect (`handle_client_ready`) sends a cut-less `LOAD_LEVEL` whose world
@@ -1687,10 +1706,11 @@ the record fields (track D) and the order of the steps (§6). What is left:
      `SaveLoading → Transitioning`.
    - **Host item state for an item not yet announced.** `item_state_target`
      (`sync/xrr_item_facts_host.cpp`) withholds `ITEM_STATE` while the item's creation is queued
-     and, for a free-standing item the rows do not carry, until its client object exists
-     (`unannounced_ground_item`). Whether such an item going offline on the host sends a remove was
-     not traced; if it does not, state changed while it is offline is dropped until its next
-     online spawn. The item-parts resync queue is keyed by id alone, so a mark left by an id's
+     and, for a free-standing item the rows do not carry, until it has been sent to peers as a
+     ground `ITEM_SPAWN` (`announced_ground`, `unannounced_ground_item`); peers keep their copy across
+     the host's offline switch, which sends no `ITEM_REMOVE`, so an announced item's state still
+     goes out while it is offline. A re-announced ground item's se data is merged, not replaced, on
+     a copy the peer already holds, so a key the host deleted survives. The item-parts resync queue is keyed by id alone, so a mark left by an id's
      previous tenant may fire on the new one (not verified).
 
 **Claims a decision rests on, and the cheapest check.** Each was read, not run.

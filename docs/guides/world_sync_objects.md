@@ -262,6 +262,14 @@ row once, so an entry leaves the park only when:
 - `xrr::worldseed::peer_drop_pending` drops every entry: a rows cut's `BEGIN`, a superseded boot, session
   end. A cross-level transition sends no cut, so an entry survives it.
 
+**A long wait leaves a trace** † (`XrrParkWaitLog::due`, `sync/xrr_entity_release.cpp`, shared by every
+park below). An entry's clock starts at its first Wait; once the oldest waiting entry has waited 10 s,
+`peer_tick` logs one line, then one a minute while an entry still waits. Nothing is dropped for it:
+`[creation] id=… sec=… still waiting after N s on <cause> (M entries waiting)`. The cause is `the
+settle`, `the row of its parent id=…`, or what the claim waits on (`xrr_claim_wait_cause`): `the
+release of <section> at id=…`, `the old client object at id=…`, or `the claim of id=…, no occupant or
+client object left`.
+
 A claim that must wait (an occupant's release is still in flight) keeps the whole entry parked, the
 root's and every child's alike: no child is dropped for a wait †. A child the host releases while its
 entry is parked (`peer_forget` on the child's id), or whose claim is refused here, is **skipped** for
@@ -270,8 +278,16 @@ good: it is not registered, nor is anything it held, and the entry still lands �
 
 Facts for an id inside a parked entry wait with it (`peer_parked`):
 - `ITEM_MOVE` re-arms its wait while the entry is parked.
-- `ITEM_STATE` is held with the entry (`peer_hold_item_state`, logged `held with its parked row`). How
-  it reaches the copy depends on how `apply_entry` ends †:
+- `ITEM_STATE` applies at once when the item's own object is here and stays (`keeps_own_object`): the
+  entry's root is held as its row's section, the id holds its row's section, and neither is being
+  released, so the entry will land through "already held — kept", which leaves every held entity as it
+  is. `peer_hold_item_state` then replays that id's earlier held states and returns false, so the caller
+  applies the new one last †. Otherwise the state is held with the entry (`peer_hold_item_state`,
+  logged `held with its parked row`); a later state for the same id that carries all of a held state's
+  fields replaces it, and one carrying fewer is kept beside it. A held state with `SE_DATA` is never
+  replaced: se data keys merge into the record, so a key only the earlier state has would otherwise be
+  lost. How a held state reaches the copy
+  depends on how `apply_entry` ends †:
   - **Landed into an online parent** (`spawn_entry_online`): after every claim and before the first
     `spawn_online`, `bake_held_states` merges each held state's record fields (condition, count, ammo,
     ammo type, addon state, upgrades) into the row's entity (`xrr_item_snapshot_of_se` →
@@ -419,7 +435,7 @@ claim only ever meets an absent id, or an occupant of another section.
 | Parented `ITEM_SPAWN` (`spawn_copy`) | when the holder is live | parks in the parented queue |
 | Ground `ITEM_SPAWN` (`spawn_ground_copy`) | yes | parks in `pending_ground`, no deadline (`on the ground — id still being freed, parked`) † |
 | `WORLD_OBJECT_SPAWN` (before a split) | yes | parks in `parked_spawns`, no deadline (`id still being freed, parked`) † |
-| A peer grenade (`MirrorRegistry::drain_grenades`) | yes | retried until 2 s and 60 frames have both passed, then no visual (the damage is the host's) † |
+| A peer grenade (`MirrorRegistry::drain_grenades`) | yes | retried until 2 s and 60 frames have both passed or the fuse has run, then no visual (the damage is the host's); dropped if another object takes the id meanwhile † |
 | A gift with a host id | yes | parks under the peer's own actor; the gift notice still shows |
 | A creature row | no (the online drain waits separately) | the root falls back to the hand-built record; a child is parked as a creation-row entry † (see the creatures guide) |
 | A mirror record (avatars, crows, phantoms, that fallback) | no | retried for 5 s (`MIRROR_CLAIM_RETRY_MS`), then dropped: the queue holds the join load screen |
@@ -478,7 +494,8 @@ retried each tick before the fixups (`retry_parked_spawns`) †. It has no deadl
 once. It ends when the spawn lands, when a same-section object appears at the id (which is then linked
 and placed, as on arrival), when the claim is refused (`not claimed here (refused)`), or when
 `WORLD_OBJECT_REMOVE`, `STATIC_RELEASED` (`xrr_world_objects_peer_forget`) or a newer spawn for the id
-arrives; the level's end clears it.
+arrives; the level's end clears it. A long wait is traced as in the creation-row park, from the oldest
+spawn: `WorldObject <id> (<section>) still waiting after N s on <cause> (M spawns waiting)`.
 
 **Split copies.** A physics split on the host (`CPHSkeleton::PHSplit` → `SpawnCopy`, `PHSkeleton.cpp`)
 makes a `ph_skeleton_object` with `flSpawnCopy` and `source_id` = the source. Its spawn message names the
@@ -553,8 +570,11 @@ except a pin alone, which the parented snapshot has no field for.
 
 A ground `ITEM_SPAWN` whose claim waits parks in `pending_ground` (same level state), one entry per id,
 newest wins, logged `on the ground — id still being freed, parked`. It has no deadline †: a Wait is an
-occupant on its way out. Each tick retries it, through the same-section link when an entity is at the id
-and straight to the spawn otherwise; on landing it defers the item props itself. A later fact for the id
+occupant on its way out. Each tick retries it, through the same-section link only when the entity at the
+id has the spawn's own section, and straight to the spawn otherwise: another section is the occupant
+still leaving, so the link's mismatch line does not repeat each tick. On landing it defers the item props
+itself. A long wait is traced from the oldest entry (`XrrParkWaitLog`, 10 s, then once a minute):
+`ItemSpawn: id=… sec=… still waiting after N s on <cause> (M ground spawns waiting)` †. A later fact for the id
 ends or changes it: an `ITEM_REMOVE` or a parented `ITEM_SPAWN` drops it, a ground `ITEM_MOVE` replaces
 its placement, a move into a holder turns it into a parented park, and an `ITEM_STATE` merges into its
 snapshot, a pin into its placement. While it is parked, an `ITEM_STATE` merges into it even when an
@@ -982,7 +1002,9 @@ Peer:
 Warning signs: `rx FAILED`, `WORLD_CREATE without a complete cut`, `reserved here with no entity and no
 lease, refused`, `not taken — …`, a non-zero `ids taken` or `story duplicates` in the build line,
 `ItemState … refused` outside the first seconds after a load, `mutation gave up`, `section crc mismatch`,
-`fact dropped, this is a divergence`.
+`fact dropped, this is a divergence`, `never landed — N held states discarded`, and any `still waiting
+after N s on …` from a park (creation rows, squad rows, ground spawns, world objects): it names what the
+wait is on and repeats once a minute while it lasts.
 
 ## Known gaps
 
@@ -1034,7 +1056,9 @@ path exists but has not been seen in-game.
   It comes back at the next join.
 - **A phantom item on the peer** (one the host does not hold) is not swept when the box opens. It is
   corrected only when the peer acts on it.
-- **A host se var write on an item held offline** never leaves the host.
+- **A host se var write on an item held offline** never leaves the host. A ground item is not in this
+  gap: once announced to peers (`announced_ground`, `sync/xrr_item_facts_host.cpp`) its state goes out
+  while it is offline too, and before that its online `ITEM_SPAWN` carries it †.
 - † **Parented parks for one id can pile up:** `xrr_park_parented_spawn` appends without looking for an
   entry already parked for the id, from a parented `ITEM_SPAWN` and from a parked ground spawn that a move
   sends into a holder (`retarget_parked_spawn`).

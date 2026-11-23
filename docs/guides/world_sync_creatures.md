@@ -427,6 +427,9 @@ squad once per member, for example during a host load's unregister pass. `xrr::s
   when it lands, when its claim is refused, when a newer row for the id arrives, when the host releases
   the id (`peer_forget`), or when the peer world begins again or the session ends (`peer_clear`). A retry
   that finds no level drops it (`arrived with no level`), and one that links no member creates nothing.
+  A long wait is traced from the oldest row (`XrrParkWaitLog::due`: once past 10 s, then once a minute;
+  its clock is carried across retries): `squad row id=… sec=… still waiting after N s on <cause> (M rows
+  waiting)` †.
 - **Position:** `follow_commander` copies the commander's position, level vertex and game vertex without
   `graph().update`, so the squad stays out of the graph and level registries. That is what keeps
   `redundant()` from releasing it and the switch pass off it.
@@ -558,7 +561,7 @@ Peer:
 Warning signs: `is on another level — dropped`, `not registered — …; it mirrors through the create
 path`, `unreadable`, `over the message cap`, `MirrorSpawn failed`, `mirror stale teardown`,
 `mirror claim refused`, `mirror claim gave up`, `reserved here with no entity and no lease, refused`,
-`squad row id=… not registered — …`, `squad row id=… arrived with no level — dropped`, `squad row id=… sec=…: the squad here is … — released`.
+`squad row id=… not registered — …`, `squad row id=… arrived with no level — dropped`, `squad row id=… sec=…: the squad here is … — released`, `squad row id=… sec=… still waiting after N s on …`.
 
 **Forcing edges.** A creature goes offline only when **every** player is far from it. Teleport both
 players away with `xrr_goto <id>` to a far object, wait a few seconds, and teleport back. The proof is
@@ -631,7 +634,7 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
 - **Children of items are released and re-registered on every refresh.** Rare and harmless.
 - † **A squad row's squatter whose release never completes** is released again on every retry of the
   parked row once its in-flight mark (`xrr_release_in_flight`) rolls off, every few frames, for as long as
-  the row stays parked: the park has no deadline.
+  the row stays parked: the park has no deadline, and only its once-a-minute `still waiting` line shows it.
 - **Creature rows carry no attach tail,** so an attach made before a join (a head torch, a hand prop)
   is missing on the joiner's mirror until the host's next attach edge †. Never seen in play.
 - **`CSE_ALifeMonsterBase::on_spawn` is ungated on the peer** (`alife_monster_base.cpp`): it rolls the

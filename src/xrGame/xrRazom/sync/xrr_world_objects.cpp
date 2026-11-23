@@ -72,12 +72,19 @@ struct WorldObjectSpawn
     u16         split_bone;
 };
 
+struct ParkedWorldObjectSpawn
+{
+    WorldObjectSpawn spawn;
+    u32              since_ms = 0;
+};
+
 struct PeerWorldObjectsLevelState
 {
-    xr_vector<PendingObjectFixup> pending_fixups;
+    xr_vector<PendingObjectFixup>     pending_fixups;
     // Spawns whose id claim waits, one per id. No deadline: a Wait is an occupant
     // on its way out, and the host sends a spawn once.
-    xr_vector<WorldObjectSpawn>   parked_spawns;
+    xr_vector<ParkedWorldObjectSpawn> parked_spawns;
+    XrrParkWaitLog                    parked_wait_log;
 };
 static XrrPerLevel<PeerWorldObjectsLevelState> s_peer_level;
 
@@ -286,9 +293,9 @@ static bool try_link_existing_world_object(u16 id, const char* section)
 
 void xrr_world_objects_peer_forget(u16 id)
 {
-    xr_vector<WorldObjectSpawn>& parked = s_peer_level->parked_spawns;
+    xr_vector<ParkedWorldObjectSpawn>& parked = s_peer_level->parked_spawns;
     for (auto it = parked.begin(); it != parked.end(); )
-        it = (it->id == id) ? parked.erase(it) : it + 1;
+        it = (it->spawn.id == id) ? parked.erase(it) : it + 1;
 }
 
 // Host-side hooks
@@ -395,10 +402,10 @@ static void apply_pending_fixups()
 // the link's mismatch line would repeat every tick.
 static void retry_parked_spawns()
 {
-    xr_vector<WorldObjectSpawn>& parked = s_peer_level->parked_spawns;
+    xr_vector<ParkedWorldObjectSpawn>& parked = s_peer_level->parked_spawns;
     for (size_t i = 0; i < parked.size(); )
     {
-        const WorldObjectSpawn& spawn = parked[i];
+        const WorldObjectSpawn& spawn = parked[i].spawn;
         const CSE_Abstract* existing = local_root(spawn.id);
         if (existing && existing->s_name == spawn.section)
             xrr_alife_teleport_heal(spawn.id, spawn.gvid, spawn.lvid, spawn.pos);
@@ -408,6 +415,14 @@ static void retry_parked_spawns()
             continue;
         }
         parked.erase(parked.begin() + i);
+    }
+    if (!parked.empty() && s_peer_level->parked_wait_log.due(parked.front().since_ms))
+    {
+        const ParkedWorldObjectSpawn& oldest = parked.front();
+        string256 cause;
+        Msg("![xrRazom] WorldObject %u (%s) still waiting after %u s on %s (%u spawns waiting)",
+            u32(oldest.spawn.id), oldest.spawn.section.c_str(), (Device.dwTimeGlobal - oldest.since_ms) / 1000,
+            xrr_claim_wait_cause(oldest.spawn.id, cause), u32(parked.size()));
     }
 }
 
@@ -448,7 +463,7 @@ void xrr_handle_world_object_spawn(XrrReader& rd)
     }
 
     if (!spawn_world_object(spawn)) return;
-    s_peer_level->parked_spawns.push_back(spawn);
+    s_peer_level->parked_spawns.push_back({ spawn, Device.dwTimeGlobal });
     Msg("[xrRazom] WorldObject %u (%s) — id still being freed, parked", u32(spawn.id), sec_buf);
 }
 

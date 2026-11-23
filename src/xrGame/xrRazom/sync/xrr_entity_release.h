@@ -29,6 +29,17 @@ bool xrr_release_in_flight(u16 id);
 // a-life record. An online over such an object is refused by net_Spawn.
 bool xrr_client_slots_clear(u16 id);
 
+// Peer: what a Wait from xrr_claim_host_id at `id` waits on, written into `out`.
+pcstr xrr_claim_wait_cause(u16 id, string256& out);
+
+// Peer: a park has no deadline, so this is its one trace of a wait that never ends:
+// due once its oldest entry has waited 10 s, then once a minute while one still has.
+struct XrrParkWaitLog
+{
+    u32 next_ms = 0;
+    bool due(u32 oldest_since_ms);
+};
+
 // net_Find, minus an object being destroyed: getDestroy is set only when the queued
 // GE_DESTROY is processed, so a released one is caught by xrr_server_entity_lost.
 class CObject;
