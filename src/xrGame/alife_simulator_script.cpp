@@ -661,8 +661,8 @@ xr_vector<u16>& get_children(const CALifeSimulator *self, CSE_Abstract *object)
 }
 
 // xrRazom: on a connected peer Lua-facing creates and registers are refused unless
-// actor-parented; the host owns spawning. Armed from xrr_patch_client.apply. Escapes:
-// xrr_create_direct and the peer-chain window (XrrNet():SetPeerChainWindow).
+// actor-parented; the host owns spawning. Escapes: xrr_create_direct and the
+// peer-chain window (XrrNet():SetPeerChainWindow).
 static CSE_ALifeDynamicObject* xrr_gated_create(CALifeSimulator* self, ALife::_SPAWN_ID spawn_id)
 {
 	if (xrr_client_alife_create_blocked("create")) return nullptr;

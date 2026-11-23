@@ -80,7 +80,7 @@ Index 0 or anything past the count returns the "missing" value.
 | Call | Role | Timing | Gotchas |
 | --- | --- | --- | --- |
 | `alife():create(sec, pos, lvid, gvid [, parent])` | H | se sync; object frame+ | Parentless: online on a later switch pass. Parented to an online object: appears when the client handles M_SPAWN (antifreeze can delay it). Poll `level.object_by_id(id)`. |
-| same, on the peer | P | — | **Create gate** (`src/xrGame/xrRazom/mirror/xrr_mirror_registry.cpp:445-476`): returns `nil` and logs `!XRR: alife():<sec> blocked on client`, except `parent == 0` (the local actor) or while `XrrNet():PeerChainWindow()` is open. |
+| same, on the peer | P | — | **Create gate** (`xrr_client_alife_create_blocked`, `src/xrGame/xrRazom/sync/xrr_entity_release.cpp`): returns `nil` and logs `!XRR: alife():<sec> blocked on client`, except `parent == 0` (the local actor) or while `XrrNet():PeerChainWindow()` is open. |
 | `alife():xrr_create_direct(...)` | P | se sync | Ungated. A parentless creature made this way counts as host-owned **by class**: `alife_release` refuses it, killing it sends `PEER_NPC_K`. Its id can collide with an incoming host id, which releases it. |
 | `alife_create(sec, pos, lvid, gvid [, parent])` | H; P only with a parent | as above | Peer, no parent: returns `nil` silently (`xrRazom/gamedata/scripts/xrr_patch_client.script:143-159`). |
 | `alife_create_item(sec, db.actor)` | P | RPC | Goes through the host; returns an id or -1. Other owners: `nil`. |
@@ -95,9 +95,10 @@ the client's destroy pass. Possible bug: `alife_release_client` passes the se ob
 not its id, to `RequestEntityDespawn` (`xrr_core.script:210`); runtime effect
 UNCONFIRMED.
 
-**Create gate controls:** `XrrNet():SetClientCreateGate(bool)` arms or disarms it
-(armed by `xrr_patch_client.apply()`). `XrrNet():SetPeerChainWindow(bool)` opens it
-and also forwards host-owned releases to the host.
+**Create gate controls:** the peer session arms it; nothing disarms it while the peer is
+connected. `XrrNet():SetClientCreateGate(bool)` is a deprecated no-op that logs
+`[xrRazom] deprecated: XrrNet():SetClientCreateGate() ...` once per process.
+`XrrNet():SetPeerChainWindow(bool)` opens it and also forwards host-owned releases to the host.
 
 **Id-claim hooks** (read from the code, not run). Console commands registered only when the command line holds
 `-xrr_test ` or `-xrr_suite ` (`xrr_register_console_commands`), so `test.ps1` launches

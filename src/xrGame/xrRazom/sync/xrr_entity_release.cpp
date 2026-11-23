@@ -200,10 +200,6 @@ namespace
     }
 }
 
-// Client-side alife-spawn gate. A VM restart doesn't reset this static, so the
-// gate also checks for a live peer session.
-static bool s_client_create_gate = false;
-
 // A mod's new-game initializer creates by the hundred in one frame: name the
 // first few, count the rest.
 static constexpr u32 CREATE_BLK_NAMED = 3;
@@ -264,14 +260,8 @@ bool xrr_peer_release_blocked(u16 id, const char* what)
     return xrr_peer_release_blocked_se(xrr_server_entity(id), what);
 }
 
-void xrr_set_client_alife_create_gate(bool armed)
-{
-    s_client_create_gate = armed;
-}
-
 bool xrr_client_alife_create_blocked(const char* what)
 {
-    if (!s_client_create_gate) return false;
     XrrPeer* peer = xrr_peer();
     if (!peer) return false;
     if (peer->net.peer_chain_window()) return false;

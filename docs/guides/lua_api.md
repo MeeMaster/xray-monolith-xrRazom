@@ -118,14 +118,16 @@ What 1.5 changes for a patch written against 1.4.
 | `XrrPda():SendPdaInfo(blob, len)` | nothing — a PDA's `info` reaches peers through item sync's `se_object` `info` key † |
 | `XrrAlife():SendFactionSet(conn, community)` | `XrrAlife():SendFactionSetTo(netid_str, community)`; `XrrPlayers():PeerNetidByConn(conn)` maps a connection to its netid † |
 
-**Deprecated** — still works in 1.5, removed in 1.6. Each name returns the
-value of its replacement and logs one line per script VM at its first call:
+**Deprecated** — still callable in 1.5, removed in 1.6. Each predicate returns
+the value of its replacement and logs one line per script VM at its first call;
+`SetClientCreateGate` does nothing and logs one line per game process:
 
 | 1.4 | 1.5 | The warning |
 | --- | --- | --- |
 | `XrrIsHosted()` | `XrrHosting` | `[xrRazom] deprecated: XrrIsHosted() - use XrrHosting (caller <file>:<line>)` |
 | `XrrIsHost()` | `XrrOwnsWorld` | `[xrRazom] deprecated: XrrIsHost() - use XrrOwnsWorld (caller <file>:<line>)` |
 | `XrrIsClient()` | `XrrPeering` | `[xrRazom] deprecated: XrrIsClient() - use XrrPeering (caller <file>:<line>)` |
+| `XrrNet():SetClientCreateGate(armed)` | nothing — the peer session arms the create gate | `[xrRazom] deprecated: XrrNet():SetClientCreateGate() does nothing - the peer session arms the create gate` |
 
 The caller's file and line are filled in only when the game runs with `-dbg`;
 otherwise they print as `?:?`. The new names are plain globals, not functions:
@@ -326,7 +328,7 @@ Use this for any Lua-owned channel that ships composed player-facing text
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SetClientCreateGate(armed)` | `bool` | The peer-side alife-spawn gate. While armed, Lua-facing `alife():create` / `alife():register` on a peer return `nil` — the host owns world spawning, and a peer-minted id can collide with the host's id space. A call that names the local actor as parent is exempt, for `create`, `create_ammo` and `register` alike (the peer owns its own inventory; those items sync like pickups). **xrRazom arms this itself on every connected peer** (`xrr_patch_client.apply`) — mods should not touch it. |
+| `SetClientCreateGate(armed)` | `bool` | **Deprecated, does nothing** (see [Changes since 1.4](#changes-since-14)); removed in 1.6. The peer-side create gate is armed by the peer session itself, for as long as the peer is connected: Lua-facing `alife():create` / `alife():register` on a peer return `nil` — the host owns world spawning, and a peer-minted id can collide with the host's id space. A call that names the local actor as parent is exempt, for `create`, `create_ammo` and `register` alike (the peer owns its own inventory; those items sync like pickups). |
 | `SetPeerChainWindow(on)` / `PeerChainWindow()` | `bool` / — | The peer-chain window: one scoped window around a dialog click that bypasses the create gate, forwards a host-owned `alife_release` instead of refusing it, and forwards the peer's field writes to container-held items. Open, `pcall` the chain, close — an error with the window open defeats all three for the session (see `run_peer_chain` in `xrr_patch_workshop.script`). Per-call alternative for a spawn alone: `alife():xrr_create_direct(...)`, the ungated alias of `create`. |
 | `XrrMcmDeclare(prefix, authority)` | `string, "host"\|"local"` | **Mod extension point** (a Lua global, not a method — listed here because this is where you look for one). Declares an MCM subtree host-authored or peer-local. Full semantics and the three rules: [`XrrMcm()`](#xrrmcm--host-authored-mcm-settings). |
 | `xrr_script_event.register(name, handler)` | `string, function` | **Mod extension point** (a Lua module, not a method — listed here because this is where you look for one). Registers a handler for a named cross-machine event sent with `SendScriptEvent` / `xrr_script_event.send`. See the [modding guide](modding_guide.md#7-telling-another-players-machine-to-do-something-xrr_script_event). |
@@ -962,7 +964,7 @@ Methods xrRazom adds to, or changes on, the engine's own Lua classes.
 | `cond:ApplyItemEffects(section)` | `string` | `bool` | On `db.actor:cast_Actor():conditions()`. Applies an eatable section's whole effect — instant `eat_*` values, the timed heal, every `boost_*` line — without an item. Works solo too, local player only. `false` when the section lacks a complete set of eatable keys, or while an earlier timed heal is running (then only the boosters land). Absent on other executables: guard with `if cond.ApplyItemEffects then`. |
 | `level.show_hold_progress(text, progress)` | `string, number` | — | Draws the hold prompt the co-op rescue uses: `text` on the prompt line (a string-table id or plain text; `$$ACTION_jump$$` and the like name the bound key) over a ring around the crosshair filled to `progress`, `0`–`1`; its colours and size are `system.ltx` `[hud_hold_progress]`. It shows only on frames it is called, so call it every frame the hold is on screen, from `actor_on_update`. Works solo too. In a session the rescue prompt replaces it, and the wounded hint hides it. Absent on other executables: guard with `if level.show_hold_progress then`. |
 | `alife():xrr_create_direct(...)` | as `create` | as `create` | The ungated alias of `alife():create`, same overloads. For a peer-side spawn the host has sanctioned — see `SetPeerChainWindow`. |
-| `alife():create` / `create_ammo` / `create_on_level` / `register` | unchanged | unchanged | On a connected peer, return `nil` unless the call names the local actor as parent (`create(section, pos, lv, gv, 0)`, `create_ammo(…, 0, …)`, `register` of an actor-parented object) or a peer-chain window is open (see `SetClientCreateGate`). `create(spawn_id)`, the parentless `create(section, pos, lv, gv)` and `create_on_level` are always refused there. In a session, `register` of an object that is already registered returns it unchanged, on either side. |
+| `alife():create` / `create_ammo` / `create_on_level` / `register` | unchanged | unchanged | On a connected peer, return `nil` unless the call names the local actor as parent (`create(section, pos, lv, gv, 0)`, `create_ammo(…, 0, …)`, `register` of an actor-parented object) or a peer-chain window is open (see `SetPeerChainWindow`). The peer session arms this on its own, from the moment the peer connects. `create(spawn_id)`, the parentless `create(section, pos, lv, gv)` and `create_on_level` are always refused there. In a session, `register` of an object that is already registered returns it unchanged, on either side. |
 | `alife():release` | unchanged | unchanged | On a connected peer, a host-owned object is refused with a log line — see `xrr_release_entity`. |
 | `alife():teleport_object` | unchanged | unchanged | In a session a world fixture's move goes through the host, which moves it and tells the peers; on a peer a host-owned NPC or squad is refused. Anything else is the vanilla call. |
 

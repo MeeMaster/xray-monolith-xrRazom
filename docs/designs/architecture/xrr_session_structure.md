@@ -976,8 +976,8 @@ also dropped at phase 2. Reading for the move found five more. One is fixed †:
 change with no peer ran no `end_level`, and its save load with no peer skipped the stream resets. The
 rest are left:
 the stream resets are none of the four lifetimes (below); the host's MCM queues survive its session end,
-which re-sends harmless duplicates; `s_client_create_gate` is reset only by Lua, until the network
-design's C.1 arms the gate at session start.
+which re-sends harmless duplicates. The create gate's static, reset only by Lua, is gone †: the
+network design's C.1 deleted it, and the gate asks `xrr_peer()`.
 
 The seams ran 93 reset operations between them; the move's plan recounted 98 on its tree. 53 were
 pure clears. The other 45 did more: 34 had a side effect (a send, a Lua call, an engine object stopped
@@ -1400,10 +1400,10 @@ baseline run.
 ### 6.3 Where the network design's tracks go
 
 - **A** is T0. **B** is T3.
-- **C.1** (arming the create gate at session begin) becomes a one-line fix once T5 lands: the gate
-  asks `xrr_peer()`, since no phase named `Connecting` exists, and `SetClientCreateGate` goes. It closes the
-  window before `xrr_patch_client.apply()` runs, so it is a behaviour change and its own commit,
-  not part of the move.
+- **C.1** (arming the create gate by the peer session) is built †, in its own commit as a
+  behaviour change: the gate asks `xrr_peer()`, since no phase named `Connecting` exists, and
+  `SetClientCreateGate` is a deprecated no-op. It closes the window before
+  `xrr_patch_client.apply()` runs.
 - **C.2 to C.5, D, E, F, G and H** stay in that design. None of them is needed to make the layer
   readable, and each is a behaviour or wire change. The corrections of §2.2 are folded into it:
   D.2 and D.3 work on the queues as re-sorted into "waits for the record" and "waits for the

@@ -826,7 +826,7 @@ with a second world entry, because a slip in reset code stays silent until re-en
 
   They are owed a move to their domain modules.
 - **A few `XrrNet()` binds are not session or connection:** `PackI18nText` / `UnpackI18nText`,
-  `ResyncDifficulty`, `SetClientCreateGate`, `PendingJoinFaction`, `HostEcoTier` (`net/xrr_net_script.cpp`).
+  `ResyncDifficulty`, `PendingJoinFaction`, `HostEcoTier` (`net/xrr_net_script.cpp`).
 - **Units on the class that could be modules:**
   - the three broadcasters plus the actor-shot accumulator;
   - the scheduler peer-view cache (`PeerView`, `refresh_sched_peer_views`), still a member of the

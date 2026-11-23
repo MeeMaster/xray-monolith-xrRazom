@@ -49,6 +49,7 @@ task_shadow
 downed_player_targeting
 rescuer_downed_mid_hold
 gamma_gift_after_create
+create_gate_peer_role
 corpse_join
 host_ends
 ---

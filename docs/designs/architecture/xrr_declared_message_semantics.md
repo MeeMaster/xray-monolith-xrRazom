@@ -292,7 +292,8 @@ is now that doc's row-owned park (C3).
   - `CInfoPortionRegistry` writes for host-owned ids;
   - `kill_entity`;
   - `set_switch_online` / `set_switch_offline`.
-- **Arming the create gate.** It moves from Lua (`SetClientCreateGate`) into session start.
+- **Arming the create gate.** Done †: the gate asks the peer session (`xrr_peer()`), and
+  `SetClientCreateGate` is a deprecated no-op.
 - **Acting player.** Give C++ a scoped acting-player context, the counterpart of Lua's
   `call_with_player_identity`, so host-side credit, fees and witness checks ask "who acted" instead
   of `Actor()`.
