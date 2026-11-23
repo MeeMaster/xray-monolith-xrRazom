@@ -843,8 +843,13 @@ share one shape.
   each apply, `refresh_talk_with` refreshes the peer's open talk window when that NPC is the partner.
 - **The host owns these infos.** `xrr_npc_info_write_blocked`, checked first in `TransferInfo`, drops a
   peer's local `npcx_` write to a host creature unless the sync itself is applying. That also drops
-  vanilla `xr_motivator`'s `npcx_is_companion` strip at `net_spawn`. Avatars never take this path:
-  `CXrrPeerAvatar::TransferInfo` forwards to the local actor.
+  vanilla `xr_motivator`'s `npcx_is_companion` strip at `net_spawn`. A script's write to an avatar
+  never reaches the gate: `CXrrPeerAvatar::TransferInfo` forwards to the local actor (the sync's own
+  apply on an avatar id does too, a known gap below).
+- **Other NPC infos are not replicated.** A corpse's body-search flags (`[logic] known_info`, read
+  by `UIInventory:LMode_TransferInfo`) are derived on the peer: the dead branch of
+  `motivator_binder:net_spawn` runs `setup_known_info` from the spawn ini, because a mirror's binder
+  never loads (creature rows strip `client_data`) †.
 - **Forget.** `ENTITY_RELEASED` calls `XrrNpcInfoSync::forget(id)` (via `xrr_teardown_mirror`). The sets
   and the roster are session state (`PeerNpcInfoSessionState`), reset at the end of `end_session`.
 
@@ -1259,6 +1264,17 @@ timeout.
   such checks are patched.
 - **The snapshot's clear-all does not strip flags** already applied to a mirror that stays online
   across it, for example over a same-level save load.
+- **The NPC-info apply accepts an avatar id.** `online_mirror` and `remote_owned`
+  (`sync/xrr_npc_info_sync.cpp`) accept a player dummy, so `apply()` on an avatar id reaches
+  `CXrrPeerAvatar::TransferInfo` and the local actor's `TransferInfo` while `s_applying` is set,
+  which fires the actor's info callback and forwards the info as the peer's own. A delta never
+  carries an avatar id; a snapshot can, since avatars pass its filter and the registry keeps names
+  at recycled ids †.
+- **The `npcx_` gate logs nothing** (`xrr_npc_info_write_blocked`), unlike the other gates. Four
+  paths write an NPC's infos past it: `CInfoDocument::OnH_A_Chield`, `alife():give_info` and
+  `alife():disable_info` with an NPC id, and `CUIActorMenu::InitDeadBodySearchMode`
+  (`ui/UIActorMenuDeadBodySearch.cpp`), which transfers and clears a corpse's whole registry and is
+  unreachable while `ui_inventory` cancels the engine's actor menu †.
 - **A refused companion take gets no feedback** and no correction back to the peer.
 - **Two peers recruiting at once can both pass the cap.**
 - **Useful Idiots.**

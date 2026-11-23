@@ -222,6 +222,38 @@ While the drain or the setup queue is non-empty, the join and transition load sc
 The live mirror's AI cut (`shedule_Update`, the binder gate) and the other engine sites are in
 [mirror-npcs.md](../engine/mirror-npcs.md#mirror-npcs).
 
+**Script gates on the pins and kills, peer-only** (`xrr_peer_switch_write_refused`,
+`xrr_peer_kill_entity_refused`, `xrr_peer_script_kill_refused`, `sync/xrr_entity_release.cpp`), built,
+not run in-game †:
+- A script's `alife():set_switch_online` / `set_switch_offline` (thunks in `alife_simulator_script.cpp`) and
+  `se:can_switch_online(bool)` / `can_switch_offline(bool)` (thunks in
+  `xrServerEntities/xrServer_Objects_ALife_script.cpp`) are refused on a host creature, a host squad or an
+  avatar, the records whose flags xrRazom pins (`host_pins`). A box, fixture or item passes: its online
+  state on a peer is the peer's own (vanilla `bind_container` and Hideout Furniture write it). Only a
+  method call reaches the se setter, and only on a class with no Lua override of that name. A Lua se
+  class that overrides the getter of the same name (`se_stalker` both, `se_monster` both,
+  `sim_squad_scripted` both, `se_invbox` the online one) hides the setter from a method call:
+  luabind finds the Lua function first (`class_rep::lua_class_gettable`), which ignores the value.
+  The class-table form, `cse_alife_object.can_switch_offline(se, value)`, raises "pure virtual
+  function called" on every class: it dispatches with `force_static_call`, and the setter, a plain
+  `.def`, has no static default (`class_rep::function_dispatcher`). So on the pinned records the
+  setter gate serves the avatar (`CSE_ALifeCreatureActor`, no Lua class), crows (`AI_CROW`), traders
+  (`se_trader` overrides neither name) and any other creature with no override; on stalkers,
+  monsters and squads only `alife():set_switch_*` writes the flags. No script in the repo or base
+  Anomaly calls the setter.
+- `alife():kill_entity`, all three overloads, is refused on a host creature. Nothing in the repo, base
+  Anomaly or the local GAMMA mods calls it.
+- A script kill is refused, nothing forwarded: `game_object:kill` (`CScriptGameObject::Kill`) on a
+  host creature or another player's avatar, and `se:kill` (the `cse_alife_monster_abstract` thunk in
+  `xrServer_Objects_ALife_Monsters_script4.cpp`) on a host creature record. Both test the record, not
+  the class, so a peer's own task shadow and its own actor still die by script. A peer player's debug
+  kill (`ui_debug_launcher`) of a host creature is refused with its line too. The host's deaths
+  reach the peer through `Die()` and never meet either. Shape and callers:
+  [script authority gates §3](../designs/architecture/xrr_script_authority_gates.md#3-a-peers-script-kill-of-a-host-creature-or-avatar).
+- xrRazom's own pins call the C++ members and never meet a thunk. Each refusal logs
+  `![xrRazom][authority] <kind> blocked on peer: id=… sec=…`, three per frame and the rest counted
+  (`... N further blocks that frame`).
+
 **Lua, peer-only** (`xrr_patch_client.script`):
 - `se_smart_terrain:register_npc` and `try_respawn` are no-ops: a host NPC must not take a job on the
   peer's copy of the smart terrain, and the peer spawns no squads.
@@ -334,8 +366,9 @@ not only creatures.
   before `CEntity::Die` sets the health. `on_mirror_died` (torch light, weapons, script anims, last flags,
   monster-ability state) runs before that `Die()`.
 - **`PEER_NPC_KILLED` is for real local deaths only.** `xrr_on_entity_die` and `xrr_on_crow_die`
-  (`sync/xrr_alife_send.cpp`) send it for an npc mirror outside the death scope: a peer Lua `kill()`, or a
-  crow the peer shot (`CAI_Crow::Hit` is not relayed; `xrr_on_crow_die` also runs `on_mirror_died`). The
+  (`sync/xrr_alife_send.cpp`) send it for an npc mirror outside the death scope: a crow the peer shot
+  (`CAI_Crow::Hit` is not relayed; `xrr_on_crow_die` also runs `on_mirror_died`), or any other local
+  death; a peer's script kill of a mirror is refused before it applies (above). The
   host (`PEER_NPC_KILLED` in `net/xrr_rpc_alife.cpp`) refuses an offline, dead or invulnerable victim, and a
   wire id 0, which is the host's own actor; otherwise it kills the creature with the sender's avatar as the
   killer (the victim itself when the avatar does not resolve, so the kill is credited to nobody). `xrr_handle_peer_npc_hit` (`net/xrr_rpc_npc_hit.cpp`) refuses id 0 too, and the peer's
@@ -578,7 +611,7 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
   `xrr_on_alife_load`, or mirrors run un-gated.
 - **The host-death guard is one `u16`, not a bool.** A kill that a `Die()` triggers (a Lua `eDeath` calling
   `kill()`) goes through an asynchronous `GE_DIE` and lands outside the scope, where it is correctly a local
-  kill.
+  kill; on a peer the script gate refuses it first when its target is a host creature or an avatar.
 - **`on_mirror_died` runs before the host-driven `Die()`,** not in `xrr_on_entity_die`, which runs after
   `inherited::Die` and the Lua `eDeath`.
 - **A shadow is forgotten at the a-life release,** not in Lua's `release_shadow`, so every release path
@@ -654,10 +687,20 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
   it. Not measured.
 - **A dense join is one heavy dispatch frame:** `apply_creature_rows` registers every row of the bulk at
   dispatch, unthrottled. Not measured.
-- **The local-kill window.** A mirror killed on the peer (Lua `kill()`, a crow the peer shot) reads dead from
-  its own health a round trip before `NPC_DIED`. In that window the peer's corpse drag
-  (`sync/xrr_corpse_sync.cpp`) sends `CORPSE_DRAG` for an NPC still alive on the host, and `ENTITY_OFFLINE`
-  is refused for it. If the host refuses the kill, the peer keeps a corpse of a live NPC.
+- **The local-kill window.** A mirror that dies on the peer outside a script kill (a crow the peer shot,
+  or any other local death) reads dead from its own health a round trip before `NPC_DIED`. In that
+  window the peer's corpse drag (`sync/xrr_corpse_sync.cpp`) sends `CORPSE_DRAG` for an NPC still alive
+  on the host, and `ENTITY_OFFLINE` is refused for it. If the host refuses the kill, the peer keeps a
+  corpse of a live NPC. A script kill no longer opens it: `game_object:kill` and `se:kill` are refused on
+  what is the host's (above) †.
+- **`se:switch_online()` / `se:switch_offline()` are ungated.** They are the luabind virtuals
+  (`luabind_virtual_dynamic_alife`, `xrServerEntities/xrServer_script_macroses.h`) through which the
+  engine's own switch reaches a Lua se class (`se_stalker`, `se_monster`, `sim_squad_scripted`) and its
+  base, so a script call cannot be told from that chain. A peer script that calls one on a host record
+  still switches it locally: `xr_effects.switch_offline` (a squad member's `se_stalker:can_switch_offline`
+  answers true whatever its flags), `xr_effects.update_visual`, `tasks_guide.npc_switcher`.
+  `safe_release_manager` reaches it only for ids its release gate let through, which a host record is
+  not.
 - **A reconnecting peer given its old avatar id** passes `holds_entity` (same section, same netid).
 - **A failed host-actor mint** (the host's generator within `HOST_ID_RESERVE` of exhaustion) leaves the
   host-avatar row out of that join bulk, so the peer draws no host avatar; the next join asks again.

@@ -12,6 +12,7 @@
 #include "alife_human_brain.h"
 #ifdef XRGAME_EXPORTS
 #include "relation_registry.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 #endif // #ifdef XRGAME_EXPORTS
 
 using namespace luabind;
@@ -78,6 +79,13 @@ void ForceSetGoodwill(CSE_ALifeMonsterAbstract* self, int goodwill, ALife::_OBJE
 	RELATION_REGISTRY().ForceSetGoodwill(self->ID, pWhoToSet, goodwill);
 }
 
+// xrRazom: a host creature dies by the host's verdict.
+static void xrr_gated_kill(CSE_ALifeMonsterAbstract* self)
+{
+	if (xrr_peer_kill_entity_refused(self, "se:kill")) return;
+	self->kill();
+}
+
 
 #endif // #ifdef XRGAME_EXPORTS
 #pragma optimize("s",on)
@@ -103,7 +111,7 @@ void CSE_ALifeMonsterAbstract::script_register(lua_State* L)
 		.def("travel_speed", &travel_speed2)
 		.def("current_level_travel_speed", &current_level_travel_speed)
 		.def("current_level_travel_speed", &current_level_travel_speed2)
-		.def("kill", &CSE_ALifeMonsterAbstract::kill)
+		.def("kill", &xrr_gated_kill) // xrRazom: peer-session gate
 		.def("has_detector", &CSE_ALifeMonsterAbstract::has_detector)
 
 		.def("force_set_goodwill", &ForceSetGoodwill)

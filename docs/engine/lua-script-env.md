@@ -30,7 +30,8 @@ script layer on top. Where files live:
 - [Rewriting a script at load](#rewriting-a-script-at-load) — the unlocalizer and xrRazom's exact-string
   rewrites, for patch targets a wrap cannot reach.
 - [luabind binding rules](#luabind-binding-rules) — nil, false and integers, strings, u64, userdata
-  allocation and hot-path gates, the shared metatable, class inheritance.
+  allocation and hot-path gates, the shared metatable, class inheritance, method and class-table
+  lookup.
 - [Callbacks and registries](#callbacks-and-registries) — `RegisterScriptCallback` order and keys, why
   rebinding a registered function does nothing, the single-shot first update, time events.
 - [Monkey-patching and capture timing](#monkey-patching-and-capture-timing) — the two-pass loader,
@@ -404,6 +405,34 @@ then in its own class's table (`class_rep::lua_class_gettable`), never in the ba
 Example: wrapping `bind_hf_base.hf_binder_wrapper.pickup` never ran for `placeable_light_wrapper`
 instances, which are a subclass. Wrap the entry sites (UI button methods, module functions) or each
 concrete class's own table.
+
+**Vanilla: a bound C++ method has two entries, and the class-table one reaches only a virtual with a
+default.** `class_rep::register_methods` (`luabind/src/class_rep.cpp`) puts each method in the
+class's member table, read by `obj:name(...)`, and in its default table, read by
+`class_name.name(obj, ...)` (`class_rep::static_class_gettable`); the second closure has
+`force_static_call` set. `class_rep::function_dispatcher` then runs the chosen overload's static
+default, or raises `pure virtual function called` when it has none (`overload_rep::has_static`). Only
+a `.def` given a default implementation sets one (`class_::virtual_def`, `class.hpp`): the
+`DEFINE_LUABIND_VIRTUAL_FUNCTION*` macros (`script_export_macroses.h`), such as the getters
+`can_switch_online()` / `can_switch_offline()` from `luabind_virtual_alife`
+(`xrServer_script_macroses.h`). A member pointer or free function bound with a plain `.def` has none,
+so `cse_alife_object.can_switch_offline(se, true)` raises the error. In a Lua subclass,
+`cse_base.method(self, ...)` therefore works for those virtuals and not for plain binds.
+`class_rep::add_base_class` imports a C++ base's methods into each derived class, and a Lua class
+copies its base's member and default tables (`create_class`), so a plain bind on `cse_alife_object`
+is on every se class, with the same class-table limit.
+
+**Vanilla: on a Lua class, a Lua function hides every C++ overload of its name.** Defining
+`function cls:name` overwrites the copied entry in both tables (`class_rep::lua_settable_dispatcher`),
+and `lua_class_gettable` returns it whatever the argument count. Only with no Lua function of that
+name does `obj:name(...)` reach the dispatcher, which picks the C++ overload by its arguments:
+`se:can_switch_offline(true)` on an actor record (`se_actor` defines neither) reaches the setter, and
+`se:kill()` on an `se_stalker` reaches the C++ `kill`. So a Lua getter also shadows a C++ setter of
+the same name:
+- `se_stalker`, `se_monster`, `sim_squad_scripted`, `se_artefact`, `se_car` and the companion
+  `se_projector` / `se_stmgun` define both `can_switch_online` and `can_switch_offline`;
+  `se:can_switch_offline(true)` on them runs the Lua getter and never the setter †.
+- `se_heli`, `se_invbox` and the other `se_item.script` classes define `can_switch_online` only.
 
 ## Callbacks and registries
 

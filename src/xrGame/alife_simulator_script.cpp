@@ -123,14 +123,22 @@ void generate_story_ids(
 	result.push_back(std::make_pair(INVALID_ID_STRING, INVALID_ID));
 }
 
+// xrRazom: a host creature dies by the host's verdict; all three overloads are gated.
+static void xrr_gated_kill_entity(CALifeSimulator* alife, CSE_ALifeMonsterAbstract* monster,
+                                  const GameGraph::_GRAPH_ID& game_vertex_id, CSE_ALifeSchedulable* schedulable)
+{
+	if (xrr_peer_kill_entity_refused(monster, "alife():kill_entity")) return;
+	alife->kill_entity(monster, game_vertex_id, schedulable);
+}
+
 void kill_entity0(CALifeSimulator* alife, CSE_ALifeMonsterAbstract* monster, const GameGraph::_GRAPH_ID& game_vertex_id)
 {
-	alife->kill_entity(monster, game_vertex_id, 0);
+	xrr_gated_kill_entity(alife, monster, game_vertex_id, 0);
 }
 
 void kill_entity1(CALifeSimulator* alife, CSE_ALifeMonsterAbstract* monster)
 {
-	alife->kill_entity(monster, monster->m_tGraphID, 0);
+	xrr_gated_kill_entity(alife, monster, monster->m_tGraphID, 0);
 }
 
 void add_in_restriction(CALifeSimulator* alife, CSE_ALifeMonsterAbstract* monster, ALife::_OBJECT_ID id)
@@ -661,8 +669,8 @@ xr_vector<u16>& get_children(const CALifeSimulator *self, CSE_Abstract *object)
 }
 
 // xrRazom: on a connected peer Lua-facing creates and registers are refused unless
-// actor-parented; the host owns spawning. Armed from xrr_patch_client.apply. Escapes:
-// xrr_create_direct and the peer-chain window (XrrNet():SetPeerChainWindow).
+// actor-parented; the host owns spawning. Escapes: xrr_create_direct and the
+// peer-chain window (XrrNet():SetPeerChainWindow).
 static CSE_ALifeDynamicObject* xrr_gated_create(CALifeSimulator* self, ALife::_SPAWN_ID spawn_id)
 {
 	if (xrr_client_alife_create_blocked("create")) return nullptr;
@@ -741,6 +749,19 @@ static void xrr_gated_teleport(CALifeSimulator* self, ALife::_OBJECT_ID id, Game
 	teleport_object(self, id, game_vertex_id, level_vertex_id, position);
 }
 
+// xrRazom: on a peer, only the host's edges move what xrRazom pins.
+static void xrr_gated_set_switch_online(CALifeSimulator* self, ALife::_OBJECT_ID id, bool value)
+{
+	if (xrr_peer_switch_write_refused(alife_object(self, id, true), "alife():set_switch_online")) return;
+	self->set_switch_online(id, value);
+}
+
+static void xrr_gated_set_switch_offline(CALifeSimulator* self, ALife::_OBJECT_ID id, bool value)
+{
+	if (xrr_peer_switch_write_refused(alife_object(self, id, true), "alife():set_switch_offline")) return;
+	self->set_switch_offline(id, value);
+}
+
 #pragma optimize("s",on)
 void CALifeSimulator::script_register(lua_State* L)
 {
@@ -761,10 +782,10 @@ void CALifeSimulator::script_register(lua_State* L)
 		.def("object", (CSE_ALifeDynamicObject *(*)(const CALifeSimulator*, ALife::_OBJECT_ID))(alife_object))
 		.def("object", (CSE_ALifeDynamicObject *(*)(const CALifeSimulator*, ALife::_OBJECT_ID, bool))(alife_object))
 		.def("story_object", (CSE_ALifeDynamicObject *(*)(const CALifeSimulator*, ALife::_STORY_ID))(alife_story_object))
-		.def("set_switch_online", (void (CALifeSimulator::*)(ALife::_OBJECT_ID, bool))(&CALifeSimulator::set_switch_online))
-		.def("set_switch_offline", (void (CALifeSimulator::*)(ALife::_OBJECT_ID, bool))(&CALifeSimulator::set_switch_offline))
+		.def("set_switch_online", &xrr_gated_set_switch_online) // xrRazom: peer-session pin gate
+		.def("set_switch_offline", &xrr_gated_set_switch_offline) // xrRazom: peer-session pin gate
 		.def("set_interactive", (void (CALifeSimulator::*)(ALife::_OBJECT_ID, bool))(&CALifeSimulator::set_interactive))
-		.def("kill_entity", &CALifeSimulator::kill_entity)
+		.def("kill_entity", &xrr_gated_kill_entity) // xrRazom: peer-session gate
 		.def("kill_entity", &kill_entity0)
 		.def("kill_entity", &kill_entity1)
 		.def("add_in_restriction", &add_in_restriction)

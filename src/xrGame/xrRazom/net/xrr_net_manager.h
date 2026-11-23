@@ -71,9 +71,10 @@ public:
     void set_draw_player_marks(bool marks);
 
     void start_host(u16 virtual_port = 0);
-    void join_host(u64 host_steam64, u16 virtual_port = 0);
+    // True = a session was entered.
+    bool join_host(u64 host_steam64, u16 virtual_port = 0);
     void start_host_lan(u16 port = 27015);
-    void join_host_lan(pcstr addr_port);
+    bool join_host_lan(pcstr addr_port);
     void connect(pcstr input);
 
     // Fires OnConnected(true) once hosting. Falls back to LAN when Steam isn't up.

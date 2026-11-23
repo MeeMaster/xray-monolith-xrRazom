@@ -80,9 +80,9 @@ Index 0 or anything past the count returns the "missing" value.
 | Call | Role | Timing | Gotchas |
 | --- | --- | --- | --- |
 | `alife():create(sec, pos, lvid, gvid [, parent])` | H | se sync; object frame+ | Parentless: online on a later switch pass. Parented to an online object: appears when the client handles M_SPAWN (antifreeze can delay it). Poll `level.object_by_id(id)`. |
-| same, on the peer | P | — | **Create gate** (`src/xrGame/xrRazom/mirror/xrr_mirror_registry.cpp:445-476`): returns `nil` and logs `!XRR: alife():<sec> blocked on client`, except `parent == 0` (the local actor) or while `XrrNet():PeerChainWindow()` is open. |
-| `alife():xrr_create_direct(...)` | P | se sync | Ungated. A parentless creature made this way counts as host-owned **by class**: `alife_release` refuses it, killing it sends `PEER_NPC_K`. Its id can collide with an incoming host id, which releases it. |
-| `alife_create(sec, pos, lvid, gvid [, parent])` | H; P only with a parent | as above | Peer, no parent: returns `nil` silently (`xrRazom/gamedata/scripts/xrr_patch_client.script:143-159`). |
+| same, on the peer | P | — | **Create gate** (`xrr_client_alife_create_blocked`, `src/xrGame/xrRazom/sync/xrr_entity_release.cpp`): returns `nil` and logs `!XRR: alife():<sec> blocked on client`, except `parent == 0` (the local actor) or while `XrrNet():PeerChainWindow()` is open. |
+| `alife():xrr_create_direct(...)` | P | se sync | Ungated. A parentless creature made this way counts as host-owned **by class**: `alife_release` refuses it, and so do a script's `obj:kill`, `se:kill` and `alife():kill_entity` on it; only a lethal hit kills it, and that sends `PEER_NPC_K`. Its id can collide with an incoming host id, which releases it. |
+| `alife_create(sec, pos, lvid, gvid [, parent])` | H; P only with a parent | as above | Peer, no parent: returns `nil` silently (the `_G.alife_create` replacement in `xrr_patch_client.script` `apply`). |
 | `alife_create_item(sec, db.actor)` | P | RPC | Goes through the host; returns an id or -1. Other owners: `nil`. |
 | `level.spawn_item(sec, pos, lvid, parent)` | both | frame+ | No gate, returns nothing. On a peer it makes an entity the host never learns of — don't use it in tests. |
 | `alife_release(se_or_obj)` / `alife_release_id(id)` | both | sync for se | Creatures leave through their squad. On a peer a host-owned entity is refused (`false`). |
@@ -95,9 +95,10 @@ the client's destroy pass. Possible bug: `alife_release_client` passes the se ob
 not its id, to `RequestEntityDespawn` (`xrr_core.script:210`); runtime effect
 UNCONFIRMED.
 
-**Create gate controls:** `XrrNet():SetClientCreateGate(bool)` arms or disarms it
-(armed by `xrr_patch_client.apply()`). `XrrNet():SetPeerChainWindow(bool)` opens it
-and also forwards host-owned releases to the host.
+**Create gate controls:** the peer session arms it; nothing disarms it while the peer is
+connected. `XrrNet():SetClientCreateGate(bool)` is a deprecated no-op that logs
+`[xrRazom] deprecated: XrrNet():SetClientCreateGate() ...` once per process.
+`XrrNet():SetPeerChainWindow(bool)` opens it and also forwards host-owned releases to the host.
 
 **Id-claim hooks** (read from the code, not run). Console commands registered only when the command line holds
 `-xrr_test ` or `-xrr_suite ` (`xrr_register_console_commands`), so `test.ps1` launches
@@ -125,9 +126,16 @@ before that logs "attempt to kill dead object".
 
 - **Host kill:** `Die` sends `NPC_DIED` to joined peers; the mirror dies when the
   message is handled. An offline mirror just gets health 0.
-- **Peer kill of a mirror:** not gated. The local copy dies, then `PEER_NPC_KILLED`
-  (log name `PEER_NPC_K`) goes to the host, which calls `Die()` with the peer's
-  avatar as the killer.
+- **Peer kill of a mirror or an avatar:** refused (read from the code, not run).
+  `obj:kill(who)` on a host creature or another player's avatar, and `se:kill()` on a
+  host creature's record, return without killing and log
+  `![xrRazom][authority] obj:kill blocked on peer: id=<id> sec=<section>` (or
+  `se:kill`); nothing reaches the host. A test kills from the host instead. The
+  peer's own actor and its own task shadows still die by script.
+- **A mirror's local death** (a crow the peer shot, or hit lethally from script:
+  `obj(crow):hit(h)`, as `mirror_lifecycle` does): `PEER_NPC_KILLED` (log name
+  `PEER_NPC_K`, counted only in `[xrRazom][RPC-out]` with `xrr_rpc_stats 1`) goes to
+  the host, which calls `Die()` with the peer's avatar as the killer.
   - The host ignores it if the victim is offline there, already dead or
     invulnerable.
   - The peer's copy then stays dead locally; no correction path was found
@@ -160,7 +168,7 @@ before that logs "attempt to kill dead object".
 | Action | Call | Role | What happens |
 | --- | --- | --- | --- |
 | Peer leaves | `XrrNet():EndSession(); t.cmd("disconnect")` | P | See below. |
-| Peer joins | `XrrNet():Connect("127.0.0.1:27015")` | P, from the menu | The runner already does this on each menu opening. |
+| Peer joins | `XrrNet():Connect("127.0.0.1:27015")` | P, from the menu | The runner already does this on each menu opening. With any level loaded it is refused and `IsConnected()` stays false (`tests/join_refused_in_world.lua`). |
 | Host ends hosting | `XrrNet():EndSession()` | H | No console command does this; the host continues solo. |
 | Host quits | `t.cmd("quit")` with a peer connected | H | Sends no reset. |
 

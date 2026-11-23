@@ -182,12 +182,18 @@ The build keeps two peer-side sets:
   the `item_remaining_uses` rider instead ([item_sync.md](item_sync.md)).
   The set lasts until the next boot, or until a move of that item.
 
-**Peer Lua creates are gated.** `xrr_patch_client.script` arms the client create gate
-(`XrrNet():SetClientCreateGate(true)`), and the `alife():create` family in `alife_simulator_script.cpp`
-asks `xrr_client_alife_create_blocked` (`sync/xrr_entity_release.cpp`). On a peer it returns nil
-except for a create parented to the peer's own actor (`id_parent == 0`) and inside the peer-chain
-window ([item_sync.md](item_sync.md#container-held-writes-the-chain-window)). It logs three blocked
-creates a frame by name, then a count.
+**Peer Lua creates are gated.** The `alife():create` family in `alife_simulator_script.cpp` asks
+`xrr_client_alife_create_blocked` (`sync/xrr_entity_release.cpp`), which is armed by the peer
+session itself (`xrr_peer()`), from the moment the link exists, so it covers the whole boot of a
+peer world, `on_game_start` included †. A join is refused while a world is loaded
+(`xrr_join_refused_in_world`, `net/xrr_net_manager.cpp`), and a world started while a join is in
+flight ends that session before it builds (`xrr_await_world_cut`), so no peer session sits over a
+solo world †.
+On a peer it returns nil except for a create parented to the peer's own actor (`id_parent == 0`)
+and inside the peer-chain window ([item_sync.md](item_sync.md#container-held-writes-the-chain-window)).
+It logs three blocked creates a frame by name, then a count. After the link drops or the session
+ends, the old peer world is ungated until it is torn down. `XrrNet():SetClientCreateGate` is a
+deprecated no-op ([lua_api.md](lua_api.md)).
 
 ## Runtime creations: creation rows
 

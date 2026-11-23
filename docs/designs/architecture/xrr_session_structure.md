@@ -692,7 +692,7 @@ moving any of them:
 | `m_pending_world_sync` | `behind_load_screen()`: `Booting`, `Superseded`, `Hold`, `HoldJoined`, `HoldBulk` |
 | `m_join_complete` | `joined()`: `HoldJoined`, `HoldBulk`, `Live` |
 | `m_join_bulk_received` | `bulk_landed()`: `HoldBulk`, `Live` |
-| `game_live && !m_pending_world_sync` on a peer | `live && !behind_load_screen()`. A set of "playing" phases would be wrong: a peer that joined from inside a solo world is live and `Idle` |
+| `game_live && !m_pending_world_sync` on a peer | `live && !behind_load_screen()`, not a set of "playing" phases. The one known live peer world in `Idle`, a join made from inside a solo world, is refused by `xrr_join_refused_in_world` (`net/xrr_net_manager.cpp`) |
 | the same test on the host | deleted: the host's entry never leaves `Idle` |
 | `m_own_pstor_kept` | `keeps_own_world()`: the boot shape is `ChangeLevel` |
 
@@ -800,9 +800,9 @@ solo), and the peer count changes freely. So:
   `xrr_patch_peer_world_init.script` are, and its body carries no role test; there is no
   `xrr_wrap_peer`. Of the 71 no-op and constant replacements in `xrr_patch_client.apply()`, 66 are
   rows of a data table; five stay statements at their place, because an unregister reads the live
-  function first or a later script captures or wraps the slot. One world escapes the rule:
-  a solo world that accepts a Steam overlay join has the peer role and none of the peer installs
-  until the peer's boot builds a new VM.
+  function first or a later script captures or wraps the slot. No world takes the peer role
+  without a VM built for it: a join, the Steam overlay's included, is refused while any level is
+  loaded (`xrr_join_refused_in_world`, `net/xrr_net_manager.cpp`).
 - **Host and session behaviour go through two wrappers.** `xrr_wrap_host(owner, key, fn)` and
   `xrr_wrap_session` (`xrr_core.script`) replace `owner[key]` with a function that runs
   `fn(orig, ...)` while `XrrHosting` (or `XrrSessionActive`) holds and the original otherwise,
@@ -861,7 +861,7 @@ front of each one, per situation, gives:
 
 | Where a call can have work | Calls | Which |
 |---|---|---|
-| In a solo game or at the menu, with no session | 3 | `maybe_host_auto_start` (the only place hosting starts), the Steam join taken in `service_session_lifecycle`, `check_coop_boot_landing` |
+| In a solo game or at the menu, with no session | 3 | `maybe_host_auto_start` (the only place hosting starts), the Steam join taken in `service_session_lifecycle` (joined at the menu, refused in a solo game), `check_coop_boot_landing` |
 | On the host only | 27 | accepts and disconnects, the deferred `CLIENT_READY` replay, join notices, 12 of the 33 module ticks, the peer-view rebuild, the seven broadcasters, the NPC edge flush, the unpause edge |
 | On a peer only | 30 | the session-lost and reset teardowns, the shroud, the deferred `LOAD_LEVEL` replay, the restore tick, `PEER_LIVE`, four mirror drains, 12 module ticks, peer physics, the world-entry tick, the inventory tick, the PDA update |
 | On both | 24 | the pull and the two dispatches, two mirror drains, the vehicle and mounted-gun ticks, 9 module ticks, the squad update, the player streams, connection health, the stats |
@@ -976,8 +976,8 @@ also dropped at phase 2. Reading for the move found five more. One is fixed †:
 change with no peer ran no `end_level`, and its save load with no peer skipped the stream resets. The
 rest are left:
 the stream resets are none of the four lifetimes (below); the host's MCM queues survive its session end,
-which re-sends harmless duplicates; `s_client_create_gate` is reset only by Lua, until the network
-design's C.1 arms the gate at session start.
+which re-sends harmless duplicates. The create gate's static, reset only by Lua, is gone †: the
+network design's C.1 deleted it, and the gate asks `xrr_peer()`.
 
 The seams ran 93 reset operations between them; the move's plan recounted 98 on its tree. 53 were
 pure clears. The other 45 did more: 34 had a side effect (a send, a Lua call, an engine object stopped
@@ -1400,10 +1400,10 @@ baseline run.
 ### 6.3 Where the network design's tracks go
 
 - **A** is T0. **B** is T3.
-- **C.1** (arming the create gate at session begin) becomes a one-line fix once T5 lands: the gate
-  asks `xrr_peer()`, since no phase named `Connecting` exists, and `SetClientCreateGate` goes. It closes the
-  window before `xrr_patch_client.apply()` runs, so it is a behaviour change and its own commit,
-  not part of the move.
+- **C.1** (arming the create gate by the peer session) is built †, in its own commit as a
+  behaviour change: the gate asks `xrr_peer()`, since no phase named `Connecting` exists, and
+  `SetClientCreateGate` is a deprecated no-op. It closes the window before
+  `xrr_patch_client.apply()` runs.
 - **C.2 to C.5, D, E, F, G and H** stay in that design. None of them is needed to make the layer
   readable, and each is a behaviour or wire change. The corrections of §2.2 are folded into it:
   D.2 and D.3 work on the queues as re-sorted into "waits for the record" and "waits for the

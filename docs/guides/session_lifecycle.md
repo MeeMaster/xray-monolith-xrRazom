@@ -106,6 +106,30 @@ game is a new world, and a session carried into `fake_start` would route a joine
 auto-start opens a fresh one on the new world's first level (`tests/new_game_ends_session.lua`). A
 peer's rejoin also comes through `StartGame` and keeps its link.
 
+**A join needs the main menu.** `join_host` and `join_host_lan` (the `Connect` bind) start with
+`xrr_join_refused_in_world` (`net/xrr_net_manager.cpp`), and `service_session_lifecycle` runs it on the
+Steam join (overlay Join Game or a cold-start `+connect`) ahead of its "session already active" test, so
+a host or peer in its world is told too. While `g_pGameLevel` holds any level, `fake_start` and a
+load screen included, it logs `<route> refused: a world is loaded`, opens no link and fires
+`OnJoinRefusedInWorld` (`xrr_net_client.script`), whose news tip `st_xrr_join_needs_main_menu` tells
+the player to quit to the main menu and join from there (`tests/join_refused_in_world.lua` †). An existing
+session's moves never join: the fresh rejoin and the DETACH rebuild keep the link, and the auto-rejoin
+and the test runner's reconnect run at the menu.
+
+**A world started under a peer session ends it.** The connecting box takes the menu's mouse and keys
+(`CDialogHolder::IR_UIOnKeyboardPress` serves only the top dialog), but not the console
+(`CMainMenu::IR_OnKeyboardPress` opens it ahead of the dialogs), and a
+Steam join served while a sub-dialog hides the menu raises no box until the menu returns, so the
+load dialog's save or `UINewGame`'s Start can still begin a world. The link can take the transport's
+initial-connect timeout to come up (`k_ESteamNetworkingConfig_TimeoutInitial`, which xrRazom leaves at
+the library default), and after that the peer waits at the
+faction screen for as long as the player stays there. Every peer boot enters `Booting` before its world
+starts (`handle_load_level`, `consume_pending_auto_rejoin`), so `xrr_await_world_cut`
+(`net/xrr_net_level_change.cpp`), the first loading event of every world, ends a peer session whose
+phase is not `booting()` before any server exists: it logs `a world is starting with no LOAD_LEVEL
+behind it — the peer session ends` and the world boots solo †. The same holds for a joined peer that
+starts a world from the console †. The host sees the peer leave.
+
 **A peer's menu has no saves.** `btn_save` / `btn_load` are greyed on a peer in game and their handlers
 return; "Last save" sends `SendPeerLoadLastSaveRequest()` (see [Saves](#saves)).
 
@@ -1056,6 +1080,7 @@ left out.
 |---|---|---|
 | `menu: 12 methods installed on ui_main_menu.main_menu` / `menu: injected btn_multiplayer into …` | both | The menu patch is in (the install line once per Lua VM) |
 | `config fingerprint: … (N files in manifest)` | both, at startup | Compare the file counts of two installs |
+| `Steam overlay join refused: a world is loaded (…)` / `join_host_lan refused: …` | joiner | A join from a loaded world was refused before any link opened |
 | `HELLO accepted: peer_id=… nick=…` / `HELLO rejected: …` | host | The handshake verdict and which check failed |
 | `HELLO held: conn=… — <reason>` / `HELLO released: conn=… — …` | host | A joiner waited for a live world nothing was replacing, and when it was answered or dropped † |
 | `cfg-diff: DIFFERS …` / `cfg-diff vs <side>: N differ, …` | both | The files behind a config mismatch, and the summary |
@@ -1117,7 +1142,10 @@ in the ruck: `Take` auto-slots an item, and the restore's un-slot step undoes th
 - **The menu's network pump is C++** (`CMainMenu::OnFrame` → `xrr_menu_tick`), not a Lua `Update` wrap:
   a Lua wrap stops whenever a sub-dialog hides the menu. The polls stay in Lua because they drive
   Lua-owned message boxes.
-- **No connect button in the in-game menu lists;** connecting is a main-menu action.
+- **No connect button in the in-game menu lists;** connecting is a main-menu action. A join from a
+  loaded world is refused, not handled by disconnecting the world first: that would discard unsaved
+  progress, and a world joined in place becomes half a peer world (saves and level changers forwarded
+  to the host, and a cross-level `LOAD_LEVEL` that builds the peer's world from the solo autosave).
 
 **Join**
 - **The peer never waits at the main menu, only on the loading screen.** A menu wait looks broken, and
@@ -1263,6 +1291,12 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   `has_character` set but is in no sidecar yet.
 
 **Defects and risks**
+- **A join refused on a load screen shows nothing.** `xrr_join_refused_in_world` runs while the level is
+  not ready too, but `OnJoinRefusedInWorld` has no `db.actor` to tip, so only the log line records it.
+- † **A Steam join waits behind a pause.** With a ready level, `CMainMenu::OnFrame` skips
+  `xrr_menu_tick`, so the latched `take_steam_join` is read only by the `update()` from
+  `CActor::UpdateCL`. Behind the ESC menu's pause that is believed not to run, so the refusal and its
+  tip come once the game resumes.
 - **`register_player_dummy` is not idempotent** on rejoin or respawn.
 - † **A connect that starts during a long host load can time out.** The host accepts connections on its
   main thread, so a connect begun while the host is on a load screen can hit the transport's

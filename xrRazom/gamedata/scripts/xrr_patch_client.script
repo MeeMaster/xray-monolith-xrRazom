@@ -297,10 +297,6 @@ function apply()
         return _xrr_orig_map_add_ser(spot_id, spot, text)
     end
 
-    -- Blocks every Lua-facing alife():create / register at the binding.
-    XrrNet():SetClientCreateGate(true)
-    xrr_register_cleanup(function() XrrNet():SetClientCreateGate(false) end)
-
     -- bar_arena_teleport's loadout alife_create is a no-op here: capture and re-spawn.
     if type(xr_effects.bar_arena_teleport) == "function" then
         local _orig_arena_tp = xr_effects.bar_arena_teleport

@@ -1,0 +1,13 @@
+# The peer's script authority gates: switch flags and kill_entity, script health,
+# release, and the parks and squad rows the pins serve.
+#   .\test.ps1 -Suite authority_gates -Peer
+save 29
+peer_release_and_patch_guards
+---
+save test_place
+script_health_refused
+switch_kill_refused
+script_kill_refused
+create_gate_peer_role
+squad_rows
+ground_spawn_park

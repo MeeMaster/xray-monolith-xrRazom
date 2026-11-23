@@ -35,8 +35,8 @@ Facts that hold beyond any single row; rows cite them by number.
    - **Release / destroy** — refused on a peer for a host-owned entity: the `alife_release` wrapper in
      `xrr_core.script`, `xrr_gated_release` (`alife_simulator_script.cpp`) and `destroy_object`
      (`script_game_object3.cpp`), through `xrr_peer_release_blocked` / `xrr_peer_release_blocked_se`.
-   - **Create** — refused on a connected peer once `xrr_patch_client.script` arms
-     `XrrNet():SetClientCreateGate(true)`. In `alife_simulator_script.cpp`, `xrr_gated_create`, the 4-argument
+   - **Create** — refused on a connected peer for the whole of its world, boot included: the gate
+     (`xrr_client_alife_create_blocked`) asks the peer session itself. In `alife_simulator_script.cpp`, `xrr_gated_create`, the 4-argument
      `xrr_gated_spawn_item` and `xrr_gated_spawn_on_level` refuse every create; `xrr_gated_spawn_item2/3`,
      `xrr_gated_spawn_ammo` and `xrr_gated_register` refuse all but an actor-parented one (`id_parent == 0`, the
      peer's own inventory). The escapes are `xrr_create_direct` and the peer-chain window

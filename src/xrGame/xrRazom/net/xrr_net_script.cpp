@@ -1113,8 +1113,14 @@ static void lua_players_send_teleport_request(XrrPlayersFacade*,
     xrr_teleport_send_request(mgr, dest, has_dir ? heading : 0.f, has_dir, origin, (u16)gvid);
 }
 
-static void lua_net_set_client_create_gate(XrrNetManager*, bool armed)
-{ xrr_set_client_alife_create_gate(armed); }
+// Mod API since v1.3, kept as a no-op for one release: the peer session arms the gate.
+static void lua_net_set_client_create_gate(XrrNetManager*, bool)
+{
+    static bool s_warned = false;
+    if (s_warned) return;
+    s_warned = true;
+    Msg("[xrRazom] deprecated: XrrNet():SetClientCreateGate() does nothing - the peer session arms the create gate");
+}
 
 // _G.alife_release routes through xrr_release_entity, so these gates, not
 // alife():release, are what most script teardown reaches.
