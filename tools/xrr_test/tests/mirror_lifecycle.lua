@@ -1,7 +1,8 @@
--- Host + peer: mirror deaths both ways, and peer task shadows.
--- Run with -Peer. The peer stands next to the host; the host spawns a stalker and
--- a mutant it kills itself, and a stalker and a crow the peer kills with Lua.
--- After the run, the peer log's [RPC-out] lines should count PEER_NPC_K = 2.
+-- Host + peer: mirror deaths both ways, and peer task shadows. Run with -Peer.
+-- The peer stands next to the host; the host spawns a stalker and a mutant it kills
+-- itself, a stalker the peer's script kill is refused on, and a crow the peer kills with
+-- a lethal script hit, the local death that PEER_NPC_KILLED reports. The peer's
+-- [RPC-out] lines after its own actions count PEER_NPC_K = 1, the crow's.
 local VAR = "xrr_test_ids"     -- host -> peer: "a,b,c,d"
 local DONE = "xrr_test_peer"   -- peer -> host: "killed"
 
@@ -43,6 +44,39 @@ local function spawn_ahead(section, dist, angle)
     return se and se.id
 end
 
+-- flush() only asks the logger thread; the wait lets it write before the read.
+local function log_lines(t)
+    flush()
+    t.wait(1)
+    local file = io.open(getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log"), "r")
+    if not file then return {} end
+    local out = {}
+    for line in file:lines() do out[#out + 1] = line end
+    file:close()
+    return out
+end
+
+-- One launch log spans the suite and ids recycle, so only lines after `from` count.
+local function count_since(lines, from, needle)
+    local count = 0
+    for i = from + 1, #lines do
+        if lines[i]:find(needle, 1, true) then count = count + 1 end
+    end
+    return count
+end
+
+-- The summed PEER_NPC_K count of the [RPC-out] lines after `from`, and how many such lines.
+local function peer_npc_killed_sent(lines, from)
+    local sent, summaries = 0, 0
+    for i = from + 1, #lines do
+        if lines[i]:find("[xrRazom][RPC-out]", 1, true) then
+            summaries = summaries + 1
+            sent = sent + (tonumber(lines[i]:match("PEER_NPC_K:(%d+)")) or 0)
+        end
+    end
+    return sent, summaries
+end
+
 return {
     save    = "test_place",
     timeout = 420,
@@ -50,16 +84,26 @@ return {
     host = function(t)
         t.cmd("xrr_rpc_stats 1")
         local nick, avatar
+        local host_stalker, peer_stalker, crow, mutant
+        t.defer(function()
+            for _, id in ipairs({ host_stalker, peer_stalker, crow, mutant }) do
+                if id and alife_object(id) then xrr_release_entity(id) end
+            end
+            if nick then
+                XrrPlayers():SetPeerVarOf(nick, VAR, "")
+                XrrPlayers():SetPeerVarOf(nick, DONE, "")
+            end
+        end)
         t.wait_until(function()
             nick, avatar = peer_nick_and_avatar()
             local object = obj(avatar)
             return object and t.flat_distance(object:position(), db.actor:position()) < 15
         end, 90, "the peer's avatar next to the host")
 
-        local host_stalker = spawn_ahead("sim_default_stalker_0", 7, -30)
-        local peer_stalker = spawn_ahead("sim_default_stalker_0", 7, 30)
-        local crow = spawn_ahead("m_crow", 5, 0)
-        local mutant = spawn_ahead("flesh_weak", 9, 0)
+        host_stalker = spawn_ahead("sim_default_stalker_0", 7, -30)
+        peer_stalker = spawn_ahead("sim_default_stalker_0", 7, 30)
+        crow = spawn_ahead("m_crow", 5, 0)
+        mutant = spawn_ahead("flesh_weak", 9, 0)
         if not (host_stalker and peer_stalker and crow and mutant) then
             t.fail("spawn failed: " .. tostring(host_stalker) .. "," .. tostring(peer_stalker) .. "," .. tostring(crow) .. "," .. tostring(mutant))
         end
@@ -81,13 +125,9 @@ return {
         t.check(true, "host killed its stalker and mutant")
 
         t.wait_until(function() return XrrPlayers():GetPeerVarOf(nick, DONE) == "killed" end, 90, "the peer's kills")
-        t.wait_until(function() return dead(peer_stalker) end, 20, "the peer-killed stalker to die on the host")
-        t.check(dead(peer_stalker), "peer Lua kill reached the host (stalker)")
-        t.wait_until(function() return dead(crow) end, 20, "the peer-killed crow to die on the host")
-        t.check(dead(crow), "peer Lua kill reached the host (crow)")
-
-        XrrPlayers():SetPeerVarOf(nick, VAR, "")
-        XrrPlayers():SetPeerVarOf(nick, DONE, "")
+        t.wait_until(function() return dead(crow) end, 20, "the peer-hit crow to die on the host")
+        t.check(dead(crow), "peer's lethal hit on the crow reached the host")
+        t.check(alive(peer_stalker), "peer's refused Lua kill left the stalker alive on the host")
     end,
 
     peer = function(t)
@@ -115,11 +155,25 @@ return {
         t.check(dead(host_stalker), "host-killed stalker is a corpse here")
         t.check(dead(mutant), "host-killed mutant is a corpse here")
 
-        -- Peer kills by Lua: the host decides; the local copy dies at once.
+        -- A script kill of a mirror is the host's verdict: refused here, nothing sent.
+        local mark = #log_lines(t)
         obj(peer_stalker):kill(db.actor)
-        obj(crow):kill(db.actor)
-        t.wait_until(function() return dead(peer_stalker) and dead(crow) end, 10, "the peer's Lua kills to apply locally")
-        t.check(true, "peer Lua kills applied locally")
+        t.wait(3)
+        local refused = count_since(log_lines(t), mark,
+            "[xrRazom][authority] obj:kill blocked on peer: id=" .. peer_stalker .. " ")
+        t.check(refused >= 1, "peer Lua kill of a mirror refused", refused .. " refusal lines")
+        t.check(alive(peer_stalker), "the refused stalker mirror is alive here")
+
+        -- A lethal hit kills a crow locally, as a shot does; CAI_Crow::Hit is not relayed.
+        local h = hit()
+        h.power = 100
+        h.impulse = 0
+        h.direction = vector():set(0, -1, 0)
+        h.draftsman = db.actor
+        h.type = hit.fire_wound
+        obj(crow):hit(h)
+        t.wait_until(function() return dead(crow) end, 10, "the peer's hit to kill the crow locally")
+        t.check(true, "peer's lethal hit killed the crow locally")
         XrrPlayers():SetPeerVar(DONE, "killed")
 
         -- Task shadows of both kinds: never online, not the host's, released cleanly.
@@ -144,7 +198,11 @@ return {
         for kind, id in pairs(shadows) do
             t.check(id and alife_object(id) == nil, "shadow released (" .. kind .. ")")
         end
-        -- Let the last RPC-out window log before the quit.
+
+        -- Let the last RPC-out window log.
         t.wait(6)
+        local sent, summaries = peer_npc_killed_sent(log_lines(t), mark)
+        t.check(summaries > 0, "an RPC-out summary was logged here", summaries .. " lines")
+        t.check(sent == 1, "PEER_NPC_KILLED sent once, for the crow", sent .. " sent")
     end,
 }

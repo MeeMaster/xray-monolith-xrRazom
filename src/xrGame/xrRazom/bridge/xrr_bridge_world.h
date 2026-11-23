@@ -116,6 +116,15 @@ CSE_Abstract* xrr_note_client_alife_create(CSE_Abstract* se);
 bool xrr_peer_release_blocked_se(CSE_Abstract* se, const char* what);
 bool xrr_peer_release_blocked(u16 id, const char* what);
 
+// Peer, luabind thunks only: a script write to the switch flags of a host creature, a
+// host squad or an avatar. xrRazom pins those flags from C++, which never meets this.
+bool xrr_peer_switch_write_refused(const CSE_Abstract* se, const char* what);
+// Peer, luabind thunks only: alife():kill_entity or se:kill on a host creature.
+bool xrr_peer_kill_entity_refused(const CSE_Abstract* se, const char* what);
+// Peer, game_object:kill only: a host creature or another player's avatar. The host's
+// deaths reach a peer through Die(), which never meets this.
+bool xrr_peer_script_kill_refused(const CObject* obj);
+
 // alife():teleport_object's luabind thunk; true = handled, skip the engine call. A world
 // fixture's move: the host makes it and tells the peers, a peer asks the host.
 bool xrr_alife_teleport_routed(u16 id, u16 gvid, u32 lvid, const Fvector& pos);

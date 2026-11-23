@@ -165,23 +165,45 @@ CObject* xrr_live_object(u16 id)
     return obj;
 }
 
-// Peer-side release/destroy ownership gate
-// A mod sweep names ids by the hundred: log the first few per frame, count the rest.
 namespace
 {
-    constexpr u32 BLK_NAMED = 3;
-
-    u32 s_blk_frame = 0;
-    u32 s_blk_count = 0;
-
-    void blk_roll()
+    // A mod sweep names ids by the hundred: log the first few per frame, count the rest.
+    struct RefusalLogBudget
     {
-        const u32 frame = Device.dwFrame;
-        if (s_blk_frame == frame) return;
-        if (s_blk_count > BLK_NAMED)
-            Msg("![xrRazom][release] ... %u further blocks that frame", s_blk_count - BLK_NAMED);
-        s_blk_frame = frame;
-        s_blk_count = 0;
+        pcstr tag;
+        u32   frame = 0;
+        u32   count = 0;
+
+        bool name_next()
+        {
+            constexpr u32 NAMED = 3;
+            if (frame != Device.dwFrame)
+            {
+                if (count > NAMED)
+                    Msg("![xrRazom][%s] ... %u further blocks that frame", tag, count - NAMED);
+                frame = Device.dwFrame;
+                count = 0;
+            }
+            return ++count <= NAMED;
+        }
+    };
+
+    RefusalLogBudget s_release_log{"release"};
+    RefusalLogBudget s_authority_log{"authority"};
+
+    // Records xrRazom pins on the peer: only the host's edges move them.
+    bool host_pins(const CSE_Abstract* se)
+    {
+        return xrr_is_host_creature_se(se)
+            || xrr_is_host_squad_se(se)
+            || xrr_is_player_dummy(u16(se->ID));
+    }
+
+    bool authority_refused(const CSE_Abstract* se, const char* what)
+    {
+        if (s_authority_log.name_next())
+            Msg("![xrRazom][authority] %s blocked on peer: id=%u sec=%s", what, se->ID, se->s_name.c_str());
+        return true;
     }
 
     bool host_owns(CSE_Abstract* se)
@@ -194,9 +216,7 @@ namespace
         // ground items are deliberately not covered.
         return xrr_is_static_world_seed_se(se)      // runtime-minted parentless world objects (not all.spawn)
             || xrr_world_rows_peer_owns(u16(se->ID))
-            || xrr_is_host_creature_se(se)
-            || xrr_is_host_squad_se(se)
-            || xrr_is_player_dummy(u16(se->ID));
+            || host_pins(se);
     }
 }
 
@@ -245,11 +265,31 @@ bool xrr_peer_release_blocked_se(CSE_Abstract* se, const char* what)
     if (!xrr_is_peer_session()) return false;
     if (!host_owns(se))         return false;
 
-    blk_roll();
-    if (++s_blk_count <= BLK_NAMED)
+    if (s_release_log.name_next())
         Msg("![xrRazom][release] %s blocked on peer: id=%u sec=%s parent=%u",
             what ? what : "release", se->ID, se->s_name.c_str(), se->ID_Parent);
     return true;
+}
+
+bool xrr_peer_switch_write_refused(const CSE_Abstract* se, const char* what)
+{
+    if (!xrr_is_peer_session() || !se || !host_pins(se)) return false;
+    return authority_refused(se, what);
+}
+
+bool xrr_peer_kill_entity_refused(const CSE_Abstract* se, const char* what)
+{
+    if (!xrr_is_peer_session() || !xrr_is_host_creature_se(se)) return false;
+    return authority_refused(se, what);
+}
+
+// By record, not by class: a peer's own task shadow is of a mirror's class.
+bool xrr_peer_script_kill_refused(const CObject* obj)
+{
+    if (!xrr_is_peer_session() || !obj) return false;
+    const CSE_Abstract* se = xrr_server_entity(obj->ID());
+    if (!se || !(xrr_is_host_creature_se(se) || xrr_is_player_dummy(obj->ID()))) return false;
+    return authority_refused(se, "obj:kill");
 }
 
 bool xrr_peer_release_blocked(u16 id, const char* what)

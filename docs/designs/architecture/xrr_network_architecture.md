@@ -210,7 +210,7 @@ membership is implicit, so an unknown kind lands in no class and diverges silent
 
 | Class | What is in it | Classifier today |
 |---|---|---|
-| **Host-owned** | Every entity that is not the peer's actor or its inventory; creatures' infos; the community matrix and personal (NPC ↔ player) goodwill; essential pstor keys; tasks; host-authored map spots; world fixtures' se data; the world clock | `host_owns` (`sync/xrr_entity_release.cpp`: a parent other than 0 and −1, a rows-owned or seed-owned parentless object, a host creature, squad or avatar), wrapped by `xrr_is_host_owned_entity(id)`; `xrr_is_host_creature_se`; the essentials list (`sync/xrr_pstor_essentials.h`); `xrr_time_advance_blocked` |
+| **Host-owned** | Every entity that is not the peer's actor or its inventory; creatures' infos; the community matrix and personal (NPC ↔ player) goodwill; the essential pstor keys the host sends, less local task keys, a peer's own task fields and its own fetch roll; tasks; host-authored map spots; world fixtures' se data; the world clock | `host_owns` (`sync/xrr_entity_release.cpp`: a parent other than 0 and −1, a rows-owned or seed-owned parentless object, a host creature, squad or avatar), wrapped by `xrr_is_host_owned_entity(id)`; `xrr_is_host_creature_se`; for pstor, the host's send filter (`is_essential && !is_local_task_key`, `actor_pstor`), a replication filter rather than an ownership test, so no gate asks it (decided, [script authority gates §1](xrr_script_authority_gates.md#1-essential-pstor-keys)); `xrr_time_advance_blocked` |
 | **Player-owned** | The peer's actor and the items in it (leased ids); its own goodwill ("own" scope); its stats, condition and progress blobs; per-player pstor keys (`sync/xrr_peer_pstor.h`); se data of its own items; `ui_` and the `kLocalInfoPortions` names (`net/xrr_info_filter.cpp`) | `xrr_is_own_actor_or_item`; `XrrOwnGoodwillScope`; `xrr::infofilter::is_local`; the PeerDb key set |
 | **Shared by forwarding** | Community goodwill a peer's play changes ("shared" scope); actor info portions that are world facts; news | `xrr_on_community_goodwill_written` (`sync/xrr_relation_sync.cpp`) sends `PEER_GOODWILL` shared; `send_info_portion` (`net/xrr_rpc_join.cpp`) sends `JOIN_INFO_PORTIONS` through `route_any_to_any`. The peer sends up; the host applies to its own copy and fans out, so the host's copy is the one that counts. The two kinds fan out differently. Shared goodwill rides the write hook on the host's actor (`host_on_actor_goodwill` → `share_with_peers`, to every peer including the sender, as `RELATION_SYNC`); the hook serves the host's own writes too, so `xrr_handle_peer_goodwill` holds no relay. An info is re-sent per name after `InfoPortionApplyScope` closes in `handle_info_portion_payload`, filtered by `is_local`, to every peer but the originator; that one is a relay a row could declare, `HANDLER` because the host filters |
 
@@ -238,18 +238,18 @@ host apply can meet the gate:
 
 | Kind | Class | Gate | Peer callers today → becomes |
 |---|---|---|---|
-| alife create / register | host-owned unless parented to the peer's actor | exists, script: the `xrr_gated_*` thunks (`alife_simulator_script.cpp`). The parented `spawn_item` overloads pass `id_parent == 0`; `create(spawn_id)` and the unparented `spawn_item` refuse every call. Armed by A3 | mods minting world objects → `WORLD_USE_INTENT` verbs; the peer's own items keep passing |
+| alife create / register | host-owned unless parented to the peer's actor | exists, script: the `xrr_gated_*` thunks (`alife_simulator_script.cpp`). The parented `spawn_item` overloads and `create_ammo` pass `id_parent == 0`; `register` exempts only an object whose parent is 0; `create(spawn_id)`, the unparented `spawn_item` and both `create_on_level` overloads refuse every call. Armed by the peer session | mods minting world objects → `WORLD_USE_INTENT` verbs; the peer's own items keep passing |
 | release / destroy | host-owned | exists, script (`xrr_peer_release_blocked_se`) | `release_item_manager` is muted; a mod's own release → none known, logged |
 | script health, ammo | host-owned | exists, script | streamed from the owner |
-| `kill_entity` | host-owned | **add**, script: a thunk for all three luabind overloads (`&CALifeSimulator::kill_entity`, `kill_entity0`, `kill_entity1`, `alife_simulator_script.cpp`) that asks `host_owns` | none in the repo's script layers; a peer's own kill of a mirror is `PEER_NPC_KILLED` (A2) |
-| `set_switch_online` / `set_switch_offline` from script | host-owned | **add**, script: the same thunk shape. The peer's own switch manager is untouched: it moves the peer's copies by its actor's distance, which is the model | one, already behind the host-owned refusal: `execute_destroy_callback` in `xrr_patch_client.script` |
+| `alife():kill_entity` | a host creature (`xrr_is_host_creature_se`) | built, not run in-game †, script: `xrr_gated_kill_entity` and the two overload thunks it serves (`kill_entity0`, `kill_entity1`, `alife_simulator_script.cpp`) ask `xrr_peer_kill_entity_refused` (`sync/xrr_entity_release.cpp`). A cheap extra: no caller exists in the repo, its tests, base Anomaly or the local GAMMA mods, so it closes no live gap. The live script-kill writers are refused on a peer too (decided, K1; built, not run in-game †): `CScriptGameObject::Kill` for a host creature or another player's avatar, asking `xrr_peer_script_kill_refused`, and the `cse_alife_monster_abstract:kill()` thunk for a host creature record, asking `xrr_peer_kill_entity_refused`. Nothing is forwarded. Shape: [script authority gates §3](xrr_script_authority_gates.md#3-a-peers-script-kill-of-a-host-creature-or-avatar) | `kill_entity`: none. Script kills: `dialogs_lostzone.kill_darkscape_stalkers` †, which the host runs as well, and a peer player's debug kill (`ui_debug_launcher`) → refused, logged |
+| the switch flags from script | what the host pins: a host creature, a host squad (`xrr_is_host_squad_se`) or an avatar (`xrr_is_player_dummy`), one predicate (`host_pins`). Not `host_owns`: a box, fixture or item the peer holds goes online and offline by the peer's own actor's distance ([the model](../../guides/world_sync_overview.md#the-model)), and its flags are the peer's to write | built, not run in-game †, script: thunks for `alife():set_switch_online` / `set_switch_offline` (`alife_simulator_script.cpp`) and the setters `cse_alife_object:can_switch_online(bool)` / `can_switch_offline(bool)` (`xrServerEntities/xrServer_Objects_ALife_script.cpp`) ask `xrr_peer_switch_write_refused`; on a Lua se class that overrides the same-named getter (`se_stalker`, `se_monster`) only the class-table form `cse_alife_object.can_switch_offline(se, value)` reaches the setter, and no vanilla script calls it. xrRazom's own pins call the C++ members. Ungated, a known gap: the se virtuals `switch_online()` / `switch_offline()` (`luabind_virtual_dynamic_alife`), because the engine's own switch passes them into a Lua se class and back to its base and a script call cannot be told from that chain. `set_interactive` pins nothing and stays ungated | vanilla `bind_container` (boxes: pass), `utils_obj.switch_online` / `switch_offline` (the first is muted on a peer, for every id), `xr_effects.force_always_online` (a squad: refused), `safe_release_manager` (behind the release refusal), about fifteen GAMMA mods (seventeen mod folders in the local install, older versions among them; Hideout Furniture's workshop boxes pass, the rest, such as Cordon Poppy Field, Soulslike and Z.H.O.P.A., were not read one by one); `tasks_guide.npc_switcher` and `xr_effects.switch_offline` / `update_visual` use the ungated virtuals. xrRazom's `execute_destroy_callback` (`xrr_patch_client.script`) only ever holds ids the release gate let through |
 | community goodwill (a player ↔ a faction) | own scope: player-owned (forwarded, as today); shared scope: class 3; any other target: host-owned | **add**, setter: a pre-write `xrr_goodwill_write_refused` in `SetCommunityGoodwill` and `ChangeCommunityGoodwill` (`relation_registry.cpp`), asking the goodwill apply scope. The existing post-write hook `xrr_on_community_goodwill_written` stays as the share hook: it reports the stored, clamped value, so it cannot move ahead of the write. A peer's write to its own actor's goodwill is not a gap today: `peer_on_actor_goodwill` forwards it and `RELATION_SYNC` overwrites the local value | a peer's condlist effects: already forwarded or muted (`xrr_in_condlist_effects`) |
 | community relation matrix (a faction ↔ a faction) | host-owned | **add**, setter: a pre-write refusal in `RELATION_REGISTRY::SetCommunityRelation`, which script reaches through `g_set_community_relation` (`level_script.cpp`). The post-write hook `xrr_on_community_relation_set` is host-only and `xrr_patch_client` holds no mute, so a peer's write stays on the peer †. This setter, not the goodwill ones, is the "peer-side Lua can still write its own community matrix" gap | none in the repo's script layers; `reset_all_relations` is a denylist row |
 | personal goodwill (NPC ↔ player) | host-owned | **add**, setter: `RELATION_REGISTRY::SetGoodwill` has no hook today; `ChangeGoodwill` funnels into it, `ForceSetGoodwill` writes beside it, so two sites of the same pre-write refusal. Host → peer stays `RELATION_SYNC` | dialog effects → host-delegated dialogs (A2); mods → none known, logged |
 | info portions on an NPC | host-owned | exists, setter, for `npcx_` only (`xrr_npc_info_write_blocked`, `sync/xrr_npc_info_sync.cpp`), and `XrrNpcInfoSync` replicates only `is_npcx` names. Widening the gate without widening the replicated set would leave those infos held nowhere on the peer, so the two widen in one commit (decided, below) | a peer's write to a host creature's info → refused for every name, with nothing forwarded; `NPC_INFO_PORTION` stays `DOWN` (below) |
 | info portions on the actor | `is_local` names: player-owned; the rest: shared by forwarding | exists. Open: the derived scene togglers ([quest_task_sync.md](../../guides/quest_task_sync.md#known-gaps)) are registered in `is_local` by name (below) | unchanged |
-| essential pstor keys | host-owned | Lua-only state, so the gate is Lua, script: a **new** `save_var` wrapper (xrRazom has none; only `_G.se_save_var` is wrapped, `xrr_patch_se_store.script`) that refuses an essential key on a peer. The host's apply writes the table from C++ (`xrr_pstor_apply_host_value`) and never meets it | quest scripts → the host-owned task flow (`TASK_UPDATE`, A2). One in-tree caller writes an essential key on a peer today and must be routed first: `xrr_drx_task_received` (`xrr_patch_quest_drx.script`) saves `drx_sl_current_honcho`, which stays local because the peer's up-diff skips essential keys |
-| `se_save_var` on a host-owned id | host-owned (the peer's own items are player-owned and ride the item channel) | the existing wrapper marks dirty; it refuses instead. The host's `SE_DATA` apply is C++ and never meets it | mods marking fixtures (looted, used) → `WORLD_USE_INTENT` verbs |
+| essential pstor keys | host-sent: "essential" (`sync/xrr_pstor_essentials.cpp`) is a replication filter; local task keys, a peer's own task fields and its own fetch roll are the peer's | no refusing gate (decided, P2; not built). `pstor_apply_actor_var` calls the Lua `save_var` and `deserialize_quest_vars` is a host apply written in Lua, so a gate asking C++ would put a DLL → Lua → DLL round trip on every applied key. Instead the host's apply writes the table raw and carries deletes, and `XRR_PSTOR_SNAPSHOT_END` reconciles the keys the host no longer has. Shape: [script authority gates §1](xrr_script_authority_gates.md#1-essential-pstor-keys) | quest scripts → the host-owned task flow (`TASK_UPDATE`, A2). `xrr_drx_task_received` (`xrr_patch_quest_drx.script`) stays: it re-derives the host's value, and the up-diff never sends it |
+| `se_save_var` on a host-owned id | host-owned (the peer's own items are player-owned and ride the item channel) | no refusing gate (decided, S3; not built). There is no `SE_DATA` message: items ride `INV_F_SE_DATA`, fixtures `WORLD_FIXTURE` `XRR_SEED_SE_MUTATE`, and every C++ apply calls the wrapper through `xrr_read_item_se_data`, exempted by `s_applying`. Instead every host apply of an item's se data replaces it, as a fixture's already does, and a peer's write to a fixture or host item logs one budgeted line. Shape: [script authority gates §2](xrr_script_authority_gates.md#2-script-data-on-a-host-owned-object) | mods marking fixtures (looted, used) → `WORLD_USE_INTENT` verbs, found by the line |
 | squads, smart terrains | host-owned | the `xrr_peer_world()` returns in `CSE_ALifeOnlineOfflineGroup` exist; the Lua half stays a denylist row (A4) | — |
 | actor money | player-owned, moved by `MONEY_TRANSFER` | exists | — |
 | the clock, level change | host-owned | exists | — |
@@ -258,9 +258,13 @@ Enforced by: the gate functions, each a bridge entry point. A new kind without a
 the budgeted log line of the nearest existing one, or not at all — the compiler cannot enforce
 completeness, and the doc says so.
 
-Closes: `kill_entity` / `set_switch_*` / goodwill / se-data writes diverging silently (semantics
-§1 F2); "a peer's write to a fixture's se data stays local until the host's next mutation"
-([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)) by refusing it;
+Closes: a peer script's switch-flag write to what the host pins, and goodwill writes, diverging
+silently (semantics §1 F2); a peer's script kill of a host creature or avatar (built, not run
+in-game †); `kill_entity` is gated too, with no caller to close. se data is not refused (decided,
+S3, not built): "a peer's write to a fixture's se data stays local until the host's next mutation"
+([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)) stays accepted, with every
+host apply replacing and the peer's write logged
+([script authority gates §2](xrr_script_authority_gates.md#2-script-data-on-a-host-owned-object));
 "peer-side Lua can still write its own community matrix"
 ([player_sync.md](../../guides/player_sync.md#known-gaps)).
 Does not close: a mod's redundant world *simulation* on the peer (A4 is for that).
@@ -315,8 +319,11 @@ or cheap.** Two kinds of `UP` row:
   the blobs and ticks. They report player-owned or forwarded state; a result per hit would be
   bandwidth for nothing. `PEER_NPC_KILLED` is a report too, sent after the mirror died, not an
   intent: the peer's death callback (`sync/xrr_alife_send.cpp`) sends it when a mirror dies on the
-  peer by a path other than the peer's own hits, which mirrors do not take — a script `kill()`, a
-  crow; the host can refuse it (invulnerable, already dead).
+  peer by a path other than the peer's own hits, which mirrors do not take: a crow the peer shot,
+  and any local death that is not a script kill, since a peer's script kill of a host creature is
+  refused (A1, built, not run in-game †). It stays (decided). `host_npc_killed`
+  (`net/xrr_rpc_alife.cpp`) refuses an offline, dead or invulnerable victim with no log line, and
+  credits the avatar of the netid in the payload, one of E2's payload-claimed senders.
 
 An intent takes one of two shapes. Most are **pessimistic**: the peer applies the change when the
 host's fact lands, as a client-server game does — a take, a gift, a drop, the save, load and
@@ -519,24 +526,45 @@ free mark together; a refused companion take
 ([npc_mirror_sync.md](../../guides/npc_mirror_sync.md#known-gaps)) needs the peer's view of the
 companion's items to be stale, since that view filters the take first.
 Does not close: Quick Release's own poll until it moves onto `xrr_use_intent.request`; the
-local-kill window for a script `kill()` or a crow ([world_sync_creatures.md](../../guides/world_sync_creatures.md#known-gaps)),
-where the peer's own death path still runs before the result — closing it means the peer's
-`kill()` becomes a request too, which is A1's `kill_entity` row.
+local-kill window for a crow the peer shot
+([world_sync_creatures.md](../../guides/world_sync_creatures.md#known-gaps)), where the peer's own
+death path still runs before the result. The script `kill()` is closed by a refusal, not a request
+(decided, K1; built, not run in-game †): the one base-Anomaly caller a peer runs on a mirror is a
+world script the host runs as well. Shape:
+[script authority gates §3](xrr_script_authority_gates.md#3-a-peers-script-kill-of-a-host-creature-or-avatar).
 
-**A3 — Arming is session state, not a patch side effect.** The create gate is armed by the peer
-session itself: it asks `xrr_peer()`, and the static `s_client_create_gate`
-(`sync/xrr_entity_release.cpp`), `XrrNet():SetClientCreateGate` and its caller in
-`xrr_patch_client.apply()` are deleted. The gate's three tests (armed, peer session, chain window
-closed) collapse to two. To read before the commit: which script creates a peer's own boot makes
-through the gated binds before `on_game_start`, since those pass today only because the gate is
-not armed yet.
+**A3 — Arming is session state, not a patch side effect.** Built, not run in-game †. The create
+gate is armed by the peer session itself: `xrr_client_alife_create_blocked`
+(`sync/xrr_entity_release.cpp`) asks `xrr_peer()` and the chain window, nothing else. The static
+that `xrr_patch_client.apply()` armed and its cleanup hook disarmed is deleted, with both Lua lines.
+The bare role is correct because a peer session never exists over a solo world. `xrr_peer()` is
+non-null while the link's client connection is up (`XrrNetManager::is_session_active`,
+`XrrLink::is_peer_connected`), and the only callers of `XrrLink::connect_steam` /
+`connect_lan` are `join_host` and `join_host_lan`, which `xrr_join_refused_in_world`
+(`net/xrr_net_manager.cpp`) refuses while `g_pGameLevel` is set, as it refuses the Steam overlay
+join ahead of its `join_host`. So the gate is up for the whole boot of every peer world:
+`CALifeSimulator::CALifeSimulator` (`alife_simulator.cpp`) runs the `start_game_callback` functor,
+which runs every script's `on_game_start`, and then `load(...)`.
+
+What was read for the move: the `on_game_start` bodies ordered before `xrr_callbacks`, which the
+gate now covers, in base Anomaly, the repo layers and the local GAMMA mods; none of them creates. Also
+covered now: the first world of every session in a process, where the cleanup hook (run by
+`xrr_session_cleanup` from `OnSessionEnd` and the disconnect path) had left the gate down until
+`apply()`, and a `SESSION_RESET` teardown while the link is still up.
+
+`XrrNet():SetClientCreateGate` shipped as mod API in v1.3, so it stays bound for one release as a
+no-op that logs one `[xrRazom] deprecated:` line per process (`lua_net_set_client_create_gate`,
+`net/xrr_net_script.cpp`), and goes in the release after.
 
 Enforced by: the role accessor; nothing arms or disarms.
 
-Closes: the window between the peer session going live and `apply()` (run from `on_game_start`) in
-which a create lands †; it exists on the first world of a session only, because the static
-survives a script VM restart. Also one of the `XrrNet()` strays
+Closes, built †: the window between the peer session going live and `apply()` (run from
+`on_game_start`) in which a create landed. It recurred on the first world of every session in a
+process, because the cleanup hook disarmed at each session end; it is closed by deleting the
+static. Also one of the `XrrNet()` strays
 ([code_architecture.md](../../guides/code_architecture.md#known-gaps)).
+Stays ungated, unchanged: the old peer world after the link drops or the session ends, until it is
+torn down, since `xrr_peer()` is then null.
 
 **A4 — The Lua denylist is for what the engine cannot see, and each row says which.**
 `xrr_patch_client.script` installs 66 rows from a table (`constant_slots()`), about 47 more
@@ -550,11 +578,23 @@ files exist, 51 of them in `mod_patches/`. Two kinds of row stay:
    `trade_manager.*`, `xr_effects.kill_actor`).
 
 A row that only re-states an engine gate is deleted in the commit that lands the gate, and the
-row's comment names its kind. `ph_item_box.spawn_items` is such a row: its only effect is
-world-position creates the create gate already refuses. `_G.alife_create` is not: its plain
-branches restate the gate, but its sleeping-bag branch forwards `PEER_STASH_DEPLOY` and returns a
-stub id that `item_tent` dereferences, and the arena teleport re-wraps it. So a row is read before
-it is deleted; few are pure restatements.
+row's comment names its kind. A3 landed no gate, only its arming, and made no row redundant by
+itself: the rows and the old arming were installed by the same `apply()`. Read for it:
+- `xr_box.ph_item_box.spawn_items` and `xr_effects.spawn_corpse` restate the gate: their only
+  effect is world-position creates (`xr_box.create_items`, through `itms_manager`'s raw
+  `alife():create` / `create_ammo`; the parentless `alife_create` in `spawn_corpse`). Both stay for
+  now. Without the `spawn_items` mute, every box broken on a peer would log the gate's refusal lines
+  for each item it rolls. `spawn_corpse` could go at no cost (the shim returns nil silently and
+  vanilla tests the result before `kill()`), and goes with the next pass over the rows.
+- `_G.alife_create` is stricter than the gate, not a restatement: it returns nil before the
+  engine for the unparented branch, refuses the object form `alife_create(sec, obj, true)` even for
+  the actor (it only forwards when its fifth argument is set), and skips vanilla's `alife_record`.
+  Its sleeping-bag branch also forwards `PEER_STASH_DEPLOY` and returns a stub id that `item_tent`
+  dereferences, and the arena teleport re-wraps it.
+- `utils_obj.create_squad` is a nil guard: vanilla writes `scripted_target` on the squad that the
+  muted `sim_board:create_squad` no longer returns.
+
+So a row is read before it is deleted; few are pure restatements.
 
 Enforced by: review, not the compiler. This is the one rule in the model with no executable
 enforcer, and the shrinking row count is its only measure.
@@ -1201,13 +1241,25 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
 `PACKED` enters wherever the GAMMA join measurement says, after B.
 
 **C — Authority.** Needs B's built half only. Five steps.
-1. The create gate asks the peer session; `SetClientCreateGate` deleted (A3). Gate: a
-   peer-console `alife():create` before any patch runs is refused; a join and a rejoin still boot.
-2. The script gates, one kind per commit: `kill_entity` + `set_switch_*`, the `save_var` wrapper
-   (after `xrr_drx_task_received` is routed), the `se_save_var` refusal (A1). Each commit deletes
-   the `xrr_patch_client` rows it makes redundant, read first (A4). Gate per kind: the peer-console write is refused with its log line; the host's
-   same write lands on the host and reaches the peer; a death callback's loot spawn on a peer is
-   still refused.
+1. The create gate asks the peer session; `SetClientCreateGate` a deprecated no-op (A3). Built,
+   not run in-game †; no `xrr_patch_client` row became redundant (A4). A peer-console
+   `alife():create` before any patch runs cannot be executed: no Lua runs on a peer before
+   `apply()` except inside the a-life constructor. Gate: `create_gate_peer_role`, where a peer that
+   called `SetClientCreateGate(false)` still has its parentless `create` and `create_on_level`
+   refused while a create into its own actor lands, and the host's parentless create still works;
+   a join and a rejoin still boot.
+2. The script gates, one kind per commit: the switch flags of what the host pins + `kill_entity`
+   (built, not run in-game †; no `xrr_patch_client` row became a pure restatement: the
+   `utils_obj.switch_online` mute also covers peer-held and missing ids); the script-kill gate (K1,
+   built, not run in-game †, `script_kill_refused`); and, decided and not built, the pstor apply
+   written raw with the reconcile at `SNAPSHOT_END` (P2) and the se-data replace with its log line
+   (S3), which replace the `save_var` wrapper and the `se_save_var` refusal, so nothing needs routing
+   first ([script authority gates](xrr_script_authority_gates.md)). Each commit deletes
+   the `xrr_patch_client` rows it makes redundant, read first (A4). Gate per refusing kind (switch flags, kills): the peer-console write is refused with its log line; the host's
+   same write lands on the host, and reaches the peer where the kind has a channel (a creature's
+   switch write reaches it as the creature's offline edge; a non-creature's switch flags and
+   `kill_entity` have none); a death callback's loot spawn on a peer is still refused. For the
+   switch kind, a peer-held box's flags still take the peer's write (`switch_kill_refused`).
 3. The apply-scope template, one family per commit (info, achievement, se data, NPC info, PDA,
    goodwill). It deletes no relay: the info re-send stays in its handler, and goodwill has none
    (A6). Gate per family: a host-applied value is not echoed back;
@@ -1421,7 +1473,7 @@ the entries this design first cited had been closed a week before it was written
 | Track | Live | Unseen | Closed, obsolete or narrow |
 |---|---|---|---|
 | **B** leftovers | fifteen handlers act on a payload-claimed sender (hardening, E2); `PLAYER_CHAT` goes to Ready peers from the host (`xrr_chat_send`) and to Connected peers by relay (`handle_player_chat`), and twelve more relayed player types and `DETECTOR_BEEP` have the same split (E1) | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none |
-| **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); `kill_entity` and `set_switch_*` are ungated; an essential pstor key written on a peer stays local; NPC infos other than `npcx_` are written locally (`xrr_npc_info_write_blocked`); a delegated dialog credits the host; the faction-change fee is charged to the host; the host's save gate tests the host's actor; a mirror killed by a peer's script dies locally before the host's verdict | the create gate's window on a session's first world; a peer's write to the relation matrix | — |
+| **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); NPC infos other than `npcx_` are written locally (`xrr_npc_info_write_blocked`); a delegated dialog credits the host; the faction-change fee is charged to the host; the host's save gate tests the host's actor | a peer's write to the relation matrix | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1) |
 | **D** | no flags in the cut or in creature rows (the pin; an attach made before a join, never seen in play †) | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed |
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, the "transfer to the ground failed" branch of a drop, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
 | **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | the pstor baseline missing a key the peer failed to apply | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world |
@@ -1471,10 +1523,12 @@ or change (the peer runs the same checks on its mirrored board; only two players
 mark together); a mine plant or a stash deploy whose create fails; the "transfer to the ground
 failed" branch of a drop, which `avatar_held_item` makes unreachable by guaranteeing every
 precondition the transfer tests; a level request with a bad vertex; duplicate join messages.
-One more is reachable only from a script: `PEER_NPC_KILLED` is refused for an invulnerable or
-already dead target, and a mirror dies locally only by a peer-side script `kill()`
-(`CScriptGameObject::Kill` has no mirror gate) or as a crow, never by a hit; the peer is then left
-with a corpse the host still has alive (A2).
+One more: `PEER_NPC_KILLED` is refused for an offline, invulnerable or already dead target, with
+no log line. A mirror dies locally only as a crow the peer shot, never by a hit; the peer is then
+left with a corpse the host still has alive (A2). A peer-side script `kill()` of a host creature or
+avatar, and `cse_alife_monster_abstract:kill` on a host creature record, are refused before they
+apply (K1, built, not run in-game †); in base Anomaly the one peer-reachable caller is
+`dialogs_lostzone.kill_darkscape_stalkers` †, which the host runs as well.
 
 Carried from the per-verb read and not re-opened: the use-intent rows other than
 `wpo:replace_part`, and the 30 s menu block. The trader buy's local debit is confirmed (A2).
@@ -1656,8 +1710,10 @@ the record fields (track D) and the order of the steps (§6). What is left:
    - whether the campfire slide of §6 is the script-animation clear the host does not send (G);
    - whether a pin on the peer's copy survives that copy cycling offline and online while the
      host's object stays online (C1).
-6. **Accepted, stated.** The pstor and se-data gates are Lua, the one A1 rule the engine cannot
-   enforce: if a mod reaches the tables past the wrapper, nothing refuses it. A drift nobody has
+6. **Accepted, stated.** Neither pstor nor se data has a refusing gate (decided, P2 and S3; not
+   built; [script authority gates](xrr_script_authority_gates.md)): a peer's write to a key or id the
+   host sends lasts until the host next sends that key or id, and so does a write that reaches the
+   tables past the wrapper. A drift nobody has
    named lasts until the peer's next rebuild (C4). A routed `DropItemAndTeleport` loses its
    target position (A2). A refused take, gift or use intent is logged on the host and stays silent for the peer (A2).
    The quest accept stays optimistic (A2). A corpse a peer searched keeps granting its story
@@ -1709,8 +1765,10 @@ the record fields (track D) and the order of the steps (§6). What is left:
      and, for a free-standing item the rows do not carry, until it has been sent to peers as a
      ground `ITEM_SPAWN` (`announced_ground`, `unannounced_ground_item`); peers keep their copy across
      the host's offline switch, which sends no `ITEM_REMOVE`, so an announced item's state still
-     goes out while it is offline. A re-announced ground item's se data is merged, not replaced, on
-     a copy the peer already holds, so a key the host deleted survives. The item-parts resync queue is keyed by id alone, so a mark left by an id's
+     goes out while it is offline. Every item se apply merges, not replaces
+     (`apply_se_data_to_cse`, `xrr_host_row_store_blob`), a re-announced ground item's on a copy the
+     peer already holds among them, so a key the host deleted survives; S3 step a closes it (decided,
+     not built). The item-parts resync queue is keyed by id alone, so a mark left by an id's
      previous tenant may fire on the new one (not verified).
 
 **Claims a decision rests on, and the cheapest check.** Each was read, not run.
@@ -1787,10 +1845,10 @@ classDiagram
         pstor essentials
         OwnGoodwillScope
     }
-    class LuaGates {
-        <<A1, Lua-only state>>
-        save_var wrapper
-        se_save_var wrapper
+    class LuaStateConvergence {
+        <<A1, Lua-only state, no refusing gate>>
+        pstor: host apply written raw, reconcile at SNAPSHOT_END
+        se data: host apply replaces, a peer write logged
     }
     class LuaIdentityEntries {
         <<A5, XrrPlayerIdentityCall>>
@@ -1839,7 +1897,7 @@ classDiagram
     XrrRpcDispatcher ..> DesiredState : facts for an object not online
     DesiredState --> ClientObject : applied at spawn
     EngineGates --> Classifiers : asks
-    LuaGates --> Classifiers : asks via one bind
+    LuaStateConvergence --> Classifiers : the send filter
     EngineGates ..> XrrApplyScope~Kind~ : setter hooks pass while open
     SnapshotReceiver --> XrrApplyScope~Kind~ : opens its kind
     SnapshotEmit ..> SnapshotReceiver : wire, rebuild

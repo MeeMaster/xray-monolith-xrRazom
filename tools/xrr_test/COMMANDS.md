@@ -126,9 +126,16 @@ before that logs "attempt to kill dead object".
 
 - **Host kill:** `Die` sends `NPC_DIED` to joined peers; the mirror dies when the
   message is handled. An offline mirror just gets health 0.
-- **Peer kill of a mirror:** not gated. The local copy dies, then `PEER_NPC_KILLED`
-  (log name `PEER_NPC_K`) goes to the host, which calls `Die()` with the peer's
-  avatar as the killer.
+- **Peer kill of a mirror or an avatar:** refused (read from the code, not run).
+  `obj:kill(who)` on a host creature or another player's avatar, and `se:kill()` on a
+  host creature's record, return without killing and log
+  `![xrRazom][authority] obj:kill blocked on peer: id=<id> sec=<section>` (or
+  `se:kill`); nothing reaches the host. A test kills from the host instead. The
+  peer's own actor and its own task shadows still die by script.
+- **A mirror's local death** (a crow the peer shot, or hit lethally from script:
+  `obj(crow):hit(h)`, as `mirror_lifecycle` does): `PEER_NPC_KILLED` (log name
+  `PEER_NPC_K`, counted only in `[xrRazom][RPC-out]` with `xrr_rpc_stats 1`) goes to
+  the host, which calls `Die()` with the peer's avatar as the killer.
   - The host ignores it if the victim is offline there, already dead or
     invulnerable.
   - The peer's copy then stays dead locally; no correction path was found

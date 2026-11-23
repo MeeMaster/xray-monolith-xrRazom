@@ -9,8 +9,22 @@
 #include "pch_script.h"
 #include "xrServer_Objects_ALife.h"
 #include "xrServer_script_macroses.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 using namespace luabind;
+
+// xrRazom: on a peer, only the host's edges move what xrRazom pins.
+static void xrr_gated_can_switch_online(CSE_ALifeObject* self, bool value)
+{
+	if (xrr_peer_switch_write_refused(self, "se:can_switch_online")) return;
+	self->can_switch_online(value);
+}
+
+static void xrr_gated_can_switch_offline(CSE_ALifeObject* self, bool value)
+{
+	if (xrr_peer_switch_write_refused(self, "se:can_switch_offline")) return;
+	self->can_switch_offline(value);
+}
 
 #pragma optimize("s",on)
 void CSE_ALifeSchedulable::script_register(lua_State* L)
@@ -50,8 +64,8 @@ void CSE_ALifeObject::script_register(lua_State* L)
 		.def("move_offline", (void (CSE_ALifeObject::*)(bool))(&CSE_ALifeObject::move_offline))
 		.def("visible_for_map", (bool (CSE_ALifeObject::*)() const)(&CSE_ALifeObject::visible_for_map))
 		.def("visible_for_map", (void (CSE_ALifeObject::*)(bool))(&CSE_ALifeObject::visible_for_map))
-		.def("can_switch_online", (void (CSE_ALifeObject::*)(bool))(&CSE_ALifeObject::can_switch_online))
-		.def("can_switch_offline", (void (CSE_ALifeObject::*)(bool))(&CSE_ALifeObject::can_switch_offline))
+		.def("can_switch_online", &xrr_gated_can_switch_online) // xrRazom: peer-session pin gate
+		.def("can_switch_offline", &xrr_gated_can_switch_offline) // xrRazom: peer-session pin gate
 		.def("use_ai_locations", (void (CSE_ALifeObject::*)(bool))(&CSE_ALifeObject::use_ai_locations))
 		.def_readonly("m_level_vertex_id", &CSE_ALifeObject::m_tNodeID)
 		.def_readonly("m_game_vertex_id", &CSE_ALifeObject::m_tGraphID)

@@ -19,6 +19,7 @@
 #include "PHSimpleCalls.h"
 #include "../xrphysics/iphworld.h"
 #include "doors_manager.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 void CScriptGameObject::SetTipText(LPCSTR tip_text)
 {
@@ -116,7 +117,10 @@ void CScriptGameObject::Kill(CScriptGameObject* who,
 		return;
 	}
 	if (!l_tpEntity->AlreadyDie())
+	{
+		if (xrr_peer_script_kill_refused(&object())) return; // xrRazom: the host's verdict
 		l_tpEntity->KillEntity(who ? who->object().ID() : object().ID(), bypass_actor_check ? 1 : 0);
+	}
 	else
 		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "attempt to kill dead object %s",
 		                                *object().cName());
