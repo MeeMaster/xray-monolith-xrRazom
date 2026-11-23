@@ -3,6 +3,7 @@
 #include "stdafx.h"
 #include "xrr_engine_bridge.h"
 #include "xrr_settings.h"
+#include "../net/xrr_net_handshake.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_perf_probe.h"
 #include "../net/xrr_phase.h"
@@ -90,6 +91,14 @@ private:
     bool m_reserve;
 };
 
+class CCC_XrrTestHoldHello : public IConsole_Command
+{
+public:
+    CCC_XrrTestHoldHello(LPCSTR name) : IConsole_Command(name) {};
+    virtual void Execute(LPCSTR args) { xrr_test_hold_hello_cmd(args); }
+    virtual void Save(IWriter*) {}
+};
+
 class CCC_XrrPlayerName : public CCC_String
 {
 public:
@@ -165,11 +174,12 @@ void xrr_register_console_commands()
     CMD3(CCC_XrrMask, "xrr_debug_relations", &g_xrr_flags, XRR_SET_DEBUG_RELATIONS);
     CMD1(CCC_XrrGoto, "xrr_goto");
 
-    // The scripted-test runner's id-claim hooks; absent from a normal launch.
+    // The scripted-test runner's hooks; absent from a normal launch.
     if (strstr(Core.Params, "-xrr_test ") || strstr(Core.Params, "-xrr_suite "))
     {
         CMD1(CCC_XrrTestClaimHold, "xrr_test_claim_hold");
         CMD2(CCC_XrrTestReserveId, "xrr_test_reserve_id", true);
         CMD2(CCC_XrrTestReserveId, "xrr_test_free_id", false);
+        CMD1(CCC_XrrTestHoldHello, "xrr_test_hold_hello");
     }
 }

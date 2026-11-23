@@ -344,6 +344,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         // A deferred CLIENT_READY replayed after its sender left would re-mark the
         // netid ready and skip the peer's real rejoin bulk.
         xrr_host_transition().drop_conn(conn);
+        xrr_drop_held_hello(conn);
 
         if (netid == 0)
         {
@@ -409,6 +410,9 @@ static u32 transport_recv_ms(const SteamNetworkingMessage_t* msg)
 
 void XrrNetManager::pull_inbound_messages()
 {
+    // Ahead of the pull: a held HELLO preceded whatever its connection sent since.
+    if (m_is_host)
+        xrr_release_held_hellos(lua_state(), *this);
     {
         SteamNetworkingMessage_t* msgs[64];
         int count = m_link.receive_host(msgs, 64);
