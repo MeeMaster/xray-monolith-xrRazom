@@ -1255,8 +1255,25 @@ Behaviour:
 - **Faction change:** a peer joining a new faction gets the membership (reactions, relations, disguise
   base, persistence) but not the new faction's DRX storyline or the old one's cleanup. Those scripts
   are host-delegated and blind to the peer's a-life.
-- **Peer-side Lua can still write its own community matrix** mid-session; the host's deltas re-assert
-  it only on its next change. If drift shows, mute the peer-side writers in `xrr_patch_client.script`.
+- **Peer-side Lua can still write its own community matrix** mid-session. A live writer is
+  `game_relations.online_npc_on_death`, which stays registered on a peer and, with
+  `alife/general/dynamic_relations` on, changes the matrix for a mirror's death through
+  `change_faction_relations`, with the peer's own war, alliance and cease-fire news and its own
+  `reset_goodwill`; a pegged value is re-rolled at random on each machine †. No gate refuses it
+  ([network architecture §7](../designs/architecture/xrr_network_architecture.md#7-rejected-alternatives)).
+  A refusal in `SetCommunityRelation` would refuse the host's own snapshot and deltas, which pass
+  the same setter with no apply marker. A refusal at `relation_registry.set_community_relation`
+  would leave `change_faction_relations` seeing no change, so the peer would get no news and no
+  `reset_goodwill`, which the host's delta, applied in C++, does not replay. The host's delta comes
+  only when its own cell changes; the full snapshot at every `CLIENT_READY`
+  (`xrr_send_community_relations_snapshot`) replaces the peer's matrix.
+- **Personal goodwill reaches a peer only on a sync trigger** †. A host script write
+  (`set_goodwill`, `force_set_goodwill`, `set_relation`) has no hook; it reaches the peer with the
+  next `RELATION_SYNC` (the avatar spawn, a peer's hit, a community-goodwill apply onto the avatar)
+  or the one-entry send at an NPC's online or community change. `host_send_relation_sync` skips
+  zero entries, so a value returned to 0 reaches the peer only through that one-entry send. A
+  peer's own write (a non-delegated dialog action such as `dialogs.set_enemy`, or the condlist
+  effect `lttz_set_squad_enemy_to_actor`) lands on its mirror only, and the host never learns.
 - **Wounded polish is not built:** transition clips, a heartbeat or vignette, the rescuer's progress
   echoed on the downed player's screen, a world marker over downed players, MCM sliders for the tunables.
 - **Loot kneel:** a tall box whose origin is at floor level still kneels. Whether Momopate's Loot

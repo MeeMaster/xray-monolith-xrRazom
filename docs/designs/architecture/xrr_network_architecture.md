@@ -46,8 +46,8 @@ contracts become explicit, one per flaw, each with one enforcer:
 | Contract | Rule in one sentence | Enforced by |
 |---|---|---|
 | **Envelope** (F1) | What a message *is* — direction, who it reaches, who sent it, which lifetime of an id it names — is declared once per row or fixed by the role type that sends it; handlers and call sites never re-decide it. A peer's `CLIENT_READY` and `PEER_LIVE` name the world they answer. | columns in `net/xrr_msg_table.h` (`dir` is built; `reach` is not), sends overloaded on the role types, the `XrrUp` / `XrrDown` context the dispatcher builds (built), a world number the peer echoes in those two messages; the table fingerprint in `HELLO` |
-| **Authority** (F2) | Every piece of state has one owner class. A peer writes only what it owns; a write to host-owned state is refused by the engine at the mutation *kind*; a peer changes host-owned state only through an intent the host runs as the acting player, and the host's change to the world is the answer. | one classifier per kind behind `bridge/xrr_bridge_<area>.h` gates; the sender carried by `XrrUp`; one apply-scope shape for the engine setters a host apply passes through; the route seams that keep a peer from applying a take, a gift or a drop before the host's fact |
-| **Convergence** (F3) | A peer's copy of host-owned state is the host's own serialization, written to the peer's *record* and replaced on a snapshot; the client object is a view built from the record; a proven cause of drift is fixed where it arises. | one serializer per kind; snapshot receivers that reconcile to the host's set; a fact for a record still in transit waits with that record's row, and a fact for an object not yet online is applied at its spawn |
+| **Authority** (F2) | Every piece of state has one owner class. A peer writes only what it owns; a write to host-owned state is refused by the engine at the mutation *kind*, except where a refusal would also refuse the host's own apply (goodwill, the relation matrix, an NPC's infos other than `npcx_`), where the write lands on the peer's copy ([§7](#7-rejected-alternatives)); a peer changes host-owned state only through an intent the host runs as the acting player, and the host's change to the world is the answer. | one classifier per kind behind `bridge/xrr_bridge_<area>.h` gates; the sender carried by `XrrUp`; the per-kind markers the echo guards and the `npcx_` gate read; the route seams that keep a peer from applying a take, a gift or a drop before the host's fact |
+| **Convergence** (F3) | A peer's copy of host-owned state is the host's own serialization, written to the peer's *record* and replaced on a snapshot; the client object is a view built from the record; a proven cause of drift is fixed where it arises, or bounded by the next snapshot. | one serializer per kind; snapshot receivers that reconcile to the host's set; a fact for a record still in transit waits with that record's row, and a fact for an object not yet online is applied at its spawn |
 
 The three lock together, which is why they are one design:
 
@@ -210,15 +210,16 @@ membership is implicit, so an unknown kind lands in no class and diverges silent
 
 | Class | What is in it | Classifier today |
 |---|---|---|
-| **Host-owned** | Every entity that is not the peer's actor or its inventory; creatures' infos; the community matrix and personal (NPC ↔ player) goodwill; the essential pstor keys the host sends, less local task keys, a peer's own task fields and its own fetch roll; tasks; host-authored map spots; world fixtures' se data; the world clock | `host_owns` (`sync/xrr_entity_release.cpp`: a parent other than 0 and −1, a rows-owned or seed-owned parentless object, a host creature, squad or avatar), wrapped by `xrr_is_host_owned_entity(id)`; `xrr_is_host_creature_se`; for pstor, the host's send filter (`is_essential && !is_local_task_key`, `actor_pstor`), a replication filter rather than an ownership test, so no gate asks it (decided, [script authority gates §1](xrr_script_authority_gates.md#1-essential-pstor-keys)); `xrr_time_advance_blocked` |
-| **Player-owned** | The peer's actor and the items in it (leased ids); its own goodwill ("own" scope); its stats, condition and progress blobs; per-player pstor keys (`sync/xrr_peer_pstor.h`); se data of its own items; `ui_` and the `kLocalInfoPortions` names (`net/xrr_info_filter.cpp`) | `xrr_is_own_actor_or_item`; `XrrOwnGoodwillScope`; `xrr::infofilter::is_local`; the PeerDb key set |
+| **Host-owned** | Every entity that is not the peer's actor or its inventory; creatures' infos; the community matrix and personal (NPC ↔ player) goodwill; the essential pstor keys the host sends, less local task keys, a peer's own task fields and its own fetch roll; tasks; host-authored map spots; world fixtures' se data; the world clock | `host_owns` (`sync/xrr_entity_release.cpp`: a parent other than 0 and −1, a rows-owned or seed-owned parentless object, a host creature, squad or avatar), wrapped by `xrr_is_host_owned_entity(id)`; `xrr_is_host_creature_se`; for pstor, the host's send filter (`is_essential && !is_local_task_key`, `actor_pstor`), a replication filter rather than an ownership test, so no gate asks it (decided, [script authority gates §1](xrr_script_authority_gates.md#1-essential-pstor-keys)); `xrr_time_advance_blocked`. The matrix, personal goodwill and an NPC's infos other than `npcx_` have no peer-write gate (A1) |
+| **Player-owned** | The peer's actor and the items in it (leased ids); its own goodwill ("own" scope); its stats, condition and progress blobs; per-player pstor keys (`sync/xrr_peer_pstor.h`); se data of its own items; `ui_` and the `kLocalInfoPortions` names (`net/xrr_info_filter.cpp`) | `xrr_is_own_actor_or_item`; for goodwill, a target that is the local actor (`xrr_on_community_goodwill_written`), where `XrrOwnGoodwillScope` only routes the write own or shared; `xrr::infofilter::is_local`; the PeerDb key set |
 | **Shared by forwarding** | Community goodwill a peer's play changes ("shared" scope); actor info portions that are world facts; news | `xrr_on_community_goodwill_written` (`sync/xrr_relation_sync.cpp`) sends `PEER_GOODWILL` shared; `send_info_portion` (`net/xrr_rpc_join.cpp`) sends `JOIN_INFO_PORTIONS` through `route_any_to_any`. The peer sends up; the host applies to its own copy and fans out, so the host's copy is the one that counts. The two kinds fan out differently. Shared goodwill rides the write hook on the host's actor (`host_on_actor_goodwill` → `share_with_peers`, to every peer including the sender, as `RELATION_SYNC`); the hook serves the host's own writes too, so `xrr_handle_peer_goodwill` holds no relay. An info is re-sent per name after `InfoPortionApplyScope` closes in `handle_info_portion_payload`, filtered by `is_local`, to every peer but the originator; that one is a relay a row could declare, `HANDLER` because the host filters |
 
 A player-owned write is made locally and replicated **up** as a fact (`PLAYER_STATE`, `ITEM_INTENT`
 add / remove / mutate, `PEER_GOODWILL` own, `PEER_PROGRESS`, the pstor and mdata ticks). A
-host-owned write on a peer is today refused only for some kinds; for the kinds A1's table marks
-**add**, the write lands on the peer's copy and nothing reports it †. The classes stay; the first
-rule makes membership explicit for every kind.
+host-owned write on a peer is refused for the kinds A1's table names a gate for; for goodwill, the
+relation matrix and an NPC's infos other than `npcx_` it lands on the peer's copy and nothing
+reports it, by decision ([§7](#7-rejected-alternatives)). The classes stay; the first rule makes
+membership explicit for every kind.
 
 ### 3.2 Rules
 
@@ -233,8 +234,9 @@ host apply can meet the gate:
   script gate needs no apply exemption, and must have none — the callbacks a handler's apply fires
   (a death callback's loot spawn, a `+info` cascade in `xr_logic`, a task callback) are the peer's
   own scripts writing, and the gate refuses them exactly as it does today.
-- **An engine setter** — a hook inside `RELATION_REGISTRY` or `CInventoryOwner::TransferInfo`. The
-  host's apply does pass it, so it asks its kind's apply scope (A6).
+- **An engine setter** — `CInventoryOwner::TransferInfo`, for `npcx_` names only. The host's apply
+  does pass it, so it asks its kind's apply marker (A6). The setter gates once planned inside
+  `RELATION_REGISTRY` are withdrawn ([§7](#7-rejected-alternatives)).
 
 | Kind | Class | Gate | Peer callers today → becomes |
 |---|---|---|---|
@@ -243,10 +245,10 @@ host apply can meet the gate:
 | script health, ammo | host-owned | exists, script | streamed from the owner |
 | `alife():kill_entity` | a host creature (`xrr_is_host_creature_se`) | built, not run in-game †, script: `xrr_gated_kill_entity` and the two overload thunks it serves (`kill_entity0`, `kill_entity1`, `alife_simulator_script.cpp`) ask `xrr_peer_kill_entity_refused` (`sync/xrr_entity_release.cpp`). A cheap extra: no caller exists in the repo, its tests, base Anomaly or the local GAMMA mods, so it closes no live gap. The live script-kill writers are refused on a peer too (decided, K1; built, not run in-game †): `CScriptGameObject::Kill` for a host creature or another player's avatar, asking `xrr_peer_script_kill_refused`, and the `cse_alife_monster_abstract:kill()` thunk for a host creature record, asking `xrr_peer_kill_entity_refused`. Nothing is forwarded. Shape: [script authority gates §3](xrr_script_authority_gates.md#3-a-peers-script-kill-of-a-host-creature-or-avatar) | `kill_entity`: none. Script kills: `dialogs_lostzone.kill_darkscape_stalkers` †, which the host runs as well, and a peer player's debug kill (`ui_debug_launcher`) → refused, logged |
 | the switch flags from script | what the host pins: a host creature, a host squad (`xrr_is_host_squad_se`) or an avatar (`xrr_is_player_dummy`), one predicate (`host_pins`). Not `host_owns`: a box, fixture or item the peer holds goes online and offline by the peer's own actor's distance ([the model](../../guides/world_sync_overview.md#the-model)), and its flags are the peer's to write | built, not run in-game †, script: thunks for `alife():set_switch_online` / `set_switch_offline` (`alife_simulator_script.cpp`) and the setters `cse_alife_object:can_switch_online(bool)` / `can_switch_offline(bool)` (`xrServerEntities/xrServer_Objects_ALife_script.cpp`) ask `xrr_peer_switch_write_refused`; on a Lua se class that overrides the same-named getter (`se_stalker`, `se_monster`) only the class-table form `cse_alife_object.can_switch_offline(se, value)` reaches the setter, and no vanilla script calls it. xrRazom's own pins call the C++ members. Ungated, a known gap: the se virtuals `switch_online()` / `switch_offline()` (`luabind_virtual_dynamic_alife`), because the engine's own switch passes them into a Lua se class and back to its base and a script call cannot be told from that chain. `set_interactive` pins nothing and stays ungated | vanilla `bind_container` (boxes: pass), `utils_obj.switch_online` / `switch_offline` (the first is muted on a peer, for every id), `xr_effects.force_always_online` (a squad: refused), `safe_release_manager` (behind the release refusal), about fifteen GAMMA mods (seventeen mod folders in the local install, older versions among them; Hideout Furniture's workshop boxes pass, the rest, such as Cordon Poppy Field, Soulslike and Z.H.O.P.A., were not read one by one); `tasks_guide.npc_switcher` and `xr_effects.switch_offline` / `update_visual` use the ungated virtuals. xrRazom's `execute_destroy_callback` (`xrr_patch_client.script`) only ever holds ids the release gate let through |
-| community goodwill (a player ↔ a faction) | own scope: player-owned (forwarded, as today); shared scope: class 3; any other target: host-owned | **add**, setter: a pre-write `xrr_goodwill_write_refused` in `SetCommunityGoodwill` and `ChangeCommunityGoodwill` (`relation_registry.cpp`), asking the goodwill apply scope. The existing post-write hook `xrr_on_community_goodwill_written` stays as the share hook: it reports the stored, clamped value, so it cannot move ahead of the write. A peer's write to its own actor's goodwill is not a gap today: `peer_on_actor_goodwill` forwards it and `RELATION_SYNC` overwrites the local value | a peer's condlist effects: already forwarded or muted (`xrr_in_condlist_effects`) |
-| community relation matrix (a faction ↔ a faction) | host-owned | **add**, setter: a pre-write refusal in `RELATION_REGISTRY::SetCommunityRelation`, which script reaches through `g_set_community_relation` (`level_script.cpp`). The post-write hook `xrr_on_community_relation_set` is host-only and `xrr_patch_client` holds no mute, so a peer's write stays on the peer †. This setter, not the goodwill ones, is the "peer-side Lua can still write its own community matrix" gap | none in the repo's script layers; `reset_all_relations` is a denylist row |
-| personal goodwill (NPC ↔ player) | host-owned | **add**, setter: `RELATION_REGISTRY::SetGoodwill` has no hook today; `ChangeGoodwill` funnels into it, `ForceSetGoodwill` writes beside it, so two sites of the same pre-write refusal. Host → peer stays `RELATION_SYNC` | dialog effects → host-delegated dialogs (A2); mods → none known, logged |
-| info portions on an NPC | host-owned | exists, setter, for `npcx_` only (`xrr_npc_info_write_blocked`, `sync/xrr_npc_info_sync.cpp`), and `XrrNpcInfoSync` replicates only `is_npcx` names. Widening the gate without widening the replicated set would leave those infos held nowhere on the peer, so the two widen in one commit (decided, below) | a peer's write to a host creature's info → refused for every name, with nothing forwarded; `NPC_INFO_PORTION` stays `DOWN` (below) |
+| community goodwill (a player ↔ a faction) | toward the local actor: player-owned in the own scope, shared by forwarding otherwise; any other target: host-owned | none; the setter gate is withdrawn ([§7](#7-rejected-alternatives)). `xrr_on_community_goodwill_written` (`relation_registry.cpp`, after the write) is the share hook: it reports the stored, clamped value for `SetCommunityGoodwill` and the requested delta for `ChangeCommunityGoodwill`. A peer's write toward its own actor is forwarded (`peer_on_actor_goodwill`) and overwritten by the next `RELATION_SYNC`; one toward any other target stays on the peer's copy | a peer's condlist effects: forwarded, or muted (`xrr_in_condlist_effects`, `SUPPRESS_ON_PEER`). `xr_effects.set_gulag_relation_actor` writes toward NPCs; no base-Anomaly config calls it |
+| community relation matrix (a faction ↔ a faction) | host-owned | none; the setter gate is withdrawn ([§7](#7-rejected-alternatives)). The host's hook `xrr_on_community_relation_set` runs in `RELATION_REGISTRY::SetCommunityRelation` before the write, on the host only, and sends a delta when the value changes. The full matrix goes to a peer at every avatar spawn, so at every `CLIENT_READY` (`xrr_send_community_relations_snapshot`). A peer's write stays on the peer until that snapshot or the host's own change of the cell | `game_relations.online_npc_on_death` stays registered on a peer (`patch_game_relations_avatar_killer`, `xrr_patch_common.script`, re-registers a wrapper) and runs for a mirror's death; with `alife/general/dynamic_relations` on it runs `change_faction_relations` → `set_factions_community_num` → `relation_registry.set_community_relation`, with the peer's own war, alliance and cease-fire news and its own `reset_goodwill` †. The host's delta is applied in C++ and replays none of that. `reset_all_relations` is muted (`constant_slots()`, `xrr_patch_client.script`) |
+| personal goodwill (NPC ↔ player) | host-owned | none; the setter gate is withdrawn ([§7](#7-rejected-alternatives)). `RELATION_REGISTRY::SetGoodwill` and `ForceSetGoodwill` carry no hook. Host → peer is `RELATION_SYNC` (`host_send_relation_sync`, non-zero entries only: at the avatar spawn, after a peer's hit, after a community-goodwill apply onto the avatar) and the one-entry send at an NPC's online or community change (`xrr_send_npc_goodwill_on_online`, zero included). A host script write sends nothing until one of those | non-delegated dialog actions (`dialogs.set_enemy`, `dialogs.become_friend`, `dialogs_agr_u`, `dialogs_devushka`) and the condlist effect `lttz_set_squad_enemy_to_actor` (`dialogs_lostzone.script`): they land on the mirror only and the host never learns † |
+| info portions on an NPC | host-owned | `npcx_` names: setter, `xrr_npc_info_write_blocked` (`sync/xrr_npc_info_sync.cpp`), which logs nothing, and `XrrNpcInfoSync` replicates them. Other names: no gate and not replicated; the widening is withdrawn ([§7](#7-rejected-alternatives)), and a corpse's body-search flags are derived on each machine (below) | `npcx_`: refused, nothing forwarded; `NPC_INFO_PORTION` stays `DOWN`. Other names: stay local, `UIInventory:LMode_TransferInfo`'s clear of a searched corpse's flag among them |
 | info portions on the actor | `is_local` names: player-owned; the rest: shared by forwarding | exists. Open: the derived scene togglers ([quest_task_sync.md](../../guides/quest_task_sync.md#known-gaps)) are registered in `is_local` by name (below) | unchanged |
 | essential pstor keys | host-sent: "essential" (`sync/xrr_pstor_essentials.cpp`) is a replication filter; local task keys, a peer's own task fields and its own fetch roll are the peer's | no refusing gate (decided, P2; not built). `pstor_apply_actor_var` calls the Lua `save_var` and `deserialize_quest_vars` is a host apply written in Lua, so a gate asking C++ would put a DLL → Lua → DLL round trip on every applied key. Instead the host's apply writes the table raw and carries deletes, and `XRR_PSTOR_SNAPSHOT_END` reconciles the keys the host no longer has. Shape: [script authority gates §1](xrr_script_authority_gates.md#1-essential-pstor-keys) | quest scripts → the host-owned task flow (`TASK_UPDATE`, A2). `xrr_drx_task_received` (`xrr_patch_quest_drx.script`) stays: it re-derives the host's value, and the up-diff never sends it |
 | `se_save_var` on a host-owned id | host-owned (the peer's own items are player-owned and ride the item channel) | no refusing gate (decided, S3; not built). There is no `SE_DATA` message: items ride `INV_F_SE_DATA`, fixtures `WORLD_FIXTURE` `XRR_SEED_SE_MUTATE`, and every C++ apply calls the wrapper through `xrr_read_item_se_data`, exempted by `s_applying`. Instead every host apply of an item's se data replaces it, as a fixture's already does, and a peer's write to a fixture or host item logs one budgeted line. Shape: [script authority gates §2](xrr_script_authority_gates.md#2-script-data-on-a-host-owned-object) | mods marking fixtures (looted, used) → `WORLD_USE_INTENT` verbs, found by the line |
@@ -258,15 +260,17 @@ Enforced by: the gate functions, each a bridge entry point. A new kind without a
 the budgeted log line of the nearest existing one, or not at all — the compiler cannot enforce
 completeness, and the doc says so.
 
-Closes: a peer script's switch-flag write to what the host pins, and goodwill writes, diverging
-silently (semantics §1 F2); a peer's script kill of a host creature or avatar (built, not run
-in-game †); `kill_entity` is gated too, with no caller to close. se data is not refused (decided,
-S3, not built): "a peer's write to a fixture's se data stays local until the host's next mutation"
-([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)) stays accepted, with every
-host apply replacing and the peer's write logged
-([script authority gates §2](xrr_script_authority_gates.md#2-script-data-on-a-host-owned-object));
-"peer-side Lua can still write its own community matrix"
-([player_sync.md](../../guides/player_sync.md#known-gaps)).
+Closes: a peer script's switch-flag write to what the host pins diverging silently (semantics §1
+F2); a peer's script kill of a host creature or avatar (built, not run in-game †); `kill_entity`
+is gated too, with no caller to close.
+Stays accepted: se data is not refused (decided, S3, not built): "a peer's write to a fixture's se
+data stays local until the host's next mutation"
+([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)), with every host apply
+replacing and the peer's write logged
+([script authority gates §2](xrr_script_authority_gates.md#2-script-data-on-a-host-owned-object)).
+A peer's goodwill, relation-matrix and non-`npcx_` NPC-info writes land on its copy
+([§7](#7-rejected-alternatives)), among them "peer-side Lua can still write its own community
+matrix" ([player_sync.md](../../guides/player_sync.md#known-gaps)).
 Does not close: a mod's redundant world *simulation* on the peer (A4 is for that).
 
 **The local-info rule: decided, by name.** An actor info is local when its name is registered
@@ -282,27 +286,28 @@ The four `esc_trader_*_played` names that are not local today (`hello_first`, `h
 (`xrr_patch_restrictor_logic.script`) reads the same classifier and treats a restrictor whose
 effects are all local infos as local. †
 
-**NPC infos: every one is replicated, and every peer write is refused — decided.** Audited over base
-Anomaly, the repo's layers and the GAMMA mods: the one live family beside `npcx_` is the
-body-search flags (`known_info`, written by `motivator_binder:setup_known_info`, read by
-`UIInventory:LMode_TransferInfo`). They are world state: one corpse holds the intel once. No
-mod adds another live family, and no per-player state is stored in an NPC info anywhere, so no
-local list is needed. A peer's copy of a corpse lacks the flags when the NPC died while offline
-for that peer, before its join, or was spawned dead, so the peer's search gives no story flag †.
-Replicating every NPC info means dropping `is_npcx` from the gate, the delta and the snapshot
-in one commit, and sending a dead NPC's flags in the snapshot. `XrrNpcInfoSync::send_snapshot`
-skips dead NPCs today on purpose, because a dead companion is no longer the host's companion,
-so the `npcx_` names of a dead NPC stay out. Every peer write to a host creature's flag is
-refused, for every name, and nothing is forwarded: `NPC_INFO_PORTION` stays `DOWN`. A forward
-would dismiss the host's companions: vanilla `motivator_binder:net_spawn` (`xr_motivator.script`)
-clears `npcx_is_companion` and `npcx_beh_cannot_dismiss` on every stalker whose `companion` se var
-is not set, and it runs on a peer for every mirror that spawns. The one peer-side writer that
-loses its write is `LMode_TransferInfo`, which clears the flag on the corpse
-(`npc:disable_info_portion`) before giving it to the looter. Accepted: a corpse a peer searched
-keeps granting its story flag to later looters, which is harmless because the actor info it
-grants is shared by forwarding, so every player already holds it. Two engine paths write an NPC's flags
-past the gate and stay unreplicated either way; no content uses them on NPCs: a document an
-NPC picks up (`CInfoDocument::OnH_A_Chield`) and `alife():give_info` with an NPC id.
+**NPC infos: `npcx_` replicated and gated, the rest local — the widening is withdrawn**
+([§7](#7-rejected-alternatives)). `XrrNpcInfoSync` replicates the `npcx_` names, and
+`xrr_npc_info_write_blocked` refuses a peer's write of one to a host creature, with nothing
+forwarded: a forward would dismiss the host's companions, since vanilla
+`motivator_binder:net_spawn` (`xr_motivator.script`) clears `npcx_is_companion` and
+`npcx_beh_cannot_dismiss` on every stalker whose `companion` se var is not set, and it runs on a
+peer for every mirror that spawns. `XrrNpcInfoSync::send_snapshot` skips dead NPCs, because a dead
+companion is no longer the host's companion. The one other family base Anomaly uses is the
+body-search flags: `UIInventory:LMode_TransferInfo` reads the `[logic] known_info` of the NPC
+section's `custom_data`, which three corpses declare (`labx16_ghost`, `dar_corpse_kalugin`,
+`dar_corpse_ecolog_guard`, five flags); the repo's layers add no family, and no script of a local GAMMA
+mod is known to add one †, GAMMA's `.ltx` and all.spawn not searched. A peer derives those flags itself: the dead
+branch of `motivator_binder:net_spawn` runs `setup_known_info` from the spawn ini while the
+binder's `loaded` is false, which it stays on a mirror, since creature rows strip `client_data`
+(`xrr_write_creature_rows`) †. Accepted: a corpse searched on one machine grants its flag again
+on another, a fresh peer's copy of a corpse the host searched included, which is harmless because
+the actor info it grants is shared by forwarding, so every player already holds it. Four paths
+write an NPC's infos past the gate and stay unreplicated: a document an NPC picks up
+(`CInfoDocument::OnH_A_Chield`), `alife():give_info` and `alife():disable_info` with an NPC id,
+and `CUIActorMenu::InitDeadBodySearchMode` (`ui/UIActorMenuDeadBodySearch.cpp`), which transfers
+a corpse's whole registry and clears it, unreachable while `ui_inventory` cancels the engine's
+actor menu †.
 
 **A2 — A peer's change to host-owned state is an intent, and the host's change to the world is its
 answer; an intent applies nothing before it, or applies first with a refusal that is unreachable
@@ -666,8 +671,8 @@ object-level owner, the initiator latch's shape), not a scope; the literal-id an
 sites (`fighting_with_actor_npcs`, Useful Idiots' host keys), which are perceived-player work and
 belong to the parity designs.
 
-**A6 — One dispatch context carries the sender; one apply-scope shape, per kind, marks a host
-apply.** Two different questions, kept apart on purpose:
+**A6 — One dispatch context carries the sender; a marker per kind marks a host apply.** Two
+different questions, kept apart on purpose:
 
 - **"Who sent the message I am inside?"** — built. `dispatch_typed` builds an `XrrUp` on the host
   (the `XrrHost`, the sender's netid resolved from the connection, the connection, the reader, the
@@ -676,13 +681,18 @@ apply.** Two different questions, kept apart on purpose:
   another message inline (`NPC_EDGE_BATCH`) and the three replays re-enter the dispatcher and get
   a context of their own. The per-handler resolutions are gone; what is left of this question is
   E2's payload-claimed sender.
-- **"Is this write the host's apply, not a local one?"** is asked only by the engine-setter hooks
-  of A1 (goodwill, NPC info) and by the echo guards. It is *not* ambient: a death callback or an
-  `xr_logic` cascade fired from inside a handler is the peer's own script writing and must meet the
-  gates. So it stays per kind, as today's `InfoPortionApplyScope`, `AchievementApplyScope`,
-  `GoodwillApplyScope`, the two `s_applying` statics and `tl_in_remote_apply` are — but as one
-  RAII depth-count template, `XrrApplyScope<Kind>`, opened by that kind's handler around exactly
-  its own writes. Six hand-rolled shapes become one; their placement does not change.
+- **"Is this write the host's apply, not a local one?"** is asked only by the `npcx_` setter gate
+  of A1 and by the echo guards. It is *not* ambient: a death callback fired from inside a handler
+  is the peer's own script writing and meets the script gates. So it stays per kind, six markers,
+  each set by xrRazom's apply of its kind around its own writes: `InfoPortionApplyScope`
+  (`net/xrr_rpc_join.cpp`, a bool), `AchievementApplyScope` (a bool), `GoodwillApplyScope`
+  (`sync/xrr_relation_sync.cpp`, a depth count), the item se data's `s_applying` (set by
+  `ApplyingGuard`, which saves and restores), the NPC infos' `s_applying` (a bool), and
+  `tl_in_remote_apply` (`sync/xrr_pda_sync.cpp`, `thread_local`, read by `on_lua_spot_added`,
+  `on_lua_spot_removed` and `on_lua_spot_hint_changed`). `InfoPortionApplyScope` wraps the Lua
+  `give_info_portion`, so the `xr_logic` cascade that runs inside it is tagged as the host's apply
+  and is not forwarded. One template for the six, `XrrApplyScope<Kind>`, is withdrawn
+  ([§7](#7-rejected-alternatives)).
 
 **The host's fan-out of a forwarded write stays outside the apply scope.** Class 3 works today
 because the host's re-share runs *outside* the apply flag, and the two kinds do it differently:
@@ -696,18 +706,16 @@ because the host's re-share runs *outside* the apply flag, and the two kinds do 
   exactly as for a forwarded one. The hook stays the fan-out; there is nothing to declare and
   nothing to delete.
 
-What stays: `XrrOwnGoodwillScope` (own vs shared, a Lua-driven choice) and the news suppress /
-share pair (which news crosses), both re-entrant from Lua and different questions. The apply
-scopes are main-thread statics: the dispatcher runs only there
-([networking.md](../../engine/networking.md)), and `tl_in_remote_apply`'s two readers in
-`sync/xrr_pda_sync.cpp` are map-manager calls on that thread.
+What stays: `XrrOwnGoodwillScope` (whether a write toward the local actor is re-shared own or
+shared; held by `RELATION_REGISTRY::Action` and from Lua) and the news suppress / share pair
+(which news crosses), both re-entrant from Lua and different questions. The markers are read on
+the main thread: the dispatcher runs only there ([networking.md](../../engine/networking.md)), and
+`tl_in_remote_apply`'s three readers are map-manager calls on that thread.
 
-Enforced by: the dispatcher is the only writer of the context; the apply-scope template is the
-only shape.
+Enforced by: the dispatcher is the only writer of the context; each marker is set only by its
+kind's apply.
 
-Closes: the per-handler sender resolutions (done); the echo-guard idioms become one shape for the
-bool scopes. The template closes no listed gap: it is a tidy-up that lands with the goodwill and
-NPC-info setter gates, which need a scope to ask.
+Closes: the per-handler sender resolutions (done).
 Does not close: the Lua-only globals `_G.xrr_applying_remote_task` and
 `_G.xrr_applying_logic_section`, which gate Lua-side applies that never pass a C++ handler.
 
@@ -833,7 +841,7 @@ outlive a level change reconciles there. Domain by domain:
   lasts until the peer's next rebuild (C4).
 
 Enforced by: the receiver's shape — a snapshot handler computes the set difference and applies it,
-under its kind's apply scope (A6).
+under its kind's apply marker (A6).
 
 Closes: a task the peer still holds after the host closed it, for a peer that kept its world
 ([quest_task_sync.md](../../guides/quest_task_sync.md#known-gaps)); the companion snapshot's
@@ -985,21 +993,24 @@ to expire).
 Does not close: the dispatcher holds; a fact whose record the host never announced; the wanted
 weapon's wait on its item.
 
-**C4 — A proven cause of drift is fixed where it arises; there is no detector — decided.**
+**C4 — A proven cause of drift is fixed where it arises, or bounded by the next snapshot; there is
+no detector — decided.**
 Every host → peer resend diffs against the host's own last-sent cache (the world m_data tick's
 cache, the NPC bulk's per-peer sent state, the artefact `art_sent`, the vehicle `last_sent_*`), so
-a peer-side divergence is never seen by the host. The two proven causes of drift get local fixes:
+a peer-side divergence is never seen by the host. The two proven causes of drift:
 
 - **The pstor baseline.** `handle_restore` (`sync/xrr_peer_pstor.cpp`) adds only the keys it
   applied to the baseline, on purpose: an unapplied key there would diff as a delete and erase
   the host's copy. The fix is to apply such a key later (track F, step 2; not designed).
-- **The community matrix.** It lacks the setter gate of A1; the gate is the fix.
+- **The community matrix.** A peer's own write, live under dynamic relations (A1), and a pegged
+  value re-rolled at random on each machine, for which the host sends no delta when its own value
+  did not change. No gate is built ([§7](#7-rejected-alternatives)); the snapshot below bounds it.
 
 The snapshot receivers reconcile as C2 lists them per domain, wherever the join's snapshots are
 sent: a join, a host save load, a same-level reload and each level transition; the task list adds
 and overwrites and closes nothing for being absent, and infos and the encyclopedia stay monotone. The matrix drift is bounded
 by the same re-send: the full matrix goes out at every `CLIENT_READY` and overwrites every
-differing cell †, so that drift ends at the next transition even before the gate lands. Stays
+differing cell †, so that drift ends at the next transition. Stays
 open, by decision: a drift nobody has named yet lasts until the peer's next rebuild
 ([§7](#7-rejected-alternatives)).
 
@@ -1027,8 +1038,9 @@ also stay: `pending_parented` (3600), `pending_moves` (120 or 3600, re-armed whi
 parked) and the mutations past their row (§4.3).
 
 Closes: "a pstor key the host holds but the peer failed to apply is missing from the peer's
-baseline" † ([session_lifecycle.md](../../guides/session_lifecycle.md#known-gaps)); the peer-side
-community-matrix drift †.
+baseline" † ([session_lifecycle.md](../../guides/session_lifecycle.md#known-gaps)).
+Bounded, not closed: the peer-side community-matrix drift, which lasts until the peer's next
+`CLIENT_READY` †.
 
 ### 4.3 Awaits and retries: the inventory
 
@@ -1240,7 +1252,7 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
 
 `PACKED` enters wherever the GAMMA join measurement says, after B.
 
-**C — Authority.** Needs B's built half only. Five steps.
+**C — Authority.** Needs B's built half only. Five steps, of which 3 and 4 are withdrawn.
 1. The create gate asks the peer session; `SetClientCreateGate` a deprecated no-op (A3). Built,
    not run in-game †; no `xrr_patch_client` row became redundant (A4). A peer-console
    `alife():create` before any patch runs cannot be executed: no Lua runs on a peer before
@@ -1260,17 +1272,11 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    switch write reaches it as the creature's offline edge; a non-creature's switch flags and
    `kill_entity` have none); a death callback's loot spawn on a peer is still refused. For the
    switch kind, a peer-held box's flags still take the peer's write (`switch_kill_refused`).
-3. The apply-scope template, one family per commit (info, achievement, se data, NPC info, PDA,
-   goodwill). It deletes no relay: the info re-send stays in its handler, and goodwill has none
-   (A6). Gate per family: a host-applied value is not echoed back;
-   3p for info and goodwill: a peer's shared goodwill and info still reach the other peer, the
-   originator excluded for infos, `is_local` names not crossing.
-4. The setter gates: the relation matrix, the pre-write goodwill refusal (community, then
-   personal), and NPC infos with the replicated set widened, a dead NPC's non-`npcx_`
-   flags in the snapshot, and every peer write to a host creature's flag refused, for all
-   names (A1). `NPC_INFO_PORTION` stays `DOWN`. Needs 3. Gate as in 2; for NPC infos: a peer
-   that joins after an NPC died finds the story flag on searching its corpse; a host companion
-   keeps its companion flags on the host after its mirror spawns on a peer.
+3. Withdrawn: the apply-scope template. No marker is opened nested, so it would change no
+   behaviour, and nothing is left to ask a new one ([§7](#7-rejected-alternatives)).
+4. Withdrawn: the setter gates for the relation matrix, goodwill and NPC infos. The host's own
+   apply passes the same setters, no engine path writes them for a mirror, and a peer derives the
+   body-search flags itself ([§7](#7-rejected-alternatives)).
 5. The local names registered in `is_local`, each by name after its in-game look (A1, §8).
    Gate: a registered name no longer crosses; no base-level restrictor changes its
    `block_is_shared` class.
@@ -1458,7 +1464,7 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    world.
 
 What was cut from the first draft of this table, and why: the apply-scope template apart from the setter
-gates that need it, the create-gate arming as a stage (one commit of C), and C1 and C2 as separate
+gates that needed it (both withdrawn, §7), the create-gate arming as a stage (one commit of C), and C1 and C2 as separate
 passes over the same domains (one commit per domain does both). Cut since: the `RAW_*` relays in
 the dispatcher (§2), the clip and goodwill on the online entry with the three mirror maps deleted
 (C3), the role reconcile, and the stash reconcile at a save load (C2).
@@ -1473,7 +1479,7 @@ the entries this design first cited had been closed a week before it was written
 | Track | Live | Unseen | Closed, obsolete or narrow |
 |---|---|---|---|
 | **B** leftovers | fifteen handlers act on a payload-claimed sender (hardening, E2); `PLAYER_CHAT` goes to Ready peers from the host (`xrr_chat_send`) and to Connected peers by relay (`handle_player_chat`), and twelve more relayed player types and `DETECTOR_BEEP` have the same split (E1) | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none |
-| **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); NPC infos other than `npcx_` are written locally (`xrr_npc_info_write_blocked`); a delegated dialog credits the host; the faction-change fee is charged to the host; the host's save gate tests the host's actor | a peer's write to the relation matrix | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1) |
+| **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); a delegated dialog credits the host; the faction-change fee is charged to the host; the host's save gate tests the host's actor. Accepted, no gate (§7): a peer's write to the relation matrix, live under `dynamic_relations` (`game_relations.online_npc_on_death`) and bounded by the snapshot at every `CLIENT_READY`; a peer's personal-goodwill write, which the host never learns; NPC infos other than `npcx_` written locally | — | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1) |
 | **D** | no flags in the cut or in creature rows (the pin; an attach made before a join, never seen in play †) | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed |
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, the "transfer to the ground failed" branch of a drop, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
 | **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | the pstor baseline missing a key the peer failed to apply | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world |
@@ -1598,8 +1604,9 @@ save, load or level request.
 - **An ambient "host apply" flag read by every gate.** This doc's first A6. A handler's apply fires
   the peer's own callbacks (death loot, info cascades, task callbacks), and an ambient flag would
   let them past every script gate; today's narrow per-domain scopes are narrow for that reason.
-- **One RAII apply-scope template per kind** is what A6 keeps; the rejected variant is leaving the
-  six hand-rolled shapes as they are.
+- **One RAII apply-scope template, `XrrApplyScope<Kind>`, for the six markers** (track C step 3).
+  No marker is opened nested, so a depth-count template changes no behaviour, and with the setter
+  gates withdrawn nothing asks a marker that does not exist already. The six stay as built (A6).
 - **A `rel` column and three sends that read it.** Reliability is already uniform: three of 174
   types are sent both ways, each a deliberate stream and edge. The column would declare what does
   not go wrong and reverse a standing routing decision for it (E1).
@@ -1618,9 +1625,23 @@ save, load or level request.
   global counter would drop a held peer's valid messages.
 - **An allowlist of Lua paths instead of engine gates by kind.** GAMMA runs about 577 mods; a list
   of what may run cannot be enumerated, and a list of what may not is the denylist F2 is leaving.
-- **Gating inside `CALifeSimulator` / `RELATION_REGISTRY` methods instead of the luabind thunks and
-  pre-write hooks.** The engine's own callers (the switch manager, the goodwill cascade in
-  `relation_registry_actions.cpp`) are the peer's copy doing its job.
+- **Gating inside `CALifeSimulator` / `RELATION_REGISTRY` methods instead of the luabind thunks**,
+  the three relation and goodwill setter gates of track C step 4 included (pre-write refusals in
+  `SetCommunityGoodwill` / `ChangeCommunityGoodwill`, `SetCommunityRelation`, and `SetGoodwill` /
+  `ForceSetGoodwill`). `CALifeSimulator`'s own callers (the switch manager) are the peer's copy
+  doing its job. A `RELATION_REGISTRY` gate would catch no engine write: the one engine writer,
+  `RELATION_REGISTRY::Action`, runs from `CEntityAlive::Hit` and `Die`, and a mirror skips both
+  (`CAI_Stalker::Hit` and `CBaseMonster::Hit` return under `xrr_peer_world()`; `Die` skips `Action`
+  for `xrr_is_remote_authored_or_corpse`). What does reach the setters on a peer is the host's
+  apply, with no marker (`xrr_handle_community_relations`, the personal loop of
+  `xrr_handle_relation_sync`, `MirrorRegistry::apply_actor_goodwill`), and the peer's own script
+  writes through nine luabind entries, whose live callers are the dynamic-relations matrix change
+  with its news and goodwill reset, and the dialog goodwill actions (A1). A setter refusal would
+  refuse the host's own snapshot, deltas and per-mirror goodwill, and take the dialog's visible
+  effect from the peer. A refusal at the script entry fares no better for the matrix: with the
+  write refused, `change_faction_relations` sees no change, so the peer gets no news and no
+  `reset_goodwill`, and the host's delta, applied in C++, replays neither. The matrix is bounded by
+  the snapshot at every `CLIENT_READY` instead (C4).
 - **A host-side per-peer "applied set"** to know what each peer holds. It cannot see a divergence
   the peer's own code caused, which is the class A1 is closing.
 - **Optimistic intents, each with a rollback, as the general shape.** A second code path per
@@ -1642,6 +1663,15 @@ save, load or level request.
 - **A peer's write to an NPC's flag forwarded to the host.** Vanilla `motivator_binder:net_spawn`
   clears the companion flags on every mirror spawn whose `companion` se var is not set, so a
   forward would dismiss the host's companions (A1).
+- **Every NPC info replicated and every peer write to one refused** (track C step 4). Its premise
+  was reversed: a peer's corpse derives its body-search flags itself at `net_spawn` (A1), so
+  nothing is missing to replicate. Dropping `is_npcx` from `XrrNpcInfoSync::send_snapshot` would
+  also send the host actor's whole info set, since its filter (a creature that is also a trader)
+  accepts `CSE_ALifeCreatureActor`, the avatars' class too; narrowing it to `xrr_creature_is_mirrored`
+  changes to which objects `NPC_INFO_PORTION` carries, a protocol bump by the handshake's rule
+  (`net/xrr_net_handshake.cpp`). And the gate cannot widen alone: outside its own apply it would
+  also refuse `setup_known_info`'s `give_info_portion` on the mirror, stripping the very flags the
+  peer derives.
 - **Reach set at the relay call sites only.** `relay_raw_reliable_except` already takes a reach,
   so passing it at each call site gives the relays the same behaviour with no column. Considered;
   the column is kept so that the host's own fan-out and the relay of a type read one value (E1).
@@ -1675,15 +1705,15 @@ where its rule is stated: the sends, the `reach` column and the level-or-world m
 echoed epoch (E5), the world change as the answer, with the existing answers kept and no new
 refusal message beyond a refused save, load or level request (A2), the routed drop and the
 put-back for a put and a sell (A2), the trade money moved at the click and settled per item (A2),
-the local infos registered by name (A1), every NPC info replicated and every peer write to one
-refused (A1), no drift detector, resting on the row parks of track D step 2 (C4), the reconcile at every
+the local infos registered by name (A1), the NPC-info widening, the goodwill and matrix setter
+gates and the apply-scope template withdrawn (A1, A6, §7), no drift detector, resting on the row parks of track D step 2 (C4), the reconcile at every
 transition and the task verdict delivered to a loading peer (C2), the flag queue's lifetime (C1),
 the record fields (track D) and the order of the steps (§6). What is left:
 
-1. **NPC infos (A1): decided**, with three things unverified †: spawn data was not searched
-   for documents that carry a flag; which GAMMA mod folders are enabled was not checked; and
-   whether the host's death-time write always reaches a peer before that peer opens the corpse
-   is not traced.
+1. **NPC infos (A1): the widening is withdrawn**, with three things unverified †: GAMMA's `.ltx`
+   and all.spawn were not searched for another NPC-info family or a document that carries a flag;
+   which GAMMA mod folders are enabled was not checked; and that a corpse mirror's binder never
+   loads (`loaded` stays false), so `setup_known_info` runs, was read, not run.
 2. **The reach of the fourteen types and the level-or-world mark (E1).** Each of the fourteen
    needs its value chosen, `CONNECTED` for both the host's send and the relay or `READY` for
    both; each host → peer type needs its mark. Chosen per type in B's send step.
@@ -1716,8 +1746,10 @@ the record fields (track D) and the order of the steps (§6). What is left:
    tables past the wrapper. A drift nobody has
    named lasts until the peer's next rebuild (C4). A routed `DropItemAndTeleport` loses its
    target position (A2). A refused take, gift or use intent is logged on the host and stays silent for the peer (A2).
-   The quest accept stays optimistic (A2). A corpse a peer searched keeps granting its story
-   flag to later looters (A1).
+   The quest accept stays optimistic (A2). A corpse searched on one machine grants its story flag
+   again on another (A1). A peer's script write to goodwill or the relation matrix lands on the
+   peer's copy; the matrix is replaced by the host's snapshot at the peer's next `CLIENT_READY`
+   (A1). An NPC's info other than `npcx_` written on a peer stays local (A1).
 7. **Left by steps 1, 2 and 3, read in the code, not fixed** †:
    - **The level request.** A queued `TRANSITION_PENDING` is not purged beside
      `purge_type(PEER_LEVEL_REQUEST)` (`XrrNetManager`); the accepted path's relay of the notice to
@@ -1777,7 +1809,7 @@ the record fields (track D) and the order of the steps (§6). What is left:
 |---|---|---|
 | A drop whose item the script releases on its next line sends nothing | A2 | a scripted test under `tools/xrr_test/tests`: a peer picks up a wallet; assert no ground item on the host |
 | No `REMOVE` follows a put or a sell of an item that is not on the ground | A2 | the host log: no `InvRemove no-op` line for the put or sold item (`put_sell_put_back` in `base_pass`) |
-| A peer's corpse copy lacks the body-search flags | A1 | scripted: `has_info` on a peer for `dar_corpse_kalugin` after a join |
+| A peer's corpse copy derives its body-search flags itself | A1 | scripted: `has_info("dar_password_info1")` on a peer's `dar_corpse_kalugin` after a join; read to pass today † |
 | The dispatcher holds a verdict through the load | C2 | scripted: the host fails a task during a peer's transition; compare the `OnForcedTaskState` line with the peer's task list |
 | A reward item given before `CLIENT_READY` survives | C2 | the same test with an item reward; look for it on the host's avatar |
 | Only two causes of drift are proven | C4 | grep a long session's peer log for `dropped … messages that preceded LOAD_LEVEL`, by type |
@@ -1791,7 +1823,7 @@ Confirmed in the code and assigned to a track, none seen in play †: `ARTIFACT_
 
 The target system after every step of §6, in Mermaid. Names are the doc's; the ones that exist
 today are the dispatcher and its context, the `dir` column, the create and release gates, the
-classifiers, the records and the snapshot emitters, and the rest is proposed. Each diagram names
+apply markers, the classifiers, the records and the snapshot emitters, and the rest is proposed. Each diagram names
 the rules it draws.
 
 ### 9.1 Structure (E1, E2, A1, A5, A6, C1–C3)
@@ -1820,10 +1852,10 @@ classDiagram
         sender netid and connection
         reader, raw packet, Lua state
     }
-    class XrrApplyScope~Kind~ {
-        <<depth count, per kind>>
-        opened by that kind's handler
-        read by its setter hook and echo guard
+    class ApplyMarkers {
+        <<one per kind, as built, A6>>
+        set by that kind's apply
+        read by its echo guard and the npcx_ gate
     }
     class Sends {
         <<free functions overloaded on the role, E1>>
@@ -1836,14 +1868,13 @@ classDiagram
     class EngineGates {
         <<bridge area headers, A1>>
         script entry: create, release, kill_entity, set_switch, health, ammo
-        setter hook: relation matrix, goodwill, NPC info
+        setter hook: npcx_ NPC info
     }
     class Classifiers {
         host_owns()
         is_own_actor_or_item()
         infofilter is_local()
         pstor essentials
-        OwnGoodwillScope
     }
     class LuaStateConvergence {
         <<A1, Lua-only state, no refusing gate>>
@@ -1898,8 +1929,8 @@ classDiagram
     DesiredState --> ClientObject : applied at spawn
     EngineGates --> Classifiers : asks
     LuaStateConvergence --> Classifiers : the send filter
-    EngineGates ..> XrrApplyScope~Kind~ : setter hooks pass while open
-    SnapshotReceiver --> XrrApplyScope~Kind~ : opens its kind
+    EngineGates ..> ApplyMarkers : the npcx_ hook passes while set
+    SnapshotReceiver --> ApplyMarkers : sets its kind
     SnapshotEmit ..> SnapshotReceiver : wire, rebuild
 ```
 
@@ -1949,11 +1980,12 @@ sequenceDiagram
 
     rect rgb(235, 245, 235)
     PD->>PD: RELATION_SYNC from the host
-    Note over PD: XrrApplyScope goodwill opened
-    PD->>R: SetGoodwill()
-    Note over R: pre-write hook sees the scope, writes
+    Note over PD: GoodwillApplyScope opened
+    PD->>R: SetCommunityGoodwill()
+    Note over R: no gate, writes
     Note over R: post-write share hook silent under the scope
     Note over PD: scope closed
+    PD->>R: SetGoodwill() per mirror, no scope, no hook
     end
 
     rect rgb(245, 240, 230)

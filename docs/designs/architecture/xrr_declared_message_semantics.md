@@ -288,8 +288,10 @@ is now that doc's row-owned park (C3).
 
 **F2: gate world mutation on the peer by kind, not by script.**
 - **Engine refusals.** Add them for the mutation kinds that have none:
-  - goodwill writes not targeting the local actor;
-  - `CInfoPortionRegistry` writes for host-owned ids;
+  - goodwill writes not targeting the local actor — withdrawn, with the relation-matrix gate
+    ([network architecture §7](xrr_network_architecture.md#7-rejected-alternatives));
+  - `CInfoPortionRegistry` writes for host-owned ids — withdrawn beyond the `npcx_` gate that
+    exists (same);
   - `kill_entity`;
   - `set_switch_online` / `set_switch_offline`.
 - **Arming the create gate.** Done †: the gate asks the peer session (`xrr_peer()`), and
