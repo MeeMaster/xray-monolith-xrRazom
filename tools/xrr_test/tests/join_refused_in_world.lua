@@ -1,11 +1,12 @@
 -- Host only: a join attempted from a loaded solo world is refused before any link
 -- opens, the player is told to join from the main menu, and the world stays solo: same
--- level, saves written locally. Ends the host's session, so it is never in a suite.
+-- level, saves written locally (the test's save is deleted after). Ends the host's
+-- session, so it is never in a suite.
 -- Drives the direct-IP path; the Steam overlay join shares the refusal but is by eye.
 local MARKER  = "[xrr_test][host] join_refused_in_world: join attempt"
 local REFUSED = "[xrRazom] join_host_lan refused: a world is loaded ("
 local SAVE    = "xrr_t_join_refused"
-local SAVED   = "* Game " .. SAVE .. "."   -- "* Game <name><ext> is successfully saved to file"
+local SAVED   = "Game " .. SAVE .. ".scop is successfully saved"
 
 local tips = {}
 if level.present() then
@@ -36,6 +37,7 @@ return {
     timeout = 180,
 
     host = function(t)
+        t.defer(function() ui_load_dialog.delete_save_game(SAVE) end)
         t.wait_until(function() return XrrNet():IsListening() end, 30, "the host session")
         XrrNet():EndSession()
         t.check(not XrrHosting and not XrrSessionActive, "the world is solo")

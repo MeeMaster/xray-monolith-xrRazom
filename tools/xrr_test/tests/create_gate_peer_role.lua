@@ -5,7 +5,7 @@
 --         the deprecated call logs its line once
 --   host  a parentless alife():create still makes its item
 local SECTION = "medkit"
-local REFUSAL = "!XRR: alife():" .. SECTION .. " blocked on client"
+local REFUSAL = "XRR: alife():" .. SECTION .. " blocked on client"
 local DEPRECATED = "[xrRazom] deprecated: XrrNet():SetClientCreateGate()"
 
 -- flush() only asks the logger thread; the wait lets it write before the read.

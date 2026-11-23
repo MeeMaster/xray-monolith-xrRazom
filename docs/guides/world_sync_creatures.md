@@ -229,11 +229,18 @@ not run in-game †:
   `se:can_switch_online(bool)` / `can_switch_offline(bool)` (thunks in
   `xrServerEntities/xrServer_Objects_ALife_script.cpp`) are refused on a host creature, a host squad or an
   avatar, the records whose flags xrRazom pins (`host_pins`). A box, fixture or item passes: its online
-  state on a peer is the peer's own (vanilla `bind_container` and Hideout Furniture write it). A Lua
-  se class that overrides the getter of the same name (`se_stalker` both, `se_monster` both,
-  `se_invbox` the online one) hides the setter from a method call: luabind finds the Lua function
-  first (`class_rep::lua_class_gettable`), so only `cse_alife_object.can_switch_offline(se, value)`
-  reaches it there. Vanilla never calls the setter on such a class.
+  state on a peer is the peer's own (vanilla `bind_container` and Hideout Furniture write it). Only a
+  method call reaches the se setter, and only on a class with no Lua override of that name. A Lua se
+  class that overrides the getter of the same name (`se_stalker` both, `se_monster` both,
+  `sim_squad_scripted` both, `se_invbox` the online one) hides the setter from a method call:
+  luabind finds the Lua function first (`class_rep::lua_class_gettable`), which ignores the value.
+  The class-table form, `cse_alife_object.can_switch_offline(se, value)`, raises "pure virtual
+  function called" on every class: it dispatches with `force_static_call`, and the setter, a plain
+  `.def`, has no static default (`class_rep::function_dispatcher`). So on the pinned records the
+  setter gate serves the avatar (`CSE_ALifeCreatureActor`, no Lua class), crows (`AI_CROW`), traders
+  (`se_trader` overrides neither name) and any other creature with no override; on stalkers,
+  monsters and squads only `alife():set_switch_*` writes the flags. No script in the repo or base
+  Anomaly calls the setter.
 - `alife():kill_entity`, all three overloads, is refused on a host creature. Nothing in the repo, base
   Anomaly or the local GAMMA mods calls it.
 - A script kill is refused, nothing forwarded: `game_object:kill` (`CScriptGameObject::Kill`) on a
