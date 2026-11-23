@@ -104,9 +104,12 @@ The tables above describe the code before these changes.
 | `s_pending_materialize` | no deadline. The drain drops an entry whose avatar is no longer that player's (`dummies().avatar_id`); `xrr_possession_drop_level_pending` clears it at world teardown; `xrr_avatar_gear_pending` reads the queue. An avatar that stays registered and never spawns waits with no log |
 | the id claim (`xrr_claim_host_id`, `sync/xrr_mirror_map.cpp`) | an id taken with no server entity and no lease is refused at once, logged: the engine frees an id only with its entity (`xrServer::entity_Destroy`), so nothing in flight would free it. A Wait is now an occupant whose release is in flight, a client slot not yet clear, or no server |
 | squad-row park | no deadline †. It ends when the row lands or is refused, a newer row for the id arrives, the host releases the id (`squadrows::peer_forget`), or the peer world begins or the session ends; a local release of the occupant keeps it (`peer_forget_links`) |
-| creation-row park | no deadline †. It ends when the entry lands, its root is refused, the host releases its root (`creationrows::peer_forget`), or `worldseed::peer_drop_pending` runs. A child's wait holds the whole entry; a child released or refused is skipped; an `ITEM_STATE` for an id in the entry is held and replayed when it lands |
+| creation-row park | no deadline †. It ends when the entry lands, its root is refused, the host releases its root (`creationrows::peer_forget`), or `worldseed::peer_drop_pending` runs. A child's wait holds the whole entry; a child released or refused is skipped; an `ITEM_STATE` for an id in the entry is held, baked into the entity before a spawn into an online parent, replayed when the entry lands and discarded when it ends without landing |
 | mirror claim retry | unchanged, 5 s: it is the escape of the join load hold (`MirrorRegistry::has_pending_spawns`). A stuck id no longer reaches it: the claim refuses it, and the entry drops at once |
 | mirror slot wait | expires after 5 s **and** 30 frames |
+| a creature's child row whose claim waits | was dropped; now parked as a creation-row entry with the rows under it (`MirrorRegistry::register_child_rows`), so it takes that park's bounds, held states and release handling †; it does not hold the load screen (`has_pending_spawns`) |
+| `WORLD_OBJECT_SPAWN` whose claim waits | was refused; now parks in `parked_spawns` (level lifetime, `sync/xrr_world_objects.cpp`) with no deadline †, retried each tick (`retry_parked_spawns`), ended by success, a refusal, `WORLD_OBJECT_REMOVE`, `STATIC_RELEASED` or a newer spawn for the id |
+| grenade phase 1 | a waiting claim is retried until 2 s **and** 60 frames have passed (`GRENADE_WAIT_MS`, `GRENADE_WAIT_FRAMES`, `MirrorRegistry::drain_grenades`), then the visual is dropped (`not claimed here in time`) † |
 | ground `ITEM_SPAWN` whose claim waits | was refused; now parks in `pending_ground` (level lifetime) with no deadline †, retried each tick, ended or retargeted by a later fact for the id |
 | `XRR_AWAIT_BUNDLE_MS` | 180 s |
 | `CLIENT_FLAGS_WAIT_FRAMES` | past its 600 online frames the entry keeps waiting only while `xrr_client_spawn_queued` holds, then drops |
@@ -134,10 +137,11 @@ The tables above describe the code before these changes.
 - `xrr_client_spawn_queued` is defined in `sync/xrr_item_facts_peer.cpp` and called on the host too.
 - `FIXUP_WAIT_FRAMES`: its queue has no section fingerprint, so it does not take the spawn-queued hold.
 - `xrr_client_slots_clear` still uses `CLevel::PostponedSpawn`, which misses the prefetch thread's batch.
-- The grenade's first phase treats a claim that waits as a failure and drops the visual.
 - The parks with no deadline have no bound where their ending edge never comes: a creation entry whose
   root gets no release message from the host (an online parentless non-item with no spawn id may be one,
-  not traced), and the online client-slot wait of a creation row or a ground spawn. A squad squatter whose
+  not traced), and the online client-slot wait of a creation row, a ground spawn or a world object.
+  A creature's parked child row does not fingerprint its parent, so a creature id re-minted before
+  the next retry can take it. A squad squatter whose
   release never completes is released again every few frames.
 - None of the parks above has been forced in-game †. The console hooks for forcing them
   (`xrr_test_claim_hold`, `xrr_test_reserve_id`, `xrr_test_free_id`) exist under the test switches.

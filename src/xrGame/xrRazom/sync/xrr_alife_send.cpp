@@ -554,6 +554,7 @@ void xrr_handle_static_released(XrrReader& rd)
         xrr_heli_forget(id);
         XrrPdaSync::forget_stash_object(id);
         xrr::squadrows::peer_forget(id);
+        xrr_world_objects_peer_forget(id);
 
         CSE_Abstract* se = ai().alife().objects().object(id, true);
         if (!se) continue;

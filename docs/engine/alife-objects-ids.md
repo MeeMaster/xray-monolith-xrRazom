@@ -875,19 +875,26 @@ its holder is one: `PendingParentedSpawn` with `PARENTED_WAIT_FRAMES` 3600 (abou
 **A wait on an id claim has no deadline where the host sends the fact once.** With the stuck id refused
 by the claim (above), a claim's Wait is an occupant whose release is in flight, a client slot not yet
 clear, or no server, so waiting for it ends once the occupant is gone; an old client object that never
-leaves its slot has no bound. Three peer queues wait on it with no clock, each ended by named edges †:
+leaves its slot has no bound. Four peer queues wait on it with no clock, each ended by named edges †:
 - the creation-row park (`s_parked`, `xrr::creationrows::peer_tick`, `sync/xrr_creation_rows.cpp`): the
   entry lands, its root is refused, it is unreadable or its parent is neither held nor parked, the host
   releases its root (`peer_forget`), or the world it belongs to is abandoned
   (`xrr::worldseed::peer_drop_pending`). It has no declared lifetime and survives a
-  cross-level transition;
+  cross-level transition. A creature's child row whose claim waits is parked here too
+  (`MirrorRegistry::register_child_rows`);
 - the squad-row park (`s_parked`, `xrr::squadrows::peer_tick`, `sync/xrr_squad_rows.cpp`): the row lands
   (or links no member and creates nothing), is refused, a newer row for the id replaces it, a retry finds
   no level, the host releases the id (`peer_forget`), or the peer world begins again or the session ends
   (`peer_clear`). A local release of the id's occupant keeps it
   (`peer_forget_links`);
 - the ground `ITEM_SPAWN` park (`pending_ground`, level lifetime, `sync/xrr_item_facts_peer.cpp`): the
-  spawn lands or is refused, or a later fact for the id ends or retargets it.
+  spawn lands or is refused, or a later fact for the id ends or retargets it;
+- the `WORLD_OBJECT_SPAWN` park (`parked_spawns`, level lifetime, `sync/xrr_world_objects.cpp`): the
+  spawn lands, is linked or refused, or `WORLD_OBJECT_REMOVE`, `STATIC_RELEASED` or a newer spawn for the
+  id ends it.
+
+The grenade's first phase retries its claim for 2 s and 60 frames (`MirrorRegistry::drain_grenades`)
+before it drops only the visual.
 
 The mirror claim retry keeps its 5 s (`MIRROR_CLAIM_RETRY_MS`, `mirror/xrr_mirror_spawn.cpp`): its queue
 holds the join load screen through `MirrorRegistry::has_pending_spawns`, which has no timeout of its own.

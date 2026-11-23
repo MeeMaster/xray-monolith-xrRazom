@@ -41,6 +41,9 @@ squad_rows
 creation_row_park
 squad_row_park
 ground_spawn_park
+creature_child_park
+world_object_park
+grenade_claim_wait
 squad_task_giver
 task_shadow
 downed_player_targeting
@@ -62,6 +65,9 @@ refused_change_level
 ---
 save 29
 session_reentry
+---
+save 29
+hello_during_load
 ---
 save test_place
 host_solo_transition

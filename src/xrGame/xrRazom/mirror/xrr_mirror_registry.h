@@ -185,7 +185,8 @@ struct PendingPeerGrenade {
     u16       entity_id{ 0 };       // 0 = not spawned yet
     u16       initiator_id{ u16(-1) };  // gates explosion damage
     u32       host_grenade_id{ 0 };    // 0 = no mapping (own throw on host)
-    // When entity_id was set: the wait for its client object starts there.
+    // When the claim first waited, then again when entity_id was set: the wait for its
+    // client object starts there.
     u32       since_ms{ 0 };
     u32       since_frame{ 0 };
 };
@@ -325,8 +326,15 @@ private:
     // Probes the id, evicts a non-own squatter, registers; a root is adopted first.
     // The reason on failure, which leaves obj unregistered.
     pcstr register_row(CALifeSimulator* alife, CSE_ALifeDynamicObject* obj, bool root);
+    struct ChildRowCounts { u32 registered{ 0 }, dropped{ 0 }, parked{ 0 }; };
+    // Registers each child row not in `held` under a parent in it. A child whose claim
+    // waits is parked as a creation row with the rows under it. row_bytes: each row's
+    // first byte on the wire, then the last row's end.
+    ChildRowCounts register_child_rows(CALifeSimulator* alife, u16 creature, const xr_vector<XrrHostRow>& rows,
+                                       const xr_vector<const u8*>& row_bytes, xr_set<u16>& held);
     void refresh_from_rows(CALifeSimulator* alife, CSE_ALifeDynamicObject* rec,
-                           const xr_vector<XrrHostRow>& rows, bool alive);
+                           const xr_vector<XrrHostRow>& rows, const xr_vector<const u8*>& row_bytes,
+                           bool alive);
 
     void defer_weapon_change(u16 id, u8 slot, pcstr section);
 

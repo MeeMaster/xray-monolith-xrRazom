@@ -42,7 +42,8 @@ in `sync/xrr_destroyable_sync.cpp`. Every other queue rolls its own expiry, in o
   `sync/xrr_heli_sync.cpp`, `s_parked_adds` (`sync/xrr_pda_stash.cpp`), `s_pending_materialize`
   (`sync/xrr_possession.cpp`), `s_pending_blobs` (`sync/xrr_world_seed.cpp`), the creation-row and
   squad-row `s_parked` (`sync/xrr_creation_rows.cpp`, `sync/xrr_squad_rows.cpp`) and the ground-spawn
-  `pending_ground` (`sync/xrr_item_facts_peer.cpp`).
+  `pending_ground` (`sync/xrr_item_facts_peer.cpp`) and the world-object `parked_spawns`
+  (`sync/xrr_world_objects.cpp`).
 
 Each scheme drops, retries and logs differently, so two queues waiting for the same thing can behave
 differently under a slow join.

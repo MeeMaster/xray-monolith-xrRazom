@@ -21,6 +21,9 @@ void xrr_on_world_object_offline(u16 object_id);
 void xrr_handle_world_object_spawn (XrrReader& rd);
 void xrr_handle_world_object_remove(XrrReader& rd);
 
+// Peer: drops a spawn parked for the id, whose claim is still waiting.
+void xrr_world_objects_peer_forget(u16 id);
+
 // Every frame: applies the deferred spawn transforms.
 void xrr_world_objects_tick();
 

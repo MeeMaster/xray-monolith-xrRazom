@@ -2,12 +2,15 @@
 -- on the bolt_bullet section. Run with -Peer. A bolt is never saved, so the creation rows
 -- skip it and its online edge sends a ground ITEM_SPAWN (xrr_on_world_item_online).
 --   land    the parked spawn lands at the host's id once the hold clears, not before, and
---           carries the condition an ITEM_STATE set while it was parked
+--           carries the condition an ITEM_STATE set while it was parked, the se_object var
+--           saved before its online edge (no ITEM_STATE refused for it) and the one saved
+--           while it was parked
 --   remove  an ITEM_REMOVE while parked ends the park: the bolt never lands
 local PHASE  = "xrr_gsp_phase"    -- host -> peer: "<name>|<payload>"
 local RESULT = "xrr_gsp_result"   -- peer -> host: "<name>|ok" or "<name>|fail"
 local BOLT = "bolt_bullet"        -- not "bolt": every NPC mirror brings one, and those would park too
 local CONDITION = 0.37
+local SE_BEFORE, SE_PARKED = "xrr_gsp_before", "xrr_gsp_parked"   -- se_object var names
 local ABSENT_MS = 3000
 
 local function obj(id) return id and level.object_by_id(id) end
@@ -114,7 +117,11 @@ return {
         local bolts = {}
         t.defer(function()
             for _, id in ipairs(bolts) do
-                if bolt_here(id) then alife_release_id(id) end
+                if bolt_here(id) then
+                    se_save_var(id, nil, SE_BEFORE, nil)
+                    se_save_var(id, nil, SE_PARKED, nil)
+                    alife_release_id(id)
+                end
             end
             if nick then
                 players:SetPeerVarOf(nick, PHASE, "")
@@ -126,24 +133,35 @@ return {
             local object = obj(avatar)
             return object and t.flat_distance(object:position(), db.actor:position()) < 15
         end, 120, "the peer's avatar next to the host")
+        t.clear_hostiles()
 
         local actor = db.actor
-        local function drop_bolt()
+        -- se_before: an se_object var saved while the bolt is held offline past the
+        -- resync's 100 ms delay, so its ITEM_STATE would go out ahead of the ITEM_SPAWN.
+        local function drop_bolt(se_before)
             local lvid = level.vertex_in_direction(actor:level_vertex_id(), actor:direction(), 2)
             local se = alife():create(BOLT, level.vertex_position(lvid), lvid, actor:game_vertex_id())
             if not se then t.fail(BOLT .. " not created") end
             bolts[#bolts + 1] = se.id
+            if se_before then
+                alife():set_switch_online(se.id, false)
+                se_save_var(se.id, nil, SE_BEFORE, se_before)
+                t.wait(1)
+                t.check(obj(se.id) == nil, "host: the bolt stayed offline over the se_save_var")
+                alife():set_switch_online(se.id, true)
+            end
             t.wait_until(function() return obj(se.id) ~= nil end, 15, "the bolt online here")
             return se.id
         end
 
         -- land: the spawn went out at the bolt's online edge, the state follows it.
         host_phase(t, nick, "hold")
-        local bolt = drop_bolt()
+        local bolt = drop_bolt("before")
         t.wait(1)
         t.check(XrrAlife():SetItemCondition(bolt, CONDITION), "host: SetItemCondition took the bolt")
         t.check(math.abs(obj(bolt):condition() - CONDITION) < 0.01, "host: the bolt's own condition",
             tostring(obj(bolt):condition()))
+        se_save_var(bolt, nil, SE_PARKED, "parked")
         host_phase(t, nick, "land", tostring(bolt), 90)
 
         -- remove
@@ -188,6 +206,12 @@ return {
                 copy:section()) and ok
             ok = t.check(math.abs(copy:condition() - CONDITION) < 0.01, "land: the parked state is on the landed copy",
                 tostring(copy:condition())) and ok
+            t.wait_until(function() return se_load_var(bolt, nil, SE_PARKED) == "parked" end, 10,
+                "the parked se_object var on the landed copy")
+            ok = t.check(se_load_var(bolt, nil, SE_BEFORE) == "before", "land: the pre-online se_object var landed",
+                tostring(se_load_var(bolt, nil, SE_BEFORE))) and ok
+            ok = t.check(not logged_since(log_lines(t), mark, "ItemState id=" .. bolt .. " ", "-> refused"),
+                "land: no ItemState for the bolt was refused") and ok
             peer_report("land", ok)
         end
 

@@ -117,12 +117,19 @@ dispatched, not later. Item facts behind the entry on the stream then find the r
    - Same creature, record offline: **refresh in place** (`refresh_from_rows`). Read the root row onto
      the record (`xrr_host_row_read_in_place` keeps the story id and the graph vertex, since registries
      index them). Re-pin it. Reconcile the inventory by id: a child the rows still list is read in
-     place, a new one is registered, one the rows no longer list is released. A dead row runs
+     place, a new one is registered as in step 4 (`register_child_rows`), one the rows no longer list
+     is released. A dead row runs
      `on_mirror_died`, which drops the mirror's per-id state.
    - Same creature, record online: nothing to refresh.
    - Another creature: tear the old record down, then create.
 4. **Create** (`register_row`): claim the root's id (`xrr_host_row_claim_id`), **adopt** it, register it,
-   then register each child under a parent already kept. Adopting (`adopt_row`) sets the pins **before**
+   then register each child under a parent already kept (`MirrorRegistry::register_child_rows`). A child
+   whose claim waits is not dropped †: it and the rows under it are parked as one creation-row entry
+   (`xrr::creationrows::peer_handle`, no client flags), logged `parked as a creation row`. That entry
+   lands into the creature whether it is offline or online by then, and the creation-row park's held
+   `ITEM_STATE`, release handling and ends apply to it ([creation rows](world_sync_objects.md#peer)). A
+   parked child does not count in `MirrorRegistry::has_pending_spawns`, so it holds no load screen.
+   Adopting (`adopt_row`) sets the pins **before**
    `register_object`, so `on_register`'s mod hooks already see a host-owned id:
    - `flCanSave = FALSE`: the peer's saves never hold a host creature, or its inventory;
    - `can_switch_online(false)`: the peer's a-life never onlines it by itself;
@@ -533,10 +540,11 @@ Host:
 - `[xrRazom][SQD] scan t=…: N upsert / N move / N remove (N tracked)`.
 
 Peer:
-- `[xrRazom][rows] creature created: id=… alive|dead, N children (K dropped)`, the first time a
-  creature is seen;
-- `[xrRazom][rows] creature refreshed: id=… children kept=… registered=… released=… dropped=…`, on
-  a re-online. A healthy session reads `registered=0 released=0` almost everywhere;
+- `[xrRazom][rows] creature created: id=… alive|dead, N children (K dropped, P parked)`, the first time
+  a creature is seen; `child row id=… not registered — …; parked as a creation row` for each child whose
+  claim waits;
+- `[xrRazom][rows] creature refreshed: id=… children kept=… registered=… released=… dropped=…
+  parked=…`, on a re-online. A healthy session reads `registered=0 released=0` almost everywhere;
 - `[xrRazom][rows] squad created: id=… sec=… online|offline, N of M linked`, then `squad refreshed: …`
   on every later edge; `squad <id>: late member <id> linked, N of M` when a member registered after its
   squad;
@@ -616,9 +624,10 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
   a fresh squad member in the same call is missed until the next online.
 - **A root whose claim must wait is treated as final** and falls back to the hand-built record, with no
   inventory until its next online.
-- **A child row whose claim must wait is dropped,** logged `child row … not registered`, both in
-  `apply_creature_rows` and when children are added to a held creature (`refresh_from_rows`): a transient
-  wait loses that item until the creature's next row †.
+- † **A parked child row does not fingerprint its parent.** If the creature's id is re-minted before the
+  park's next retry, the child can land in a different creature.
+- † **A creature that goes offline and back while its child is parked** gets the older row's data for that
+  child when the park lands it.
 - **Children of items are released and re-registered on every refresh.** Rare and harmless.
 - † **A squad row's squatter whose release never completes** is released again on every retry of the
   parked row once its in-flight mark (`xrr_release_in_flight`) rolls off, every few frames, for as long as

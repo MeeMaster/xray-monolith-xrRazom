@@ -419,8 +419,8 @@ field, `INV_F_ATTACHED`, sent host → peer only. It is never persisted (vanilla
 - **Before the item's client object exists**, the state is queued as a row flag
   (`xrr_queue_client_flags(id, XRR_ROW_ATTACHED, …)`, `xrr_handle_item_state`,
   `sync/xrr_item_facts_peer.cpp`); a detach clears one. **Before its record exists**, while its creation
-  row is parked, the whole `ITEM_STATE` is held with the row and replayed when it lands
-  ([creation rows](world_sync_objects.md#peer)) †.
+  row is parked, the whole `ITEM_STATE` is held with the row and replayed when it lands, the attach
+  flag included, or discarded if it never lands ([creation rows](world_sync_objects.md#peer)) †.
 - **Teardown:** a server-driven destroy rejects children before the parent, and the orphan branch of
   `xrr_destroy_client_object` (`sync/xrr_entity_release.cpp`) detaches the owner's attached items first.
 
@@ -522,6 +522,12 @@ Every `se_save_var` write in a session reaches the other machines through one se
    voices (`host_voices_item`: its own, container-held, companion-held, an NPC's ruck or trader stock)
    and for a ground item (`xrr_item_rides_world_channel`). A peer sends `MUTATE(SE_DATA)` for its own
    item, or `CONTAINER_MUTATE(SE_DATA)` for a container-held item when `in_window` was set.
+
+The host sends no `ITEM_STATE`, this one or any other, for an item whose announcing fact is still
+queued or has yet to go out (`item_state_target`, `sync/xrr_item_facts_host.cpp`): a queued creation row
+or creation fact (`creation_queued`), or a free-standing item the rows do not carry and whose client
+object does not exist yet (`unannounced_ground_item`) †. Such an item reaches peers only as the
+`ITEM_SPAWN` at its online edge (`xrr_on_world_item_online`), and that snapshot carries its se data.
 
 ### Parts
 
@@ -1265,8 +1271,14 @@ Ids:
 - **A gear record can sit on a saved entity**: the after-load re-take logs it as taken and skips it each
   load (up to 8 lines), and nothing removes the record.
 - **The census samples only at session start**, so the id budget during a long session is not logged.
-- **A peer grenade's copy whose claim must wait shows no visual** (`MirrorRegistry::drain_pending_grenades`,
-  `not claimed here — no visual`): a transient wait loses it; the damage is the host's either way.
+- **A peer grenade's copy whose claim waits** is retried until 2 s and 60 frames have both passed
+  (`GRENADE_WAIT_MS`, `GRENADE_WAIT_FRAMES`, `MirrorRegistry::drain_grenades`), then shows no visual
+  (`not claimed here in time — no visual`) †; the damage is the host's either way.
+- † **An unsaved ground item going offline on the host:** whether it sends a remove was not traced. If it
+  does not, state changed while it is offline is withheld (`unannounced_ground_item`) and dropped until
+  its next online `ITEM_SPAWN`.
+- † **The item-parts resync queue is keyed by id alone** (`xrr_enqueue_parts_resync`), so a mark left by an
+  id's previous tenant may fire on the new one. Not verified.
 - **A peer mint before the first grant logs nothing**: `xrr_lease_draw` returns no id silently and the
   caller mints a fresh local id. Only a dry pool after a grant logs `lease pool DRY`.
 - Older-sidecar residuals: a pre-v13 sidecar's re-take order is arbitrary; an inventory report after the

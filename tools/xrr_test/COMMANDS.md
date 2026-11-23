@@ -107,7 +107,7 @@ have them and a normal launch does not. They act on the peer's claim of a host i
 
 | Command | Role | Effect |
 | --- | --- | --- |
-| `t.cmd("xrr_test_claim_hold <section>")` / `<id>` | P | While set, every claim of that section, or of that one id, returns Wait. A site with a park holds the row: creation rows, squad rows, ground and parented `ITEM_SPAWN`, gifts. A site without one drops it (`WORLD_OBJECT_SPAWN`, a grenade's visual), so hold only a section the test alone creates. A bare number is an id. One slot, replaced by each call and kept across world loads. Logs `claim hold on <arg>`. |
+| `t.cmd("xrr_test_claim_hold <section>")` / `<id>` | P | While set, every claim of that section, or of that one id, returns Wait. A site with a park holds the row: creation rows, an NPC's child rows (parked as creation rows), squad rows, ground and parented `ITEM_SPAWN`, `WORLD_OBJECT_SPAWN`, gifts. A grenade's copy waits 2 s and 60 frames, then is dropped. Hold only a section the test alone creates. A bare number is an id. One slot, replaced by each call and kept across world loads. Logs `claim hold on <arg>`. |
 | `t.cmd("xrr_test_claim_hold off")` | P | Clears it; the parks retry on their next tick. Logs `claim hold off`. |
 | `t.cmd("xrr_test_reserve_id <id>")` | P | Takes a free id in the generator with no entity behind it. Logs `id=<id> reserved`, or `reserve id=<id> refused` when the id is taken. |
 | `t.cmd("xrr_test_free_id <id>")` | P | Gives it back. Refused (`free id=<id> refused`) for a free id, one an entity wears, or one in this peer's lease pool: an unchecked free corrupts the generator. |
@@ -182,6 +182,18 @@ before that logs "attempt to kill dead object".
   Otherwise it opens the faction screen, and the test stalls.
 - Reconnecting while the host still lists the old link is ignored, or refused as
   "nickname taken". Always `EndSession` first.
+
+**HELLO hold hook** (read from the code, not run; registered only under the test switches,
+like the id-claim hooks in §4).
+`t.cmd("xrr_test_hold_hello 1")` (H) holds every incoming HELLO, its connection left open:
+the transport logs `Host accepted incoming conn=<n>:`, the handshake `HELLO held: conn=<n> —
+test hold`, and nobody is registered. `xrr_test_hold_hello 0` lifts it; a held HELLO is then
+answered on the next net tick unless the host's world is being replaced (a transition, or a
+save load past its gate), and logs `HELLO released: conn=<n> — the host's world is live`. A
+held connection that closes logs `HELLO released: conn=<n> — dropped, ...`. The command
+itself logs `[xrRazom][test] HELLO hold on` / `off`. A peer waiting on a held HELLO sits at the menu with
+`XrrNet():IsConnected()` true, so the runner does not reconnect it. Set it back to 0 in
+`t.defer`. `hello_during_load.lua` uses it.
 
 **Host ends hosting.**
 - Each peer gets SESSION_RESET(0). It logs `SESSION_RESET received — reason=0`

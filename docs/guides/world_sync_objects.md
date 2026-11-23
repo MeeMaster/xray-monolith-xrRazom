@@ -270,11 +270,22 @@ good: it is not registered, nor is anything it held, and the entry still lands �
 
 Facts for an id inside a parked entry wait with it (`peer_parked`):
 - `ITEM_MOVE` re-arms its wait while the entry is parked.
-- `ITEM_STATE` is held with the entry (`peer_hold_item_state`, logged `held with its parked row`) and
-  replayed through `xrr_handle_item_state` in arrival order when `peer_tick` ends the entry †. An entry
-  `peer_tick` ends without landing it (root refused, unreadable, parent not held) replays its states onto
-  nothing, and they take the ordinary refusal. The host's release of the root and `peer_drop_pending`
-  discard the held states with the entry; a released child's states are dropped with that child.
+- `ITEM_STATE` is held with the entry (`peer_hold_item_state`, logged `held with its parked row`). How
+  it reaches the copy depends on how `apply_entry` ends †:
+  - **Landed into an online parent** (`spawn_entry_online`): after every claim and before the first
+    `spawn_online`, `bake_held_states` merges each held state's record fields (condition, count, ammo,
+    ammo type, addon state, upgrades) into the row's entity (`xrr_item_snapshot_of_se` →
+    `xrr_merge_inv_fields` → `bake_into_cse`). `xrServer::Process_spawn` writes the client object's
+    packet from the entity, so a write to the record after the spawn would never reach the object.
+    Then `peer_tick` replays the states through `xrr_handle_item_state` in arrival order, which lands
+    `SE_DATA`, the pin and `ATTACHED`.
+  - **Landed offline** (or kept as already held): the replay alone, which writes the record; the
+    object is built from it at the next online.
+  - In both, a state for an id in `skipped` (a child released, refused or whose spawn failed) is not
+    replayed.
+  - **Ended without landing** (root refused, unreadable, parent not held, the online spawn failed):
+    the states are discarded, logged `id=… never landed — N held states discarded`. The host's release
+    of the root and `peer_drop_pending` discard them with the entry too.
 - A fixture's `SE_MUTATE` restarts its frame count ([below](#fixture-se-data-se_mutate)).
 
 ## Fixture se data: `SE_MUTATE`
@@ -354,7 +365,8 @@ items in two short windows.
 
 On the peer, `STATIC_RELEASED` (`xrr_handle_static_released`) also forgets everything queued against the
 id: a parked creation row (or a child inside one), a pending fixture mutation, zone state, a squad row
-(`xrr::squadrows::peer_forget`), the heli interpolation state, a parked stash spot.
+(`xrr::squadrows::peer_forget`), the heli interpolation state, a parked stash spot, a parked
+`WORLD_OBJECT_SPAWN` (`xrr_world_objects_peer_forget`).
 
 **A binder does not tick on a lost entity.** Vanilla `server_entity_on_unregister` nils
 `se_object[id]` a frame before the client object is destroyed, and a binder that indexes its m_data
@@ -406,10 +418,10 @@ claim only ever meets an absent id, or an occupant of another section.
 | A squad row (`xrr::squadrows`, `sync/xrr_squad_rows.cpp`, through `xrr_host_row_claim_id`) | no | the row parks, no deadline; any other refusal discards it (`squad row id=… not registered`) |
 | Parented `ITEM_SPAWN` (`spawn_copy`) | when the holder is live | parks in the parented queue |
 | Ground `ITEM_SPAWN` (`spawn_ground_copy`) | yes | parks in `pending_ground`, no deadline (`on the ground — id still being freed, parked`) † |
-| `WORLD_OBJECT_SPAWN` (before a split) | yes | refused, logged |
-| A peer grenade | yes | no visual (the damage is the host's) |
+| `WORLD_OBJECT_SPAWN` (before a split) | yes | parks in `parked_spawns`, no deadline (`id still being freed, parked`) † |
+| A peer grenade (`MirrorRegistry::drain_grenades`) | yes | retried until 2 s and 60 frames have both passed, then no visual (the damage is the host's) † |
 | A gift with a host id | yes | parks under the peer's own actor; the gift notice still shows |
-| A creature row | no (the online drain waits separately) | falls back to the hand-built record (see the creatures guide) |
+| A creature row | no (the online drain waits separately) | the root falls back to the hand-built record; a child is parked as a creation-row entry † (see the creatures guide) |
 | A mirror record (avatars, crows, phantoms, that fallback) | no | retried for 5 s (`MIRROR_CLAIM_RETRY_MS`), then dropped: the queue holds the join load screen |
 
 Under the scripted-test switches (`-xrr_test`, `-xrr_suite`) three console commands exist for forcing
@@ -460,6 +472,14 @@ carries no CSE state. A peer's copy carries `CSE_PHSkeleton::flNotSave`, which e
 (lamps read `flCanSave`). So the copy never enters the peer's level-change save, and never squats an id
 the host recycles. The host's timed destroy reaches the peer as `WORLD_OBJECT_REMOVE`.
 
+A spawn whose id claim waits (an occupant still leaving) parks in `parked_spawns`
+(`PeerWorldObjectsLevelState`, level lifetime), one per id, logged `id still being freed, parked`, and is
+retried each tick before the fixups (`retry_parked_spawns`) †. It has no deadline: the host sends a spawn
+once. It ends when the spawn lands, when a same-section object appears at the id (which is then linked
+and placed, as on arrival), when the claim is refused (`not claimed here (refused)`), or when
+`WORLD_OBJECT_REMOVE`, `STATIC_RELEASED` (`xrr_world_objects_peer_forget`) or a newer spawn for the id
+arrives; the level's end clears it.
+
 **Split copies.** A physics split on the host (`CPHSkeleton::PHSplit` → `SpawnCopy`, `PHSkeleton.cpp`)
 makes a `ph_skeleton_object` with `flSpawnCopy` and `source_id` = the source. Its spawn message names the
 source and the split bone (`write_object_fields`). The peer forces the same break with `xrr_split_at` and
@@ -493,7 +513,9 @@ so no arrival sends two moves.
 **Reach.** Moves and removes go World. A state goes World unless the item's root is one the rows
 skip, or its root CSE is missing, in which case it goes Ready (`item_state_reach`). A world-only peer has
 nothing to apply it to, and the join bulk that later brings the item already carries its live value.
-Parking such a state would put an older value back.
+Parking such a state would put an older value back. No state goes out at all while the item's announcing
+fact is still queued or yet to be sent (`item_state_target`; see
+[item_sync.md](item_sync.md#the-runtime-voice-of-se-data)) †.
 
 **Who voices a state change: `host_voices_item`** (`net/xrr_item_intent_send.cpp`). It covers the host
 actor's items, live free-standing items (`host_free_standing_item`: vanilla `bind_item`'s first-update
@@ -995,9 +1017,15 @@ path exists but has not been seen in-game.
   never been seen in-game †.
 
 **Item facts**
-- **State for an item whose client object is still spawning** writes only the CSE side. Client-only fields
-  (remaining uses, GL rounds) are lost. The `applied, no client object` diagnostic counts only fields that
-  can be lost.
+- **State for a row-born item whose client object is still spawning** writes only the CSE side: an
+  `ITEM_STATE` arriving live between `Process_spawn` and the client object's creation reaches the record
+  only. GL grenades and remaining uses have no record field that is written (`bake_into_cse` and
+  `xrr_apply_item_refresh` write neither), so those are lost. The `applied, no client object` diagnostic
+  counts only fields that can be lost.
+- † **After a landing into an online parent, the replay still logs `applied, no client object`** for fields
+  that were in fact baked into the spawn.
+- † **An already-held online root does not register its missing children,** so their held states are
+  replayed and refused.
 - **`ITEM_MOVE` carries no section,** so a move can move a stale copy of another item at a recycled id.
 - **A peer drop at a host-held id of another section** destroys the dropper's item.
 - **A pin set by `fix()` on the host is not in the cut,** and the peer's client-flags queue is cleared on a
@@ -1022,9 +1050,11 @@ path exists but has not been seen in-game.
 - **A peer mod that releases ground items** releases host items on the peer, which are then gone there:
   only `release_item_manager` is switched off.
 - **A peer squatter eviction erases a parked stash spot,** because the forget runs before the host gate.
-- **A `WORLD_OBJECT_SPAWN` whose claim must wait is dropped** (`spawn_world_object`, `not claimed here —
-  not spawned`), as is a peer grenade's visual ([item_sync.md](item_sync.md#known-gaps)): a transient wait
-  loses them. A gift with a host id parks instead.
+- † **A lamp killed while its `WORLD_OBJECT_SPAWN` is parked lands lit:** a `DESTROYABLE_DESTROY` for an
+  absent object is dropped.
+- † **Physics state that settles while a `WORLD_OBJECT_SPAWN` is parked is not replayed,** so the copy
+  lands at the spawn pose.
+- † **A split copy whose source is itself parked is skipped** (`WorldObject split copy … skipped`).
 - **Evicting a host-named occupant is not flagged as an id-space break.** `xrr_release_squatter` refuses only
   this peer's own actor and items, host creatures and avatars; it evicts a world static or an item parented
   to a mirror or avatar with the same `id collision, releasing the local squatter` line as a genuine

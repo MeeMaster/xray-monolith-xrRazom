@@ -7,6 +7,7 @@
 #include "xrr_item_facts_host.h"
 #include "xrr_entity_release.h"
 #include "xrr_item_facts_peer.h"
+#include "xrr_possession.h"
 #include "xrr_online_bulk.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -306,7 +307,7 @@ namespace
         u16            id;
         xr_vector<u16> ids;       // every row's, the root first
         xr_vector<u8>  bytes;     // u16 n_rows + rows + flags
-        xr_vector<u16> skipped;   // children that never land: released by the host or refused here
+        xr_vector<u16> skipped;   // children that never land: released by the host, refused or failed here
         xr_vector<HeldState> states;   // replayed in arrival order once the entry lands
     };
     // Not declared: peer_drop_pending logs what it drops, also at a rows cut and a boot abort.
@@ -333,7 +334,8 @@ namespace
         return lines++ < 8;
     }
 
-    enum class Apply : u8 { Done, Wait };
+    // Landed: the entry's records exist and its held states apply. Ended: they never will.
+    enum class Apply : u8 { Landed, Ended, Wait };
 
     bool read_rows(XrrReader& rd, xr_vector<XrrHostRow>& rows, xr_vector<u8>& flags)
     {
@@ -437,11 +439,31 @@ namespace
         return alife->server().Process_spawn(packet, cid) != nullptr;
     }
 
+    // Process_spawn writes the client object's packet from the entity, so the held record
+    // fields go onto it first. SE_DATA, the pin and ATTACHED land with the replay.
+    void bake_held_states(const xr_vector<HeldState>& states, const xr_vector<CSE_ALifeDynamicObject*>& ents)
+    {
+        for (const HeldState& state : states)
+        {
+            const auto entity = std::find_if(ents.begin(), ents.end(), [&state](const CSE_ALifeDynamicObject* row_entity)
+                                             { return row_entity && row_entity->ID == state.id; });
+            if (entity == ents.end()) continue;
+            XrrReader rd(state.payload.data(), state.payload.size());
+            rd.r_u16();
+            const u16 field_mask = rd.r_u16();
+            PeerInventoryItem diff{};
+            if (!rd.good() || !xrr_read_inv_fields(rd, field_mask, diff)) continue;
+            XrrItemSnapshot snap = xrr_item_snapshot_of_se(*entity, /*with_se_data=*/false);
+            xrr_merge_inv_fields(field_mask, diff, snap);
+            snap.bake_into_cse(*entity);
+        }
+    }
+
     // Every row is claimed before the first spawn: a claim takes no id, and a wait for
     // one row holds the whole entry instead of dropping that child.
     Apply spawn_entry_online(CALifeSimulator* alife, const xr_vector<XrrHostRow>& rows,
                              const xr_vector<u8>& flags, xr_vector<u16>& skipped,
-                             CSE_ALifeDynamicObject* root, u16 parent)
+                             const xr_vector<HeldState>& states, CSE_ALifeDynamicObject* root, u16 parent)
     {
         const u16 id = static_cast<u16>(root->ID);
         const shared_str section = root->s_name;
@@ -476,7 +498,7 @@ namespace
             {
                 Msg("![xrRazom][creation] id=%u sec=%s not taken — %s", u32(id), section.c_str(), why);
                 discard_all();
-                return Apply::Done;
+                return Apply::Ended;
             }
             if (line_budget(s_drop_lines))
                 Msg("![xrRazom][creation] child row id=%u of %u not spawned — %s",
@@ -486,13 +508,14 @@ namespace
             skipped.push_back(rows[i].id);
         }
 
+        bake_held_states(states, ents);
         ents[0] = nullptr;
         if (!spawn_online(alife, root))
         {
             Msg("![xrRazom][creation] id=%u sec=%s spawn into online parent %u FAILED",
                 u32(id), section.c_str(), u32(parent));
             discard_all();
-            return Apply::Done;
+            return Apply::Ended;
         }
         xrr_host_row_store_blob(id, rows[0].blob);
         queue_row_flags(id, flags[0]);
@@ -507,6 +530,7 @@ namespace
                 if (line_budget(s_drop_lines))
                     Msg("![xrRazom][creation] child row id=%u of %u not spawned — spawn failed",
                         u32(rows[i].id), u32(id));
+                skipped.push_back(rows[i].id);
                 continue;
             }
             xrr_host_row_store_blob(rows[i].id, rows[i].blob);
@@ -515,7 +539,7 @@ namespace
         }
         Msg("[xrRazom][creation] created online: id=%u sec=%s into %u, %u children",
             u32(id), section.c_str(), u32(parent), children);
-        return Apply::Done;
+        return Apply::Landed;
     }
 
     // A peer loading a level holds every entry.
@@ -533,13 +557,13 @@ namespace
         XrrReader rd(entry.bytes.data(), entry.bytes.size());
         xr_vector<XrrHostRow> rows;
         xr_vector<u8> flags;
-        if (!read_rows(rd, rows, flags)) return Apply::Done;   // checked at receipt
+        if (!read_rows(rd, rows, flags)) return Apply::Ended;   // checked at receipt
 
         CSE_ALifeDynamicObject* root = xrr_host_row_create(rows[0]);
         if (!root)
         {
             Msg("![xrRazom][creation] row id=%u unreadable — dropped", u32(rows[0].id));
-            return Apply::Done;
+            return Apply::Ended;
         }
         // A light whose CObject is born before the settle stays dark all session. Items
         // land at once, so a fact naming one finds it.
@@ -579,7 +603,7 @@ namespace
                 else if (line_budget(s_noop_lines))
                     Msg("[xrRazom][creation] id=%u sec=%s already held — kept; %u of %u children held (%u skipped)",
                         u32(id), section.c_str(), u32(kept.size() - 1), u32(rows.size() - 1), u32(skipped.size()));
-                return Apply::Done;
+                return Apply::Landed;
             }
         }
 
@@ -592,18 +616,18 @@ namespace
             if (line_budget(s_drop_lines))
                 Msg("[xrRazom][creation] id=%u sec=%s dropped — parent %u not held here",
                     u32(id), section.c_str(), u32(parent));
-            return Apply::Done;
+            return Apply::Ended;
         }
 
         if (prec && prec->m_bOnline)
-            return spawn_entry_online(alife, rows, flags, skipped, root, parent);
+            return spawn_entry_online(alife, rows, flags, skipped, entry.states, root, parent);
 
         if (pcstr why = xrr_host_row_claim_id(alife, root))
         {
             xrr_host_row_discard(root);
             if (xrr_host_row_claim_waits(why)) return Apply::Wait;
             Msg("![xrRazom][creation] id=%u sec=%s not taken — %s", u32(id), section.c_str(), why);
-            return Apply::Done;
+            return Apply::Ended;
         }
         xr_set<u16> kept;
         kept.insert(id);
@@ -622,7 +646,7 @@ namespace
         register_claimed(alife, rows, flags, children);
         Msg("[xrRazom][creation] created: id=%u sec=%s parent=%u, %u children (%u skipped)",
             u32(id), section.c_str(), u32(parent), u32(kept.size() - 1), u32(skipped.size()));
-        return Apply::Done;
+        return Apply::Landed;
     }
 }
 
@@ -697,16 +721,25 @@ void xrr::creationrows::peer_tick()
     // In arrival order: a parent's entry is applied before its child's.
     for (size_t i = 0; i < s_parked.size();)
     {
-        if (apply_entry(s_parked[i]) != Apply::Done)
+        const Apply outcome = apply_entry(s_parked[i]);
+        if (outcome == Apply::Wait)
         {
             ++i;
             continue;
         }
         // The entry leaves first: a held state then finds the record, not the park.
-        const xr_vector<HeldState> states = std::move(s_parked[i].states);
+        const ParkedEntry entry = std::move(s_parked[i]);
         s_parked.erase(s_parked.begin() + i);
-        for (const HeldState& state : states)
+        if (outcome == Apply::Ended)
         {
+            if (!entry.states.empty() && line_budget(s_drop_lines))
+                Msg("[xrRazom][creation] id=%u never landed — %u held states discarded",
+                    u32(entry.id), u32(entry.states.size()));
+            continue;
+        }
+        for (const HeldState& state : entry.states)
+        {
+            if (holds(entry.skipped, state.id)) continue;
             XrrReader rd(state.payload.data(), state.payload.size());
             xrr_handle_item_state(rd);
         }

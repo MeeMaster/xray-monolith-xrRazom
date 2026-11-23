@@ -441,6 +441,25 @@ void xrr_put_back_item_to_sender(const XrrItemSnapshot& snap, u32 sender_conn, p
 
 // ITEM_STATE
 
+static bool creation_queued(u16 item_id)
+{
+    if (xrr_creation_rows_pending(item_id)) return true;
+    for (const auto& creation : s_host_level->pending_creations)
+        if (creation.id == item_id) return true;
+    return false;
+}
+
+// A ground item the rows don't carry reaches peers only as the ITEM_SPAWN at its
+// online edge (xrr_on_world_item_online), which needs its client object.
+static bool unannounced_ground_item(CSE_Abstract* se)
+{
+    if (se->ID_Parent != u16(-1)) return false;
+    CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
+    if (dyn && xrr_rows_carry_root(dyn)) return false;
+    CObject* obj = Level().Objects.net_Find(se->ID);
+    return !obj || obj->getDestroy();
+}
+
 static CSE_Abstract* item_state_target(u16 item_id, u16& field_mask)
 {
     if (!g_pGameLevel) return nullptr;
@@ -449,13 +468,13 @@ static CSE_Abstract* item_state_target(u16 item_id, u16& field_mask)
     field_mask &= ~u16(INV_F_SLOT | INV_F_PLACE);
     if (!field_mask) return nullptr;
 
-    // The queued spawn or row carries these fields; peers do not have the entity yet.
-    if (xrr_creation_rows_pending(item_id)) return nullptr;
-    for (const auto& creation : s_host_level->pending_creations)
-        if (creation.id == item_id) return nullptr;
+    // Peers do not hold the entity yet, and the fact that will announce it carries
+    // these fields.
+    if (creation_queued(item_id)) return nullptr;
 
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || !smart_cast<CSE_ALifeItem*>(se)) return nullptr;
+    if (unannounced_ground_item(se)) return nullptr;
 
     if (xrr_item_withheld_from_peers(se->s_name.c_str(), se->ID_Parent)) return nullptr;
     return se;
@@ -706,9 +725,7 @@ void xrr_on_container_item_arrived(u16 container_id, u16 item_id)
     if (!host) return;
 
     // A row still queued is written under the new parent.
-    if (xrr_creation_rows_pending(item_id)) return;
-    for (const auto& creation : s_host_level->pending_creations)
-        if (creation.id == item_id) return;
+    if (creation_queued(item_id)) return;
 
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
