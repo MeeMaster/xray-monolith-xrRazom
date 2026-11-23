@@ -165,6 +165,7 @@ return {
             nick, av, idx = peer_entry()
             return av and av:position():distance_to(db.actor:position()) < 30
         end, 120, "the peer's avatar near the host")
+        t.clear_hostiles()
         if not db.actor:item_in_slot(DETECTOR_SLOT) then
             alife_create_item("detector_simple", db.actor)
             t.wait(1)

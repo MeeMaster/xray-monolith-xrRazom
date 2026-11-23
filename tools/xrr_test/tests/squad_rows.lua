@@ -159,6 +159,8 @@ return {
         local online = host_online_squads()
         t.log("host has " .. #online .. " online squads with members")
         host_phase(t, nick, "bulk", table.concat(online, ","), 120)
+        -- After bulk, whose list is every online squad the save holds.
+        t.clear_hostiles()
 
         -- spawn: a fresh squad, its online edge after the join.
         local actor = db.actor

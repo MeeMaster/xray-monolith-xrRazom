@@ -180,6 +180,7 @@ return {
             local object = obj(avatar)
             return object and t.flat_distance(object:position(), db.actor:position()) < 15
         end, 120, "the peer's avatar next to the host")
+        t.clear_hostiles()
 
         local actor = db.actor
         -- After the peer holds: a squad beside both players, online, its row sent.

@@ -178,6 +178,55 @@ function t.flat_distance(first, second)
     return math.sqrt((first.x - second.x) ^ 2 + (first.z - second.z) ^ 2)
 end
 
+-- The squads that existed at the running test's BEGIN: t.clear_hostiles leaves the test's own.
+local squads_at_begin = {}
+
+local function hostile_squad(squad, community)
+    local faction = squad.player_id
+    return faction ~= nil and (is_squad_monster[faction] or game_relations.is_factions_enemies(faction, community))
+end
+
+-- Host: releases each squad hostile to the actor with a member within `radius` m, online
+-- or offline (server positions). Released, not killed: no corpse, loot, news or death
+-- callbacks. Kept: squads spawned since the test's BEGIN (unless opts.own), any holding a
+-- player's avatar, and the ids in opts.keep. Returns how many it removed.
+function t.clear_hostiles(radius, opts)
+    -- A controller sees 120 m (m_controller.ltx eye_range x max_view_distance), and tests
+    -- send the players 120 m away.
+    radius = radius or 250
+    opts = opts or {}
+    local here = db.actor:position()
+    local community = get_actor_true_community()
+    local players = XrrPlayers()
+    local doomed, parts = {}, {}
+    for id in pairs(sim_board.get_sim_board().squads) do
+        local squad = (opts.own or squads_at_begin[id]) and not (opts.keep and opts.keep[id]) and alife_object(id)
+        if squad and hostile_squad(squad, community) then
+            local nearest, holds_player
+            -- Story squads and members (traders, quest NPCs) are kept.
+            local story = get_object_story_id(id) ~= nil
+            for member in squad:squad_members() do
+                if players:IsPlayerDummy(member.id) then holds_player = true end
+                if get_object_story_id(member.id) then story = true end
+                local se = alife_object(member.id)
+                local distance = se and se.position:distance_to(here)
+                if distance and (not nearest or distance < nearest) then nearest = distance end
+            end
+            if nearest and nearest <= radius and not holds_player and not story then
+                doomed[#doomed + 1] = squad
+                parts[#parts + 1] = string.format("%s %d (%.0f m)", squad:section_name(), id, nearest)
+            end
+        end
+    end
+    -- An online member's release runs its binder's callbacks, which must not bind to this test's thread.
+    t.main(function()
+        for _, squad in ipairs(doomed) do squad:remove_squad() end
+    end)
+    out(string.format("clear_hostiles %.0f m: removed %d%s", radius, #doomed,
+        #parts > 0 and (" - " .. table.concat(parts, ", ")) or ""))
+    return #doomed
+end
+
 -- Runs fn from the runner's tick on the main Lua thread. A call that makes the engine
 -- bind a script callback (a door switching section, a dialog, an object use) must not
 -- run inside a test's coroutine: the callback would be bound to that coroutine's
@@ -261,6 +310,10 @@ local function begin_test(suite_index, resumed)
     name = test_name(TESTS[test_index])
     use_spec(test_index)
     if not resumed then test_failures = failures end
+    if ROLE == "host" then
+        squads_at_begin = {}
+        for id in pairs(sim_board.get_sim_board().squads) do squads_at_begin[id] = true end
+    end
     if SUITE then write_cursor("run") end
     -- Every test starts invulnerable; one that needs incoming damage turns it off itself.
     -- g_god exists only with -dbg.
