@@ -674,12 +674,27 @@ void XrrNetManager::tick_peer(XrrPeer& peer, lua_State* L, bool live)
     xrr_stats_maybe_log(Device.dwTimeGlobal);
 }
 
+// Joined, the world would turn into a peer world in place, its saves and level changes
+// forwarded to the host. No join of a session's own runs with a level up.
+static bool xrr_join_refused_in_world(pcstr route)
+{
+    if (!g_pGameLevel) return false;
+
+    Msg("![xrRazom] %s refused: a world is loaded (%s) — joining is a main-menu action",
+        route, g_pGameLevel->bReady ? Level().name().c_str() : "<loading>");
+    if (lua_State* L = ai().script_engine().lua())
+        xrr_lua_call_safe(L, "OnJoinRefusedInWorld", 0);
+    return true;
+}
+
 bool XrrNetManager::service_session_lifecycle(lua_State* L)
 {
     m_link.drain_accepts(m_is_host);
     drain_pending_disconnects(L);
 
-    if (u64 sid = m_link.take_steam_join())
+    // Ahead of the session test: a host or peer in its world is told too.
+    const u64 sid = m_link.take_steam_join();
+    if (sid && !xrr_join_refused_in_world("Steam overlay join"))
     {
         if (m_is_host || m_link.is_peer_connected())
         {
@@ -1506,6 +1521,8 @@ void XrrNetManager::start_host(u16 virtual_port)
 
 void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
 {
+    if (xrr_join_refused_in_world("join_host"))
+        return;
     if (!xrr::transport::has_p2p())
     {
         Msg("![xrRazom] join_host: P2P unavailable in current transport (mode=%d) — use join_host_lan",
@@ -1536,6 +1553,8 @@ void XrrNetManager::start_host_lan(u16 port)
 
 void XrrNetManager::join_host_lan(pcstr addr_port)
 {
+    if (xrr_join_refused_in_world("join_host_lan"))
+        return;
     if (xrr::transport::mode() == xrr::transport::Mode::None)
     {
         Msg("![xrRazom] join_host_lan: no transport available — co-op disabled this run");

@@ -49,7 +49,8 @@ The regression passes are suite files too, one command each:
 .\test.ps1 -Suite gamma_pass -Peer -Gamma -Launch 1    # only the first world
 ```
 
-Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_session`),
+Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_session`,
+`join_refused_in_world`),
 the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
 `devtools_profile`, `gamma_coop_profile`) or `repl`; run those with `-Test`.
 

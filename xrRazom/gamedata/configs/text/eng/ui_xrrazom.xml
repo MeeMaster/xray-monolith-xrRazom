@@ -400,8 +400,8 @@
 	<string id="st_xrr_connected_as_host">
 		<text>Connected to server as host</text>
 	</string>
-	<string id="st_xrr_connected_as_client">
-		<text>Connected to server as client</text>
+	<string id="st_xrr_join_needs_main_menu">
+		<text>xrRazom: a co-op session can only be joined from the main menu\nQuit to the main menu and join from there</text>
 	</string>
 	<string id="st_xrr_host_steam_active">
 		<text>xrRazom: Steam co-op hosting active\nFriends can join via the Steam overlay</text>

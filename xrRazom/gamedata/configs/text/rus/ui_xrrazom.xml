@@ -399,8 +399,8 @@
 	<string id="st_xrr_connected_as_host">
 		<text>Подключено к серверу как хост</text>
 	</string>
-	<string id="st_xrr_connected_as_client">
-		<text>Подключено к серверу как клиент</text>
+	<string id="st_xrr_join_needs_main_menu">
+		<text>xrRazom: присоединиться к кооперативной сессии можно только из главного меню\nВыйдите в главное меню и присоединитесь оттуда</text>
 	</string>
 	<string id="st_xrr_host_steam_active">
 		<text>xrRazom: кооперативный хостинг через Steam активен\nДрузья могут присоединиться через оверлей Steam</text>

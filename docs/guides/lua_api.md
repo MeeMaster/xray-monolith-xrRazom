@@ -286,7 +286,7 @@ the socket once the level is ready, off the `xrr_host_session` / `xrr_host_steam
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `Connect(input)` | `string` | — | Join by direct IP. `input` is `"IP:PORT"` or `"IP/port=PORT"`; the port defaults to 27015, and an input without a `.` is ignored — a Steam join arrives through the Steam overlay, not this call. May throw — the menu wraps it in `pcall`. Check `IsConnected()` afterwards; a connect in flight raises the `ConsumeShowConnecting` edge. |
+| `Connect(input)` | `string` | — | Join by direct IP. `input` is `"IP:PORT"` or `"IP/port=PORT"`; the port defaults to 27015, and an input without a `.` is ignored — a Steam join arrives through the Steam overlay, not this call. Refused while any level is loaded: it opens no link, logs `join_host_lan refused: a world is loaded`, and the player gets a tip to join from the main menu. May throw — the menu wraps it in `pcall`. Check `IsConnected()` afterwards; a connect in flight raises the `ConsumeShowConnecting` edge. |
 | `EndSession()` | — | — | Tear the session down. |
 | `Update()` | — | — | Drives one manager tick. **Only for menu contexts** where the normal in-game update loop isn't running (`ui_main_menu`, the peer-faction dialog). Do not call from gameplay code. |
 | `SetGameLoaded(loaded)` | `bool` | — | Tell the manager the level is live (`true`, from `actor_on_first_update` in `xrr_callbacks`) or gone (`false`). Opens the peer's held join messages and the per-tick join steps, and re-asserts the five session globals (`XrrSessionActive`, `XrrHosting`, `XrrPeerCount`, `XrrPeering`, `XrrOwnsWorld`). Auto-host does not wait on it. |

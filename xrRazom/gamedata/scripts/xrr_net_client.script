@@ -49,14 +49,20 @@ function OnConnected(state)
     local role = state and "host" or "client"
     printf("[xrRazom] OnConnected | role=%s level=%s GameLoaded=%s",
         role, tostring(level.present()), tostring(GameLoaded))
-    local on_fake = level.present() and level.name() == "fake_start"
-    if level.present() and not on_fake then
-        local text_id = state and "st_xrr_connected_as_host" or "st_xrr_connected_as_client"
-        news_manager.send_tip(db.actor, game.translate_string(text_id), nil, "nano", 20000)
-    elseif not GameLoaded or on_fake then
+    -- Only a host connects inside a world: C++ refuses a client's join while any level is up.
+    if state then
+        news_manager.send_tip(db.actor, game.translate_string("st_xrr_connected_as_host"), nil, "nano", 20000)
+    elseif not GameLoaded then
         log("[xrRazom] OnConnected | client pre-game: awaiting host level info")
     else
         log("[xrRazom] OnConnected | WARNING: GameLoaded=true but no level — dialog skipped")
+    end
+end
+
+-- No actor on a load screen: the refusal's log line is all that remains.
+function OnJoinRefusedInWorld()
+    if db.actor then
+        news_manager.send_tip(db.actor, game.translate_string("st_xrr_join_needs_main_menu"), nil, "nano", 20000)
     end
 end
 
@@ -798,6 +804,7 @@ end
 
 _G.OnConnected              = OnConnected
 _G.OnHostAutoStarted        = OnHostAutoStarted
+_G.OnJoinRefusedInWorld     = OnJoinRefusedInWorld
 _G.xrr_change_level         = xrr_change_level
 _G.xrr_release_level_shadows = xrr_release_level_shadows
 _G.OnPeerGiftReceived       = OnPeerGiftReceived

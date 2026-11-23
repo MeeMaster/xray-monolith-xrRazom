@@ -90,7 +90,9 @@ loading.
 Start Anomaly and stay at the main menu. Then:
 
 - **Steam:** open the Steam friends list, right-click the host and choose **Join Game**. Launching
-  Anomaly from Steam's Join Game when the game is not already running is †.
+  Anomaly from Steam's Join Game when the game is not already running is †. Join Game while you are
+  in a game is refused, so that game is not lost: a tip asks you to quit to the main menu and join
+  from there †. Save first if you were playing alone.
 - **IP:** click **Connect to Session**, enter the host's address as `IP:port` and press OK. The
   default port is 27015, so a host on the default needs only the IP. The address must be a
   numeric IPv4 address. A host name gives *Invalid server address*. **Remember this address**
@@ -177,6 +179,7 @@ everyone.
 | *The session is full* | the host's **Max players** is reached |
 | *That player name is already in use in this session* | change **Player name** |
 | *Invalid server address* | the address is not `IPv4` or `IPv4:port` |
+| *xrRazom: a co-op session can only be joined from the main menu* | you chose Join Game while in a game. Quit to the main menu (saving first if you play alone) and join again |
 | *Connection failed* / *Connection to host was lost* | the host is unreachable or quit. For IP sessions, check the address, the port and the host's firewall |
 
 On the host:
