@@ -1089,8 +1089,6 @@ path exists but has not been seen in-game.
   this peer's own actor and items, host creatures and avatars; it evicts a world static or an item parented
   to a mirror or avatar with the same `id collision, releasing the local squatter` line as a genuine
   peer-local mint.
-- **`CONTAINER_READY` is still listed in `is_world_family`,** although it goes only to the requester. This
-  is a harmless leftover.
 
 **Debris, helis and zones**
 - **A joiner sees no debris and no hull** from a break or a car explosion since the host's last save (a

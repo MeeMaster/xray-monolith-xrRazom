@@ -171,8 +171,10 @@ carries no stamp of the world it was sent for, so messages queued for the old wo
 apply to the next one. `handle_load_level` (`net/xrr_rpc_join.cpp`) calls
 `xrr_msg_queue_drop_preceding`, which moves a watermark to the dispatching message's `seq`:
 - `keep_world = false`: everything up to it drops at its next drain.
-- `keep_world = true` (a ChangeLevel reload keeps its world): only non-world messages drop; the World
-  families (`is_world_family`) survive, because they describe the persisted world.
+- `keep_world = true` (a ChangeLevel reload keeps its world): the rows whose scope column is `WORLD`
+  (`net/xrr_msg_table.h`, read in `is_dropped_by_watermark`) survive, because they describe the world the
+  peer keeps; every other message drops. A survivor is dispatched with the rest of the queue at the
+  peer's first live frame, after the `jf=1` messages that arrived during the load †.
 
 Both drains log `inbound queue: dropped N messages that preceded LOAD_LEVEL on the wire`.
 

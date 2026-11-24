@@ -76,7 +76,7 @@ int g_xrr_rpc_stats = 0;
 
 // Slot-table self-checks
 
-#define XRR_MSG(name, jf, dir, reach, short_name) short_name,
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) short_name,
 static constexpr const char* k_all_shorts[] = {
 #include "xrr_msg_table.h"
 };
@@ -112,13 +112,13 @@ static constexpr u32 xrr_msg_fnv1a(const char* text, u32 hash)
     return hash;
 }
 
-// jf too: builds differing only in it would drain a message on opposite sides of
-// the peer's first-update gate. dir too: the dispatcher judges arrivals by it.
-// reach too: a host and a peer must agree on who a fan-out goes to.
+// Every column but the short name: jf moves a drain across the first-update gate, dir
+// judges arrivals, reach picks a fan-out's peers and scope decides what outlives a
+// level change, all of which every build in one session must agree on.
 static constexpr u32 xrr_msg_table_hash()
 {
     u32 hash = 2166136261u;
-#define XRR_MSG(name, jf, dir, reach, short_name) hash = xrr_msg_fnv1a((jf) ? #name "+" : #name, hash); hash = xrr_msg_fnv1a(#dir, hash); hash = xrr_msg_fnv1a(#reach, hash);
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) hash = xrr_msg_fnv1a((jf) ? #name "+" : #name, hash); hash = xrr_msg_fnv1a(#dir, hash); hash = xrr_msg_fnv1a(#reach, hash); hash = xrr_msg_fnv1a(#scope, hash);
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return hash;
@@ -132,7 +132,7 @@ static const char* xrr_msg_type_name(u8 type_byte)
 {
     switch (static_cast<XrrMsgType>(type_byte))
     {
-#define XRR_MSG(name, jf, dir, reach, short_name) case XrrMsgType::name: return short_name;
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) case XrrMsgType::name: return short_name;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     default: return "UNKNOWN";
@@ -146,7 +146,7 @@ static constexpr XrrDirTable xrr_make_dir_table()
 {
     XrrDirTable table = {};
     for (XrrDir& entry : table.by_type) entry = XrrDir::ANY;
-#define XRR_MSG(name, jf, dir, reach, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = XrrDir::dir;
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = XrrDir::dir;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return table;
@@ -165,7 +165,7 @@ static constexpr XrrReachTable xrr_make_reach_table()
     constexpr XrrReach NONE      = XrrReach::None;
     XrrReachTable table = {};
     for (XrrReach& entry : table.by_type) entry = NONE;
-#define XRR_MSG(name, jf, dir, reach, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = reach;
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = reach;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return table;
@@ -174,6 +174,22 @@ static constexpr XrrReachTable xrr_make_reach_table()
 static constexpr XrrReachTable k_msg_reach = xrr_make_reach_table();
 
 XrrReach xrr_msg_reach(XrrMsgType type) { return k_msg_reach.by_type[static_cast<u8>(type)]; }
+
+// A byte past the last row reads as LEVEL, so the LOAD_LEVEL drop takes it.
+struct XrrScopeTable { bool world[256]; };
+
+static constexpr XrrScopeTable xrr_make_scope_table()
+{
+    constexpr bool LEVEL = false;
+    constexpr bool WORLD = true;
+    XrrScopeTable table = {};
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) table.world[static_cast<u8>(XrrMsgType::name)] = scope;
+#include "xrr_msg_table.h"
+#undef XRR_MSG
+    return table;
+}
+
+static constexpr XrrScopeTable k_msg_scope = xrr_make_scope_table();
 
 struct XrrRpcStats
 {
@@ -308,38 +324,11 @@ void xrr_msg_queue_drop_preceding(bool keep_world)
     (keep_world ? s_drop_nonworld_seq : s_drop_all_seq) = s_cur_seq;
 }
 
-// The families that describe the persisted world, which a ChangeLevel reload keeps.
-// Not every WORLD row: INTERACT is left out, since a replayed button press is not
-// idempotent and JOIN_INTERACTABLES re-seeds campfires.
-static bool is_world_family(u8 type_byte)
-{
-    switch (static_cast<XrrMsgType>(type_byte))
-    {
-    case XrrMsgType::ITEM_SPAWN:
-    case XrrMsgType::ITEM_MOVE:
-    case XrrMsgType::ITEM_REMOVE:
-    case XrrMsgType::ITEM_STATE:
-    case XrrMsgType::STATIC_RELEASED:
-    case XrrMsgType::WORLD_OBJECT_SPAWN:
-    case XrrMsgType::WORLD_OBJECT_REMOVE:
-    case XrrMsgType::CONTAINER_READY:
-    case XrrMsgType::DESTROYABLE_DESTROY:
-    case XrrMsgType::EXPLOSIVE_EXPLODE:
-    case XrrMsgType::LOGIC_SECTION:
-    case XrrMsgType::WORLD_FIXTURE:
-    case XrrMsgType::VEHICLE_DAMAGE:
-    case XrrMsgType::ANOMALY_ZONES_SYNC:
-        return true;
-    default:
-        return false;
-    }
-}
-
 static bool is_dropped_by_watermark(const XrrRawMessage& msg)
 {
     if (msg.seq == 0) return false;
     if (msg.seq <= s_drop_all_seq) return true;
-    return msg.seq <= s_drop_nonworld_seq && !(!msg.data.empty() && is_world_family(msg.data[0]));
+    return msg.seq <= s_drop_nonworld_seq && !(!msg.data.empty() && k_msg_scope.world[msg.data[0]]);
 }
 
 void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32 size, u32 recv_ms)
@@ -1141,7 +1130,7 @@ struct XrrJoinFlowTable { bool by_type[256]; };
 static constexpr XrrJoinFlowTable xrr_make_join_flow_table()
 {
     XrrJoinFlowTable table = {};
-#define XRR_MSG(name, jf, dir, reach, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = (jf) != 0;
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = (jf) != 0;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return table;

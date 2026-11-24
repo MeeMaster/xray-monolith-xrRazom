@@ -96,9 +96,10 @@ World fact keeps its world current, and a Ready fact would find nothing to land 
 a creature, an avatar) gets Ready reach ([item facts](world_sync_objects.md#item-facts)).
 
 The peer holds every non-join-flow message until its world is live, then applies them in order. A
-cross-level `LOAD_LEVEL` drops undispatched messages that preceded it. The World families are exempt
-(`is_world_family`, `net/xrr_net_rpc.cpp`): they apply after the reload, to the same persisted world.
-**Every row whose reach is `WORLD` (`net/xrr_msg_table.h`) must be in that list.**
+cross-level `LOAD_LEVEL` drops undispatched messages that preceded it, except the rows whose scope
+column is `WORLD` (`net/xrr_msg_table.h`): they apply after the reload, to the same persisted world †.
+A world fact with `WORLD` reach is scoped `WORLD` too, unless replaying it is not idempotent and
+something re-seeds it (`INTERACT`).
 
 **One ordered stream.** All reliable traffic goes on one GNS lane, so the order in which messages are
 sent is the order in which they are applied. Several mechanisms rely on that. The row chunks precede

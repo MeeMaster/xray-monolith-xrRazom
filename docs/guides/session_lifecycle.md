@@ -469,8 +469,10 @@ the gear ids of the host's freshly loaded world.
 (`net/xrr_net_level_change.cpp`, called from `CALifeGraphRegistry::update`) seeds the actor onto the
 `pending_join()` vertex before `setup_current_level`.
 
-**Each branch drops the messages that preceded it** ([the `LOAD_LEVEL`
-drop](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)). Each also drops the held
+**The two in-game branches drop the queued messages that preceded `LOAD_LEVEL`** ([the `LOAD_LEVEL`
+drop](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)): the fresh rejoin all of them,
+the cross-level reload all but the rows whose scope is `WORLD` (`net/xrr_msg_table.h`), which describe
+the world it keeps †. The plain boot drops none. Every branch drops the held
 actor-state messages: they describe the world it replaces, and a union snapshot could not undo a held
 give, such as one a peer on the faction screen held across a host save load †. Every dispatched `LOAD_LEVEL`, of any
 kind, first flushes the peer's pstor and m_data to the host (`xrr_dispatch_join_down`); the world end

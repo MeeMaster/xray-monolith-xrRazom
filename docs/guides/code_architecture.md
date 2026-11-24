@@ -492,14 +492,21 @@ design the one message that covers the class, and state that design before addin
 **A new message is four symmetric changes:**
 
 1. **The row.** One line in `net/xrr_msg_table.h`, filed in its section: the name, the join-flow flag, the
-   direction (`UP`, `DOWN` or `ANY`, from the roles its writers send as), the reach, the short log name, a
-   comment. The enum, the RPC-stats name, the join-flow set and the direction and reach tables are
-   generated from it, so this is the only place a slot is declared ([the message table](#the-message-table)).
+   direction (`UP`, `DOWN` or `ANY`, from the roles its writers send as), the reach, the scope, the short
+   log name, a comment. The enum, the RPC-stats name, the join-flow set and the direction, reach and scope
+   tables are generated from it, so this is the only place a slot is declared
+   ([the message table](#the-message-table)).
    The reach is who a host fan-out of the type goes to ([the sends](#the-sends)): `READY` for a delta a
    joining peer must not get ahead of its bulk, which is most types; `WORLD` for a world fact a peer
    holding a row-built world must get before it is ready; `CONNECTED` only where the handler tolerates
    arriving mid-join; `NONE` for a type the host never fans out, so every `UP` row, a reply to one peer and
    a join-bulk type.
+   The scope says whether a host → peer copy still queued on the peer when a cross-level `LOAD_LEVEL`
+   arrives survives it: `WORLD` for a fact about the world the peer keeps across its own level change,
+   which nothing re-seeds and which is safe to apply on the new level; `LEVEL` for everything else, which
+   is most types and every `UP` and `jf=1` row. A survivor is dispatched at the first live frame, after
+   the `jf=1` bulks, so it can land over a newer `jf=1` bulk of the same state (why `TASK_UPDATE` is
+   `LEVEL`); a re-seed by a later non-jf bulk is in wire order and harmless.
 2. **The writer.** A free function in the message's owning domain module, `void xrr_<domain>_<verb>(XrrHost&
    host, …)` or `(XrrPeer& peer, …)` for the role that sends it (`xrr_send_<domain>_*` is equally
    established), declared in that module's header and sending through the `xrr_send*` functions of
@@ -596,8 +603,8 @@ deleting or moving a row is equally free. `xrr_msg_table_fingerprint()` hashes t
 and the host rejects a peer whose table differs. One row is pinned: HELLO itself is matched by its raw
 first byte before that check can run, so it stays row 0. The mechanics:
 
-- A row is `XRR_MSG(name, jf, dir, reach, short_name)`: the enum name, the join-flow flag, the direction,
-  the reach, the RPC-stats name. The macro is fixed-arity, because the project does not set
+- A row is `XRR_MSG(name, jf, dir, reach, scope, short_name)`: the enum name, the join-flow flag, the
+  direction, the reach, the scope, the RPC-stats name. The macro is fixed-arity, because the project does not set
   `/Zc:preprocessor` and MSVC's traditional preprocessor mishandles variadics.
 - `dir` is an `XrrDir` (`net/xrr_net_rpc.h`): `UP` for a message only a peer sends to the host
   (`xrr_send(peer, …)`), `DOWN` for one only the host sends to peers (a host send, the join bulk), `ANY` for
@@ -607,17 +614,26 @@ first byte before that check can run, so it stays row 0. The mechanics:
 - `reach` is `READY`, `WORLD`, `CONNECTED` or `NONE`, an `XrrReach` ([the sends](#the-sends)). The host's
   fan-outs read it through `xrr_msg_reach`; the relays and `xrr_send_reach` pass their own. Every `UP` row
   is `NONE`.
+- `scope` is `LEVEL` or `WORLD`. Only the peer reads it, in `is_dropped_by_watermark`
+  (`net/xrr_net_rpc.cpp`): a cross-level `LOAD_LEVEL` drops every queued message that preceded it except
+  the `WORLD` rows ([networking.md](../engine/networking.md)). Seventeen rows are `WORLD`: the item facts,
+  the world objects and fixtures, `STATIC_RELEASED`, `DESTROYABLE_DESTROY`, `EXPLOSIVE_EXPLODE`,
+  `LOGIC_SECTION`, `VEHICLE_DAMAGE`, `ANOMALY_ZONES_SYNC`, `FORCED_TASK`, `MAP_SPOT_DELTA`,
+  `SQUAD_REGISTRY` and `ACHIEVEMENT_EARNED`. The scope is independent of the reach: `INTERACT` reaches
+  `WORLD` and is scoped `LEVEL`, because a replayed press is not idempotent and `JOIN_INTERACTABLES`
+  re-seeds campfires; `FORCED_TASK` is scoped `WORLD` and still reaches `READY`. †
 - The file has no include guard. Each expansion site defines and undefines `XRR_MSG`: the enum in
   `net/xrr_net_rpc.h`; the short-name list (`k_all_shorts`), the hash (`xrr_msg_table_hash`), the name
   lookup (`xrr_msg_type_name`), the direction table (`xrr_make_dir_table`), the reach table
-  (`xrr_make_reach_table`) and the join-flow table in `net/xrr_net_rpc.cpp`. A type byte past the last row
-  reads as `ANY` in the direction table and as `None` in the reach table, so a fan-out of it sends nothing.
+  (`xrr_make_reach_table`), the scope table (`xrr_make_scope_table`) and the join-flow table in
+  `net/xrr_net_rpc.cpp`. A type byte past the last row reads as `ANY` in the direction table, as `None` in
+  the reach table, so a fan-out of it sends nothing, and as `LEVEL` in the scope table.
   An `__INTELLISENSE__` stub keeps the standalone parse quiet.
 - `static_assert`s in `net/xrr_net_rpc.cpp`: the row count is at least 100 (an empty or partial expansion
   fails the build), short names are unique, and `HELLO` is 0.
 - The fingerprint (`xrr_msg_table_fingerprint`) is FNV-1a over the row names in order, each name suffixed
-  with `+` when its `jf` flag is set and followed by its `dir` and `reach` tokens, so the join-flow flags,
-  directions and reaches are covered too; the short names are not.
+  with `+` when its `jf` flag is set and followed by its `dir`, `reach` and `scope` tokens, so the join-flow
+  flags, directions, reaches and scopes are covered too; the short names are not.
   `xrr_send_hello` sends it after the config fingerprint; `xrr_on_hello_received` rejects a mismatch with
   `ui_xrr_version_mismatch`, since to the player a table skew is a version skew.
 - RPC stats are an array of 256 entries indexed by the raw type byte (`by_type`), so nothing needs the enum

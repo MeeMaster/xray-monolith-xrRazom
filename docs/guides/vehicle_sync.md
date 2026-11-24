@@ -335,7 +335,7 @@ exploded car, or with no active peers.
 
 `VEHICLE_DAMAGE` (`host_send_damage`): `u16 car`, `f32 health`, `u8 n` + `f32` per wheel (in
 `m_wheels_map` order), `u8 n` + `f32` per door (`m_doors` order). Reliable. Edges go to
-world-subscribed peers (`xrr_send`, the row's `WORLD`; it is in the world family, `is_world_family`); a join copy
+world-subscribed peers (`xrr_send`, the row's `WORLD` reach; its scope is `WORLD` too, so a queued edge survives a cross-level `LOAD_LEVEL`); a join copy
 goes to the joiner only. Peers never send it.
 
 **Peer apply** (`apply_damage` → `CCar::xrr_damage_apply`): set the healths and run `HitEffect` on

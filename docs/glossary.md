@@ -173,12 +173,13 @@ fires the mods' `save_state` into a scratch table from `actor_on_update` and ado
 keys, so captures read current values. See
 [Lua item data: se data and m_data riders](guides/item_sync.md#lua-item-data-se-data-and-m_data-riders).
 
-**Message table (`XrrMsgType`)** — `net/xrr_msg_table.h`, one `XRR_MSG(name, jf, dir, reach, short_name)` row
-per message slot; `dir` is `UP` (peer → host), `DOWN` (host → peer) or `ANY`, and `reach` is the
-*reach* of a host fan-out. The `XrrMsgType` enum, the RPC-stats names, the join-flow set and the
-direction and reach tables are expanded from it; rows carry no wire value, the compiler numbers them in row
-order, and a hash of the row names, join-flow flags, directions and reaches, in order, goes into `HELLO`
-(`xrr_msg_table_hash`). See [the message table](guides/code_architecture.md#the-message-table) and
+**Message table (`XrrMsgType`)** — `net/xrr_msg_table.h`, one `XRR_MSG(name, jf, dir, reach, scope,
+short_name)` row per message slot; `dir` is `UP` (peer → host), `DOWN` (host → peer) or `ANY`, `reach`
+is the *reach* of a host fan-out, and `scope` is `WORLD` for a type whose copy queued on a peer survives
+that peer's cross-level `LOAD_LEVEL` drop, `LEVEL` otherwise. The `XrrMsgType` enum, the RPC-stats
+names, the join-flow set and the direction, reach and scope tables are expanded from it; rows carry no
+wire value, the compiler numbers them in row order, and a hash of the row names, join-flow flags,
+directions, reaches and scopes, in order, goes into `HELLO` (`xrr_msg_table_hash`). See [the message table](guides/code_architecture.md#the-message-table) and
 [adding a message](guides/code_architecture.md#adding-a-message).
 
 **Mirror (mirror NPC)** — On a peer, the local copy of a host creature: every `CCustomMonster` and

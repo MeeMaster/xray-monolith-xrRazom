@@ -1,7 +1,7 @@
 # xrRazom network and sync architecture
 
 **Status: proposed; track A, part of track B, steps 1 (except the trade money), 2 and 3 of
-[§6](#6-migration), and of step 5 the sends by role and the `reach` column are built.** This is the target model for the
+[§6](#6-migration), and step 5 (the sends by role, the `reach` column and the level-or-world mark) are built.** This is the target model for the
 network and sync layer: the rules every message, every sync domain and every peer-side write
 follow, what enforces each rule, and the order in which the tree gets there. It joins the three
 flaws [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) names (F1 the
@@ -20,10 +20,11 @@ so is the first commit of step 5 (track B: the sends overloaded on the role in `
 a `reach` column holding each type's fan-out reach as it was, [§2](#2-the-envelope-f1)). Each still
 owes its gate ([§6](#6-migration)). Of step 5, the reach unification of the fourteen split types is
 built and its gate run for chat, `INTERACT` and `PEER_ANIM` in the join window (the other eleven
-types' join window not run †, [§2](#2-the-envelope-f1)); the level-or-world mark is left. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+types' join window not run †, [§2](#2-the-envelope-f1)); the level-or-world mark, a `scope` column,
+is built and not run in-game †. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
-[§8](#8-open-questions) lists what is left: the unread items, one classification, the in-game
+[§8](#8-open-questions) lists what is left: the unread items, the in-game
 checks and the claims a decision rests on.
 
 **Two facts about a peer's world that the rules depend on.** A peer rebuilds its world from the
@@ -48,7 +49,7 @@ contracts become explicit, one per flaw, each with one enforcer:
 
 | Contract | Rule in one sentence | Enforced by |
 |---|---|---|
-| **Envelope** (F1) | What a message *is* — direction, who it reaches, who sent it, which lifetime of an id it names — is declared once per row or fixed by the role type that sends it; handlers and call sites never re-decide it. A peer's `CLIENT_READY` and `PEER_LIVE` name the world they answer. | columns in `net/xrr_msg_table.h` (`dir` and `reach` are built; the level-or-world mark is not), sends overloaded on the role types, the `XrrUp` / `XrrDown` context the dispatcher builds (built), a world number the peer echoes in those two messages; the table fingerprint in `HELLO` |
+| **Envelope** (F1) | What a message *is* — direction, who it reaches, who sent it, which lifetime of an id it names — is declared once per row or fixed by the role type that sends it; handlers and call sites never re-decide it. A peer's `CLIENT_READY` and `PEER_LIVE` name the world they answer. | columns in `net/xrr_msg_table.h` (`dir`, `reach` and the level-or-world mark `scope` are built), sends overloaded on the role types, the `XrrUp` / `XrrDown` context the dispatcher builds (built), a world number the peer echoes in those two messages; the table fingerprint in `HELLO` |
 | **Authority** (F2) | Every piece of state has one owner class. A peer writes only what it owns; a write to host-owned state is refused by the engine at the mutation *kind*, except where a refusal would also refuse the host's own apply (goodwill, the relation matrix, an NPC's infos other than `npcx_`), where the write lands on the peer's copy ([§7](#7-rejected-alternatives)); a peer changes host-owned state only through an intent the host runs as the acting player, and the host's change to the world is the answer. | one classifier per kind behind `bridge/xrr_bridge_<area>.h` gates; the sender carried by `XrrUp`; the per-kind markers the echo guards and the `npcx_` gate read; the route seams that keep a peer from applying a take, a gift or a drop before the host's fact |
 | **Convergence** (F3) | A peer's copy of host-owned state is the host's own serialization, written to the peer's *record* and replaced on a snapshot; the client object is a view built from the record; a proven cause of drift is fixed where it arises, or bounded by the next snapshot. | one serializer per kind; snapshot receivers that reconcile to the host's set; a fact for a record still in transit waits with that record's row, and a fact for an object not yet online is applied at its spawn |
 
@@ -75,7 +76,7 @@ The envelope is designed in [xrr_declared_message_semantics.md](xrr_declared_mes
 §4. Its rules, named so the sections below can cite them, with the two this doc amends marked:
 **E1** the `dir` / `relay` / `rel` columns enforced by the dispatcher — `dir` built; `rel` and
 `relay` **withdrawn** for a `reach` column and sends overloaded on the role, below, both built
-with the reach unification and the level-or-world mark left; **E2** the sender resolved once from the connection and carried by the
+with the reach unification and the level-or-world mark; **E2** the sender resolved once from the connection and carried by the
 dispatch context (§3 A6) — built, except the check of a payload-claimed sender, below; **E3** the
 `RESULT` row, a per-request token and one pending table on the peer — **withdrawn**: an intent is
 answered by the host's change to the world, and no refusal message is added beyond a refused save,
@@ -178,16 +179,64 @@ The form, as built (`net/xrr_send.h`,
   gear changes, which a joiner parks per netid until the avatar spawns
   (`defer_player_equipped`); those rows now declare `CONNECTED`. The column governs fan-outs and relays only: a send to one peer and a per-peer
   loop that picks its recipients itself † keep their choice in the call.
-- **Each host → peer type is level-scoped or world-scoped.** Every host → peer type is marked
-  once: level-scoped, safe to lose at a level change, or world-scoped, which must reach a peer
-  that holds a world and survive that peer's `LOAD_LEVEL` drop. The mark replaces the hand-kept
-  `is_world_family` list of fourteen types (`net/xrr_net_rpc.cpp`). Its form, a column beside
-  `reach` or the family list inverted into a list of level-scoped streams, is chosen in the
-  step. Two windows lose a world-scoped message on a peer crossing a level: from `clear_ready`
-  to its `CLIENT_READY` a Ready-reach send skips it, and its `LOAD_LEVEL` drop discards every
-  queued message outside the family. Besides `FORCED_TASK` and `QUEST_REWARD` (C2), the two
-  windows lose `MAP_SPOT_DELTA` removes, the fan-out form of `STAT_INCREMENT`, `GAME_NEWS`, a
-  `MONEY_TRANSFER` credit whose sender already paid, and a `SQUAD_REGISTRY` delta †. Not built.
+- **Each host → peer type is level-scoped or world-scoped — built, not run in-game †.** Every row
+  carries a `scope` column, `LEVEL` or `WORLD` (`net/xrr_msg_table.h`), generated into a constexpr
+  table (`xrr_make_scope_table`, `net/xrr_net_rpc.cpp`) and hashed into the table fingerprint. Only
+  the peer reads it: in `is_dropped_by_watermark`, a cross-level `LOAD_LEVEL` drops every message
+  queued ahead of it except the `WORLD` rows, which apply at the peer's first live frame. It affects
+  nothing the host sends after its `LOAD_LEVEL`, nor the fresh-rejoin branch, which drops everything
+  queued. `UP` rows and `jf=1` rows (a `jf=1` copy queued ahead of `LOAD_LEVEL` has already run when
+  the watermark moves) are `LEVEL`. Seventeen rows are `WORLD`: the item facts, the world objects
+  and fixtures, `STATIC_RELEASED`, `DESTROYABLE_DESTROY`, `EXPLOSIVE_EXPLODE`, `LOGIC_SECTION`,
+  `VEHICLE_DAMAGE`, `ANOMALY_ZONES_SYNC`, `FORCED_TASK`, `MAP_SPOT_DELTA`, `SQUAD_REGISTRY` and
+  `ACHIEVEMENT_EARNED`. Why the rows that need a reason carry their mark:
+  - `CONTAINER_READY` is `LEVEL`: it answers one peer's open of a container on the level it is
+    leaving, and applied late it would mark that container synced and run the trader and treasure
+    hooks on an id of the old level (`xrr_receive_container_ready`).
+  - `FORCED_TASK`: no bulk closes a task for being absent (`OnJoinTask`), so a dropped verdict is
+    lost; `OnForcedTaskState` returns on a task it does not hold, and `JOIN_TASK_BULK` carries only
+    tasks in progress. The survivor and the bulk have no fixed order: the bulk runs as it arrives,
+    the survivor at the first live frame. Hazard †: a peer's own verdict reaches the host's
+    `OnForcedTaskState`, which re-sends it before the host's task manager consumes it; a host that
+    changes level in between reloads with the task in progress (`forced_status` is not saved), so
+    another peer's surviving copy ends a task the host's bulk still lists. The host's own verdicts
+    are sent from `task_callback` after the task has ended, and do not hit it.
+  - `MAP_SPOT_DELTA`: the join bulks are add-only, so a dropped remove leaves a stale spot; every
+    apply is guarded by `HasMapLocation` or the tracked sets, and a role add whose NPC is not here
+    parks. New with this mark: a surviving `STASH_REMOVE` for a stash this peer packed up, which
+    the drop used to discard, now returns the backpack (`s_pending_removal` lives for the session)
+    into the actor at the first live frame. That can be before the host has handled the peer's
+    `CLIENT_READY`, so the backpack meets the known gap "an `ADD` recorded before `CLIENT_READY` is
+    recorded without a promote" †.
+  - `SQUAD_REGISTRY`: `diff_and_broadcast` advances a ready peer's tick past a fan-out, so a dropped
+    delta is never in `emit_join_bulk`'s catch-up; the upsert, move and remove are idempotent.
+  - `ACHIEVEMENT_EARNED`: `JOIN_ACHIEVEMENTS` re-seeds only the unlocked bit, so a dropped copy
+    loses the reward path: the faction unlocks three rewards write to `axr_main.config`, the
+    `actor_on_achievement_earned` listeners, the news line. `already_unlocked` guards the late
+    apply; Iron Curtain's money is overwritten by the restore, as below.
+  - `INTERACT` reaches `WORLD` and is scoped `LEVEL`: a replayed press is not idempotent, and
+    `JOIN_INTERACTABLES` re-seeds campfires.
+  - `LEVEL`, because a late apply is unsafe: `HOST_FACTION_SET` (a late apply changes the peer's true faction
+    before `DISGUISE_RESTORE` arms its reporter, and the new Lua VM's first poll then seeds
+    `last_sent_true` with the new faction instead of reporting it, so the host's `pd->faction`
+    stays old, `xrr_patch_disguise.script`); `ITEM_INTENT`, whose only host → peer copy is `GIVE`
+    (the transfer form names a host id whose item sits in the recipient's avatar, and a transfer
+    into an avatar clears `flCanSave` (`sync/xrr_possession.cpp`), so the host's own level change
+    discards it; a late apply would claim that id on the new
+    level through `xrr_claim_host_id`); `ENTITY_RELEASED` (a mirror's record is spawned with
+    `flCanSave` cleared, `mirror/xrr_mirror_spawn.cpp`, so the
+    peer's ChangeLevel loses them anyway, and a late teardown would act on whatever registers at
+    the id on the new level).
+  - `LEVEL` until the host banks the credit: `QUEST_REWARD`, `STAT_INCREMENT` and `MONEY_TRANSFER`, because
+    `restore_peer_session_state` (`player/xrr_peer_proxy.cpp`) sets the peer's money, rank,
+    reputation and stats absolutely at its `CLIENT_READY`, so a credit applied before it is
+    overwritten whether or not it survives the drop ([§8](#8-open-questions) item 2); `GAME_NEWS`
+    and `PLAYER_CHAT`, a line about the level left.
+
+  The mark closes the drop window only and changes no reach. The four new `WORLD` rows reach
+  `READY`, so a copy the host sends from a peer's `clear_ready` to its `CLIENT_READY` still skips
+  that peer; only `SQUAD_REGISTRY` repairs that window, through its catch-up
+  ([§8](#8-open-questions) item 2).
 - **Reliability stays in the function name** (`xrr_send` / `xrr_send_unreliable`, `xrr_relay` /
   `xrr_relay_unreliable`), so the standing "don't merge a pair into one with a bool"
   ([code_architecture.md](../../guides/code_architecture.md#decisions-that-stand)) holds.
@@ -844,11 +893,12 @@ outlive a level change reconciles there. Domain by domain:
   which stays optimistic under A2). Two windows lose that verdict †. The host sends `FORCED_TASK` and
   `QUEST_REWARD` to Ready peers only (`xrr_send_any` and `xrr_send`, both rows `READY`,
   `net/xrr_rpc_pda.cpp`), and a transitioning peer is not Ready from `clear_ready` until its
-  `CLIENT_READY`. And on the peer the `LOAD_LEVEL` drop discards every queued message outside
-  `is_world_family` (`net/xrr_net_rpc.cpp`), which holds only item and world-object types. The
-  fix delivers the verdict; it does not reconstruct it. Both types are world-scoped under E1's
-  level-or-world mark, so this fix is one instance of that rule and lands with it: a reach that
-  includes a peer holding a world, and survival of the `LOAD_LEVEL` drop. World reach also
+  `CLIENT_READY`. And on the peer the `LOAD_LEVEL` drop discards every queued message whose row is
+  scoped `LEVEL`. The fix delivers the verdict; it does not reconstruct it. The drop half is
+  built: `FORCED_TASK` is scoped `WORLD`, so a verdict queued ahead of the peer's cross-level
+  `LOAD_LEVEL` survives it †. Still to build: a reach that includes a peer holding a world.
+  `QUEST_REWARD` stays `LEVEL` until the host banks its credit ([§8](#8-open-questions) item 2):
+  surviving the drop, its money would still be overwritten by the restore. World reach also
   covers a first joiner and a same-level reloader from the cut on (`subscribe_world` in
   `xrr_level_send_world_create`); a reward item created before that peer's `CLIENT_READY` takes
   the known gap "an `ADD` recorded before `CLIENT_READY` is recorded without a promote" †.
@@ -1215,7 +1265,7 @@ refactors that make those steps one-line changes, and each is listed under the s
 5. Track B's send step: sends by role, the `reach` column, the level-or-world mark. The sends
    and the column are built, not run in-game †. The reach of the fourteen split types is built and
    run with host + one and host + two peers; eleven types' join window is not run †
-   ([§2](#2-the-envelope-f1)). The mark is not built.
+   ([§2](#2-the-envelope-f1)). The mark is built, not run in-game †.
 6. Track G's pollers, which need the sends' `bool` return, and track F.
 7. The routed drop.
 8. Track H.
@@ -1226,7 +1276,7 @@ are not the only proven losses: [§6.1](#61-the-gaps-behind-each-track)'s live c
 dropping rows on a deadline and G losing NPC weapon state with one packet, which is why G's
 streams and D's park come next. Steps 1, 2 and 3 owe their in-game gates, listed under tracks E,
 G and D. G's pollers need the `bool` return of B's sends, which is built, and F's task fix
-reads the level-or-world mark, which is not, so F waits for the rest of step 5. The routed drop is the
+reads the level-or-world mark, which is built too, so F can start. The routed drop is the
 riskiest change in the design and fixes a rare case, so it comes late. B's other leftovers go
 with the track that needs them.
 
@@ -1249,8 +1299,8 @@ regular, so the relay and attribution steps and the "3p" gates are not rare-case
 
 A and the first half of B are built, so every remaining track can start; D never depended on
 either. E, G and D are built in part (steps 1, 2 and 3). The sends' `bool` return is built, so
-G's pollers can start; one edge is left, on the unbuilt rest of B's send step: F's task step needs
-the level-or-world mark.
+G's pollers can start; F's task step needed the level-or-world mark, which is built, and still
+needs the world reach of its two types (C2).
 
 ```mermaid
 flowchart LR
@@ -1286,8 +1336,12 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    `PLAYER_EQUIPPED`'s rows and relays all `CONNECTED`, and `INTERACT`'s both `WORLD`. The 3p
    gate, a joining peer getting the host's own copy and a relayed copy under the same rule, is run
    for `PLAYER_CHAT`, `INTERACT` and `PEER_ANIM` (`tools/xrr_test/tests/reach_unification_3p.lua`);
-   the other eleven types' join window is not run †. Not built: the level-or-world mark that replaces `is_world_family` (gate: on a peer crossing a
-   level, a world-scoped message the host sends during the peer's load is applied after it).
+   the other eleven types' join window is not run †. Built, not run in-game †: the level-or-world
+   mark, the `scope` column. Gate: on a peer crossing a
+   level, a `WORLD`-scoped message the host sent before the peer's `LOAD_LEVEL` and still queued
+   when it ran is applied on the new level, and a `LEVEL`-scoped one queued the same way is named in
+   the peer's `dropped … messages that preceded LOAD_LEVEL` line. Messages the host sends after its
+   `LOAD_LEVEL` are not affected.
 2. Built: the dispatcher's context (`XrrUp` / `XrrDown`), which replaced the per-handler sender
    resolutions. Left, each its own commit:
    - the payload-claimed sender in fifteen handlers (E2): read `up.sender`, or check it before
@@ -1430,12 +1484,12 @@ players' fade lifts and the host's next transition announces itself; a refused
 `wpo:replace_part` keeps the part; 3p: two peers' concurrent requests of one type each resolve to
 their own requester.
 
-**F — Snapshot domains.** Two steps. Tasks need B's send step, which lands the level-or-world mark.
+**F — Snapshot domains.** Two steps. Tasks need B's send step, whose level-or-world mark is built.
 1. Per domain, one commit (C1, C2). The companion infos: the clear strips the flag from online
-   mirrors; no dependency. Tasks: `FORCED_TASK` and `QUEST_REWARD` are world-scoped under E1's
-   mark, so they reach a peer that holds a world and survive its `LOAD_LEVEL` drop, and a
-   verdict sent during the peer's load is applied after it; this commit checks that one instance
-   of the rule. Role and sterrain spots are out: no stale one survives a world rebuild (C2). Stash spots reconcile at a transition, once a stash spot is shown to
+   mirrors; no dependency. Tasks: `FORCED_TASK` is scoped `WORLD`, so a verdict queued ahead of
+   the peer's `LOAD_LEVEL` survives the drop †; this commit gives it a reach that includes a peer
+   holding a world, so a verdict sent during the peer's load reaches it and is applied after it.
+   `QUEST_REWARD` joins it once the host banks its credit ([§8](#8-open-questions) item 2). Role and sterrain spots are out: no stale one survives a world rebuild (C2). Stash spots reconcile at a transition, once a stash spot is shown to
    survive the peer's own level change. Two lifetimes are corrected here, each its own commit and each only once its defect is
    reproduced: the role spots' `tracked` set and the stash's parked adds end with the world, not
    the session.
@@ -1750,7 +1804,8 @@ save, load or level request.
 ## 8. Open questions
 
 Every decision this design had open is settled, and each is marked **decided** or **withdrawn**
-where its rule is stated: the sends, the `reach` column and the level-or-world mark (E1), the
+where its rule is stated: the sends, the `reach` column and the level-or-world mark (E1, both
+built), the
 echoed epoch (E5), the world change as the answer, with the existing answers kept and no new
 refusal message beyond a refused save, load or level request (A2), the routed drop and the
 put-back for a put and a sell (A2), the trade money moved at the click and settled per item (A2),
@@ -1763,7 +1818,7 @@ the record fields (track D) and the order of the steps (§6). What is left:
    and all.spawn were not searched for another NPC-info family or a document that carries a flag;
    which GAMMA mod folders are enabled was not checked; and that a corpse mirror's binder never
    loads (`loaded` stays false), so `setup_known_info` runs, was read, not run.
-2. **The reach of the fourteen types — decided; the level-or-world mark (E1) — open.** One value
+2. **The reach of the fourteen types and the level-or-world mark (E1) — decided.** One reach value
    per type, for the host's send and the relay alike:
    - `READY`: `PLAYER_STATE`, `PLAYER_DIED`, `ACTOR_SHOTS`, `WPN_STATE_EDGE`,
      `PLAYER_GRENADE_THROW` (the relay keeps reaching the thrower), `WOUNDED_STATE`, `PEER_ANIM`,
@@ -1778,8 +1833,23 @@ the record fields (track D) and the order of the steps (§6). What is left:
      confidence: `READY` would be the pick if a late `try_switch` on a peer turned out to run
      condlist effects that are not idempotent.
 
-   `ITEM_STATE` keeps its per-object narrowing at its one site. Each host → peer type still needs
-   its mark.
+   `ITEM_STATE` keeps its per-object narrowing at its one site. Every row carries its mark, the
+   `scope` column ([§2](#2-the-envelope-f1)). Left open by it, not built:
+   - **Host banking of a credit.** `QUEST_REWARD`'s money and `@effect` rank and reputation, a
+     `MONEY_TRANSFER` credit, `STAT_INCREMENT`'s counts and deltas, and an achievement's reward
+     money are overwritten when they land between a peer's actor spawn and its
+     `restore_peer_session_state`, which sets money, rank, reputation and stats absolutely from
+     PeerDb. A survivor of the drop lands exactly there, so these rows stay `LEVEL`. The existing
+     model is `forward_progress_delta`'s bank-before-send: the host adds the credit to the peer's
+     PeerDb record before sending it, so the restore re-seeds it. Once a type banks, it can be
+     scoped `WORLD`.
+   - **The reach window of the new `WORLD` rows.** `FORCED_TASK`, `MAP_SPOT_DELTA` and
+     `ACHIEVEMENT_EARNED` reach `READY`, so what the host sends from a peer's `clear_ready` to its
+     `CLIENT_READY` still skips it (C2 for the verdict); `SQUAD_REGISTRY`'s catch-up repairs it.
+   - **`HOST_FACTION_SET`** is lost in both windows: a late apply would need the peer to report
+     the change after `DISGUISE_RESTORE` arms its reporter, not seed it as the joined faction.
+   - **A transfer gift (`ITEM_INTENT` `GIVE`) in flight at a level change** is lost: the host
+     already moved the item into the recipient's avatar, which its own level change does not save.
 3. **Unread around the item ops and the intents** †:
    - a routed death drop against the host avatar's own death handling, and the three reject
      senders the drop's hook has no verdict for: `CFlare::OnAnimationEnd`, the reject

@@ -20,7 +20,8 @@ now its source for the diagnosis (§1–§2), the Stage 0 fixes (§3) and the en
   three of 173 types are sent both reliably and unreliably, each deliberately, so reliability
   stays in the function name. What varies is reach, so the table gains a `reach` column, and the
   sends become free functions overloaded on the role types. Every host → peer type is also
-  marked level-scoped or world-scoped, which replaces the hand-kept `is_world_family` list.
+  marked level-scoped or world-scoped, a `scope` column that replaced the hand-kept list of
+  world families (built, not run in-game †).
 - **§4.2, sender:** built as the dispatcher's context (`XrrUp::sender`). The check of a
   payload-claimed sender before the handler is not built.
 - **§4.3, request and result:** withdrawn. An intent is answered by the host's change to the

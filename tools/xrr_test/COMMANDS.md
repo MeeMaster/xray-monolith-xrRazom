@@ -319,7 +319,7 @@ shadow id. Remove it with `xrr_release_direct(id)`.
 | `t.cmd("xrr_rpc_stats 1")` | both | — | Logs `[xrRazom][RPC-out] NAME:count(bytesB) …` once 5 s of wall time pass at a send, and `[xrRazom][RPC-stats] N frames … \| NAME:count(…)` on frames with inbound traffic. |
 
 Notes on `xrr_rpc_stats`:
-- Names are the third column of `src/xrGame/xrRazom/net/xrr_msg_table.h`.
+- Names are the last column (`short_name`) of each `XRR_MSG` row in `src/xrGame/xrRazom/net/xrr_msg_table.h`.
 - The last partial out-window is never logged: idle about 6 s before quitting.
 - Fan-out counts are multiplied by the peer count.
 - A line caps at 4096 characters, so a busy line can drop rare names.

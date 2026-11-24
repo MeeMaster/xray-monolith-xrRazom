@@ -97,7 +97,7 @@ The unwrap happens in `XrrRpcDispatcher::enqueue`, before the message enters the
 `XrrRawMessage::data` becomes `[inner_type][raw payload]`, as if the message had been sent plain;
 `recv_ms` and `seq` are unchanged. `enqueue` is where `data[0]` first matters, for the join-flow flag.
 Every later reader then sees the inner type with no change: `peek_boot_message`, `take_boot_cut`, the
-`LOAD_LEVEL` watermark and `is_world_family`, the `is_actor_state_msg` hold, `PLAYER_STATE`
+`LOAD_LEVEL` watermark and its scope lookup, the `is_actor_state_msg` hold, `PLAYER_STATE`
 coalescing, `ALIFE_NPC_STATE_BULK` thinning, `purge_type`, inbound RPC stats, and `dispatch_typed`.
 
 `enqueue` drops a `PACKED` message, with a `![xrRazom][RPC]` log line naming the sender connection,

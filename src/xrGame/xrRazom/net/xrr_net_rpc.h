@@ -9,7 +9,7 @@ struct lua_State;
 // Values follow table row order: an in-build contract, never persisted or seen by Lua.
 enum class XrrMsgType : u8
 {
-#define XRR_MSG(name, jf, dir, reach, short_name) name,
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) name,
 #include "xrr_msg_table.h"
 #undef XRR_MSG
 };
@@ -45,7 +45,7 @@ u32 xrr_msg_queue_wait_ms();
 
 // Drop every queued message that preceded the one being dispatched: the queue has no
 // level generation, so LOAD_LEVEL uses this to keep the old world's backlog out of the next.
-// keep_world: a ChangeLevel keeps its world, so the world-subscribed families survive.
+// keep_world: a ChangeLevel keeps its world, so the rows scoped WORLD survive.
 void xrr_msg_queue_drop_preceding(bool keep_world);
 
 // Both queue ends currently run on the main thread; the mutex is kept for a poll-thread producer.
