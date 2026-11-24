@@ -980,7 +980,7 @@ static bool apply_peer_anim(XrrNetManager& net, XrrReader& rd)
 static void handle_peer_anim(XrrUp& up)
 {
     if (apply_peer_anim(up.host.net, up.rd))
-        xrr_relay(up.host, up.conn, up.raw, XrrReach::Connected);
+        xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::PEER_ANIM));
 }
 
 static void handle_peer_anim(XrrDown& down)
