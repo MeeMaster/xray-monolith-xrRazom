@@ -1274,7 +1274,7 @@ static void handle_actor_shots(XrrUp& up)
     if (!shots.read(up.rd)) return;
     if (!g_pGameLevel) return;
 
-    xrr_relay(up.host, up.conn, up.raw, XrrReach::Connected);
+    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::ACTOR_SHOTS));
     apply_actor_shots(&up.host.net, shots);
 }
 
