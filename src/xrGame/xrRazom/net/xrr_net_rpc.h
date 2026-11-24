@@ -48,6 +48,10 @@ u32 xrr_msg_queue_wait_ms();
 // keep_world: a ChangeLevel keeps its world, so the rows scoped WORLD survive.
 void xrr_msg_queue_drop_preceding(bool keep_world);
 
+// -xrr_test only, peer: "<TYPE> [netid]" sends a minimal TYPE to the host naming a sender that
+// is not this peer (default a bogus netid), for the host's xrr_sent_by refusal.
+void xrr_test_forge_sender_cmd(pcstr args);
+
 // Both queue ends currently run on the main thread; the mutex is kept for a poll-thread producer.
 class XrrRpcDispatcher
 {

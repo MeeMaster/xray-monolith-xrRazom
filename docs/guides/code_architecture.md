@@ -592,6 +592,18 @@ malformed if the handler read past its end. `dispatch_typed` skips HELLO, then r
    `MAP_MARK`, `MONEY_TRANSFER`, `TRANSITION_PENDING`, `PEER_PSTOR`, `PLAYER_NAME_CHANGE`, `MUTANT_LOOT`),
    and a sub-action on the wrong side logs there.
 
+**A sender netid in the payload is a claim.** The connection is the sender (`XrrUp::sender`). An up
+handler that acts on a netid the payload names as its sender (picks an avatar, record or killer by
+it, or relays it raw) checks it with `xrr_sent_by(up, claimed,
+"<TYPE>")` (`player/xrr_player_manager.cpp`) right after the read, before it relays or applies
+anything, and returns on false: a raw relay forwards the payload's claim unchanged. The refusal logs
+`<TYPE> refused: names <claimed>, sent by <real>` once per connection and type name. A handler that
+needs the sender and nothing else from the claim reads `up.sender` instead (`host_give_item`). Fields
+naming another player (a hit, push, money or gift target, a rescuer) are not claims, and a peer does
+not check what the host sends. The handlers checked are listed in
+[xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#2-the-envelope-f1)
+(E2); `xrr_test_forge_sender` is the test surface †.
+
 `NPC_EDGE_BATCH` unpacks its four inner types itself and hands each entry an `XrrDown` with no
 connection. Older docs that say "the `dispatch_one` switch case" mean a case in one of these switches.
 

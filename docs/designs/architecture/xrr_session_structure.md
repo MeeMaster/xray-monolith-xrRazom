@@ -303,7 +303,7 @@ reproduction before it is fixed. They are listed because most are produced by th
 | 8 | `m_ai_broadcast` keeps its state across a session end when the Lua `OnSessionEnd` chain does not run | `end_session`, `xrr_session_cleanup` | R4 |
 | 9 | `g_peer_disguise_suspicion` keeps its last value into a solo game and the next session | `sync/xrr_disguise_sync.cpp` | R4 |
 | 10 | `_G.xrr_completing_task_id` stays set when the vanilla task callback throws on the unprotected path; `_capturing` in the peer's arena-teleport patch stays a table after a throw and collects every later `alife_create`. Both halves are fixed: the no-reward branch of `task_callback` runs under `pcall` and clears the flag, and `_capturing` is cleared on both paths; `task_callback_throw` and `arena_capture_throw` (`base_pass`) force the throw | `task_callback`, `xrr_patch_quests.script`; `xrr_patch_client.script` | Lua scope flags written by hand |
-| 11 | `PEER_CHARACTER_SELECT` acts on a netid from the payload; 25 more message types read one, 4 of them checked with `xrr_sent_by`. `CLIENT_READY` was one and now is checked † | `handle_peer_character_select` | R5 |
+| 11 | `PEER_CHARACTER_SELECT` acted on a netid from the payload. It and every other up handler that acts on a payload sender now check it with `xrr_sent_by` † | `handle_peer_character_select` | R5 |
 | 12 | Three monster functions replaced vanilla's `Actor()` targeting with `xrr_pick_player_target` and are not in the divergence table's row R6; solo equivalence was not proven | `CPolterFlame::update_schedule`, `CPolterTele::update_schedule`, the bloodsucker vampire `check_start_conditions` | engine boundary |
 
 Doc corrections found on the way are in [§2.3](#23-corrections-owed-to-other-docs).

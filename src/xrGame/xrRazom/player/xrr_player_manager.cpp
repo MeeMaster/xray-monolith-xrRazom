@@ -281,7 +281,11 @@ PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender, u64* out_netid)
 bool xrr_sent_by(const XrrUp& up, u64 claimed, pcstr what)
 {
     if (up.sender == claimed) return true;
-    Msg("![xrRazom] %s refused: names %llu, sent by %llu", what, claimed, up.sender);
+    // Once per connection and message: a forged stream would otherwise log at its send rate.
+    static xr_set<std::pair<HSteamNetConnection, xr_string>> s_logged;
+    if (s_logged.insert({ up.conn, what }).second)
+        Msg("![xrRazom] %s refused: names %llu, sent by %llu (logged once per connection)",
+            what, claimed, up.sender);
     return false;
 }
 

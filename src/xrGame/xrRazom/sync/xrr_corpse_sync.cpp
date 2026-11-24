@@ -552,6 +552,7 @@ void xrr_handle_corpse_drag(XrrUp& up)
 {
     XrrCorpseDragWire drag;
     if (!drag.read(up.rd)) return;
+    if (!xrr_sent_by(up, drag.sender, "CORPSE_DRAG")) return;
 
     if (!g_pGameLevel) return;
 

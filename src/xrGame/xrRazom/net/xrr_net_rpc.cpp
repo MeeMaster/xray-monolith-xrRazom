@@ -15,6 +15,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../core/xrr_id_space.h"
 #include "../core/xrr_item_wire.h"
+#include "../core/xrr_hit_wire.h"
 #include "../ai/xrr_ai_flags.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_corpse_sync.h"
@@ -655,15 +656,16 @@ static void host_give_item(XrrUp& up)
 {
     GiftMsg gift;
     if (!gift.read(up.rd)) return;
-    const u64 sender_netid = gift.sender_netid;
-    const u64 target_netid = gift.target_netid;
-    const xr_string& sender_nick = gift.sender_nick;
-    XrrItemSnapshot& snap = gift.snap;
     XrrNetManager& net = up.host.net;
+    // The giver is the connection, not the payload: the item leaves that avatar.
+    const u64 sender_netid = up.sender;
+    const xr_string sender_nick = net.get_player_manager()->peer_nickname(sender_netid);
+    const u64 target_netid = gift.target_netid;
+    XrrItemSnapshot& snap = gift.snap;
 
     // The real entity moves so its id survives. A peer giver touches nothing
     // locally, so its avatar still holds the item here.
-    const u16 giver_avatar = sender_netid ? net.dummies().avatar_id(sender_netid) : u16(-1);
+    const u16 giver_avatar = net.dummies().avatar_id(sender_netid);
     const bool host_is_recipient =
         (target_netid == 0 || target_netid == net.get_my_snetid());
 
@@ -1345,12 +1347,20 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     // Coalesce PLAYER_STATE to the newest sequence per avatar, not per connection (a host
     // relays every player's stream over its one connection to a peer) and not by arrival
     // (a reordered frame can end on an older one). Function-static, main-thread only.
+    // On the host a sample naming another player than its connection's stays out of the
+    // race, so it cannot displace that player's real one; its handler refuses it.
+    XrrHost* const coalescing_host = xrr_host();
+    const auto names_other_player = [coalescing_host](const XrrRawMessage& msg, const PsHead& head) {
+        return coalescing_host
+            && coalescing_host->net.get_player_manager()->netid_by_conn(msg.sender) != head.netid;
+    };
     static std::unordered_map<u64, size_t> last_ps;
     last_ps.clear();
     for (size_t i = 0; i < msgs.size(); ++i)
     {
         if (msgs[i].data.empty() || msgs[i].data[0] != PS_TYPE) continue;
         const PsHead head = ps_head(msgs[i].data);
+        if (names_other_player(msgs[i], head)) continue;
         auto it = last_ps.find(head.netid);
         if (it == last_ps.end())
             last_ps.emplace(head.netid, i);
@@ -1398,7 +1408,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         auto& msg = msgs[i];
         if (msg.data.empty() || msg.data[0] != PS_TYPE) continue;
         const PsHead head = ps_head(msg.data);
-        if (last_ps[head.netid] == i || (head.mask & AI_WEAPON_STATE))
+        if (names_other_player(msg, head) || last_ps[head.netid] == i || (head.mask & AI_WEAPON_STATE))
             dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
         else if (g_xrr_rpc_stats)
             s_rpc_stats.by_type[PS_TYPE].coalesced++;
@@ -1514,4 +1524,149 @@ void XrrRpcDispatcher::dispatch_one(lua_State* L, HSteamNetConnection sender,
     dispatch_typed(L, static_cast<XrrMsgType>(type_byte), rd, sender, raw);
     if (!rd.good())
         Msg("[xrRazom][RPC] Malformed message type=0x%02X (truncated payload)", type_byte);
+}
+
+// Each payload is its reader's minimum aimed at nothing (no object, empty strings),
+// so a forgery the host failed to refuse would still be inert.
+void xrr_test_forge_sender_cmd(pcstr args)
+{
+    XrrPeer* peer = xrr_peer();
+    string64 name = "";
+    u64 forged = 0xDEADBEEFDEADBEEFull;
+    if (!peer || !args || sscanf(args, "%63s %llu", name, &forged) < 1)
+    {
+        Msg("![xrRazom][test] xrr_test_forge_sender <TYPE> [netid]: needs a peer link and a type");
+        return;
+    }
+    const auto named = [&](pcstr candidate) { return _stricmp(name, candidate) == 0; };
+    Fvector zero;
+    zero.set(0.f, 0.f, 0.f);
+    const XrrHitWire hit{};
+    const u16 no_id = u16(-1);
+
+    XrrWriter writer;
+    XrrMsgType type;
+    if (named("PLAYER_STATE"))
+    {
+        type = XrrMsgType::PLAYER_STATE;
+        writer.w_u64(forged);
+        writer.w_u16(0);   // seq
+        writer.w_u16(0);   // mask: no fields
+    }
+    else if (named("PLAYER_EQUIPPED"))
+    {
+        type = XrrMsgType::PLAYER_EQUIPPED;
+        writer.w_u64(forged);
+        writer.w_str("");  // visual
+        writer.w_str("");  // armor
+        writer.w_str("");  // weapon
+        writer.w_u8(0);    // active slot
+        writer.w_u8(0);    // addon state
+        writer.w_u16(no_id);
+        writer.w_u8(0);    // fire mode
+        writer.w_u8(0);    // gl mode
+        writer.w_u8(0);    // lights
+        writer.w_str("");  // helmet
+        for (int slot = 0; slot < 5; ++slot) writer.w_u16(no_id);
+    }
+    else if (named("PLAYER_GRENADE_THROW"))
+    {
+        type = XrrMsgType::PLAYER_GRENADE_THROW;
+        writer.w_u64(forged);
+        writer.w_u32(0);
+        writer.w_str("");
+        writer.w_vec3(zero);
+        writer.w_vec3(zero);
+    }
+    else if (named("PLAYER_DIED"))
+    {
+        type = XrrMsgType::PLAYER_DIED;
+        writer.w_u64(forged);
+    }
+    else if (named("PEER_ANIM"))
+    {
+        type = XrrMsgType::PEER_ANIM;
+        writer.w_u64(forged);
+        writer.w_str("");  // motion
+        writer.w_u8(0);    // flags
+        writer.w_f32(0.f); // duration
+        writer.w_str("");  // sound
+        writer.w_str("");  // item
+    }
+    else if (named("ACTOR_SHOTS"))
+    {
+        type = XrrMsgType::ACTOR_SHOTS;
+        writer.w_u64(forged);
+        writer.w_u8(0);    // shells
+        writer.w_vec3(zero);
+        writer.w_vec3(zero);
+    }
+    else if (named("WPN_STATE_EDGE"))
+    {
+        type = XrrMsgType::WPN_STATE_EDGE;
+        writer.w_u64(forged);
+        for (int field = 0; field < 5; ++field) writer.w_u8(0);
+    }
+    else if (named("PLAYER_TAG"))
+    {
+        type = XrrMsgType::PLAYER_TAG;
+        writer.w_u8(1);    // op: remove
+        writer.w_u64(forged);
+    }
+    else if (named("PEER_NPC_KILLED"))
+    {
+        type = XrrMsgType::PEER_NPC_KILLED;
+        writer.w_u64(forged);
+        writer.w_u16(0);   // id 0, which the handler never kills
+    }
+    else if (named("DETECTOR_BEEP"))
+    {
+        type = XrrMsgType::DETECTOR_BEEP;
+        writer.w_u64(forged);
+    }
+    else if (named("CORPSE_DRAG"))
+    {
+        type = XrrMsgType::CORPSE_DRAG;
+        writer.w_u64(forged);
+        writer.w_u16(no_id);
+        writer.w_u8(0);    // action: release
+        writer.w_u16(0);
+    }
+    else if (named("PEER_DESTROYABLE_HIT") || named("PEER_HELI_HIT"))
+    {
+        type = named("PEER_HELI_HIT") ? XrrMsgType::PEER_HELI_HIT : XrrMsgType::PEER_DESTROYABLE_HIT;
+        writer.w_u64(forged);
+        writer.w_u16(no_id);
+        hit.write(writer);
+    }
+    else if (named("PEER_CHARACTER_SELECT"))
+    {
+        type = XrrMsgType::PEER_CHARACTER_SELECT;
+        writer.w_u64(forged);
+        writer.w_str("");  // faction
+        writer.w_u32(0);   // money
+        writer.w_u16(0);   // item count
+    }
+    else if (named("WOUNDED_ENTER"))
+    {
+        type = XrrMsgType::WOUNDED_STATE;
+        writer.w_u8(XRR_WND_ENTER);
+        writer.w_u64(forged);
+        writer.w_u8(0);    // cause
+    }
+    else if (named("WOUNDED_EXIT"))
+    {
+        type = XrrMsgType::WOUNDED_STATE;
+        writer.w_u8(XRR_WND_EXIT);
+        writer.w_u64(forged);
+        writer.w_u8(0);    // reason
+        writer.w_u64(0);   // no rescuer
+    }
+    else
+    {
+        Msg("![xrRazom][test] xrr_test_forge_sender: no forgery for '%s'", name);
+        return;
+    }
+    xrr_send(*peer, type, writer.buf);
+    Msg("[xrRazom][test] forged %s naming %llu sent", name, forged);
 }

@@ -203,6 +203,18 @@ itself logs `[xrRazom][test] HELLO hold on` / `off`. A peer waiting on a held HE
 `XrrNet():IsConnected()` true, so the runner does not reconnect it. Set it back to 0 in
 `t.defer`. `hello_during_load.lua` uses it.
 
+**Forged-sender hook** (read from the code, not run; registered only under the test switches).
+`t.cmd("xrr_test_forge_sender <TYPE> [netid]")` (P) sends the host one message of `<TYPE>` whose
+payload names `netid` as its sender (default a bogus `16045690984833335023`), every other field
+aimed at nothing. `<TYPE>` is one of `PLAYER_STATE`, `PLAYER_EQUIPPED`, `PLAYER_GRENADE_THROW`,
+`PLAYER_DIED`, `PEER_ANIM`, `ACTOR_SHOTS`, `WPN_STATE_EDGE`, `PLAYER_TAG`, `PEER_NPC_KILLED`,
+`DETECTOR_BEEP`, `CORPSE_DRAG`, `PEER_DESTROYABLE_HIT`, `PEER_HELI_HIT`, `PEER_CHARACTER_SELECT`,
+`WOUNDED_ENTER`, `WOUNDED_EXIT`. The peer logs `[xrRazom][test] forged <TYPE> naming <netid> sent`;
+the host logs `<name> refused: names <netid>, sent by <peer netid> (logged once per connection)`,
+where `<name>` is `<TYPE>`, or `WOUNDED_STATE ENTER` / `EXIT` for the last two. The refusal logs
+once per connection and name, so a second forgery of one type in a launch leaves no new line.
+`forged_sender.lua` uses it.
+
 **Host ends hosting.**
 - Each peer gets SESSION_RESET(0). It logs `SESSION_RESET received — reason=0`
   and sets `PendingError` at once. Its link closes on the next `XrrNet` update,

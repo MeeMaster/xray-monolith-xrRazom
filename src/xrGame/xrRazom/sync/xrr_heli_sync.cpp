@@ -323,6 +323,7 @@ void xrr_handle_peer_heli_hit(XrrUp& up)
     const u16 target_id    = rd.r_u16();
     const XrrHitWire wire  = XrrHitWire::read(rd);
     if (!rd.good()) return;
+    if (!xrr_sent_by(up, sender_netid, "PEER_HELI_HIT")) return;
 
     const u16 attacker_host_id = up.host.net.dummies().avatar_id(sender_netid);
     if (attacker_host_id == u16(-1))

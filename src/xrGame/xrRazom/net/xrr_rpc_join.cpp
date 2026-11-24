@@ -797,6 +797,7 @@ static void handle_peer_character_select(XrrUp& up)
     XrrStrView faction = rd.r_str();
     u32        money   = rd.r_u32();
     u16        count   = rd.r_u16();
+    if (!xrr_sent_by(up, snetid, "PEER_CHARACTER_SELECT")) return;
 
     XrrNetManager* const mgr = &up.host.net;
 

@@ -77,7 +77,7 @@ The envelope is designed in [xrr_declared_message_semantics.md](xrr_declared_mes
 **E1** the `dir` / `relay` / `rel` columns enforced by the dispatcher — `dir` built; `rel` and
 `relay` **withdrawn** for a `reach` column and sends overloaded on the role, below, both built
 with the reach unification and the level-or-world mark; **E2** the sender resolved once from the connection and carried by the
-dispatch context (§3 A6) — built, except the check of a payload-claimed sender, below; **E3** the
+dispatch context (§3 A6) — built, with the check of a payload-claimed sender, below; **E3** the
 `RESULT` row, a per-request token and one pending table on the peer — **withdrawn**: an intent is
 answered by the host's change to the world, and no refusal message is added beyond a refused save,
 load or level request (§3 A2); **E4** delivery classes
@@ -255,14 +255,57 @@ E4's stream moves do not depend on this.
 
 **E2: what is built, and what is left.** On the host, `dispatch_typed` resolves the connection's
 netid once and hands it to the handler as `XrrUp::sender`; a connection with no player record is
-dropped before any handler runs. The per-handler resolutions are gone. Left: a sender the
-*payload* claims. Fifteen handlers still act on it without comparing it to `up.sender` —
-`host_give_item`, `host_npc_killed`, `handle_peer_character_select`, and the handlers of
-`PLAYER_STATE`, `PLAYER_EQUIPPED`, `PLAYER_DIED`, `PLAYER_GRENADE_THROW`, `PEER_ANIM`,
-`ACTOR_SHOTS`, `WPN_STATE_EDGE`, `CORPSE_DRAG`, `PEER_DESTROYABLE_HIT`, `PEER_HELI_HIT`,
-`DETECTOR_BEEP` and `PLAYER_TAG` — while five messages are checked with `xrr_sent_by`
-(`player/xrr_player_manager.cpp`). An unmodified client always writes its own netid, so this is
-hardening, not a live defect: a handler reads `up.sender`, or the check runs before it.
+dropped before any handler runs. The per-handler resolutions are gone.
+
+**E2: the payload-claimed sender — built, not run in-game †.** A netid the *payload* names as its
+sender is a claim; the connection is the truth. Every up handler that acts on one refuses the
+message unless it equals `up.sender`, with one `xrr_sent_by` line (`player/xrr_player_manager.cpp`)
+after the read and before the first apply or relay, so a forged raw relay is neither applied nor
+forwarded. There is no central check: the claim sits at offset 0 in most types and behind a
+sub-op byte in the rest. The one read ahead of the handlers, the `PLAYER_STATE` coalescer in
+`XrrRpcDispatcher::dispatch_pending`, keeps the newest sample per payload netid; on the host a sample
+whose netid is not its connection's player stays out of it and is dispatched to be refused, so a
+forgery with a newer seq cannot drop that player's real sample. Not observed in a test †: the
+forgery has to land in the same frame as the real sample. Checked, by type:
+
+- `net/xrr_rpc_player_sync.cpp`: `handle_player_state` (`PLAYER_STATE`), `handle_player_equipped`
+  (`PLAYER_EQUIPPED`), `handle_player_grenade_throw` (`PLAYER_GRENADE_THROW`), `handle_player_died`
+  (`PLAYER_DIED`), `handle_peer_anim` (`PEER_ANIM`, read in the up handler since `apply_peer_anim`
+  is shared with the down side), `handle_actor_shots` (`ACTOR_SHOTS`), `handle_weapon_state_edge`
+  (`WPN_STATE_EDGE`), `handle_player_tag` (`PLAYER_TAG`, the owner peeked ahead of the shared
+  `xrr_tag_apply_wire`; owner 0, the host's tag, is refused from a peer).
+- `net/xrr_rpc_alife.cpp` `host_npc_killed` (`PEER_NPC_KILLED`); `net/xrr_rpc_join.cpp`
+  `handle_peer_character_select` (`PEER_CHARACTER_SELECT`); `sync/xrr_artifact_sync.cpp`
+  `xrr_handle_detector_beep_up` (`DETECTOR_BEEP`); `sync/xrr_corpse_sync.cpp`
+  `xrr_handle_corpse_drag` (`CORPSE_DRAG`); `sync/xrr_destroyable_sync.cpp`
+  `xrr_handle_peer_destroyable_hit` (`PEER_DESTROYABLE_HIT`); `sync/xrr_heli_sync.cpp`
+  `xrr_handle_peer_heli_hit` (`PEER_HELI_HIT`); `sync/xrr_wounded.cpp` `xrr_wounded_handle_msg`
+  (`WOUNDED_STATE` enter and exit, beside the rescue request and result it already checked).
+- Checked before: `CLIENT_READY`, `PEER_NPC_HIT`, `PEER_NPC_USE`; `VEHICLE_SEAT` compares its
+  occupant itself, and `ID_LEASE_REFILL` logs a mismatch and uses `up.sender`.
+
+`host_give_item` (`net/xrr_net_rpc.cpp`) does not check: it reads the giver from `up.sender` and the
+giver's nick from `peer_nickname`, since the item leaves that avatar and the forward is rebuilt.
+Fields that name another player are left alone: hit, push, money, gift and script-event targets,
+the rescuer and rescue target, a seat occupant of 0. A peer does not check the host's copies.
+Four types carry a sender claim that selects nothing and stay unchecked: `PEER_ACTOR_HIT`
+(`xrr_handle_peer_actor_hit_up` forwards the attacker to the target, whose apply ignores it),
+`MONEY_TRANSFER` (the claimed netid and nick are forwarded to the target and shown there †; a
+refund goes to `up.conn`), `FORCED_TASK` (printed by Lua †) and `PLAYER_CHAT` (the netid is
+discarded and the nick shown †). The displayed nicks of money, chat and a forwarded gift are claims a netid check does
+not cover; the gift's is now the host's.
+The refusal logs `![xrRazom] <type> refused: names <claimed>, sent by <real> (logged once per
+connection)`, once per connection and type name, so a forged stream does not log at its send rate.
+An unmodified client always writes its own netid, so this is hardening. It stops a connected peer
+naming another player; a netid forged at `HELLO` is not covered.
+
+Gate: `tools/xrr_test/tests/forged_sender.lua` (`.\test.ps1 -Test … -Peer`, also the last world of `base_pass`, since the once-per-connection
+log would hide a later test's refusal):
+the peer sends each checked type naming the host with `xrr_test_forge_sender`; the host logs one
+refusal per type, none of the "no avatar" / "no proxy" / "unknown peer" lines an apply naming the
+host would leave, and no refusal of the peer's own traffic. Not run †. That no forged copy is
+relayed needs a second peer and is not asserted. Owed †: no `refused: names` line in a normal
+suite run outside `forged_sender`, which is the baseline that no legitimate message is refused.
 
 **E5: the epoch is an echo — decided.** The host stamps a world number into `LOAD_LEVEL` /
 `WORLD_CREATE`, and the peer echoes it in `CLIENT_READY` and `PEER_LIVE`; the host compares it
@@ -414,7 +457,7 @@ or cheap.** Two kinds of `UP` row:
   and any local death that is not a script kill, since a peer's script kill of a host creature is
   refused (A1, built, not run in-game †). It stays (decided). `host_npc_killed`
   (`net/xrr_rpc_alife.cpp`) refuses an offline, dead or invulnerable victim with no log line, and
-  credits the avatar of the netid in the payload, one of E2's payload-claimed senders.
+  credits the avatar of the netid in the payload, which E2 checks against the connection.
 
 An intent takes one of two shapes. Most are **pessimistic**: the peer applies the change when the
 host's fact lands, as a client-server game does — a take, a gift, a drop, the save, load and
@@ -769,8 +812,8 @@ different questions, kept apart on purpose:
   raw packet, the Lua state) or an `XrrDown` on a peer, and passes it to the handler by reference.
   It is a parameter, not ambient state, so nothing is saved or restored: a handler that dispatches
   another message inline (`NPC_EDGE_BATCH`) and the three replays re-enter the dispatcher and get
-  a context of their own. The per-handler resolutions are gone; what is left of this question is
-  E2's payload-claimed sender.
+  a context of their own. The per-handler resolutions are gone, and a sender the payload claims
+  is checked against it (E2).
 - **"Is this write the host's apply, not a local one?"** is asked only by the `npcx_` setter gate
   of A1 and by the echo guards. It is *not* ambient: a death callback fired from inside a handler
   is the peer's own script writing and meets the script gates. So it stays per kind, six markers,
@@ -1343,10 +1386,12 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    the peer's `dropped … messages that preceded LOAD_LEVEL` line. Messages the host sends after its
    `LOAD_LEVEL` are not affected.
 2. Built: the dispatcher's context (`XrrUp` / `XrrDown`), which replaced the per-handler sender
-   resolutions. Left, each its own commit:
-   - the payload-claimed sender in fifteen handlers (E2): read `up.sender`, or check it before
-     the handler. Gate: every `xrr_sent_by` verdict unchanged from a baseline; a hand-built
-     message naming another player's netid is refused.
+   resolutions. Built, not run in-game †: the payload-claimed sender (E2), checked with
+   `xrr_sent_by` in fifteen more handlers (sixteen call sites, `WOUNDED_STATE` holding two) and
+   read from `up.sender` in `host_give_item`. Gate: `forged_sender.lua`, where a peer's message
+   naming the host is refused for each checked type; that no forged copy is relayed is not
+   asserted. Owed: no `refused: names` line in a normal suite run outside that test. Left, each
+   its own commit:
    - the three Lua identity entries (A5), each removing the per-verb calls and the
      `_G.xrr_quest_accept_conn` global it replaces. Gate, 3p: peer B's use-intent on an NPC
      credits B, not A or the host; a `__dlg:` quest effect lands on B's avatar; B saves in a
@@ -1581,7 +1626,7 @@ the entries this design first cited had been closed a week before it was written
 
 | Track | Live | Unseen | Closed, obsolete or narrow |
 |---|---|---|---|
-| **B** leftovers | fifteen handlers act on a payload-claimed sender (hardening, E2) | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none |
+| **B** leftovers | — | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none. Built, not run in-game †: the fifteen handlers and the give that acted on a payload-claimed sender, now checked (hardening, E2) |
 | **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); a delegated dialog credits the host; the faction-change fee is charged to the host; the host's save gate tests the host's actor. Accepted, no gate (§7): a peer's write to the relation matrix, live under `dynamic_relations` (`game_relations.online_npc_on_death`) and bounded by the snapshot at every `CLIENT_READY`; a peer's personal-goodwill write, which the host never learns; NPC infos other than `npcx_` written locally | — | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1) |
 | **D** | no flags in the cut or in creature rows (the pin; an attach made before a join, never seen in play †) | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed |
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, the "transfer to the ground failed" branch of a drop, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |

@@ -189,6 +189,7 @@ static void handle_player_state(XrrUp& up)
 {
     PlayerStateSample sample;
     sample.read(up.rd);
+    if (!xrr_sent_by(up, sample.sender_netid, "PLAYER_STATE")) return;
     if (!g_pGameLevel) return;
 
     if (apply_player_state(up.host.net, up.conn, sample))
@@ -303,6 +304,7 @@ static void handle_player_equipped(XrrUp& up)
 {
     PlayerEquipped equipped;
     if (!equipped.read(up.rd)) return;
+    if (!xrr_sent_by(up, equipped.sender_netid, "PLAYER_EQUIPPED")) return;
     if (!g_pGameLevel) return;
 
     XrrNetManager& net = up.host.net;
@@ -390,6 +392,7 @@ static void handle_player_grenade_throw(XrrUp& up)
 {
     GrenadeThrowWire wire;
     wire.read(up.rd);
+    if (!xrr_sent_by(up, wire.sender_netid, "PLAYER_GRENADE_THROW")) return;
     if (!g_pGameLevel) return;
 
     XrrNetManager& net          = up.host.net;
@@ -487,6 +490,7 @@ static bool apply_player_died(XrrNetManager& net, u64 sender_netid)
 static void handle_player_died(XrrUp& up)
 {
     u64 sender_netid = up.rd.r_u64();
+    if (!xrr_sent_by(up, sender_netid, "PLAYER_DIED")) return;
     if (!g_pGameLevel) return;
 
     // The sampled health stream stops at the sender's AlreadyDie() latch,
@@ -941,9 +945,8 @@ void xrr_player_send_phased(XrrNetManager* mgr, pcstr base, XrrGestureEdge edge)
 }
 
 // false = no live avatar for the sender.
-static bool apply_peer_anim(XrrNetManager& net, XrrReader& rd)
+static bool apply_peer_anim(XrrNetManager& net, u64 sender_netid, XrrReader& rd)
 {
-    u64        sender_netid = rd.r_u64();
     XrrStrView motion      = rd.r_str();
     u8         flags        = rd.r_u8();
     float      duration     = rd.r_f32();
@@ -979,13 +982,16 @@ static bool apply_peer_anim(XrrNetManager& net, XrrReader& rd)
 
 static void handle_peer_anim(XrrUp& up)
 {
-    if (apply_peer_anim(up.host.net, up.rd))
+    const u64 sender_netid = up.rd.r_u64();
+    if (!xrr_sent_by(up, sender_netid, "PEER_ANIM")) return;
+    if (apply_peer_anim(up.host.net, sender_netid, up.rd))
         xrr_relay(up.host, up.conn, up.raw);
 }
 
 static void handle_peer_anim(XrrDown& down)
 {
-    apply_peer_anim(down.peer.net, down.rd);
+    const u64 sender_netid = down.rd.r_u64();
+    apply_peer_anim(down.peer.net, sender_netid, down.rd);
 }
 
 // PEER_PUSH: applied only to an AFK actor; the next PLAYER_STATE carries the displacement.
@@ -1272,6 +1278,7 @@ static void handle_actor_shots(XrrUp& up)
 {
     ActorShotsWire shots;
     if (!shots.read(up.rd)) return;
+    if (!xrr_sent_by(up, shots.sender_netid, "ACTOR_SHOTS")) return;
     if (!g_pGameLevel) return;
 
     xrr_relay(up.host, up.conn, up.raw);
@@ -1362,6 +1369,7 @@ static void handle_weapon_state_edge(XrrUp& up)
 {
     WeaponEdgeWire edge;
     if (!edge.read(up.rd)) return;
+    if (!xrr_sent_by(up, edge.sender_netid, "WPN_STATE_EDGE")) return;
     if (!g_pGameLevel) return;
 
     xrr_relay(up.host, up.conn, up.raw);
@@ -1379,6 +1387,9 @@ static void handle_weapon_state_edge(XrrDown& down)
 
 static void handle_player_tag(XrrUp& up)
 {
+    XrrReader owner_peek = up.rd;
+    owner_peek.r_u8();   // op
+    if (!xrr_sent_by(up, owner_peek.r_u64(), "PLAYER_TAG")) return;
     if (!xrr_tag_apply_wire(up.rd)) return;
     xrr_relay(up.host, up.conn, up.raw);
 }

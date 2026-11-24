@@ -672,6 +672,7 @@ void xrr_wounded_handle_msg(XrrUp& up)
         const u64 snetid = rd.r_u64();
         const u8  cause  = rd.r_u8();
         if (!rd.good()) return;
+        if (!xrr_sent_by(up, snetid, "WOUNDED_STATE ENTER")) return;
         xrr_relay(up.host, up.conn, up.raw);
         news_remote_enter(net, snetid, cause);
         return;
@@ -682,6 +683,7 @@ void xrr_wounded_handle_msg(XrrUp& up)
         const u8  reason  = rd.r_u8();
         const u64 rescuer = rd.r_u64();
         if (!rd.good()) return;
+        if (!xrr_sent_by(up, snetid, "WOUNDED_STATE EXIT")) return;
         xrr_relay(up.host, up.conn, up.raw);
         news_remote_exit(net, snetid, reason, rescuer);
         return;

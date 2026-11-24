@@ -289,6 +289,7 @@ static void host_npc_killed(XrrUp& up)
 {
     u64 sender_netid = up.rd.r_u64();
     u16 npc_id       = up.rd.r_u16();
+    if (!xrr_sent_by(up, sender_netid, "PEER_NPC_KILLED")) return;
 
     // id 0 is the host's own actor, never peer-killable.
     if (!g_pGameLevel || npc_id == 0) return;
