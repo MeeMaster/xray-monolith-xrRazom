@@ -308,7 +308,7 @@ static void handle_player_equipped(XrrUp& up)
     XrrNetManager& net = up.host.net;
     apply_player_equipped(net, equipped);
 
-    xrr_relay(up.host, up.conn, up.raw, XrrReach::Connected);
+    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::PLAYER_EQUIPPED));
 
     // The host's world holds the peer's items, so the id names a live object.
     CObject* device = equipped.device_id != u16(-1) ? Level().Objects.net_Find(equipped.device_id) : nullptr;

@@ -175,7 +175,8 @@ returns in `PLAYER_STATE`. `apply_player_state` keeps streamed health above zero
 4. **A `PLAYER_EQUIPPED` that arrives before its avatar exists** is parked by netid
    (`dummies().defer_player_equipped`). `CXrrPeerAvatar::on_mirror_setup` applies it in the setup drain.
    A live `PLAYER_EQUIPPED` clears the parked one, so the drain never replays an older snapshot over
-   a newer one.
+   a newer one. The row's reach is `CONNECTED`, host and relay alike, so a change any player makes
+   after the joiner's `LOAD_LEVEL` is parked the same way.
 
 ## How the avatar applies state
 

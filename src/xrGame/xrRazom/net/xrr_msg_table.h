@@ -84,7 +84,7 @@ XRR_MSG( TASK_ENEMY_SPOT,         0, DOWN, READY,     "TASK_ENEMY_SP" )  // the 
 
 // Player sync
 XRR_MSG( PLAYER_STATE,            0, ANY,  READY,     "PLAYER_ST"     )  // position/state delta stream
-XRR_MSG( PLAYER_EQUIPPED,         0, ANY,  READY,     "PLAYER_EQ"     )  // armor/weapon change
+XRR_MSG( PLAYER_EQUIPPED,         0, ANY,  CONNECTED, "PLAYER_EQ"     )  // armor/weapon change
 XRR_MSG( WPN_STATE_EDGE,          0, ANY,  READY,     "WPN_EDGE"      )  // any↔any: one SwitchState edge of the local player's held item
 XRR_MSG( ACTOR_SHOTS,             0, ANY,  READY,     "ACTOR_SHOTS"   )  // any↔any: exact shell count for the local actor, per tick, + its fire ray
 XRR_MSG( PLAYER_DIED,             0, ANY,  READY,     "PLAYER_DIE"    )  // the receiver calls Die() on the proxy
