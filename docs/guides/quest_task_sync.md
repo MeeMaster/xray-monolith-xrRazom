@@ -663,7 +663,7 @@ around their call (`without_dialog_sham`).
 ## Info portions
 
 The actor's info portions are one bidirectional channel. A give or a disable on any machine goes to
-the host, which applies it and forwards it to the other peers (`route_any_to_any`,
+the host, which applies it and forwards it to the other peers (`xrr_send_any` with the originator,
 `net/xrr_rpc_join.cpp`). The join sends the host's whole set in `JOIN_INFO_PORTIONS`.
 
 **Some names stay on their machine.** `xrr::infofilter::is_local` (`net/xrr_info_filter.cpp`) never

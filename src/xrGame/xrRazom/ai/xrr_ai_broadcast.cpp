@@ -6,6 +6,7 @@
 #include "../net/xrr_item_intent_send.h"
 #include "../sync/xrr_alife_send.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_id_space.h"
@@ -358,7 +359,7 @@ void XrrAiBroadcast::flush_npc_shots(XrrHost& host)
         writer.w_u16(static_cast<u16>(kv.first));
         writer.w_u8(kv.second > 255u ? u8(255) : static_cast<u8>(kv.second));
     }
-    host.net.send_rpc_all(XrrMsgType::NPC_SHOTS, writer.buf);
+    xrr_send(host, XrrMsgType::NPC_SHOTS, writer.buf);
     m_pending_shots.clear();
 }
 
@@ -387,7 +388,7 @@ void XrrAiBroadcast::flush_edges(XrrHost& host)
     VERIFY(m_edge_buf.buf.size() >= 2);            // queue_edge writes the placeholder first
     m_edge_buf.buf[0] = u8(m_edge_count);          // patch the placeholder
     m_edge_buf.buf[1] = u8(m_edge_count >> 8);
-    host.net.send_rpc_all(XrrMsgType::NPC_EDGE_BATCH, m_edge_buf.buf);
+    xrr_send(host, XrrMsgType::NPC_EDGE_BATCH, m_edge_buf.buf);
 
     m_edge_buf.buf.clear();   // capacity survives — the next tick reuses it
     m_edge_count = 0;
@@ -848,8 +849,8 @@ void XrrAiBroadcast::on_host_tick(XrrHost& host, u32 dt_ms)
         if (peer_tx.count == 0) continue;
         pstor_patch_u16(peer_tx.writer.buf, 8, peer_tx.count);   // count sits after u32 tick + u32 host_ms
         bytes_max = _max(bytes_max, static_cast<u32>(peer_tx.writer.buf.size()));
-        host.net.send_rpc_to_conn_unreliable(peer_tx.conn, XrrMsgType::ALIFE_NPC_STATE_BULK, peer_tx.writer.buf,
-                                             /*no_nagle=*/true);
+        xrr_send_to_conn_unreliable(peer_tx.conn, XrrMsgType::ALIFE_NPC_STATE_BULK, peer_tx.writer.buf,
+                                    /*no_nagle=*/true);
     }
 
     XrrPerfStats& st = xrr_stats();

@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_relation_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
@@ -488,7 +488,7 @@ static void host_send_relation_sync(XrrHost& host, u16 proxy_id)
     }
     memcpy(&writer.buf[pers_pos], &pers_count, sizeof(u16));
 
-    host.net.send_rpc_to(peer_netid, XrrMsgType::RELATION_SYNC, writer.buf);
+    xrr_send_to(host, peer_netid, XrrMsgType::RELATION_SYNC, writer.buf);
 }
 
 void xrr_send_relation_sync(u16 proxy_id)
@@ -587,7 +587,7 @@ static void host_send_npc_goodwill_on_online(XrrHost& host, u16 npc_id)
         writer.w_u16(1);     // one personal entry
         writer.w_u16(npc_id);
         writer.w_s32(gw);
-        host.net.send_rpc_to(peer.netid, XrrMsgType::RELATION_SYNC, writer.buf);
+        xrr_send_to(host, peer.netid, XrrMsgType::RELATION_SYNC, writer.buf);
     }
 }
 
@@ -613,7 +613,7 @@ void xrr_send_community_relations_snapshot(u64 peer_netid)
     for (int i = 0; i < count; ++i)
         for (int to_index = 0; to_index < count; ++to_index)
             writer.w_s32(RELATION_REGISTRY().GetCommunityRelation(i, to_index));
-    host->net.send_rpc_to(peer_netid, XrrMsgType::COMMUNITY_RELATIONS, writer.buf);
+    xrr_send_to(*host, peer_netid, XrrMsgType::COMMUNITY_RELATIONS, writer.buf);
     Msg("[xrRazom] community-relations snapshot: %d communities -> peer %llu", count, peer_netid);
 }
 
@@ -636,7 +636,7 @@ void xrr_on_community_relation_set(int from, int to, int goodwill)
     writer.w_u8(static_cast<u8>(from));
     writer.w_u8(static_cast<u8>(to));
     writer.w_s32(goodwill);
-    host->net.send_rpc_all(XrrMsgType::COMMUNITY_RELATIONS, writer.buf);
+    xrr_send(*host, XrrMsgType::COMMUNITY_RELATIONS, writer.buf);
     Msg("[xrRazom] community-relation delta: %d -> %d gw=%d", from, to, goodwill);
 }
 
@@ -687,7 +687,7 @@ void xrr_on_npc_community_change(u16 npc_id, pcstr bare_community)
     XrrWriter writer;
     writer.w_u16(npc_id);
     writer.w_str(bare_community);
-    host->net.send_rpc_all(XrrMsgType::NPC_COMMUNITY_CHANGE, writer.buf);
+    xrr_send(*host, XrrMsgType::NPC_COMMUNITY_CHANGE, writer.buf);
     Msg("[xrRazom] npc community change: id=%u -> %s", npc_id, bare_community);
 
     // The scripts that swap a community pair it with set_relation toward the

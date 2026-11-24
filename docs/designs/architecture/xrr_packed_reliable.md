@@ -84,8 +84,8 @@ Unreliable sends never wrap.
 `RPC-out` line keeps naming `AL_ONL_BULK`, not `PACKED`, and its byte column becomes wire bytes. A
 `PACKED` row in the same line records the raw total, so the ratio stays visible.
 
-**Relays bypass it.** `relay_raw_reliable_except` and `relay_player_state_to_all_except`
-(`net/xrr_net_manager.cpp`) forward the received packet through `XrrLink::send_raw`. That packet was
+**Relays bypass it.** `xrr_relay` and `xrr_relay_unreliable`
+(`net/xrr_send.cpp`) forward the received packet through `XrrLink::send_raw`. That packet was
 already unwrapped at enqueue, so a large relayed message goes out plain. Today no relayed type crosses
 4 KB. If one does, the relays should build their packet through the wrap function. Stage 1 of
 [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) moves the byte-copy relays into

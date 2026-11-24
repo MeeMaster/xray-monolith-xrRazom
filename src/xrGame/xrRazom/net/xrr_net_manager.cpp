@@ -6,6 +6,7 @@
 #include "xrr_world_entry.h"
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
+#include "xrr_send.h"
 #include "xrr_perf_probe.h"
 #include "xrr_net_health.h"
 #include "xrr_transport.h"
@@ -366,7 +367,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         xrr_proxy_release(netid);
         m_ai_broadcast.prune_peer(netid);
         XrrSquadSync::on_peer_disconnected(netid);
-        xrr_map_focus_on_peer_left(this, netid);
+        xrr_map_focus_on_peer_left(netid);
         m_peer_db.mark_disconnected(nick.c_str(), xrr_game_time_now_ms());
         xrr_host_transition().clear_redirects(netid);
         xrr::idspace::host_free_lease(netid);
@@ -533,7 +534,7 @@ void XrrNetManager::send_peer_live_if_settled()
     if (m_pending_restore.has_pending() && alive) return;
 
     m_live_sent = true;
-    send_to_host_reliable(XrrMsgType::PEER_LIVE, xr_vector<u8>{});
+    xrr_send(m_peer_ctx, XrrMsgType::PEER_LIVE, xr_vector<u8>{});
     Msg("[xrRazom] PEER_LIVE sent — world live, gear restore %s",
         alive ? "settled" : "skipped (actor dead)");
 }
@@ -550,7 +551,7 @@ bool XrrNetManager::send_peer_goodwill(u8 community, u8 kind, s32 value)
     writer.w_u8(community);
     writer.w_u8(kind);
     writer.w_s32(value);
-    send_to_host_reliable(XrrMsgType::PEER_GOODWILL, writer.buf);
+    xrr_send(m_peer_ctx, XrrMsgType::PEER_GOODWILL, writer.buf);
     return true;
 }
 
@@ -1028,7 +1029,7 @@ void XrrNetManager::run_host_player_streams(XrrHost& host, bool game_live)
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         const xr_vector<u8> shots = take_actor_shots();
         if (!shots.empty())
-            send_rpc_all(XrrMsgType::ACTOR_SHOTS, shots);
+            xrr_send(host, XrrMsgType::ACTOR_SHOTS, shots);
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
@@ -1057,8 +1058,8 @@ void XrrNetManager::run_peer_player_streams(XrrPeer& peer, bool game_live)
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         const xr_vector<u8> shots = take_actor_shots();
         if (!shots.empty())
-            send_to_host_reliable(XrrMsgType::ACTOR_SHOTS, shots);
-        xrr_player_inventory_tick(this);
+            xrr_send(peer, XrrMsgType::ACTOR_SHOTS, shots);
+        xrr_player_inventory_tick(peer);
         xrr_parts_resync_peer_tick(peer);
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
@@ -1233,147 +1234,6 @@ const xr_vector<HSteamNetConnection>& XrrNetManager::ready_conns(
     return conns;
 }
 
-bool XrrNetManager::send_rpc_world(XrrMsgType type, const xr_vector<u8>& payload,
-                                   HSteamNetConnection exclude)
-{
-    bool all_ok = true;
-    for (HSteamNetConnection conn : ready_conns(exclude, XrrReach::World))
-        if (!send_rpc_world_to_conn(conn, type, payload))
-            all_ok = false;
-    return all_ok;
-}
-
-bool XrrNetManager::send_rpc_world_to_conn(HSteamNetConnection conn, XrrMsgType type,
-                                           const xr_vector<u8>& payload)
-{
-    if (m_rpc.send_reliable(conn, type, payload)) return true;
-
-    const u64 netid = m_players.netid_by_conn(conn);
-    if (conn == k_HSteamNetConnection_Invalid || !netid || m_players.is_ready(netid)
-        || !m_players.is_world_reachable(netid))
-        return false;
-
-    Msg("![xrRazom][world] msg 0x%02X to world-subscribed peer %llu FAILED — closing the connection",
-        (u32)static_cast<u8>(type), netid);
-    close_peer_conn(conn, "ui_xrr_session_lost_during_load");
-    // The peer stays listed until the disconnect drains; no re-close per later send.
-    m_players.clear_world(netid);
-    return false;
-}
-
-void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
-{
-    send_rpc_all_except(k_HSteamNetConnection_Invalid, type, payload);
-}
-
-bool XrrNetManager::send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload)
-{
-    const auto& conns = ready_conns(k_HSteamNetConnection_Invalid, XrrReach::Connected);
-    if (conns.empty()) return true;
-    return m_rpc.broadcast_reliable(conns, type, payload);
-}
-
-void XrrNetManager::send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
-{
-    const auto& conns = ready_conns();
-    if (conns.empty()) return;
-    m_rpc.broadcast_unreliable(conns, type, payload);
-}
-
-void XrrNetManager::send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload)
-{
-    const HSteamNetConnection conn = m_players.conn_by_netid(netid);
-    if (conn != k_HSteamNetConnection_Invalid)
-    {
-        m_rpc.send_reliable(conn, type, payload);
-        return;
-    }
-    Msg("![xrRazom] send_rpc_to: no connected peer %llu — msg 0x%02X dropped (%u bytes)",
-        netid, (u32)static_cast<u8>(type), (u32)payload.size());
-}
-
-void XrrNetManager::send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload)
-{
-    m_rpc.send_reliable(conn, type, payload);
-}
-
-void XrrNetManager::send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload,
-                                                bool no_nagle)
-{
-    m_rpc.send_unreliable(conn, type, payload, no_nagle);
-}
-
-void XrrNetManager::send_up_or_fanout(XrrMsgType type, const xr_vector<u8>& payload)
-{
-    if (m_is_host)
-        send_rpc_all(type, payload);
-    else
-        send_to_host_reliable(type, payload);
-}
-
-void XrrNetManager::route_any_to_any(XrrMsgType type, const xr_vector<u8>& payload,
-                                     HSteamNetConnection originator, bool include_joining)
-{
-    if (!m_is_host)
-    {
-        send_to_host_reliable(type, payload);
-        return;
-    }
-    if (!include_joining)
-    {
-        send_rpc_all_except(originator, type, payload);
-        return;
-    }
-    const auto& conns = ready_conns(originator, XrrReach::Connected);
-    if (conns.empty()) return;
-    m_rpc.broadcast_reliable(conns, type, payload);
-}
-
-void XrrNetManager::send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
-{
-    m_link.send_to_host(false, type, payload);
-}
-
-void XrrNetManager::send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload)
-{
-    m_link.send_to_host(true, type, payload);
-}
-
-// Both relays reach peers still joining: a relayed packet is what a mid-join peer
-// still needs, unlike the deltas send_rpc_all* hold back until its bulk snapshot.
-void XrrNetManager::relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet)
-{
-    for (HSteamNetConnection conn : ready_conns(exclude, XrrReach::Connected))
-        m_link.send_raw(conn, full_raw_packet, /*reliable*/ false);
-}
-
-void XrrNetManager::relay_raw_reliable_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet,
-                                              XrrReach reach)
-{
-    for (HSteamNetConnection conn : ready_conns(exclude, reach))
-    {
-        const EResult res = m_link.send_raw(conn, full_raw_packet, /*reliable*/ true);
-        if (res == k_EResultOK || full_raw_packet.empty()) continue;
-        Msg("![xrRazom][RPC] RELIABLE RELAY FAILED type=0x%02X (%u bytes) res=%d — peer will desync",
-            (u32)full_raw_packet[0], (u32)full_raw_packet.size(), (int)res);
-        // As send_rpc_world: a joiner's row-built world cannot repair a lost delta.
-        const u64 netid = m_players.netid_by_conn(conn);
-        if (reach == XrrReach::World && netid && !m_players.is_ready(netid))
-        {
-            close_peer_conn(conn, "ui_xrr_session_lost_during_load");
-            m_players.clear_world(netid);
-        }
-    }
-}
-
-void XrrNetManager::send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload)
-{
-    // Ready peers only: a joining peer must not get deltas ahead of its bulk snapshot.
-    const auto& conns = ready_conns(exclude);
-    if (conns.empty()) return;
-    m_rpc.broadcast_reliable(conns, type, payload);
-}
-
 xr_vector<u8> XrrNetManager::take_actor_shots()
 {
     if (m_pending_actor_shots == 0) return {};
@@ -1396,7 +1256,7 @@ void XrrNetManager::rpc_sleep_request(u8 hours)
     if (is_host()) return;
     XrrWriter writer;
     writer.w_u8(hours);
-    send_to_host_reliable(XrrMsgType::SLEEP_REQUEST, writer.buf);
+    xrr_send(m_peer_ctx, XrrMsgType::SLEEP_REQUEST, writer.buf);
 }
 
 void XrrNetManager::rpc_sleep_begin(u8 hours)
@@ -1404,7 +1264,7 @@ void XrrNetManager::rpc_sleep_begin(u8 hours)
     if (!is_host()) return;
     XrrWriter writer;
     writer.w_u8(hours);
-    send_rpc_all(XrrMsgType::SLEEP_BEGIN, writer.buf);
+    xrr_send(m_host_ctx, XrrMsgType::SLEEP_BEGIN, writer.buf);
 }
 
 // Peer-delegated save/load
@@ -1424,12 +1284,12 @@ void XrrNetManager::stamp_peer_save_load_cooldown()
 
 void XrrNetManager::send_peer_quicksave_request()
 {
-    send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, xr_vector<u8>{});
+    xrr_send(m_peer_ctx, XrrMsgType::PEER_QUICKSAVE_REQUEST, xr_vector<u8>{});
 }
 
 void XrrNetManager::send_peer_load_last_save_request()
 {
-    send_to_host_reliable(XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST, xr_vector<u8>{});
+    xrr_send(m_peer_ctx, XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST, xr_vector<u8>{});
 }
 
 void XrrNetManager::broadcast_game_saved(pcstr save_name)
@@ -1437,7 +1297,7 @@ void XrrNetManager::broadcast_game_saved(pcstr save_name)
     if (!m_is_host) return;
     XrrWriter writer;
     writer.w_str(save_name);
-    send_rpc_all(XrrMsgType::HOST_GAME_SAVED, writer.buf);
+    xrr_send(m_host_ctx, XrrMsgType::HOST_GAME_SAVED, writer.buf);
 }
 
 bool XrrNetManager::is_join_complete() const noexcept
@@ -1630,9 +1490,12 @@ void XrrNetManager::end_session()
 
 void XrrNetManager::send_final_peer_reports(lua_State* L)
 {
-    xrr_peer_pstor_flush(this, L, "session end");
-    // The last boundary: a skip here is an error.
-    xrr_peer_mdata_send(this, L, "session end", true /* final boundary */);
+    if (!m_is_host)
+    {
+        xrr_peer_pstor_flush(m_peer_ctx, L, "session end");
+        // The last boundary: a skip here is an error.
+        xrr_peer_mdata_send(m_peer_ctx, L, "session end", true /* final boundary */);
+    }
     // The periodic reports' last window. Their collectors read db.actor; without an actor
     // they would ship defaults. Actor() itself needs the level: a menu-side end has none.
     if (!m_is_host && L && g_pGameLevel && g_pGameLevel->bReady && Actor())

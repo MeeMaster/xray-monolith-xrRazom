@@ -2,7 +2,7 @@
 #include "xrr_mounted_gun_sync.h"
 #include "xrr_vehicle_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_host_clock.h"
 #include "../core/xrr_buf.h"
@@ -158,7 +158,7 @@ void xrr_mounted_gun_host_tick(XrrHost& host, u32 dt_ms)
 
     if (count == 0) return;
     writer.buf[count_off] = count;
-    host.net.send_rpc_all_unreliable(XrrMsgType::MOUNTED_GUN_STATE, writer.buf);
+    xrr_send_unreliable(host, XrrMsgType::MOUNTED_GUN_STATE, writer.buf);
 }
 
 void xrr_mounted_gun_peer_tick(XrrPeer& peer, u32 dt_ms)
@@ -178,7 +178,7 @@ void xrr_mounted_gun_peer_tick(XrrPeer& peer, u32 dt_ms)
     s_writer.w_u32(Device.dwTimeGlobal);
     s_writer.w_u8(1);
     write_gun(s_writer, car->ID(), firing, heading, pitch);
-    peer.net.send_to_host_unreliable(XrrMsgType::MOUNTED_GUN_STATE, s_writer.buf);
+    xrr_send_unreliable(peer, XrrMsgType::MOUNTED_GUN_STATE, s_writer.buf);
 }
 
 // False drops the snapshot.
@@ -254,7 +254,7 @@ void xrr_handle_mounted_gun_state(XrrUp& up)
     const u32 relay_stamp = next_send_stamp();
     for (u32 i = 0; i < 4; ++i)
         s_relay[STAMP_OFFSET + i] = u8(relay_stamp >> (8 * i));
-    up.host.net.relay_player_state_to_all_except(up.conn, s_relay);
+    xrr_relay_unreliable(up.host, up.conn, s_relay, XrrReach::Connected);
 }
 
 void xrr_handle_mounted_gun_state(XrrDown& down)

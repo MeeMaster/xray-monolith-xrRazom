@@ -130,7 +130,7 @@ u64 xrr_game_time_now_ms()
 static void host_send_time_changed(XrrHost& host)
 {
     if (host.net.has_active_peers())
-        xrr_world_send_time_changed(&host.net);
+        xrr_world_send_time_changed(host);
 }
 
 void xrr_on_engine_time_advanced()
@@ -166,7 +166,7 @@ void xrr_on_engine_time_factor_changed(float prev)
         return;
     if (fsimilar(prev, alife->time_manager().time_factor()))
         return;  // watchdog & restores re-set the same value constantly
-    xrr_world_send_time_changed(&host->net);
+    xrr_world_send_time_changed(*host);
 }
 
 bool xrr_device_time_factor_blocked(float requested)

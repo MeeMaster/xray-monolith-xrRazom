@@ -4,7 +4,7 @@
 #include "xrr_pstor_serialize.h"
 #include "xrr_peer_mdata.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_lifetime.h"
 #include "../core/xrr_lua_call.h"
 #include "ai_space.h"
@@ -136,9 +136,9 @@ void push_if_changed(XrrHost& host, lua_State* L, const xr_string& key, pcstr co
 
     XrrWriter writer;
     frame_key(writer, key, live ? &bytes : nullptr);
-    // send_rpc_all would skip a peer between HELLO and CLIENT_READY; the receiver
-    // holds the message until its first update either way.
-    if (!host.net.send_rpc_all_incl_joining(XrrMsgType::WORLD_MDATA, writer.buf))
+    // Connected reach: a Ready one would skip a peer between HELLO and CLIENT_READY;
+    // the receiver holds the message until its first update either way.
+    if (!xrr_send(host, XrrMsgType::WORLD_MDATA, writer.buf))
         return;   // cache only what went out, so a failure retries
 
     const u32 len = static_cast<u32>(bytes.size());   // 0 B == the key went absent
@@ -205,7 +205,7 @@ void xrr_world_mdata_send_join(HSteamNetConnection conn, lua_State* L)
         // Absent still goes: len == 0 clears a rejoining peer's stale entry.
         XrrWriter writer;
         frame_key(writer, key, live ? &bytes : nullptr);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WORLD_MDATA, writer.buf);
+        xrr_send_to_conn(conn, XrrMsgType::WORLD_MDATA, writer.buf);
         ++sent;
     }
     // The cache is left alone: it tracks what already-connected peers hold, and a

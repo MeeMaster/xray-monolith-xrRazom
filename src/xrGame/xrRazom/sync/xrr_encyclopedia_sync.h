@@ -5,7 +5,6 @@ struct lua_State;
 struct XrrReader;
 struct XrrUp;
 struct XrrDown;
-class  XrrNetManager;
 
 // Team-shared PDA encyclopedia: notes (which gate craft recipes) and articles.
 // State lives in Lua and persists only in the host save.
@@ -25,6 +24,5 @@ namespace XrrEncyclopediaSync
 
     // No reflexive guard needed: the Lua apply calls the saved original
     // unlock fn, so it never re-enters this outbound path.
-    void send_unlocked(XrrNetManager* mgr, pcstr section,
-                       HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    void send_unlocked(pcstr section, HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
 }

@@ -31,7 +31,5 @@ namespace XrrPdaSync { namespace detail
     // Entity-death hooks.
     void role_peer_entity_died      (XrrPeer& peer, u16 id);
 
-    // Peer -> host STASH_REMOVE. Takes the manager, not a peer: the Lua bind
-    // send_peer_stash_remove also runs with no session.
-    void send_peer_stash_remove_up(XrrNetManager& net, u32 host_id, pcstr spot_type);
+    void send_peer_stash_remove_up(XrrPeer& peer, u32 host_id, pcstr spot_type);
 }}

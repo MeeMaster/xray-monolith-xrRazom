@@ -26,7 +26,7 @@ public:
     HSteamNetConnection conn_by_netid(u64 netid) const;
 
     // False, with nothing sent, when this peer already received its join bundle.
-    bool sync_join_all(u64 netid, lua_State* L);
+    bool sync_join_all(XrrHost& host, u64 netid, lua_State* L);
 
     // Allows re-sync on reconnect without removing the peer from the registry.
     // Back to Joining; why names the cause in the phase line.

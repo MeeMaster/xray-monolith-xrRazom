@@ -173,11 +173,12 @@ fires the mods' `save_state` into a scratch table from `actor_on_update` and ado
 keys, so captures read current values. See
 [Lua item data: se data and m_data riders](guides/item_sync.md#lua-item-data-se-data-and-m_data-riders).
 
-**Message table (`XrrMsgType`)** — `net/xrr_msg_table.h`, one `XRR_MSG(name, jf, dir, short_name)` row per
-message slot; `dir` is `UP` (peer → host), `DOWN` (host → peer) or `ANY`. The `XrrMsgType` enum, the
-RPC-stats names, the join-flow set and the direction table are expanded from it; rows carry no wire value,
-the compiler numbers them in row order, and a hash of the row names, join-flow flags and directions, in
-order, goes into `HELLO` (`xrr_msg_table_hash`). See [the message table](guides/code_architecture.md#the-message-table) and
+**Message table (`XrrMsgType`)** — `net/xrr_msg_table.h`, one `XRR_MSG(name, jf, dir, reach, short_name)` row
+per message slot; `dir` is `UP` (peer → host), `DOWN` (host → peer) or `ANY`, and `reach` is the
+*reach* of a host fan-out. The `XrrMsgType` enum, the RPC-stats names, the join-flow set and the
+direction and reach tables are expanded from it; rows carry no wire value, the compiler numbers them in row
+order, and a hash of the row names, join-flow flags, directions and reaches, in order, goes into `HELLO`
+(`xrr_msg_table_hash`). See [the message table](guides/code_architecture.md#the-message-table) and
 [adding a message](guides/code_architecture.md#adding-a-message).
 
 **Mirror (mirror NPC)** — On a peer, the local copy of a host creature: every `CCustomMonster` and
@@ -252,11 +253,12 @@ host's (an allowlist of task, `_target_id`, story and faction keys, sent to peer
 updates) or the player's (every other key, reported to the host every 5 s and stored in PeerDb); both
 directions ride `PEER_PSTOR`. See [actor pstor and m_data](guides/session_lifecycle.md#actor-pstor-and-m_data).
 
-**Reach** — The tier a world send picks (`XrrReach`): `Ready` (peers past `CLIENT_READY`), `World`
-(also peers that hold a row-built world but are not ready, called *world-subscribed* from the moment
-their cut was sent) and `Connected` (every connection, for the join flow). A fact goes only to a peer
-that can hold its object. See [rules every path follows](guides/world_sync_overview.md#rules-every-path-follows)
-and [routing primitives](guides/code_architecture.md#routing-primitives).
+**Reach** — The tier a host fan-out goes to (`XrrReach`), declared per message by the table's `reach`
+column: `Ready` (peers past `CLIENT_READY`), `World` (also peers that hold a row-built world but are not
+ready, called *world-subscribed* from the moment their cut was sent), `Connected` (every connection, for
+the join flow) and `None` (a type the host never fans out). A fact goes only to a peer that can hold its
+object. See [rules every path follows](guides/world_sync_overview.md#rules-every-path-follows)
+and [the sends](guides/code_architecture.md#the-sends).
 
 **Record** — The a-life entity a peer holds at a host id, built from the host's row; a row is the bytes,
 the record what the peer registers from them. *Records, not rows* (`XRR_ONLINE_RECORD`, kind 0) are the

@@ -259,14 +259,16 @@ against it.
 
 ## Sending
 
-**xrRazom: a failed reliable send is a drop, not a retry.** `XrrRpcDispatcher::send_reliable`
-(`net/xrr_net_rpc.h`) returns false and the message is gone. An edge-triggered sender (one that sends
+**xrRazom: a failed reliable send is a drop, not a retry.** Every reliable send in `net/xrr_send.h`
+returns false, as `XrrRpcDispatcher::send_reliable` under it does, and the message is gone. An edge-triggered sender (one that sends
 only when its state changes) must re-arm on false instead of trusting its own bookkeeping.
 
-**xrRazom: pick the recipients by reach.** The senders in `net/xrr_net_manager.h`:
-- `send_rpc_all` skips peers that are not ready yet;
-- `send_rpc_world` also reaches world-subscribed peers;
-- `send_rpc_all_incl_joining` reaches every connection.
+**xrRazom: pick the recipients by reach.** A host fan-out (`xrr_send`, `net/xrr_send.h`) goes to the
+reach its row declares in `net/xrr_msg_table.h`:
+- `READY` skips peers that are not ready yet;
+- `WORLD` also reaches world-subscribed peers;
+- `CONNECTED` reaches every connection;
+- `NONE` is a type the host never fans out.
 
 The reach table is in
 [world_sync_overview.md](../guides/world_sync_overview.md#rules-every-path-follows). A send that must

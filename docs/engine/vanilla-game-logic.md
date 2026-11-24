@@ -77,7 +77,7 @@ and disables, and every other machine applies them. It is not host-authoritative
    `xrr_on_actor_info_portion_disabled` on a disable. An NPC's change goes to `xrr_on_npc_info_portion`
    instead.
 2. `send_info_portion` / `send_info_portion_disabled` (`net/xrr_rpc_join.cpp`) send one name through
-   `route_any_to_any`. A peer sends to the host; the host sends to every peer.
+   `xrr_send_any`. A peer sends to the host; the host sends to every peer but the originator.
 3. The receiver applies it with `db.actor:give_info_portion` or `disable_info_portion`
    (`handle_info_portion_payload`).
 4. The host then re-sends it to every peer except the one it came from.

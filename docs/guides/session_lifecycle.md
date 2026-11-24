@@ -834,8 +834,8 @@ explicitly, and the peer never writes them to its cvar.
 Traps:
 - The overlay never calls `exec_console_cmd`. `cfg_save` runs on every options Apply and at clean exit,
   so a written value would persist into the peer's own `user.ltx`.
-- Deltas go out with `send_rpc_all_incl_joining`: the ready filter would drop exactly the mid-join peer
-  they are for.
+- Deltas go out to Connected peers (`MCM_AUTHORITY`'s row reach is `CONNECTED`): the ready filter would
+  drop exactly the mid-join peer they are for.
 - A momentary trigger must be `"local"` ([Decisions](#decisions-that-stand)).
 - The host's setters compare before marking dirty. `on_game_start` re-collects the whole authored set
   on every level load, and the compare keeps unchanged values off the wire.
@@ -1063,7 +1063,8 @@ Each of these is easy to break from a module that does not own it:
 - **The dispatch gate is `_G.GameLoaded` ↔ `XrrNet():SetGameLoaded(true)`,** flipped in `xrr_callbacks`'
   `actor_on_first_update` after the actor binder's first update.
 - **Info-portion deltas relay any to any.** Engine hooks in `inventory_owner_info.cpp` send them; the
-  host re-relays to everyone but the originator (`route_any_to_any`), joining peers included. A remote
+  host re-relays to everyone but the originator (`xrr_send_any`; the rows' reach is `CONNECTED`), joining
+  peers included. A remote
   one applies inside
   `InfoPortionApplyScope` (`net/xrr_rpc_join.cpp`), so it does not echo. Names that
   `xrr::infofilter::is_local` matches (fed by `BlockInfoPortion`) never leave the machine.

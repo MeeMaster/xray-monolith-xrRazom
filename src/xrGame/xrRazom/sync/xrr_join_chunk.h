@@ -1,5 +1,5 @@
 #pragma once
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include <cstring>
@@ -47,7 +47,7 @@ private:
     void flush()
     {
         std::memcpy(writer.buf.data(), &m_count, 2);
-        XrrRpcDispatcher::send_reliable(m_conn, m_type, writer.buf);
+        xrr_send_to_conn(m_conn, m_type, writer.buf);
         m_total += m_count;
         ++m_chunks;
         begin();

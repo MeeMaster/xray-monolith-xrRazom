@@ -4,7 +4,7 @@
 #include "xrr_world_seed.h"
 #include "xrr_entity_release.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
@@ -99,8 +99,8 @@ static bool host_teleport(XrrHost& host, u16 id, u16 gvid, u32 lvid, const Fvect
     Msg("[xrRazom][teleport] %s(%u) moved to gvid=%u (%.1f,%.1f,%.1f) — peers follow",
         se->s_name.c_str(), u32(id), u32(gvid), VPUSH(pos));
     // A joiner whose world already exists must not keep the fixture where it was.
-    host.net.send_rpc_all_incl_joining(XrrMsgType::ALIFE_TELEPORT,
-                                       teleport_payload(id, se->s_name.c_str(), gvid, lvid, pos));
+    xrr_send(host, XrrMsgType::ALIFE_TELEPORT,
+             teleport_payload(id, se->s_name.c_str(), gvid, lvid, pos));
     return true;
 }
 
@@ -142,8 +142,8 @@ static bool peer_teleport(XrrPeer& peer, u16 id, u16 gvid, u32 lvid, const Fvect
     }
 
     Msg("[xrRazom][teleport] %s(%u) -> gvid=%u: asking the host", se->s_name.c_str(), u32(id), u32(gvid));
-    peer.net.send_to_host_reliable(XrrMsgType::ALIFE_TELEPORT,
-                                   teleport_payload(id, se->s_name.c_str(), gvid, lvid, pos));
+    xrr_send(peer, XrrMsgType::ALIFE_TELEPORT,
+             teleport_payload(id, se->s_name.c_str(), gvid, lvid, pos));
     return true;
 }
 

@@ -27,7 +27,7 @@ enum XrrLoadKind : u8
 // follow. pd is re-keyed onto fresh ids as written; with_cut only on a fresh world build.
 // yaw is the arrival heading in o_torso.yaw convention (a level changer's angles.y).
 // False once a failed world-cut send has closed the peer's connection.
-bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+bool xrr_level_send_load_level(XrrHost& host, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
                                float x, float y, float z, float yaw, pcstr faction,
                                bool with_cut,
@@ -37,7 +37,7 @@ bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
 
 // The WORLD_CREATE half alone, for a DETACH's destination once the host's world
 // is loaded. level_name is for the log only.
-bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+bool xrr_level_send_world_create(XrrHost& host, u64 peer_netid, pcstr level_name,
                                  pcstr faction, bool with_cut, PeerPlayerData* pd, float health);
 
 // WORLD_CREATE's head: the lease (u16 n + u16[n]), then the host clock (u64 game
@@ -47,7 +47,7 @@ bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& lease, u64& host_
 
 // game_mode_flags: bit 0 = story_mode; the other new-game modes ride WORLD_CREATE
 // eco_tier: host's Progression-difficulty (economy) tier, 1 = easiest
-void xrr_level_send_show_start(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+void xrr_level_send_show_start(XrrHost& host, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
                                float x, float y, float z, u8 game_mode_flags, u8 eco_tier);
 
@@ -56,7 +56,7 @@ void xrr_level_send_show_start(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
 void xrr_level_on_host_save_load(pcstr save_name);
 
 // Must run after the load: the bundle mints against the loaded world's generator.
-void xrr_level_flush_save_load_notify(XrrNetManager* mgr);
+void xrr_level_flush_save_load_notify(XrrHost& host);
 
 // The single PeerDb (re)load point; PeerDb lifetime == world lifetime.
 void xrr_level_on_alife_load(XrrNetManager* mgr, pcstr game_name, bool loaded_from_save);

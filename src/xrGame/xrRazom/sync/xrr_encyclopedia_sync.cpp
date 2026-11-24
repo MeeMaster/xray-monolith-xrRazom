@@ -1,8 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_encyclopedia_sync.h"
-#include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -27,13 +26,13 @@ void handle_join_bulk(XrrReader& rd, lua_State* L)
     Msg("[xrRazom] OnEncyclopediaBulk: applied %u section(s)", count);
 }
 
-void send_unlocked(XrrNetManager* mgr, pcstr section, HSteamNetConnection originator)
+void send_unlocked(pcstr section, HSteamNetConnection originator)
 {
     if (!section || !*section) return;
     XrrWriter writer;
     writer.w_u16(1);          // count
     writer.w_str(section);
-    mgr->route_any_to_any(XrrMsgType::ENCYCLOPEDIA_UNLOCKED, writer.buf, originator);
+    xrr_send_any(XrrMsgType::ENCYCLOPEDIA_UNLOCKED, writer.buf, originator);
 }
 
 static void apply_unlocked(lua_State* L, const XrrStrView& section)
@@ -55,7 +54,7 @@ void handle_unlocked(XrrUp& up)
 
         char sec[128];
         xrr_copy_strview(sec, section);
-        send_unlocked(&up.host.net, sec, up.conn);
+        send_unlocked(sec, up.conn);
     }
 
     Msg("[xrRazom] EncyclopediaUnlocked: applied %u section(s) (host=%d sender=%u)",

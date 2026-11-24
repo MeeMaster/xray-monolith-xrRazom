@@ -3,7 +3,7 @@
 #include "xrr_disguise_sync.h"
 #include "xrr_relation_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_rpc_pda.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_host_clock.h"
@@ -86,7 +86,7 @@ void xrr_send_peer_disguise_report(pcstr community, bool is_disguised)
     XrrWriter writer;
     writer.w_u8(is_disguised ? 1 : 0);
     writer.w_str(community ? community : "");
-    peer->net.send_to_host_reliable(XrrMsgType::PEER_DISGUISE, writer.buf);
+    xrr_send(*peer, XrrMsgType::PEER_DISGUISE, writer.buf);
 }
 
 void xrr_handle_peer_disguise(XrrUp& up)
@@ -118,7 +118,7 @@ void xrr_send_peer_faction_change(pcstr community)
 
     XrrWriter writer;
     writer.w_str(community ? community : "");
-    peer->net.send_to_host_reliable(XrrMsgType::PEER_FACTION_CHANGE, writer.buf);
+    xrr_send(*peer, XrrMsgType::PEER_FACTION_CHANGE, writer.buf);
 }
 
 void xrr_handle_peer_faction_change(XrrUp& up)
@@ -152,7 +152,7 @@ void xrr_send_host_faction_set(u64 peer_netid, pcstr community)
 
     XrrWriter writer;
     writer.w_str(community ? community : "");
-    host->net.send_rpc_to(peer_netid, XrrMsgType::HOST_FACTION_SET, writer.buf);
+    xrr_send_to(*host, peer_netid, XrrMsgType::HOST_FACTION_SET, writer.buf);
 }
 
 void xrr_handle_host_faction_set(XrrReader& rd, lua_State* L)
@@ -171,7 +171,7 @@ void xrr_send_peer_disguise_input(u8 item_factor, u8 spike)
     writer.w_u32(Device.dwTimeGlobal);
     writer.w_u8(item_factor);
     writer.w_u8(spike);
-    peer->net.send_to_host_unreliable(XrrMsgType::PEER_DISGUISE_INPUT, writer.buf);
+    xrr_send_unreliable(*peer, XrrMsgType::PEER_DISGUISE_INPUT, writer.buf);
 }
 
 void xrr_handle_peer_disguise_input(XrrUp& up)
@@ -204,7 +204,7 @@ void xrr_send_disguise_restore(u64 peer_netid, pcstr community)
 
     XrrWriter writer;
     writer.w_str(community ? community : "");
-    host->net.send_rpc_to(peer_netid, XrrMsgType::DISGUISE_RESTORE, writer.buf);
+    xrr_send_to(*host, peer_netid, XrrMsgType::DISGUISE_RESTORE, writer.buf);
 }
 
 void xrr_handle_disguise_restore(XrrReader& rd, lua_State* L)
@@ -244,7 +244,7 @@ static void send_disguise_expose(XrrHost& host, u64 peer_netid, u8 is_enem,
     XrrWriter writer;
     writer.w_u8(is_enem);
     writer.w_str(npc_community ? npc_community : "");
-    host.net.send_rpc_to(peer_netid, XrrMsgType::DISGUISE_EXPOSE, writer.buf);
+    xrr_send_to(host, peer_netid, XrrMsgType::DISGUISE_EXPOSE, writer.buf);
 }
 
 // The relation/goodwill penalty is not applied here; the evaluator runs it in Lua first.
@@ -298,7 +298,7 @@ static void host_send_disguise_suspicion(XrrHost& host, u16 proxy_id, u8 suspici
         XrrWriter writer;
         writer.w_u32(Device.dwTimeGlobal);
         writer.w_u8(suspicion);
-        host.net.send_rpc_to_conn_unreliable(info.conn, XrrMsgType::DISGUISE_SUSPICION, writer.buf);
+        xrr_send_to_conn_unreliable(info.conn, XrrMsgType::DISGUISE_SUSPICION, writer.buf);
         return;
     }
 }
@@ -431,7 +431,7 @@ namespace
         mem.stat_minute_from = now;
 
         const u64 netid = host.net.dummies().peer_netid(proxy_id);
-        if (netid) xrr_pda_send_stat_increment(&host.net, netid, "minutes_disguised", 1, 0, 0);
+        if (netid) xrr_pda_send_stat_increment(host, netid, "minutes_disguised", 1, 0, 0);
     }
 
     void disg_unpin_allies(XrrHost& host, u16 proxy_id, DisguiseProxyMem& mem)
@@ -665,7 +665,7 @@ void xrr_disguise_host_tick(XrrHost& host)
     }
 }
 
-// Not send_rpc_all: it has no per-message exclusion and skips peers still joining.
+// Not a fan-out: it excludes by netid and reaches every listed peer, joining or departing.
 static void host_send_disguise_mirror(XrrHost& host, u64 player_netid, pcstr community)
 {
     XrrWriter writer;
@@ -674,7 +674,7 @@ static void host_send_disguise_mirror(XrrHost& host, u64 player_netid, pcstr com
     for (const auto& info : host.net.get_player_manager()->peers())
     {
         if (info.netid == player_netid) continue;
-        host.net.send_rpc_to_conn(info.conn, XrrMsgType::DISGUISE_MIRROR, writer.buf);
+        xrr_send_to_conn(info.conn, XrrMsgType::DISGUISE_MIRROR, writer.buf);
     }
 }
 
@@ -694,7 +694,7 @@ void xrr_send_disguise_mirror_to(u64 to_netid, u64 player_netid,
     XrrWriter writer;
     writer.w_u64(player_netid);
     writer.w_str(community);
-    host->net.send_rpc_to(to_netid, XrrMsgType::DISGUISE_MIRROR, writer.buf);
+    xrr_send_to(*host, to_netid, XrrMsgType::DISGUISE_MIRROR, writer.buf);
 }
 
 void xrr_send_my_disguise(pcstr community)

@@ -6,7 +6,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_rpc_pda.h"
 #include "../../HUDManager.h"
 #include "entity_alive.h"
@@ -152,7 +152,7 @@ void xrr_npc_flags_set(XrrHost& host, u16 npc_id, bool talkable, bool trader)
     XrrWriter writer;
     writer.w_u32(npc_id);
     writer.w_u8(flags);
-    host.net.send_rpc_all(XrrMsgType::NPC_FLAGS, writer.buf);
+    xrr_send(host, XrrMsgType::NPC_FLAGS, writer.buf);
 }
 
 u8 xrr_npc_flags_get(u16 npc_id)
@@ -229,21 +229,21 @@ static void request_npc_lock(XrrPeer& peer, u16 npc_id, XrrLockPurpose purpose =
     XrrWriter writer;
     writer.w_u16(npc_id);
     writer.w_u8(static_cast<u8>(purpose));
-    peer.net.send_to_host_reliable(XrrMsgType::NPC_LOCK, writer.buf);
+    xrr_send(peer, XrrMsgType::NPC_LOCK, writer.buf);
 }
 
 static void host_send_npc_unlock(XrrHost& host, u32 npc_host_id)
 {
     XrrWriter writer;
     writer.w_u32(npc_host_id);
-    host.net.send_rpc_all(XrrMsgType::NPC_UNLOCK, writer.buf);
+    xrr_send(host, XrrMsgType::NPC_UNLOCK, writer.buf);
 }
 
 static void peer_send_npc_unlock(XrrPeer& peer, u32 npc_host_id)
 {
     XrrWriter writer;
     writer.w_u32(npc_host_id);
-    peer.net.send_to_host_reliable(XrrMsgType::NPC_UNLOCK, writer.buf);
+    xrr_send(peer, XrrMsgType::NPC_UNLOCK, writer.buf);
 }
 
 void xrr_send_npc_unlock(u32 npc_host_id)
@@ -266,7 +266,7 @@ void xrr_on_talk_dialog_opened()
         return;
     }
     Msg("[xrRazom][quest] talk dialog opened -> quest list request npc=%u", host_id);
-    xrr_pda_send_quest_list_request(&peer->net, host_id);
+    xrr_pda_send_quest_list_request(*peer, host_id);
 }
 
 static void host_on_talk_dialog_closed(XrrHost& host, u16 npc_id)
@@ -334,7 +334,7 @@ static void host_lock_npc(XrrHost& host, u16 npc_id)
 
     XrrWriter bcast;
     bcast.w_u16(npc_id);
-    host.net.send_rpc_all(XrrMsgType::NPC_LOCK, bcast.buf);
+    xrr_send(host, XrrMsgType::NPC_LOCK, bcast.buf);
     Msg("[xrRazom] xrr_talk_host_lock: self-locked NPC %u, broadcast to peers", npc_id);
 }
 

@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_zone_state_sync.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lifetime.h"
@@ -126,5 +127,5 @@ void xrr_on_zone_state_switch(CGameObject* zone, u8 old_state, u8 new_state)
     writer.w_u16(zone->ID());
     writer.w_u8(new_state);
     writer.w_u32(XrrZoneStateSync::section_crc(zone->cNameSect().c_str()));
-    host->net.send_rpc_all(XrrMsgType::ZONE_STATE, writer.buf);
+    xrr_send(*host, XrrMsgType::ZONE_STATE, writer.buf);
 }

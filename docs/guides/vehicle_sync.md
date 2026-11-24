@@ -300,7 +300,7 @@ that happened within the last 3 s.
 **Host on receipt.** Accepts a state only from the player whose avatar holds the car's driver seat,
 so a lost entry race's stream ends there. It maps the driver's stamp onto the host clock per car
 (`driver_clock`), patches the stamp in the relayed copy in place (`relay_state`), relays the raw
-message (reliable for edges, else `relay_player_state_to_all_except`) and feeds its own ring.
+message to Connected peers (`xrr_relay` for edges, else `xrr_relay_unreliable`) and feeds its own ring.
 
 **Peer on receipt.** Opens an entry for a car not spawned yet only for an edge.
 
@@ -334,7 +334,7 @@ exploded car, or with no active peers.
 
 `VEHICLE_DAMAGE` (`host_send_damage`): `u16 car`, `f32 health`, `u8 n` + `f32` per wheel (in
 `m_wheels_map` order), `u8 n` + `f32` per door (`m_doors` order). Reliable. Edges go to
-world-subscribed peers (`send_rpc_world`; it is in the world family, `is_world_family`); a join copy
+world-subscribed peers (`xrr_send`, the row's `WORLD`; it is in the world family, `is_world_family`); a join copy
 goes to the joiner only. Peers never send it.
 
 **Peer apply** (`apply_damage` → `CCar::xrr_damage_apply`): set the healths and run `HitEffect` on

@@ -3,6 +3,7 @@
 #include "xrr_net_handshake.h"
 #include "xrr_net_manager.h"
 #include "xrr_net_rpc.h"
+#include "xrr_send.h"
 #include "xrr_host_transition.h"
 #include "../core/xrr_lifetime.h"
 #include "../core/xrr_lua_call.h"
@@ -521,7 +522,7 @@ static void answer_hello(lua_State* L, HSteamNetConnection conn,
         XrrWriter writer;
         writer.w_u8(waived ? 1 : 0);
         xrr_write_config_manifest(writer);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELLO_MODS_DIFF, writer.buf);
+        xrr_send_to_conn(conn, XrrMsgType::HELLO_MODS_DIFF, writer.buf);
         if (!waived)
         {
             // Linger so the diff flushes before the connection dies.

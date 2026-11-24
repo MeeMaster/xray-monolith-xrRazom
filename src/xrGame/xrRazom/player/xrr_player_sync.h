@@ -126,15 +126,15 @@ void xrr_player_sync_peer_poll_equipped(XrrPeer& peer);
 
 void xrr_player_sync_send_full(u64 to_netid);
 
-// Peer side; sends only while inv_force_send is armed.
-void xrr_player_inventory_tick(XrrNetManager* mgr);
+// Sends only while inv_force_send is armed.
+void xrr_player_inventory_tick(XrrPeer& peer);
 
 void xrr_parts_resync_host_tick(XrrHost& host);
 void xrr_parts_resync_peer_tick(XrrPeer& peer);
 
 void xrr_enqueue_parts_resync(u16 item_id);
 
-void xrr_player_inventory_send_now(XrrNetManager* mgr);
+void xrr_player_inventory_send_now(XrrPeer& peer);
 
 void xrr_player_quickslots_poll(XrrPeer& peer);
 

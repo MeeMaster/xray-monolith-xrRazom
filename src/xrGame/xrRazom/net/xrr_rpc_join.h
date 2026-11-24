@@ -27,15 +27,15 @@ bool xrr_dispatch_join_down(XrrMsgType type, XrrDown& down);
 bool xrr_applying_remote_info_portion();
 
 // items carry only section + count; the host builds the authoritative PeerPlayerData.
-void xrr_join_send_character_select(XrrNetManager* mgr, pcstr faction, u32 money,
+void xrr_join_send_character_select(XrrPeer& peer, pcstr faction, u32 money,
                                     const xr_vector<PeerInventoryItem>& items);
 
 // originator = Invalid means locally accepted: the host fans out to every peer.
-void xrr_join_notify_transition_pending(XrrNetManager* mgr,
+void xrr_join_notify_transition_pending(
     HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
 
-// Host only: retracts an announced transition that was then refused.
-void xrr_join_notify_transition_cancel(XrrNetManager* mgr);
+// Retracts an announced transition that was then refused.
+void xrr_join_notify_transition_cancel(XrrHost& host);
 
 // Host-only re-send of the JOIN_DIFFICULTY blob to every ready peer.
 void xrr_join_resync_difficulty();

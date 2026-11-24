@@ -4,6 +4,7 @@
 #include "../sync/xrr_telekinesis_sync.h"
 #include "xrr_net_manager.h"
 #include "xrr_net_rpc.h"
+#include "xrr_send.h"
 #include "xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
@@ -76,17 +77,17 @@ struct XrrMonsterAbilityWire
 static bool s_psy_hit_active  = false;
 static bool s_vampire_active  = false;
 
-static void send_effect_to_avatar(XrrNetManager& net, u32 proxy_host_id, u32 source_host_id,
+static void send_effect_to_avatar(XrrHost& host, u32 proxy_host_id, u32 source_host_id,
                                   u8 effect_type, float param1,
                                   float dir_x, float dir_y, float dir_z)
 {
-    u64 peer_netid = net.dummies().peer_netid(proxy_host_id);
+    u64 peer_netid = host.net.dummies().peer_netid(proxy_host_id);
     if (peer_netid == 0) return;
 
     XrrWriter writer;
     XrrMonsterAbilityWire::from(source_host_id, effect_type,
                                 param1, dir_x, dir_y, dir_z).write(writer);
-    net.send_rpc_to(peer_netid, XrrMsgType::MONSTER_ABILITY_EFFECT, writer.buf);
+    xrr_send_to(host, peer_netid, XrrMsgType::MONSTER_ABILITY_EFFECT, writer.buf);
 }
 
 void xrr_send_monster_ability_effect(u32 proxy_host_id,
@@ -95,9 +96,9 @@ void xrr_send_monster_ability_effect(u32 proxy_host_id,
                                      float param1,
                                      float dir_x, float dir_y, float dir_z)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
-    send_effect_to_avatar(*mgr, proxy_host_id, source_host_id, effect_type,
+    XrrHost* host = xrr_host();
+    if (!host) return;
+    send_effect_to_avatar(*host, proxy_host_id, source_host_id, effect_type,
                           param1, dir_x, dir_y, dir_z);
 }
 
@@ -107,7 +108,7 @@ static void host_broadcast_effect(XrrHost& host, u32 source_host_id, u8 effect_t
     XrrWriter writer;
     XrrMonsterAbilityWire::from(source_host_id, effect_type,
                                 param1, dir_x, dir_y, dir_z).write(writer);
-    host.net.send_rpc_all(XrrMsgType::MONSTER_ABILITY_EFFECT, writer.buf);
+    xrr_send(host, XrrMsgType::MONSTER_ABILITY_EFFECT, writer.buf);
 }
 
 void xrr_broadcast_monster_ability_effect(u32 source_host_id,
@@ -141,7 +142,7 @@ void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
 
         float hv = kick_damage - kick_damage * dist / dist_max;
         clamp(hv, 0.f, 1.f);
-        send_effect_to_avatar(host->net, proxy_id, gigant_id, ME_STOMP_HIT, hv, 0.f, 0.f, 0.f);
+        send_effect_to_avatar(*host, proxy_id, gigant_id, ME_STOMP_HIT, hv, 0.f, 0.f, 0.f);
     }
 }
 

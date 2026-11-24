@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 
@@ -26,5 +26,5 @@ void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 obje
     writer.w_u16(object_id);
     writer.w_u32(synchro_mask);
     writer.w_str(bone_name ? bone_name : "");
-    host->net.send_rpc_all(XrrMsgType::SOUND, writer.buf);
+    xrr_send(*host, XrrMsgType::SOUND, writer.buf);
 }

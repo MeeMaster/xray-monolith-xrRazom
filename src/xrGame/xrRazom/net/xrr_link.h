@@ -71,8 +71,8 @@ public:
     int receive_host(SteamNetworkingMessage_t** out, int max);
     int receive_peer(SteamNetworkingMessage_t** out, int max);
 
-    // Send
-    void send_to_host(bool reliable, XrrMsgType type, const xr_vector<u8>& payload);
+    // Send. False when not connected, or when a reliable send failed.
+    bool send_to_host(bool reliable, XrrMsgType type, const xr_vector<u8>& payload);
 
     // Already-framed packet (type byte at [0]). Bypasses the dispatcher: a relayed
     // packet was already counted on its way in.

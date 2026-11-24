@@ -10,7 +10,7 @@
 #include "xrr_trade_sync.h"
 #include "xrr_item_facts_host.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
@@ -90,7 +90,7 @@ static void send_container_put(XrrPeer& peer, XrrIntentContKind kind, u32 contai
     writer.w_u32(container_id);   // every container class wears the host's id
     XrrItemSnapshot::from_item(itm).write(writer);
 
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
@@ -234,7 +234,7 @@ void xrr_tick_intent_takes(XrrPeer& peer)
             writer.w_u16(item.first);
             writer.w_str(item.second.c_str());
         }
-        peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+        xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
         Msg("[xrRazom][route] TAKE intent: cont=%u kind=%u items=%u",
             batch.cont_host_id, batch.kind, static_cast<u32>(batch.items.size()));
     }
@@ -515,7 +515,7 @@ static void peer_send_container_detach_addon(XrrPeer& peer, u16 cont_id, u16 wpn
     writer.w_u32(cont_id);
     writer.w_u8(typ);
     XrrItemSnapshot::matcher_of(itm).write(writer);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 
     // No optimistic local removal: the answer (ITEM_STATE, or REMOVE + SPAWN for
     // a section swap) is about this very entity.
@@ -558,7 +558,7 @@ void xrr_send_container_mutate(u16 cont_id, u16 item_id, u16 mask)
     // se_object capture runs Lua — gated on the mask naming it.
     xrr_write_inv_fields(writer, mask,
         XrrItemSnapshot::from_item(itm, /*with_se_data=*/(mask & INV_F_SE_DATA) != 0));
-    peer->net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(*peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 void xrr_host_container_detach_addon(XrrHost&, lua_State* L, HSteamNetConnection sender,
@@ -627,7 +627,7 @@ static void peer_send_container_unload(XrrPeer& peer, u16 cont_id, u16 wpn_id)
     writer.w_u8(kind);
     writer.w_u32(cont_id);
     XrrItemSnapshot::matcher_of(itm).write(writer);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 
     // No optimistic local unload; the ITEM_STATE answer refreshes the open panel.
 }
@@ -651,7 +651,7 @@ static void send_ground_unload(XrrPeer& peer, CGameObject* wpn)
     writer.w_u8(XRR_CONT_GROUND);
     writer.w_u32(wpn->ID());
     XrrItemSnapshot::matcher_of(itm).write(writer);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 // Routes the unload only, not what the caller wanted it for: a caller pairing it
@@ -814,7 +814,7 @@ void xrr_send_container_disassemble(u16 cont_id, u16 item_id,
     writer.w_u16(item_id);
     writer.w_str(itm->object().cNameSect().c_str());
     writer.w_str(tool_section ? tool_section : "");
-    peer->net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(*peer, XrrMsgType::ITEM_INTENT, writer.buf);
 
     xrr_intent_mark_inflight(item_id);
     Msg("[xrRazom][route] DISASSEMBLE intent: %s(%u) in cont=%u tool=%s",

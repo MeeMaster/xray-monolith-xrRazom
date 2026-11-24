@@ -7,7 +7,7 @@
 #include "xrr_mirror_map.h"
 #include "xrr_entity_release.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
 #include "../ai/xrr_ai_broadcast.h"
@@ -155,14 +155,14 @@ static void broadcast_world_object_spawn(XrrHost& host, CSE_Abstract* se)
 {
     XrrWriter writer;
     write_object_fields(writer, se);
-    host.net.send_rpc_world(XrrMsgType::WORLD_OBJECT_SPAWN, writer.buf);
+    xrr_send(host, XrrMsgType::WORLD_OBJECT_SPAWN, writer.buf);
 
     // Debris is born moving, so it could escape the 1 Hz proximity scan and
     // leave the peer's mirror frozen at its spawn pose.
     host.net.phys_broadcast().mark_interesting(static_cast<u16>(se->ID));
 }
 
-static void broadcast_world_object_remove(XrrHost& host, u16 object_id, XrrReach reach)
+static void broadcast_world_object_remove(XrrHost& host, u16 object_id)
 {
     // The peer releases only a local SE wearing this section.
     pcstr section = "";
@@ -173,10 +173,7 @@ static void broadcast_world_object_remove(XrrHost& host, u16 object_id, XrrReach
     XrrWriter writer;
     writer.w_u32(static_cast<u32>(object_id));
     writer.w_str(section);
-    if (reach == XrrReach::World)
-        host.net.send_rpc_world(XrrMsgType::WORLD_OBJECT_REMOVE, writer.buf);
-    else
-        host.net.send_rpc_all(XrrMsgType::WORLD_OBJECT_REMOVE, writer.buf);
+    xrr_send(host, XrrMsgType::WORLD_OBJECT_REMOVE, writer.buf);
 }
 
 static void release_local_object(u16 id)
@@ -335,7 +332,7 @@ void xrr_on_world_object_destroy(u16 object_id)
     CSE_Abstract* se = alife->objects().object(object_id, true);
     if (!xrr_is_world_object_se(se)) return;
 
-    broadcast_world_object_remove(*host, object_id, XrrReach::World);
+    broadcast_world_object_remove(*host, object_id);
 }
 
 void xrr_on_world_object_offline(u16 object_id)
@@ -359,7 +356,7 @@ void xrr_on_world_object_offline(u16 object_id)
     CSE_ALifeDynamicObject* se = alife->objects().object(object_id, true);
     if (!xrr_is_world_object_se(se) || xrr_rows_carry_root(se)) return;
 
-    broadcast_world_object_remove(*host, object_id, XrrReach::World);
+    broadcast_world_object_remove(*host, object_id);
 }
 
 // Per-frame deferred transform fixup (peer-side)

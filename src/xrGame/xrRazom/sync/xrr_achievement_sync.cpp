@@ -1,8 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_achievement_sync.h"
-#include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -45,14 +44,14 @@ void handle_join_bulk(XrrReader& rd, lua_State* L)
         Msg("[xrRazom] OnAchievementBulk: applied %u names", count);
 }
 
-void send_earned(XrrNetManager* mgr, pcstr name, HSteamNetConnection originator)
+void send_earned(pcstr name, HSteamNetConnection originator)
 {
     if (s_applying_remote_achievement) return;
     if (!name || !*name) return;
     XrrWriter writer;
     writer.w_u16(1);
     writer.w_str(name);
-    mgr->route_any_to_any(XrrMsgType::ACHIEVEMENT_EARNED, writer.buf, originator);
+    xrr_send_any(XrrMsgType::ACHIEVEMENT_EARNED, writer.buf, originator);
 }
 
 static void apply_earned(XrrReader& rd, lua_State* L, u16 count, const char* fn,
@@ -85,7 +84,7 @@ void handle_earned(XrrUp& up)
     {
         char buf[256];
         xrr_copy_strview(buf, name);
-        send_earned(&up.host.net, buf, up.conn);
+        send_earned(buf, up.conn);
     }
 
     Msg("[xrRazom] AchievementEarned: applied %u name(s) (host=%d sender=%u)",

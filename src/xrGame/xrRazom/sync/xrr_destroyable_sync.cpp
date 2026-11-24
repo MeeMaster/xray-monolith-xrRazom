@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_destroyable_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_hit_wire.h"
@@ -85,7 +85,7 @@ bool xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
     writer.w_u16(target_id);   // host-canonical by adoption
     XrrHitWire::from(hit).write(writer);
 
-    peer->net.send_to_host_reliable(XrrMsgType::PEER_DESTROYABLE_HIT, writer.buf);
+    xrr_send(*peer, XrrMsgType::PEER_DESTROYABLE_HIT, writer.buf);
     return true;
 }
 
@@ -102,7 +102,7 @@ void xrr_on_destroyable_destroyed(u16 object_id, const Fvector& hit_dir)
     XrrWriter writer;
     writer.w_u16(object_id);
     writer.w_vec3(hit_dir);
-    host->net.send_rpc_world(XrrMsgType::DESTROYABLE_DESTROY, writer.buf);
+    xrr_send(*host, XrrMsgType::DESTROYABLE_DESTROY, writer.buf);
 }
 
 void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
@@ -126,7 +126,7 @@ void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
     writer.w_u16(initiator_id);
     writer.w_vec3(pos);
     writer.w_vec3(normal);
-    host->net.send_rpc_world(XrrMsgType::EXPLOSIVE_EXPLODE, writer.buf);
+    xrr_send(*host, XrrMsgType::EXPLOSIVE_EXPLODE, writer.buf);
 }
 
 void xrr_handle_peer_destroyable_hit(XrrUp& up)
@@ -237,7 +237,7 @@ void xrr_send_join_destroyed_objects(HSteamNetConnection conn, u64 netid)
     for (u16 id : destroyed)
         writer.w_u16(id);
 
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_DESTROYED_OBJECTS, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::JOIN_DESTROYED_OBJECTS, writer.buf);
     Msg("[xrRazom] SyncJoinDestroyedObjects: %u entries -> peer %llu",
         static_cast<u32>(destroyed.size()), netid);
 }

@@ -6,7 +6,7 @@
 #include "xrr_vehicle_sync.h"
 #include "../core/xrr_perf_stats.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_host_clock.h"
 #include "../core/xrr_engine_bridge.h"
@@ -732,7 +732,7 @@ void XrrPhysBroadcast::on_host_tick(XrrHost& host, u32 dt_ms)
 
     if (eligible.empty())
     {
-        xrr_tele_host_tick(&host.net);
+        xrr_tele_host_tick(host);
         return;
     }
 
@@ -757,7 +757,7 @@ void XrrPhysBroadcast::on_host_tick(XrrHost& host, u32 dt_ms)
         if (writer.buf.size() > XRR_BULK_CHUNK_BYTES - 40)
         {
             memcpy(writer.buf.data() + count_offset, &count, 2);
-            host.net.send_rpc_all_unreliable(XrrMsgType::PHYS_STATE_BULK, writer.buf);
+            xrr_send_unreliable(host, XrrMsgType::PHYS_STATE_BULK, writer.buf);
 
             writer.buf.clear();
             writer.w_u32(now);
@@ -789,10 +789,10 @@ void XrrPhysBroadcast::on_host_tick(XrrHost& host, u32 dt_ms)
     if (count > 0)
     {
         memcpy(writer.buf.data() + count_offset, &count, 2);
-        host.net.send_rpc_all_unreliable(XrrMsgType::PHYS_STATE_BULK, writer.buf);
+        xrr_send_unreliable(host, XrrMsgType::PHYS_STATE_BULK, writer.buf);
     }
 
-    xrr_tele_host_tick(&host.net);
+    xrr_tele_host_tick(host);
 }
 
 void XrrPhysBroadcast::on_peer_tick(u32 dt_ms)
@@ -895,7 +895,7 @@ void xrr_handle_phys_impulse(XrrUp& up)
     // Relayed so other peers see a discrete kick, not a smeared state correction.
     XrrWriter writer;
     kick.write(writer);
-    up.host.net.send_rpc_all_except(up.conn, XrrMsgType::PHYS_IMPULSE, writer.buf);
+    xrr_send_except(up.host, up.conn, XrrMsgType::PHYS_IMPULSE, writer.buf);
 }
 
 void xrr_handle_phys_impulse(XrrDown& down)
@@ -912,7 +912,7 @@ static void host_on_phys_impulse(XrrHost& host, const XrrPhysImpulseWire& kick)
     host.net.phys_broadcast().mark_interesting(kick.target);
     XrrWriter writer;
     kick.write(writer);
-    host.net.send_rpc_all(XrrMsgType::PHYS_IMPULSE, writer.buf);
+    xrr_send(host, XrrMsgType::PHYS_IMPULSE, writer.buf);
 }
 
 static void peer_on_phys_impulse(XrrPeer& peer, const XrrPhysImpulseWire& kick)
@@ -920,7 +920,7 @@ static void peer_on_phys_impulse(XrrPeer& peer, const XrrPhysImpulseWire& kick)
     peer.net.phys_broadcast().mark_interesting(kick.target);
     XrrWriter writer;
     kick.write(writer);
-    peer.net.send_to_host_reliable(XrrMsgType::PHYS_IMPULSE, writer.buf);
+    xrr_send(peer, XrrMsgType::PHYS_IMPULSE, writer.buf);
 }
 
 void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,

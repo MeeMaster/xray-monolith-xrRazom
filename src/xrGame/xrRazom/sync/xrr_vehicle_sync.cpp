@@ -4,7 +4,7 @@
 #include "xrr_physics_sync.h"
 #include "xrr_mounted_gun_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_host_clock.h"
 #include "../player/xrr_peer_avatar.h"
@@ -675,8 +675,8 @@ static void send_state(XrrHost& host, u16 car_id, u8 flags,
 {
     XrrWriter& writer = s_state_writer;
     write_state(writer, car_id, Device.dwTimeGlobal, flags, pos, quat, rpm, gear);
-    if (flags & VF_EDGE) host.net.send_rpc_all(XrrMsgType::VEHICLE_STATE, writer.buf);
-    else                 host.net.send_rpc_all_unreliable(XrrMsgType::VEHICLE_STATE, writer.buf);
+    if (flags & VF_EDGE) xrr_send(host, XrrMsgType::VEHICLE_STATE, writer.buf);
+    else                 xrr_send_unreliable(host, XrrMsgType::VEHICLE_STATE, writer.buf);
 }
 
 static void send_state(XrrPeer& peer, u16 car_id, u8 flags,
@@ -684,8 +684,8 @@ static void send_state(XrrPeer& peer, u16 car_id, u8 flags,
 {
     XrrWriter& writer = s_state_writer;
     write_state(writer, car_id, Device.dwTimeGlobal, flags, pos, quat, rpm, gear);
-    if (flags & VF_EDGE) peer.net.send_to_host_reliable(XrrMsgType::VEHICLE_STATE, writer.buf);
-    else                 peer.net.send_to_host_unreliable(XrrMsgType::VEHICLE_STATE, writer.buf);
+    if (flags & VF_EDGE) xrr_send(peer, XrrMsgType::VEHICLE_STATE, writer.buf);
+    else                 xrr_send_unreliable(peer, XrrMsgType::VEHICLE_STATE, writer.buf);
 }
 
 // While the gate is active: ~30 Hz past the dead band, an unsettled sample per
@@ -768,8 +768,8 @@ static void relay_state(XrrHost& host, HSteamNetConnection sender,
     s_relay.assign(raw.begin(), raw.end());
     for (u32 i = 0; i < 4; ++i)
         s_relay[STATE_STAMP_OFFSET + i] = u8(stamp >> (8 * i));
-    if (edge) host.net.relay_raw_reliable_except(sender, s_relay);
-    else      host.net.relay_player_state_to_all_except(sender, s_relay);
+    if (edge) xrr_relay(host, sender, s_relay, XrrReach::Connected);
+    else      xrr_relay_unreliable(host, sender, s_relay, XrrReach::Connected);
 }
 
 static void host_on_state(XrrHost& host, HSteamNetConnection sender, u64 netid, const xr_vector<u8>& raw,
@@ -867,9 +867,9 @@ static void host_send_damage(XrrHost& host, HSteamNetConnection conn, CCar* car)
         writer.w_f32(kv.second.GetHealth());
 
     if (conn == k_HSteamNetConnection_Invalid)
-        host.net.send_rpc_world(XrrMsgType::VEHICLE_DAMAGE, writer.buf);
+        xrr_send(host, XrrMsgType::VEHICLE_DAMAGE, writer.buf);
     else
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_DAMAGE, writer.buf);
+        xrr_send_to_conn(conn, XrrMsgType::VEHICLE_DAMAGE, writer.buf);
 }
 
 static void apply_damage(CCar* car, float health, const xr_vector<float>& wheels, const xr_vector<float>& doors)
@@ -1039,16 +1039,16 @@ static void host_seat_send(XrrHost& host, HSteamNetConnection conn, u16 car_id, 
     XrrWriter writer;
     write_seat(writer, car_id, occupant, seat);
     if (conn == k_HSteamNetConnection_Invalid)
-        host.net.send_rpc_all(XrrMsgType::VEHICLE_SEAT, writer.buf);
+        xrr_send(host, XrrMsgType::VEHICLE_SEAT, writer.buf);
     else
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_SEAT, writer.buf);
+        xrr_send_to_conn(conn, XrrMsgType::VEHICLE_SEAT, writer.buf);
 }
 
 static void peer_seat_send(XrrPeer& peer, u16 car_id, u64 occupant, u8 seat)
 {
     XrrWriter writer;
     write_seat(writer, car_id, occupant, seat);
-    peer.net.send_to_host_reliable(XrrMsgType::VEHICLE_SEAT, writer.buf);
+    xrr_send(peer, XrrMsgType::VEHICLE_SEAT, writer.buf);
 }
 
 // Engine bridge
@@ -1492,7 +1492,7 @@ static void send_join_states(XrrHost& host, HSteamNetConnection conn)
         const u8 gear  = net_state.kinematic ? net_state.wire_gear  : car->xrr_gear();
         write_state(s_state_writer, kv.first, Device.dwTimeGlobal,
                     state | VF_SETTLED | VF_EDGE, xf.c, quat, rpm, gear);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_STATE, s_state_writer.buf);
+        xrr_send_to_conn(conn, XrrMsgType::VEHICLE_STATE, s_state_writer.buf);
         // An all.spawn or world-object copy starts undamaged on the joiner; a seeded one repeats no level.
         if (car->g_Alive()) host_send_damage(host, conn, car);
     }

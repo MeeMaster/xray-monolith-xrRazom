@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "xrr_net_level_change.h"
+#include "xrr_send.h"
 #include "xrr_world_entry.h"
 #include "xrr_time_authority.h"
 #include "../core/xrr_buf.h"
@@ -28,7 +29,7 @@
 #include "script_engine.h"
 #include <steam/isteamnetworkingsockets.h>
 
-bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+bool xrr_level_send_load_level(XrrHost& host, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
                                float x, float y, float z, float yaw, pcstr faction,
                                bool with_cut,
@@ -48,7 +49,7 @@ bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
         dest.w_f32(z);
         dest.w_u8(kind);
         dest.w_f32(yaw);
-        mgr->send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, dest.buf);
+        xrr_send_to(host, peer_netid, XrrMsgType::LOAD_LEVEL, dest.buf);
     }
     if (kind == XRR_LOAD_SAVE_LOAD_DETACH)
     {
@@ -56,16 +57,16 @@ bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
             peer_netid, level_name);
         return true;
     }
-    return xrr_level_send_world_create(mgr, peer_netid, level_name, faction, with_cut, pd, health);
+    return xrr_level_send_world_create(host, peer_netid, level_name, faction, with_cut, pd, health);
 }
 
-bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+bool xrr_level_send_world_create(XrrHost& host, u64 peer_netid, pcstr level_name,
                                  pcstr faction, bool with_cut, PeerPlayerData* pd, float health)
 {
     // Ahead of WORLD_CREATE on the same reliable stream. A transition skips it:
     // the peer's autosave already holds its world.
     if (with_cut)
-        for (const auto& info : mgr->get_player_manager()->peers())
+        for (const auto& info : host.net.get_player_manager()->peers())
             if (info.netid == peer_netid)
             {
                 if (!xrr_world_rows_send(info.conn, peer_netid))
@@ -74,7 +75,7 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
                     return false;
                 }
                 // From the cut on, world deltas reach it ahead of CLIENT_READY.
-                mgr->get_player_manager()->subscribe_world(peer_netid);
+                host.net.get_player_manager()->subscribe_world(peer_netid);
                 break;
             }
 
@@ -137,10 +138,10 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
         writer.w_u8(pd->lights);
     }
 
-    mgr->send_rpc_to(peer_netid, XrrMsgType::WORLD_CREATE, writer.buf);
+    xrr_send_to(host, peer_netid, XrrMsgType::WORLD_CREATE, writer.buf);
 
     // Same reliable stream, so the peer has the snapshot before it boots.
-    for (const auto& info : mgr->get_player_manager()->peers())
+    for (const auto& info : host.net.get_player_manager()->peers())
         if (info.netid == peer_netid)
         {
             xrr_send_actor_snapshot(info.conn, peer_netid, ai().script_engine().lua());
@@ -180,7 +181,7 @@ bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& lease, u64& host_
     return rd.ok;
 }
 
-void xrr_level_send_show_start(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+void xrr_level_send_show_start(XrrHost& host, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
                                float x, float y, float z, u8 game_mode_flags, u8 eco_tier)
 {
@@ -193,7 +194,7 @@ void xrr_level_send_show_start(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
     writer.w_f32(z);
     writer.w_u8(game_mode_flags);
     writer.w_u8(eco_tier);
-    mgr->send_rpc_to(peer_netid, XrrMsgType::SHOW_START, writer.buf);
+    xrr_send_to(host, peer_netid, XrrMsgType::SHOW_START, writer.buf);
     Msg("[xrRazom] Sent SHOW_START to peer %llu: level=%s game_mode_flags=0x%02X eco_tier=%u",
         peer_netid, level_name, game_mode_flags, eco_tier);
 }
@@ -227,7 +228,7 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
     writer.w_u8(active_slot);
     writer.w_s32(inv_owner ? inv_owner->Reputation() : 0);
     writer.w_s32(inv_owner ? inv_owner->Rank()       : 0);
-    send_to_host_reliable(XrrMsgType::CLIENT_READY, writer.buf);
+    xrr_send(m_peer_ctx, XrrMsgType::CLIENT_READY, writer.buf);
     Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f) lvid=%u gvid=%u weapon=%s slot=%u",
         visual, faction, x, y, z, lvid, gvid, weapon_section.c_str(), active_slot);
 }

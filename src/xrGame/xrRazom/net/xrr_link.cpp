@@ -365,14 +365,14 @@ int XrrLink::receive_peer(SteamNetworkingMessage_t** out, int max)
 
 // Send
 
-void XrrLink::send_to_host(bool reliable, XrrMsgType type, const xr_vector<u8>& payload)
+bool XrrLink::send_to_host(bool reliable, XrrMsgType type, const xr_vector<u8>& payload)
 {
-    if (!m_client.is_connected()) return;
+    if (!m_client.is_connected()) return false;
 
     if (reliable)
-        XrrRpcDispatcher::send_reliable(m_client.connection(), type, payload);
-    else
-        XrrRpcDispatcher::send_unreliable(m_client.connection(), type, payload);
+        return XrrRpcDispatcher::send_reliable(m_client.connection(), type, payload);
+    XrrRpcDispatcher::send_unreliable(m_client.connection(), type, payload);
+    return true;
 }
 
 EResult XrrLink::send_raw(HSteamNetConnection conn, const xr_vector<u8>& packet, bool reliable)

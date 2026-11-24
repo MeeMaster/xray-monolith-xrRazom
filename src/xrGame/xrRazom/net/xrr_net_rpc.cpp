@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "../core/xrr_lua_call.h"
 #include "xrr_net_rpc.h"
+#include "xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_perf_stats.h"
 #include "../core/xrr_engine_bridge.h"
@@ -75,7 +76,7 @@ int g_xrr_rpc_stats = 0;
 
 // Slot-table self-checks
 
-#define XRR_MSG(name, jf, dir, short_name) short_name,
+#define XRR_MSG(name, jf, dir, reach, short_name) short_name,
 static constexpr const char* k_all_shorts[] = {
 #include "xrr_msg_table.h"
 };
@@ -113,10 +114,11 @@ static constexpr u32 xrr_msg_fnv1a(const char* text, u32 hash)
 
 // jf too: builds differing only in it would drain a message on opposite sides of
 // the peer's first-update gate. dir too: the dispatcher judges arrivals by it.
+// reach too: a host and a peer must agree on who a fan-out goes to.
 static constexpr u32 xrr_msg_table_hash()
 {
     u32 hash = 2166136261u;
-#define XRR_MSG(name, jf, dir, short_name) hash = xrr_msg_fnv1a((jf) ? #name "+" : #name, hash); hash = xrr_msg_fnv1a(#dir, hash);
+#define XRR_MSG(name, jf, dir, reach, short_name) hash = xrr_msg_fnv1a((jf) ? #name "+" : #name, hash); hash = xrr_msg_fnv1a(#dir, hash); hash = xrr_msg_fnv1a(#reach, hash);
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return hash;
@@ -130,7 +132,7 @@ static const char* xrr_msg_type_name(u8 type_byte)
 {
     switch (static_cast<XrrMsgType>(type_byte))
     {
-#define XRR_MSG(name, jf, dir, short_name) case XrrMsgType::name: return short_name;
+#define XRR_MSG(name, jf, dir, reach, short_name) case XrrMsgType::name: return short_name;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     default: return "UNKNOWN";
@@ -144,13 +146,34 @@ static constexpr XrrDirTable xrr_make_dir_table()
 {
     XrrDirTable table = {};
     for (XrrDir& entry : table.by_type) entry = XrrDir::ANY;
-#define XRR_MSG(name, jf, dir, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = XrrDir::dir;
+#define XRR_MSG(name, jf, dir, reach, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = XrrDir::dir;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return table;
 }
 
 static constexpr XrrDirTable k_msg_dir = xrr_make_dir_table();
+
+// A byte past the last row reads as None, so a fan-out of it sends nothing.
+struct XrrReachTable { XrrReach by_type[256]; };
+
+static constexpr XrrReachTable xrr_make_reach_table()
+{
+    constexpr XrrReach READY     = XrrReach::Ready;
+    constexpr XrrReach WORLD     = XrrReach::World;
+    constexpr XrrReach CONNECTED = XrrReach::Connected;
+    constexpr XrrReach NONE      = XrrReach::None;
+    XrrReachTable table = {};
+    for (XrrReach& entry : table.by_type) entry = NONE;
+#define XRR_MSG(name, jf, dir, reach, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = reach;
+#include "xrr_msg_table.h"
+#undef XRR_MSG
+    return table;
+}
+
+static constexpr XrrReachTable k_msg_reach = xrr_make_reach_table();
+
+XrrReach xrr_msg_reach(XrrMsgType type) { return k_msg_reach.by_type[static_cast<u8>(type)]; }
 
 struct XrrRpcStats
 {
@@ -699,7 +722,7 @@ static void host_give_item(XrrUp& up)
     writer.w_u64(target_netid);
     writer.w_str(sender_nick.c_str());
     snap.write(writer);
-    net.send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send_to(up.host, target_netid, XrrMsgType::ITEM_INTENT, writer.buf);
     Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s id=%u (transferred)",
         sender_netid, target_netid, snap.section.c_str(), snap.item_id);
 }
@@ -1117,7 +1140,7 @@ struct XrrJoinFlowTable { bool by_type[256]; };
 static constexpr XrrJoinFlowTable xrr_make_join_flow_table()
 {
     XrrJoinFlowTable table = {};
-#define XRR_MSG(name, jf, dir, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = (jf) != 0;
+#define XRR_MSG(name, jf, dir, reach, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = (jf) != 0;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return table;

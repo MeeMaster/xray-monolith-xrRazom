@@ -4,7 +4,6 @@
 struct XrrReader;
 struct XrrUp;
 struct XrrDown;
-class XrrNetManager;
 struct lua_State;
 struct PeerPlayerData;
 struct XrrHost;
@@ -20,7 +19,7 @@ struct XrrPeer;
 void xrr_handle_peer_progress(XrrUp& up);
 void xrr_handle_peer_progress(XrrDown& down);
 
-void xrr_send_peer_progress_restore(XrrNetManager* mgr, u64 peer_netid, s32 rank, s32 rep,
+void xrr_send_peer_progress_restore(XrrHost& host, u64 peer_netid, s32 rank, s32 rep,
                                     u32 money);
 
 // ~0.5 s poll.
@@ -41,7 +40,7 @@ void xrr_absorb_proxy_progress_drift(u16 proxy_id, PeerPlayerData& pd);
 // applies it with a SET (never increments), so it can't re-award rank/rep.
 void xrr_handle_peer_stats(XrrUp& up);
 void xrr_handle_peer_stats(XrrDown& down);
-void xrr_send_peer_stats_restore(XrrNetManager* mgr, u64 peer_netid, pcstr blob);
+void xrr_send_peer_stats_restore(XrrHost& host, u64 peer_netid, pcstr blob);
 
 // Lua pushes the freshly serialized blob (~1 s, plus a final flush on level
 // change); this owns the arming and change gate.
@@ -50,7 +49,7 @@ void xrr_peer_stats_set(pcstr blob);
 // Survival condition (satiety/thirst/sleep).
 void xrr_handle_peer_condition(XrrUp& up);
 void xrr_handle_peer_condition(XrrDown& down);
-void xrr_send_peer_condition_restore(XrrNetManager* mgr, u64 peer_netid, pcstr blob);
+void xrr_send_peer_condition_restore(XrrHost& host, u64 peer_netid, pcstr blob);
 
 void xrr_peer_condition_set(pcstr blob);
 
@@ -68,8 +67,8 @@ constexpr u32 XRR_PEER_VAR_COUNT_MAX = 32;
 void xrr_handle_peer_var(XrrUp& up);
 void xrr_handle_peer_var(XrrDown& down);
 
-void xrr_send_peer_var_set(XrrNetManager* mgr, pcstr key, pcstr value);
-void xrr_send_peer_var_push(XrrNetManager* mgr, u64 peer_netid, pcstr key, pcstr value);
+void xrr_send_peer_var_set(XrrPeer& peer, pcstr key, pcstr value);
+void xrr_send_peer_var_push(XrrHost& host, u64 peer_netid, pcstr key, pcstr value);
 
 // This machine's own vars. On a peer, seeded by the host's restore push and
 // updated on every set. Session state: cleared when the session ends.

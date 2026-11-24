@@ -8,6 +8,7 @@
 #include "xrr_item_facts_host.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
 #include "../core/xrr_item_wire.h"
@@ -302,7 +303,7 @@ static void peer_request_trader_stock(XrrPeer& peer, u16 npc_id)
     writer.w_u8(static_cast<u8>(XrrSnapKind::Npc));
     // The caller's id, not the pending lock's: a lock can be re-pointed mid-request.
     writer.w_u32(npc_id);
-    peer.net.send_to_host_reliable(XrrMsgType::CONTAINER_OPEN, writer.buf);
+    xrr_send(peer, XrrMsgType::CONTAINER_OPEN, writer.buf);
 }
 
 static void peer_send_trade_intent(XrrPeer& peer, u8 intent, u32 npc_host_id,
@@ -312,7 +313,7 @@ static void peer_send_trade_intent(XrrPeer& peer, u8 intent, u32 npc_host_id,
     writer.w_u8(intent);
     writer.w_u32(npc_host_id);
     snap.write(writer);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 void xrr_send_trader_buy(u32 npc_host_id, const XrrItemSnapshot& snap)

@@ -183,6 +183,9 @@
     <ClCompile Include="net\xrr_net_script.cpp">
       <Filter>net</Filter>
     </ClCompile>
+    <ClCompile Include="net\xrr_send.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
     <ClCompile Include="net\xrr_net_sockets.cpp">
       <Filter>net</Filter>
     </ClCompile>
@@ -199,6 +202,9 @@
       <Filter>net</Filter>
     </ClInclude>
     <ClInclude Include="net\xrr_link.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_send.h">
       <Filter>net</Filter>
     </ClInclude>
     <ClInclude Include="net\xrr_host_transition.h">

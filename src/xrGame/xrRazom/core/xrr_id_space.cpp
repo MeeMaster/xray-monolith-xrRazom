@@ -13,6 +13,7 @@
 
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../player/xrr_player_manager.h"
 #include "../sync/xrr_possession.h"
@@ -178,8 +179,8 @@ static void host_mint_into_lease(u64 netid, HostLease& lease, u32 count,
                                  xr_vector<u16>* out_ids = nullptr)
 {
     xrServer* srv = xrr_server();
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!srv || !mgr) return;
+    XrrHost* host = xrr_host();
+    if (!srv || !host) return;
 
     const u32 capacity = host_free_id_count(*srv);
     const u32 grant_count = std::min(count, capacity);
@@ -206,7 +207,7 @@ static void host_mint_into_lease(u64 netid, HostLease& lease, u32 count,
     }
 
     if (!out_ids)
-        mgr->send_rpc_to(netid, XrrMsgType::ID_LEASE_GRANT, writer.buf);
+        xrr_send_to(*host, netid, XrrMsgType::ID_LEASE_GRANT, writer.buf);
     Msg("[xrRazom][idspace] lease: %s %u ids [%u..%u] to peer %llu (outstanding %u)",
         out_ids ? "minted inline" : "granted", grant_count, u32(batch_min), u32(batch_max),
         netid, (u32)lease.ids.size());
@@ -566,7 +567,7 @@ u16 xrr_lease_draw()
         XrrWriter writer;
         writer.w_u64(peer->net.get_my_snetid());
         writer.w_u16(wanted);
-        peer->net.send_to_host_reliable(XrrMsgType::ID_LEASE_REFILL, writer.buf);
+        xrr_send(*peer, XrrMsgType::ID_LEASE_REFILL, writer.buf);
         Msg("[xrRazom][idspace] lease pool low (%u) — refill of %u requested",
             (u32)s_peer_pool.size(), u32(wanted));
     }

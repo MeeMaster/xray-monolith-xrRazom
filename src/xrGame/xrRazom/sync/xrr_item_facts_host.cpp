@@ -11,7 +11,7 @@
 #include "../core/xrr_id_space.h"
 #include "../core/xrr_item_wire.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "Level.h"
 #include "GameObject.h"
 #include "Inventory_item.h"
@@ -248,10 +248,7 @@ static void send_item_fact(XrrHost& host, XrrMsgType type, const xr_vector<u8>& 
 {
     const HSteamNetConnection skip = exclude_conn ? static_cast<HSteamNetConnection>(exclude_conn)
                                                   : k_HSteamNetConnection_Invalid;
-    if (reach == XrrReach::World)
-        host.net.send_rpc_world(type, buf, skip);
-    else
-        host.net.send_rpc_all_except(skip, type, buf);
+    xrr_send_reach(host, reach, type, buf, skip);
 }
 
 // parent 0xFFFF = free-standing in the world.
@@ -283,7 +280,7 @@ static void send_item_spawn_to_owner(XrrHost& host, CSE_Abstract* se, u16 avatar
 
     XrrWriter writer;
     xrr_write_item_spawn(writer, se, XRR_PARENT_OWN_ACTOR);
-    host.net.send_rpc_to(netid, XrrMsgType::ITEM_SPAWN, writer.buf);
+    xrr_send_to(host, netid, XrrMsgType::ITEM_SPAWN, writer.buf);
 }
 
 void xrr_send_unrowed_children_to(u64 netid, u16 holder_id)
@@ -304,7 +301,7 @@ void xrr_send_unrowed_children_to(u64 netid, u16 holder_id)
 
         XrrWriter writer;
         xrr_write_item_spawn(writer, se, holder_id);
-        host->net.send_rpc_to(netid, XrrMsgType::ITEM_SPAWN, writer.buf);
+        xrr_send_to(*host, netid, XrrMsgType::ITEM_SPAWN, writer.buf);
     }
 }
 
@@ -353,7 +350,7 @@ static void broadcast_item_move(XrrHost& host, u16 item_id, u16 new_parent)
         // A copy: ready_conns hands out a scratch buffer no send may outlive.
         const xr_vector<HSteamNetConnection> conns = host.net.ready_conns(skip, XrrReach::World);
         for (HSteamNetConnection conn : conns)
-            host.net.send_rpc_world_to_conn(conn, XrrMsgType::ITEM_MOVE,
+            xrr_send_world_to_conn(host, conn, XrrMsgType::ITEM_MOVE,
                 static_cast<u32>(conn) == owner_conn ? self_buf : other_buf);
         return;
     }
@@ -398,8 +395,8 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
         const u16 dest = parent == 0 ? XRR_PARENT_HOST_ACTOR
                        : (parent != u16(-1) && avatar_owner_conn(*host, parent) == sender_conn) ? XRR_ITEM_DEST_SELF
                        : parent;
-        host->net.send_rpc_to_conn(conn, XrrMsgType::ITEM_MOVE,
-                              item_move_payload(item_id, dest, item_placement(item_id)));
+        xrr_send_to_conn(conn, XrrMsgType::ITEM_MOVE,
+                         item_move_payload(item_id, dest, item_placement(item_id)));
         Msg("![xrRazom][possess] %s: id %u (%s) is at parent %d on the host — restated to the sender",
             seam, item_id, wire_section, int(parent));
         return dest == XRR_ITEM_DEST_SELF;
@@ -408,7 +405,7 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
     XrrWriter writer;
     writer.w_u16(item_id);
     writer.w_u8(XRR_ITEM_REMOVE_RETIRE);
-    host->net.send_rpc_to_conn(conn, XrrMsgType::ITEM_REMOVE, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::ITEM_REMOVE, writer.buf);
     Msg("![xrRazom][possess] %s: id %u (%s) is %s on the host — the sender's copy retired",
         seam, item_id, wire_section ? wire_section : "?",
         se ? se->s_name.c_str() : "absent");
@@ -437,8 +434,7 @@ void xrr_put_back_item_to_sender(const XrrItemSnapshot& snap, u32 sender_conn, p
     snap.write(writer);
     writer.w_u16(XRR_PARENT_OWN_ACTOR);
     XrrItemPlacement().write(writer);
-    host->net.send_rpc_to_conn(static_cast<HSteamNetConnection>(sender_conn),
-                               XrrMsgType::ITEM_SPAWN, writer.buf);
+    xrr_send_to_conn(static_cast<HSteamNetConnection>(sender_conn), XrrMsgType::ITEM_SPAWN, writer.buf);
     Msg("![xrRazom][possess] %s: id %u (%s) is still in the sender's avatar on the host — "
         "put back to the sender", seam, snap.item_id, snap.section.c_str());
 }

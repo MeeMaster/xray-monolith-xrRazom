@@ -5,7 +5,7 @@
 struct XrrReader;
 struct XrrWriter;
 struct XrrUp;
-class  XrrNetManager;
+struct XrrPeer;
 
 // Intra-level teleport sync. The patched xr_effects.teleport_actor routes its
 // locally resolved move through the host; only xrr_teleport_apply_filtered moves
@@ -30,8 +30,8 @@ struct XrrTeleportWire
 void xrr_teleport_send_all(const Fvector& dest, float heading,
                            bool has_dir, const Fvector& origin, u16 gvid);
 
-// Peer: forwards to the host and does not move locally.
-void xrr_teleport_send_request(XrrNetManager* mgr, const Fvector& dest, float heading,
+// Forwards to the host and does not move locally.
+void xrr_teleport_send_request(XrrPeer& peer, const Fvector& dest, float heading,
                                bool has_dir, const Fvector& origin, u16 gvid);
 
 // Host: sync teleport and its radius are the host's session rules. While the host's own

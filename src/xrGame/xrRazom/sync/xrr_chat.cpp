@@ -8,6 +8,7 @@
 #include "../core/xrr_lifetime.h"
 #include "../core/xrr_lua_call.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 
 #include "ai_space.h"
 #include "script_engine.h"
@@ -93,9 +94,9 @@ void xrr_chat_send(const char* text)
     writer.w_str(nick);
     writer.w_str(clamped);
     if (host)
-        host->net.send_rpc_all(XrrMsgType::PLAYER_CHAT, writer.buf);
+        xrr_send(*host, XrrMsgType::PLAYER_CHAT, writer.buf);
     else
-        peer->net.send_to_host_reliable(XrrMsgType::PLAYER_CHAT, writer.buf);
+        xrr_send(*peer, XrrMsgType::PLAYER_CHAT, writer.buf);
 }
 
 bool xrr_chat_apply_wire(XrrReader& rd)

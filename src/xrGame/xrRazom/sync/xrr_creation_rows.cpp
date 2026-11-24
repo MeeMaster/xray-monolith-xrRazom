@@ -10,7 +10,7 @@
 #include "xrr_possession.h"
 #include "xrr_online_bulk.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_item_wire.h"
 #include "../core/xrr_engine_bridge.h"
@@ -57,12 +57,6 @@ namespace
         u32 second = 0;
     };
     DrainStats s_stats;
-
-    XrrNetManager* host_session()
-    {
-        XrrHost* host = xrr_host();
-        return host ? &host->net : nullptr;
-    }
 
     // Climbs through ancestors created in the same pass, so a box and its contents go
     // as one subtree.
@@ -130,7 +124,7 @@ namespace
         XrrWriter body;
         u16       entries = 0;
 
-        void flush(XrrNetManager* mgr)
+        void flush(XrrHost& host)
         {
             if (!entries) return;
             XrrWriter writer;
@@ -138,13 +132,13 @@ namespace
             writer.w_u16(entries);
             writer.buf.insert(writer.buf.end(), body.buf.begin(), body.buf.end());
             // A peer not yet cut gets these in its cut.
-            mgr->send_rpc_world(XrrMsgType::WORLD_FIXTURE, writer.buf);
+            xrr_send(host, XrrMsgType::WORLD_FIXTURE, writer.buf);
             body.buf.clear();
             entries = 0;
         }
     };
 
-    void send_single(XrrNetManager* mgr, const XrrWriter& entry, u32 exclude_conn)
+    void send_single(XrrHost& host, const XrrWriter& entry, u32 exclude_conn)
     {
         XrrWriter writer;
         writer.w_u16(XRR_FIXTURE_DELTA);
@@ -152,7 +146,7 @@ namespace
         writer.buf.insert(writer.buf.end(), entry.buf.begin(), entry.buf.end());
         const HSteamNetConnection skip = exclude_conn ? static_cast<HSteamNetConnection>(exclude_conn)
                                                       : k_HSteamNetConnection_Invalid;
-        mgr->send_rpc_world(XrrMsgType::WORLD_FIXTURE, writer.buf, skip);
+        xrr_send_except(host, skip, XrrMsgType::WORLD_FIXTURE, writer.buf);
     }
 
     void log_stats_once_a_second()
@@ -175,8 +169,8 @@ void xrr_on_alife_object_added(u16 id)
 {
     xrr_task_shadow_on_added(id);
 
-    XrrNetManager* mgr = host_session();
-    if (!mgr || !mgr->has_active_peers()) return;
+    XrrHost* host = xrr_host();
+    if (!host || !host->net.has_active_peers()) return;
     const CALifeSimulator* alife = ai().get_alife();
     CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
     if (se)
@@ -230,15 +224,15 @@ void xrr_creation_rows_host_tick()
     xr_vector<PendingCreation>& pending = s_host_world->pending;
     if (pending.empty()) return;
 
-    XrrNetManager* mgr = host_session();
+    XrrHost* host = xrr_host();
     const CALifeSimulator* alife = ai().get_alife();
-    if (!mgr || !mgr->has_active_peers() || !alife || !g_pGameLevel)
+    if (!host || !host->net.has_active_peers() || !alife || !g_pGameLevel)
     {
         pending.clear();
         return;
     }
     // A peer between connect and its cut gets these in the cut.
-    if (mgr->ready_conns(k_HSteamNetConnection_Invalid, XrrReach::World).empty())
+    if (host->net.ready_conns(k_HSteamNetConnection_Invalid, XrrReach::World).empty())
     {
         pending.clear();
         return;
@@ -272,11 +266,11 @@ void xrr_creation_rows_host_tick()
         if (!entry_fits(entry, top)) continue;
 
         if (exclude_conn)
-            send_single(mgr, entry, exclude_conn);
+            send_single(*host, entry, exclude_conn);
         else
         {
             if (batch.body.buf.size() + entry.buf.size() > BATCH_BYTES)
-                batch.flush(mgr);
+                batch.flush(*host);
             batch.body.buf.insert(batch.body.buf.end(), entry.buf.begin(), entry.buf.end());
             ++batch.entries;
         }
@@ -284,7 +278,7 @@ void xrr_creation_rows_host_tick()
         s_stats.rows  += rows;
         s_stats.bytes += u32(entry.buf.size());
     }
-    batch.flush(mgr);
+    batch.flush(*host);
     s_stats.roots += roots;
 
     pending.erase(pending.begin(), pending.begin() + i);

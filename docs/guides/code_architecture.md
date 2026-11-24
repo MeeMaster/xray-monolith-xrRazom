@@ -13,8 +13,8 @@ Paths are relative to `src/xrGame/xrRazom/` unless stated otherwise.
 **In short:** the engine sees one flat header of free functions. Behind it, each replicated domain is a
 module of free functions that holds its own state, its reader and its writers. `XrrNetManager` is only
 the glue: a process-lifetime composition root that owns the shared sub-objects, the session
-sequencer that runs `update()` and `end_session()`, and the routing primitives every writer sends
-through. State that lives through a lifecycle is split by role, not by layer: `XrrLink` for the socket
+sequencer that runs `update()` and `end_session()`, and the connection lists the sends in
+`net/xrr_send.h` fan out over. State that lives through a lifecycle is split by role, not by layer: `XrrLink` for the socket
 thread, `XrrHostTransition` for the host's level change, and `XrrWorldEntry` for a peer's entry into a
 world. The inbound path is a chain of plain switches, not a registry.
 
@@ -27,7 +27,7 @@ world. The inbound path is a chain of plain switches, not a registry.
 - [XrrNetManager](#xrrnetmanager)
 - [Outside the manager](#outside-the-manager)
 - [State lifetimes](#state-lifetimes)
-- [Routing primitives](#routing-primitives)
+- [The sends](#the-sends)
 - [Adding a message](#adding-a-message)
 - [Writers beside readers](#writers-beside-readers)
 - [Inbound dispatch](#inbound-dispatch)
@@ -50,8 +50,8 @@ One line per folder; `ls` it for the current files. The named files are the anch
   (every `xrr_*` console command, registered from the engine's `CCC_RegisterCommands`).
 - **bridge/**: the bridge's declarations, one `xrr_bridge_<area>.h` per area (`core` predicates,
   `creatures`, `world`, `items`, `social`, `session`, `player`, `vehicles`), each includable alone after `stdafx.h`.
-- **net/**: transport and RPC. `xrr_msg_table.h` (one row per message), `xrr_net_rpc.h` (`XrrMsgType`,
-  `XrrDir`, `XrrRpcDispatcher`; a message's payload enums are in its domain's header, the shared ones in
+- **net/**: transport and RPC. `xrr_msg_table.h` (one row per message), `xrr_send.*` (every send,
+  [the sends](#the-sends)), `xrr_net_rpc.h` (`XrrMsgType`, `XrrDir`, `XrrReach`, `XrrRpcDispatcher`; a message's payload enums are in its domain's header, the shared ones in
   `ai/xrr_ai_flags.h`, `core/xrr_item_wire.h` and `core/xrr_id_space.h`, none of which includes the
   transport), `xrr_net_rpc.cpp` (the `dispatch_typed` chain and the residual
   handlers), `xrr_net_manager.*` (`XrrNetManager`), `xrr_transport.*` (the Steam SDK or standalone GNS),
@@ -180,7 +180,9 @@ joins that thread before any sibling dies. The dummy registry cannot add or remo
 `register_player_dummy` / `release_player_dummy` are its only writers (`friend class XrrNetManager` in
 `player/xrr_player_dummy_registry.h`), because they also keep the mirror registry, map markers and the
 wounded set in step. `m_rpc` and `m_link` stay private; the few outside needs go through named forwards
-(`poll_boot_message`, `requeue_superseded_boot`, `close_peer_conn`), each commented with the reason.
+(`poll_boot_message`, `requeue_superseded_boot`, `close_peer_conn`), each commented with the reason, and
+`link()`, which hands `m_link` to the sends in `net/xrr_send.cpp` for the peer's link to the host and the
+raw relay path.
 
 **Its own state** is a handful of session flags (`m_is_host`, `m_game_loaded`, `m_live_sent`,
 `m_host_directed_level_change`, `m_peer_chain_window`, the save/load cooldown), the actor-shot
@@ -417,36 +419,50 @@ the task shadows) never race a reset. One path is unproven †: a silent level c
 `M_CHANGE_LEVEL` from `shedule_Update` would run `on_host_level_change`, and its `end_level`, on the game
 thread ([code_issues_to_revalidate.md](../plans/code_issues_to_revalidate.md#session-join-transitions-and-saves)).
 
-## Routing primitives
+## The sends
 
-The manager's public send surface (block "Routing primitives" in the header), which every writer uses.
+`net/xrr_send.{h,cpp}`: free functions overloaded on the role types `XrrHost` / `XrrPeer`
+(`core/xrr_roles.h`), which every writer sends through †. The role picks the direction: a peer's send goes
+up to the host, a host's fans out to peers. There is no send class and no virtual call; the compiler picks
+by the argument's type.
 
-**Reach** is a typed tier, `enum class XrrReach { Ready, World, Connected }`:
+**Reach** is a typed tier, `enum class XrrReach { Ready, World, Connected, None }` (`net/xrr_net_rpc.h`),
+and every row of [the message table](#the-message-table) declares one, read through `xrr_msg_reach`:
 
-- `Ready`: peers past `CLIENT_READY`.
+- `Ready`: peers past `CLIENT_READY`. A joining peer must not get deltas ahead of its bulk.
 - `World`: adds peers that hold a row-built world but are not ready yet.
-- `Connected`: adds every peer still joining.
+- `Connected`: adds every peer still joining; only for handlers that tolerate arriving mid-join.
+- `None`: a type the host never fans out. A fan-out of one sends nothing, returns false and logs
+  `![xrRazom][RPC] fan-out of msg 0x%02X, whose row declares no reach — not sent` once per type.
 
-`ready_conns(exclude, reach)` lists the connections. It returns a main-thread scratch buffer that the next
-call overwrites, so never hold it across a nested send.
+Every reach skips a departing peer. `XrrNetManager::ready_conns(exclude, reach)` lists the connections. It
+returns a main-thread scratch buffer that the next call overwrites, so never hold it across a nested send.
 
-| Primitive | Reach and behaviour |
+| Function | Reach and behaviour |
 |---|---|
-| `send_rpc_all`, `send_rpc_all_except`, `send_rpc_all_unreliable` | Ready. A joining peer must not get deltas ahead of its bulk |
-| `send_rpc_all_incl_joining` | Connected; only for handlers that tolerate arriving mid-join |
-| `send_rpc_world`, `send_rpc_world_to_conn` | World. A failed send to a world-subscribed, not-ready peer closes it, because its row-built world has nothing that would repair the lost delta |
-| `send_rpc_to`, `send_rpc_to_conn`, `send_rpc_to_conn_unreliable` | one peer |
-| `send_to_host_reliable`, `send_to_host_unreliable` | peer → host through `XrrLink::send_to_host`, which delegates to the dispatcher's send, so peer → host traffic is in the RPC-out stats |
-| `send_up_or_fanout` | host `send_rpc_all`, peer sends up |
-| `route_any_to_any` | host fans out excluding the originator (Ready, or Connected with `include_joining`), peer sends up. This and `send_up_or_fanout` reach the host through `send_to_host_reliable`, so there is one peer → host lane |
-| `relay_player_state_to_all_except` | always Connected |
-| `relay_raw_reliable_except` | Connected by default; with `World` it closes a not-ready peer whose send failed, like `send_rpc_world` |
+| `xrr_send(peer, …)`, `xrr_send_unreliable(peer, …)` | up to the host through `XrrLink::send_to_host`, which delegates to the dispatcher's send, so peer → host traffic is in the RPC-out stats |
+| `xrr_send(host, …)`, `xrr_send_except(host, exclude, …)`, `xrr_send_unreliable(host, …)` | the row's reach. A `World` row goes out per connection through `xrr_send_world_to_conn` |
+| `xrr_send_reach(host, reach, …, exclude)` | a reach the call states, only for a site that narrows the row's per call: `send_item_fact` (`sync/xrr_item_facts_host.cpp`), where `ITEM_STATE` goes Ready or World per object (`item_state_reach`) |
+| `xrr_send_world_to_conn(host, conn, …)` | one connection of a World fan-out, for a caller that varies the payload per peer. A failed send to a world-subscribed, not-ready peer closes it (`ui_xrr_session_lost_during_load`) and clears its subscription, because its row-built world has nothing that would repair the lost delta |
+| `xrr_send_to(host, netid, …)` | one peer; a netid with no connection is logged and dropped |
+| `xrr_send_to_conn(conn, …)`, `xrr_send_to_conn_unreliable(conn, …, no_nagle)` | one connection, with no role: the join bulk, the rows cut and the replies to one request hold only a connection |
+| `xrr_send_any(…, originator)` | for a writer both roles call: hosting, the row's reach except the originator; as a peer, up; with neither role, nothing |
+| `xrr_relay(host, exclude, raw, reach)`, `xrr_relay_unreliable(host, exclude, raw, reach)` | forward an already-framed packet through `XrrLink::send_raw`, which bypasses the RPC-out stats because the packet was counted on its way in. The reach is the call's, not the row's (below). With `World`, a failed reliable relay closes a not-ready peer, as `xrr_send_world_to_conn` does |
 
-Both relays forward an already-framed packet through `XrrLink::send_raw`, which bypasses the stats because
-the packet was counted on its way in.
+**Every reliable send returns `bool`**: false when any recipient's send failed, when a peer has no link,
+or when the row declares no reach. A fan-out that finds no recipient returns true. The unreliable sends
+and the relays return nothing.
 
-`XrrRpcDispatcher::send_reliable` / `send_unreliable` are static, so a writer can send without the manager
-(`xrr_send_hello`, `net/xrr_net_handshake.cpp`, does).
+**The relays keep an explicit reach.** Fourteen types still go to Ready peers when the host sends its own
+copy and to Connected peers when it relays another peer's: thirteen player types (`PLAYER_STATE`,
+`PLAYER_CHAT`, `VEHICLE_STATE`, …) and `DETECTOR_BEEP`, whose up handler loops the peers itself. The
+row holds the host fan-out's reach, so a relay that read it would stop reaching joining peers. Until each
+type's two paths agree on one value, the relay passes its own
+([xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#2-the-envelope-f1)).
+
+Two sends call the static `XrrRpcDispatcher::send_reliable` / `broadcast_reliable` directly, because no
+role fits them: `xrr_send_hello` (`net/xrr_net_handshake.cpp`) runs on the poll thread before a role
+exists, and `notify_and_close_peer_links` sends `SESSION_RESET` to every peer, departing ones included.
 
 ## Adding a message
 
@@ -464,13 +480,19 @@ design the one message that covers the class, and state that design before addin
 **A new message is four symmetric changes:**
 
 1. **The row.** One line in `net/xrr_msg_table.h`, filed in its section: the name, the join-flow flag, the
-   direction (`UP`, `DOWN` or `ANY`, from the primitives its writers send through), the short log name, a
-   comment. The enum, the RPC-stats name, the join-flow set and the direction table are generated from it,
-   so this is the only place a slot is declared ([the message table](#the-message-table)).
-2. **The writer.** A free function in the message's owning domain module,
-   `void xrr_<domain>_<verb>(XrrNetManager* mgr, …)` (`xrr_send_<domain>_*` is equally established),
-   declared in that module's header and sending through `mgr->send_rpc_*()` / `mgr->send_to_host_*()`.
-   It must not share a name with a bridge entry point: a bridge function and an implementation of the
+   direction (`UP`, `DOWN` or `ANY`, from the roles its writers send as), the reach, the short log name, a
+   comment. The enum, the RPC-stats name, the join-flow set and the direction and reach tables are
+   generated from it, so this is the only place a slot is declared ([the message table](#the-message-table)).
+   The reach is who a host fan-out of the type goes to ([the sends](#the-sends)): `READY` for a delta a
+   joining peer must not get ahead of its bulk, which is most types; `WORLD` for a world fact a peer
+   holding a row-built world must get before it is ready; `CONNECTED` only where the handler tolerates
+   arriving mid-join; `NONE` for a type the host never fans out, so every `UP` row, a reply to one peer and
+   a join-bulk type.
+2. **The writer.** A free function in the message's owning domain module, `void xrr_<domain>_<verb>(XrrHost&
+   host, …)` or `(XrrPeer& peer, …)` for the role that sends it (`xrr_send_<domain>_*` is equally
+   established), declared in that module's header and sending through the `xrr_send*` functions of
+   `net/xrr_send.h`. A reply to one connection takes the connection instead of a role, and a writer both
+   roles call takes neither and sends through `xrr_send_any`. It must not share a name with a bridge entry point: a bridge function and an implementation of the
    same name in one TU form an overload set, which is how `xrr_send_*` / `xrr_relay_*` / `xrr_on_*` names
    go wrong. It goes on `XrrNetManager` only if it must touch manager-private state, and its declaration
    comment names that state; adding a public accessor so it can leave does not count.
@@ -482,8 +504,8 @@ design the one message that covers the class, and state that design before addin
    `xrr_net_server.script` (host side).
 
 **Payloads** are written and read with `XrrWriter` / `XrrReader` (`core/xrr_buf.h`).
-`XrrRpcDispatcher::send_reliable` / `send_unreliable` prepend the `XrrMsgType` byte, so the payload
-never contains it. The `netproto-reviewer` agent in `.claude/agents/` checks the four pieces against each
+The dispatcher's send under every `xrr_send*` prepends the `XrrMsgType` byte, so the payload never
+contains it. The `netproto-reviewer` agent in `.claude/agents/` checks the four pieces against each
 other.
 
 ## Writers beside readers
@@ -500,7 +522,8 @@ spell out:
   `net/xrr_rpc_join.cpp`, and the container writers in `sync/xrr_container_intent.cpp` /
   `sync/xrr_container_sync.cpp` beside their readers in `net/xrr_rpc_npc_trade.cpp`. The item-intent writers
   for the actor's own items are `net/xrr_item_intent_send.{h,cpp}` (`xrr_item_intent_pickup`,
-  `xrr_host_item_intent_give` / `xrr_peer_item_intent_give`, `xrr_item_intent_gift_section`). There is no central send TU.
+  `xrr_host_item_intent_give` / `xrr_peer_item_intent_give`, `xrr_item_intent_gift_section`). There is no
+  central writer TU: `net/xrr_send.cpp` holds only the sends the writers call.
 - **Some writers are bridge entry points**, so they carry a bridge name and have no domain header:
   `xrr_relay_npc_hit_to_peer` (defined in `net/xrr_rpc_npc_hit.cpp`), `xrr_send_grenade_throw` /
   `xrr_send_player_grenade_throw` (`sync/xrr_grenade_send.cpp`), `xrr_on_npc_sound_play`
@@ -561,24 +584,28 @@ deleting or moving a row is equally free. `xrr_msg_table_fingerprint()` hashes t
 and the host rejects a peer whose table differs. One row is pinned: HELLO itself is matched by its raw
 first byte before that check can run, so it stays row 0. The mechanics:
 
-- A row is `XRR_MSG(name, jf, dir, short_name)`: the enum name, the join-flow flag, the direction, the
-  RPC-stats name. The macro is fixed-arity, because the project does not set `/Zc:preprocessor` and MSVC's
-  traditional preprocessor mishandles variadics.
-- `dir` is an `XrrDir` (`net/xrr_net_rpc.h`): `UP` for a message only a peer sends to the host (`send_to_host_*`),
-  `DOWN` for one only the host sends to peers (`send_rpc_*`, the join bulk), `ANY` for one sent both ways or
-  through `send_up_or_fanout` / `route_any_to_any`. A row whose sub-actions travel in different directions
+- A row is `XRR_MSG(name, jf, dir, reach, short_name)`: the enum name, the join-flow flag, the direction,
+  the reach, the RPC-stats name. The macro is fixed-arity, because the project does not set
+  `/Zc:preprocessor` and MSVC's traditional preprocessor mishandles variadics.
+- `dir` is an `XrrDir` (`net/xrr_net_rpc.h`): `UP` for a message only a peer sends to the host
+  (`xrr_send(peer, …)`), `DOWN` for one only the host sends to peers (a host send, the join bulk), `ANY` for
+  one sent both ways or through `xrr_send_any`. A row whose sub-actions travel in different directions
   is `ANY`. The direction decides which switch holds the row's case ([inbound dispatch](#inbound-dispatch));
   the table itself is read only to name the declared direction in the no-case log line.
+- `reach` is `READY`, `WORLD`, `CONNECTED` or `NONE`, an `XrrReach` ([the sends](#the-sends)). The host's
+  fan-outs read it through `xrr_msg_reach`; the relays and `xrr_send_reach` pass their own. Every `UP` row
+  is `NONE`.
 - The file has no include guard. Each expansion site defines and undefines `XRR_MSG`: the enum in
   `net/xrr_net_rpc.h`; the short-name list (`k_all_shorts`), the hash (`xrr_msg_table_hash`), the name
-  lookup (`xrr_msg_type_name`), the direction table (`xrr_make_dir_table`) and the join-flow table in
-  `net/xrr_net_rpc.cpp`. A type byte past the last row reads as `ANY` in the direction table. An
-  `__INTELLISENSE__` stub keeps the standalone parse quiet.
+  lookup (`xrr_msg_type_name`), the direction table (`xrr_make_dir_table`), the reach table
+  (`xrr_make_reach_table`) and the join-flow table in `net/xrr_net_rpc.cpp`. A type byte past the last row
+  reads as `ANY` in the direction table and as `None` in the reach table, so a fan-out of it sends nothing.
+  An `__INTELLISENSE__` stub keeps the standalone parse quiet.
 - `static_assert`s in `net/xrr_net_rpc.cpp`: the row count is at least 100 (an empty or partial expansion
   fails the build), short names are unique, and `HELLO` is 0.
 - The fingerprint (`xrr_msg_table_fingerprint`) is FNV-1a over the row names in order, each name suffixed
-  with `+` when its `jf` flag is set and followed by its `dir` token, so the join-flow flags and directions
-  are covered too; the short names are not.
+  with `+` when its `jf` flag is set and followed by its `dir` and `reach` tokens, so the join-flow flags,
+  directions and reaches are covered too; the short names are not.
   `xrr_send_hello` sends it after the config fingerprint; `xrr_on_hello_received` rejects a mismatch with
   `ui_xrr_version_mismatch`, since to the player a table skew is a version skew.
 - RPC stats are an array of 256 entries indexed by the raw type byte (`by_type`), so nothing needs the enum
@@ -587,8 +614,9 @@ first byte before that check can run, so it stays row 0. The mechanics:
 ## The handshake and the protocol version
 
 `net/xrr_net_handshake.cpp` owns the HELLO exchange. HELLO's first byte is `XRR_PROTOCOL_VERSION`,
-defined only in that file; read it there rather than quoting a number. Changing the message *set* needs no
-bump, since the table fingerprint covers it, but changing an existing message's payload, or HELLO's own
+defined only in that file; read it there rather than quoting a number. Changing the message *set*, or a
+row's `jf`, `dir` or `reach`, needs no bump, since the table fingerprint covers it and turns a mismatched
+install away at HELLO, but changing an existing message's payload, or HELLO's own
 shape, does, so a stale install is turned away instead of misreading.
 
 HELLO also carries a `u32` config fingerprint, computed once in `xrr_local_config_fingerprint()`: a CRC32
@@ -766,8 +794,8 @@ pure state leaves the lists and declares its lifetime ([state lifetimes](#state-
 **`end_session` is idempotent by a derived predicate, not a latch.** A repeat call would otherwise run
 peer-only branches with `m_is_host` already false and fire `OnSessionEnd` twice.
 
-**The singleton stays.** Passing `XrrNetManager* mgr` into a writer is a filing and explicitness choice,
-not decoupling.
+**The singleton stays.** A writer that takes `XrrHost&` / `XrrPeer&` states its direction in its
+signature; the role holds the manager, so this is explicitness, not decoupling.
 
 **Lua facades split by domain owner, never renamed.** `XrrNet()` keeps session, connection and config;
 anything else goes to the facade of the module that owns it (`XrrMcm()`, `XrrPda()`, `XrrPlayers()`). A
@@ -781,9 +809,12 @@ calls. A bare call to another member that still compiles because a same-named fr
 silently runs a different function.
 
 **Routing refusals.**
-- Don't collapse `send_rpc_all` into `send_rpc_all_except(Invalid)`: every common call site would then
-  spell out the invalid handle.
-- Don't merge the `send_to_host_*` pair into one with a bool.
+- Don't collapse `xrr_send(host, …)` into `xrr_send_except(host, Invalid, …)`: every common call site
+  would then spell out the invalid handle.
+- Reliability stays in the function name (`xrr_send` / `xrr_send_unreliable`, `xrr_relay` /
+  `xrr_relay_unreliable`); don't merge a pair into one with a bool.
+- No abstract role with a virtual `send`: the overloads pick the direction at compile time, and the host's
+  forms (one peer, an exclusion) would not fit one shared signature.
 - Don't factor the shared prefix of the `LOAD_LEVEL` / `SHOW_START` writers: that would couple two
   independent wire formats.
 - The relays reach joining peers on purpose: a mid-join peer still needs a relayed packet. Filtering them
@@ -811,7 +842,8 @@ retired the machinery it superseded.
 **A move is behaviour-neutral.** A migration commit changes no wire and no Lua surface, and carries no fix
 along: a migration that is also a fix is neither. Review it as a diff under a stated transform. Where a moved
 sender has to replace private access with a public route, check that the route gates the same way:
-`send_rpc_all` adds an `is_ready` filter that a raw per-peer loop does not. Gate a commit that moves state
+`xrr_send(host, …)` reaches the row's reach and skips departing peers, which a raw per-peer loop may
+not. Gate a commit that moves state
 with a second world entry, because a slip in reset code stays silent until re-entry.
 
 ## Known gaps
@@ -832,8 +864,6 @@ with a second world entry, because a slip in reset code stays silent until re-en
   - the scheduler peer-view cache (`PeerView`, `refresh_sched_peer_views`), still a member of the
     manager though read only by `net/xrr_sched_views.cpp`;
   - `set_pending_join_steam64` forwarded from `m_link`.
-- `OnlineBulkAccumulator` holds a back-reference to the manager (`m_online_bulk{ *this }`,
-  `sync/xrr_online_bulk.h`).
 - `xrr_player_sync_state()` returns a mutable reference: any caller can write player-sync state.
 
 **Lifecycle untidiness.** Nothing here is a live defect; each is a review hazard.
@@ -871,6 +901,9 @@ with a second world entry, because a slip in reset code stays silent until re-en
   through the singleton to reset objects the manager owns.
 
 **Protocol and streams.**
+- **Fourteen types reach joining peers only when relayed.** The host's own copy goes to the row's
+  `READY`, the relay of a peer's copy to `Connected` ([the sends](#the-sends)). Each type is owed one
+  value for both paths.
 - **No writer ↔ reader symmetry audit has been run.** Nobody has checked every domain writer against its
   reader in `net/xrr_rpc_*.cpp` / `net/xrr_net_rpc.cpp`, or built the `AiStateMask` bit × field-width table.
   Only spot checks exist.
