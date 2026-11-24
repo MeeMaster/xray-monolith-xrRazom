@@ -427,6 +427,7 @@ void XrrRpcDispatcher::flush()
     // Budget-deferred messages are session state too.
     m_deferred.clear();
     m_join_flow_pending = false;
+    s_test_hold_until_frame = 0;
 }
 
 void XrrRpcDispatcher::requeue_superseded_boot(xr_vector<XrrRawMessage>& front)
@@ -1201,7 +1202,7 @@ struct WatermarkDrops
         if (!msg.data.empty()) ++by_type[msg.data[0]];
     }
 
-    // Called only where a moved watermark re-filters a backlog, so each survivor counts once.
+    // Called once per drain that moved the watermark, so a survivor counts once per such drain.
     void keep(const XrrRawMessage& msg)
     {
         if (msg.seq == 0 || msg.seq > s_drop_nonworld_seq) return;
@@ -1218,12 +1219,14 @@ struct WatermarkDrops
         return pos;
     }
 
+    // list() writes an entry only with 32 bytes left (an entry is at most 28); the kept header
+    // (at most 19) is written only with 64 left, so no write can overrun the buffer.
     void log() const
     {
         if (!total && !kept_total) return;
-        char desc[512] = {0};
+        char desc[1024] = {0};
         int  pos = list(desc, sizeof(desc), by_type);
-        if (kept_total)
+        if (kept_total && pos < (int)sizeof(desc) - 64)
         {
             pos += xr_sprintf(desc + pos, sizeof(desc) - pos, " | kept %u:", kept_total);
             list(desc + pos, sizeof(desc) - pos, kept_by_type);
@@ -1244,6 +1247,7 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
     }
     std::deque<XrrRawMessage> keep;
     WatermarkDrops dropped;
+    bool watermark_moved = false;
     while (!local.empty())
     {
         auto& msg = local.front();
@@ -1256,15 +1260,12 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
             // onto itself): everything kept so far preceded it on the wire.
             if ((s_drop_all_seq == msg.seq || s_drop_nonworld_seq == msg.seq) && !keep.empty())
             {
+                watermark_moved = true;
                 std::deque<XrrRawMessage> survivors;
                 for (XrrRawMessage& kept : keep)
                 {
                     if (is_dropped_by_watermark(kept)) dropped.add(kept);
-                    else
-                    {
-                        dropped.keep(kept);
-                        survivors.push_back(std::move(kept));
-                    }
+                    else survivors.push_back(std::move(kept));
                 }
                 keep.swap(survivors);
             }
@@ -1273,6 +1274,9 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
             keep.push_back(std::move(msg));
         local.pop_front();
     }
+    if (watermark_moved)
+        for (const XrrRawMessage& kept : keep)
+            dropped.keep(kept);
     dropped.log();
     if (!keep.empty())
     {
@@ -1310,9 +1314,9 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     PROF_EVENT("xrr::dispatch");
     if (s_test_hold_until_frame)
     {
-        if (Device.dwFrame < s_test_hold_until_frame) return;
+        if (xrr_peer() && Device.dwFrame < s_test_hold_until_frame) return;
         s_test_hold_until_frame = 0;
-        Msg("[xrRazom][test] dispatch hold released: frame cap");
+        Msg("[xrRazom][test] dispatch hold released: frame cap, or no peer link");
     }
     // This frame's arrivals only: re-merging the backlog would grow per-frame work with it.
     xr_vector<XrrRawMessage> msgs;
