@@ -466,7 +466,8 @@ static void handle_player_grenade_throw(XrrUp& up)
             cursor[3] = u8((host_grenade_id >> 24) & 0xFF);
         }
         // Excluding no connection reaches the thrower too.
-        xrr_relay(up.host, k_HSteamNetConnection_Invalid, relay, XrrReach::Connected);
+        xrr_relay(up.host, k_HSteamNetConnection_Invalid, relay,
+                  xrr_msg_reach(XrrMsgType::PLAYER_GRENADE_THROW));
     }
 }
 

@@ -314,7 +314,7 @@ tri-state weapon (`IsTriStateReload`) gets a raw `SetState(eReload)` and one
 avatar cannot feed, and it fires a no-ammo callback per shell. The edge is skipped mid slot switch.
 
 **A thrown grenade is minted once, on the host.** `PLAYER_GRENADE_THROW` carries the launch origin and
-velocity. The host spawns the missile and relays the throw to every peer, the thrower included. Each
+velocity. The host spawns the missile and relays the throw to every ready peer, the thrower included. Each
 machine re-launches it with `CMissile::peer_activate_throw` (`Missile.cpp`, from
 `drain_pending_grenades`). The host's copy is authoritative; its flight reaches the others through the
 physics stream.
