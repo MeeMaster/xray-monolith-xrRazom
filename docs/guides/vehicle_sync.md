@@ -300,7 +300,8 @@ that happened within the last 3 s.
 **Host on receipt.** Accepts a state only from the player whose avatar holds the car's driver seat,
 so a lost entry race's stream ends there. It maps the driver's stamp onto the host clock per car
 (`driver_clock`), patches the stamp in the relayed copy in place (`relay_state`), relays the raw
-message to Connected peers (`xrr_relay` for edges, else `xrr_relay_unreliable`) and feeds its own ring.
+message to Ready peers, the row's reach (`xrr_relay` for edges, else `xrr_relay_unreliable`), and feeds
+its own ring. A joiner gets each car from the join seed (`send_join_states`) instead.
 
 **Peer on receipt.** Opens an entry for a car not spawned yet only for an edge.
 
