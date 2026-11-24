@@ -174,9 +174,11 @@ apply to the next one. `handle_load_level` (`net/xrr_rpc_join.cpp`) calls
 - `keep_world = true` (a ChangeLevel reload keeps its world): the rows whose scope column is `WORLD`
   (`net/xrr_msg_table.h`, read in `is_dropped_by_watermark`) survive, because they describe the world the
   peer keeps; every other message drops. A survivor is dispatched with the rest of the queue at the
-  peer's first live frame, after the `jf=1` messages that arrived during the load †.
+  peer's first live frame, after the `jf=1` messages that arrived during the load
+  (`tools/xrr_test/tests/scope_survives_transition.lua`: the kept types applied on the new level).
 
-Both drains log `inbound queue: dropped N messages that preceded LOAD_LEVEL on the wire`.
+Both drains log `inbound queue: dropped N messages that preceded LOAD_LEVEL on the wire`, with the
+count per type, and `| kept M:` with the count per type of the `WORLD`-scoped messages that survived.
 
 The watermark catches only messages that preceded `LOAD_LEVEL` on the wire. A late arrival, one the
 host sends after its `LOAD_LEVEL`, is the other half of the same problem, and the watermark cannot

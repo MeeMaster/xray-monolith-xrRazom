@@ -52,6 +52,10 @@ void xrr_msg_queue_drop_preceding(bool keep_world);
 // is not this peer (default a bogus netid), for the host's xrr_sent_by refusal.
 void xrr_test_forge_sender_cmd(pcstr args);
 
+// -xrr_test only, peer: "<frames|0>" holds the non-join-flow dispatch, so what the host sends
+// stays queued until LOAD_LEVEL moves the drop watermark, the frame cap passes, or "0".
+void xrr_test_hold_dispatch_cmd(pcstr args);
+
 // Both queue ends currently run on the main thread; the mutex is kept for a poll-thread producer.
 class XrrRpcDispatcher
 {

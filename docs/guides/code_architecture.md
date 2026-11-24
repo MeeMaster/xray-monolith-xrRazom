@@ -602,7 +602,9 @@ needs the sender and nothing else from the claim reads `up.sender` instead (`hos
 naming another player (a hit, push, money or gift target, a rescuer) are not claims, and a peer does
 not check what the host sends. The handlers checked are listed in
 [xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#2-the-envelope-f1)
-(E2); `xrr_test_forge_sender` is the test surface †.
+(E2); `xrr_test_forge_sender` is the test surface, and `tools/xrr_test/tests/forged_sender.lua`
+saw each forged type refused once and not applied. Not run †: that a forged copy is not relayed,
+which needs a second peer forging.
 
 `NPC_EDGE_BATCH` unpacks its four inner types itself and hands each entry an `XrrDown` with no
 connection. Older docs that say "the `dispatch_one` switch case" mean a case in one of these switches.
@@ -633,7 +635,10 @@ first byte before that check can run, so it stays row 0. The mechanics:
   `LOGIC_SECTION`, `VEHICLE_DAMAGE`, `ANOMALY_ZONES_SYNC`, `FORCED_TASK`, `MAP_SPOT_DELTA`,
   `SQUAD_REGISTRY` and `ACHIEVEMENT_EARNED`. The scope is independent of the reach: `INTERACT` reaches
   `WORLD` and is scoped `LEVEL`, because a replayed press is not idempotent and `JOIN_INTERACTABLES`
-  re-seeds campfires; `FORCED_TASK` is scoped `WORLD` and still reaches `READY`. †
+  re-seeds campfires; `FORCED_TASK` is scoped `WORLD` and still reaches `READY`.
+  `tools/xrr_test/tests/scope_survives_transition.lua` saw `CONTAINER_READY` dropped and
+  `FORCED_TASK`, `MAP_SPOT_DELTA`, `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `ITEM_SPAWN` kept and
+  applied on the new level; the other `WORLD` rows are not run across a transition †.
 - The file has no include guard. Each expansion site defines and undefines `XRR_MSG`: the enum in
   `net/xrr_net_rpc.h`; the short-name list (`k_all_shorts`), the hash (`xrr_msg_table_hash`), the name
   lookup (`xrr_msg_type_name`), the direction table (`xrr_make_dir_table`), the reach table

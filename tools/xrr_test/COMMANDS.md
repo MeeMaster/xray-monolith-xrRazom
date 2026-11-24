@@ -215,6 +215,18 @@ where `<name>` is `<TYPE>`, or `WOUNDED_STATE ENTER` / `EXIT` for the last two. 
 once per connection and name, so a second forgery of one type in a launch leaves no new line.
 `forged_sender.lua` uses it.
 
+**Dispatch hold hook** (read from the code, not run; registered only under the test switches).
+`t.cmd("xrr_test_hold_dispatch <frames>")` (P) stops the peer's non-join-flow dispatch
+(`dispatch_pending`): every message that is not `jf=1` stays queued, while the join-flow pump
+still runs, so a `LOAD_LEVEL` is still handled and its drop watermark judges what the hold kept.
+The hold ends at the first `LOAD_LEVEL` that moves the watermark (`dispatch hold released: LOAD_LEVEL
+moved the drop watermark`), at the frame cap (`dispatch hold released: frame cap`; at most 20000
+frames from the call), or with `xrr_test_hold_dispatch 0` (`dispatch hold off`). Setting it logs
+`[xrRazom][test] dispatch hold on: until frame <n>`. The peer receives no peer var while held. At
+the watermark the peer logs `[xrRazom] inbound queue: dropped <n> messages that preceded LOAD_LEVEL
+on the wire: NAME:count … | kept <m>: NAME:count …`, the kept part only when a `WORLD`-scoped
+message survived; names are short names. `scope_survives_transition.lua` uses it.
+
 **Host ends hosting.**
 - Each peer gets SESSION_RESET(0). It logs `SESSION_RESET received — reason=0`
   and sets `PendingError` at once. Its link closes on the next `XrrNet` update,

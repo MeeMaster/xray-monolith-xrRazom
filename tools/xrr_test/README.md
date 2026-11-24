@@ -53,7 +53,8 @@ Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_sessio
 `join_refused_in_world`),
 the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
 `devtools_profile`, `gamma_coop_profile`), the three-player `reach_unification_3p`
-(`-Peer -Peer2 peer2`) or `repl`; run those with `-Test`.
+(`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition` and `peer_save_gate_identity`,
+or `repl`; run those with `-Test`.
 
 A suite file holds a `save <name>` line (`-Save` overrides it), then test names in
 run order; `#` starts a comment. A `---` line starts another world, which may have

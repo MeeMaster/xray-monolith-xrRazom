@@ -320,9 +320,36 @@ u32 xrr_msg_queue_wait_ms()
     return GetTickCount() - s_cur_recv_ms;   // u32 arithmetic rides the 49-day wrap
 }
 
+// xrr_test_hold_dispatch: the frame the hold lapses at, 0 = off.
+static u32 s_test_hold_until_frame = 0;
+
 void xrr_msg_queue_drop_preceding(bool keep_world)
 {
     (keep_world ? s_drop_nonworld_seq : s_drop_all_seq) = s_cur_seq;
+    // Its job is done: held past here, the join bundle behind LOAD_LEVEL would wait too.
+    if (s_test_hold_until_frame)
+    {
+        s_test_hold_until_frame = 0;
+        Msg("[xrRazom][test] dispatch hold released: LOAD_LEVEL moved the drop watermark");
+    }
+}
+
+void xrr_test_hold_dispatch_cmd(pcstr args)
+{
+    int frames = -1;
+    if (!xrr_peer() || !args || sscanf(args, "%d", &frames) != 1 || frames < 0)
+    {
+        Msg("![xrRazom][test] xrr_test_hold_dispatch <frames|0>: needs a peer link and a frame count");
+        return;
+    }
+    if (frames == 0)
+    {
+        s_test_hold_until_frame = 0;
+        Msg("[xrRazom][test] dispatch hold off");
+        return;
+    }
+    s_test_hold_until_frame = Device.dwFrame + u32(std::min(frames, 20000));
+    Msg("[xrRazom][test] dispatch hold on: until frame %u", s_test_hold_until_frame);
 }
 
 static bool is_dropped_by_watermark(const XrrRawMessage& msg)
@@ -1158,11 +1185,15 @@ static bool keeps_wire_order(HSteamNetConnection sender)
     return players->discards_reports(players->netid_by_conn(sender));
 }
 
-// By type: a bare count can't tell a lost join bulk from stale world deltas.
+// By type: a bare count can't tell a lost join bulk from stale world deltas. The kept side
+// counts the WORLD-scoped messages that preceded the watermark, so a survivor is told apart
+// from one never queued.
 struct WatermarkDrops
 {
     u32 by_type[256] = {};
     u32 total = 0;
+    u32 kept_by_type[256] = {};
+    u32 kept_total = 0;
 
     void add(const XrrRawMessage& msg)
     {
@@ -1170,14 +1201,33 @@ struct WatermarkDrops
         if (!msg.data.empty()) ++by_type[msg.data[0]];
     }
 
+    // Called only where a moved watermark re-filters a backlog, so each survivor counts once.
+    void keep(const XrrRawMessage& msg)
+    {
+        if (msg.seq == 0 || msg.seq > s_drop_nonworld_seq) return;
+        ++kept_total;
+        if (!msg.data.empty()) ++kept_by_type[msg.data[0]];
+    }
+
+    static int list(char* out, int size, const u32 (&counts)[256])
+    {
+        int pos = 0;
+        for (int type_index = 0; type_index < 256 && pos < size - 32; ++type_index)
+            if (counts[type_index])
+                pos += xr_sprintf(out + pos, size - pos, " %s:%u", xrr_msg_type_name((u8)type_index), counts[type_index]);
+        return pos;
+    }
+
     void log() const
     {
-        if (!total) return;
-        char desc[160] = {0};
-        int  pos = 0;
-        for (int type_index = 0; type_index < 256 && pos < (int)sizeof(desc) - 32; ++type_index)
-            if (by_type[type_index])
-                pos += xr_sprintf(desc + pos, sizeof(desc) - pos, " %s:%u", xrr_msg_type_name((u8)type_index), by_type[type_index]);
+        if (!total && !kept_total) return;
+        char desc[512] = {0};
+        int  pos = list(desc, sizeof(desc), by_type);
+        if (kept_total)
+        {
+            pos += xr_sprintf(desc + pos, sizeof(desc) - pos, " | kept %u:", kept_total);
+            list(desc + pos, sizeof(desc) - pos, kept_by_type);
+        }
         Msg("[xrRazom] inbound queue: dropped %u messages that preceded LOAD_LEVEL on the wire:%s", total, desc);
     }
 };
@@ -1210,7 +1260,11 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
                 for (XrrRawMessage& kept : keep)
                 {
                     if (is_dropped_by_watermark(kept)) dropped.add(kept);
-                    else survivors.push_back(std::move(kept));
+                    else
+                    {
+                        dropped.keep(kept);
+                        survivors.push_back(std::move(kept));
+                    }
                 }
                 keep.swap(survivors);
             }
@@ -1254,6 +1308,12 @@ static PsHead ps_head(const xr_vector<u8>& framed)
 void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 {
     PROF_EVENT("xrr::dispatch");
+    if (s_test_hold_until_frame)
+    {
+        if (Device.dwFrame < s_test_hold_until_frame) return;
+        s_test_hold_until_frame = 0;
+        Msg("[xrRazom][test] dispatch hold released: frame cap");
+    }
     // This frame's arrivals only: re-merging the backlog would grow per-frame work with it.
     xr_vector<XrrRawMessage> msgs;
     {
@@ -1282,7 +1342,11 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
             s_filtered_nonworld = s_drop_nonworld_seq;
             const auto it = std::remove_if(m_deferred.begin(), m_deferred.end(),
                                            [&dropped](const XrrRawMessage& queued) {
-                                               if (!is_dropped_by_watermark(queued)) return false;
+                                               if (!is_dropped_by_watermark(queued))
+                                               {
+                                                   dropped.keep(queued);
+                                                   return false;
+                                               }
                                                dropped.add(queued);
                                                return true;
                                            });

@@ -472,7 +472,7 @@ the gear ids of the host's freshly loaded world.
 **The two in-game branches drop the queued messages that preceded `LOAD_LEVEL`** ([the `LOAD_LEVEL`
 drop](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)): the fresh rejoin all of them,
 the cross-level reload all but the rows whose scope is `WORLD` (`net/xrr_msg_table.h`), which describe
-the world it keeps †. The plain boot drops none. Every branch drops the held
+the world it keeps (`tests/scope_survives_transition.lua`). The plain boot drops none. Every branch drops the held
 actor-state messages: they describe the world it replaces, and a union snapshot could not undo a held
 give, such as one a peer on the faction screen held across a host save load †. Every dispatched `LOAD_LEVEL`, of any
 kind, first flushes the peer's pstor and m_data to the host (`xrr_dispatch_join_down`); the world end
@@ -668,7 +668,9 @@ returns. The host (`handle_peer_quicksave_request`, `net/xrr_net_rpc.cpp`):
    host's own `on_before_save_input` under `XrrPlayerIdentityCall` of the requester's avatar, so a gate
    that reads `db.actor` (campfire mode's `bind_campfire.check_no_nearby_campfire`) judges the
    requester; with no avatar yet it fires unswapped. Only that callback is swapped: the dead-host check
-   and the save itself stay the host's (`tests/peer_save_gate_identity.lua` †). Either refusal logs (`PEER_QUICKSAVE_REQUEST refused: the host is
+   and the save itself stay the host's. `tests/peer_save_gate_identity.lua` saw the host's gate read
+   the requester's avatar as `db.actor` and `AC_ID`, and the host's actor again afterwards; the
+   no-avatar fallback and a real campfire-mode refusal are not run †. Either refusal logs (`PEER_QUICKSAVE_REQUEST refused: the host is
    dead`, `PEER_QUICKSAVE_REQUEST refused by host save gate`) and sends the requester the script
    event `xrr:save_refused`, shown as `st_xrr_save_refused_by_host` †. Otherwise it writes the next
    `quicksave_N` and returns true, which stamps the cooldown; a peer's save name is ignored.
