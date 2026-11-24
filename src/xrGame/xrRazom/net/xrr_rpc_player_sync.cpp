@@ -178,7 +178,7 @@ static bool apply_player_state(XrrNetManager& net, HSteamNetConnection sender,
 static void finish_player_state(XrrHost& host, HSteamNetConnection sender,
                                 const xr_vector<u8>& raw, const PlayerStateSample& sample)
 {
-    xrr_relay_unreliable(host, sender, raw, XrrReach::Connected);
+    xrr_relay_unreliable(host, sender, raw, xrr_msg_reach(XrrMsgType::PLAYER_STATE));
 
     const xr_string& nick = host.net.get_player_manager()->peer_nickname(sample.sender_netid);
     host.net.peer_db().capture_player_state(nick.c_str(), sample.mask,
