@@ -405,7 +405,7 @@ Outside a session vanilla's shooter stays. A visual bullet still leaves its deca
 - Host on a peer's snapshot: stops at an entry naming a missing car or one the sender's avatar does
   not drive (`xrr_vehicle_sender_drives`) and relays nothing; entries before it are already
   applied. A peer only ever sends one entry. Otherwise it applies the entries it has no authority
-  over, records them in `replayed`, and relays the raw message to every other peer.
+  over, records them in `replayed`, and relays the raw message to every other ready peer.
 - Any receiver drops a snapshot that waited more than 1 s in the queue, so one queued through a load
   starts no phantom burst. Per gun it drops an entry no newer than the newest it took, however late
   (an `XrrStampGate`, erased at the gun's destroy) †. The host's gate is per gun and per driver

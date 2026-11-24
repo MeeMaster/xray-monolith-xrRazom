@@ -254,7 +254,7 @@ void xrr_handle_mounted_gun_state(XrrUp& up)
     const u32 relay_stamp = next_send_stamp();
     for (u32 i = 0; i < 4; ++i)
         s_relay[STAMP_OFFSET + i] = u8(relay_stamp >> (8 * i));
-    xrr_relay_unreliable(up.host, up.conn, s_relay, XrrReach::Connected);
+    xrr_relay_unreliable(up.host, up.conn, s_relay, xrr_msg_reach(XrrMsgType::MOUNTED_GUN_STATE));
 }
 
 void xrr_handle_mounted_gun_state(XrrDown& down)
