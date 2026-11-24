@@ -453,14 +453,15 @@ returns a main-thread scratch buffer that the next call overwrites, so never hol
 or when the row declares no reach. A fan-out that finds no recipient returns true. The unreliable sends
 and the relays return nothing.
 
-**The relays keep an explicit reach.** Eight types still go to Ready peers when the host sends its own
-copy and to Connected peers when it relays another peer's: seven player types (`PLAYER_CHAT`,
+**The relays keep an explicit reach.** Seven types still go to Ready peers when the host sends its own
+copy and to Connected peers when it relays another peer's: six player types (`PLAYER_CHAT`,
 `VEHICLE_STATE`, …) and `DETECTOR_BEEP`, whose up handler loops the peers itself. The
 row holds the host fan-out's reach, so a relay that read it would stop reaching joining peers. Until each
 type's two paths agree on one value, the relay passes its own. `PLAYER_STATE`, `PLAYER_DIED`,
-`PEER_ANIM`, `ACTOR_SHOTS`, `WPN_STATE_EDGE` and `PLAYER_GRENADE_THROW` agree: their relays
-(`finish_player_state`, `handle_player_died`, `handle_peer_anim`, `handle_actor_shots`,
-`handle_weapon_state_edge`, `handle_player_grenade_throw`) pass the row's `READY`
+`PEER_ANIM`, `ACTOR_SHOTS`, `WPN_STATE_EDGE`, `PLAYER_GRENADE_THROW` and `WOUNDED_STATE` agree:
+their relays (`finish_player_state`, `handle_player_died`, `handle_peer_anim`, `handle_actor_shots`,
+`handle_weapon_state_edge`, `handle_player_grenade_throw`, `xrr_wounded_handle_msg`) pass the row's
+`READY`
 ([xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#2-the-envelope-f1)).
 
 Two sends call the static `XrrRpcDispatcher::send_reliable` / `broadcast_reliable` directly, because no
@@ -904,7 +905,7 @@ with a second world entry, because a slip in reset code stays silent until re-en
   through the singleton to reset objects the manager owns.
 
 **Protocol and streams.**
-- **Eight types reach joining peers only when relayed.** The host's own copy goes to the row's
+- **Seven types reach joining peers only when relayed.** The host's own copy goes to the row's
   `READY`, the relay of a peer's copy to `Connected` ([the sends](#the-sends)). Each type is owed one
   value for both paths.
 - **No writer ↔ reader symmetry audit has been run.** Nobody has checked every domain writer against its
