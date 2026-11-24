@@ -33,9 +33,8 @@ void xrr_send_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type,
 bool xrr_send_any(XrrMsgType type, const xr_vector<u8>& payload,
                   HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
 
-// Forward an already-framed packet (type byte at [0]) uncounted: it was counted
-// on its way in. World closes a not-ready peer whose reliable relay failed.
-void xrr_relay(XrrHost& host, HSteamNetConnection exclude, const xr_vector<u8>& raw_packet,
-               XrrReach reach);
-void xrr_relay_unreliable(XrrHost& host, HSteamNetConnection exclude, const xr_vector<u8>& raw_packet,
-                          XrrReach reach);
+// Forward an already-framed packet (type byte at [0]) uncounted, to its row's reach:
+// it was counted on its way in. A WORLD row closes a not-ready peer whose reliable
+// relay failed.
+void xrr_relay(XrrHost& host, HSteamNetConnection exclude, const xr_vector<u8>& raw_packet);
+void xrr_relay_unreliable(XrrHost& host, HSteamNetConnection exclude, const xr_vector<u8>& raw_packet);

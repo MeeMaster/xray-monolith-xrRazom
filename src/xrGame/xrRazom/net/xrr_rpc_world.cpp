@@ -287,7 +287,7 @@ static void apply_interact(lua_State* L, XrrReader& rd)
 static void handle_interact(XrrUp& up)
 {
     apply_interact(up.L, up.rd);
-    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::INTERACT));
+    xrr_relay(up.host, up.conn, up.raw);
 }
 
 static void handle_interact(XrrDown& down)
@@ -359,7 +359,7 @@ static void handle_logic_section(XrrUp& up)
         return;
 
     apply_logic_section(up.L, obj_id, section);
-    xrr_relay(up.host, up.conn, up.raw, XrrReach::World);
+    xrr_relay(up.host, up.conn, up.raw);
 }
 
 static void handle_logic_section(XrrDown& down)

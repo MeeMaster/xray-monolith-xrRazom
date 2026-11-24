@@ -255,8 +255,8 @@ directions ride `PEER_PSTOR`. See [actor pstor and m_data](guides/session_lifecy
 
 **Reach** — The tier a host fan-out goes to (`XrrReach`), declared per message by the table's `reach`
 column: `Ready` (peers past `CLIENT_READY`), `World` (also peers that hold a row-built world but are not
-ready, called *world-subscribed* from the moment their cut was sent), `Connected` (every connection, for
-the join flow) and `None` (a type the host never fans out). A fact goes only to a peer that can hold its
+ready, called *world-subscribed* from the moment their cut was sent), `Connected` (every connection: the
+join flow, and chat, tags and gear changes, which a loading peer applies at its first live frame) and `None` (a type the host never fans out). A fact goes only to a peer that can hold its
 object. See [rules every path follows](guides/world_sync_overview.md#rules-every-path-follows)
 and [the sends](guides/code_architecture.md#the-sends).
 

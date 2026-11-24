@@ -308,8 +308,9 @@ void xrr_msg_queue_drop_preceding(bool keep_world)
     (keep_world ? s_drop_nonworld_seq : s_drop_all_seq) = s_cur_seq;
 }
 
-// The families a world-subscribed peer receives: they describe the persisted
-// world, which a ChangeLevel reload keeps.
+// The families that describe the persisted world, which a ChangeLevel reload keeps.
+// Not every WORLD row: INTERACT is left out, since a replayed button press is not
+// idempotent and JOIN_INTERACTABLES re-seeds campfires.
 static bool is_world_family(u8 type_byte)
 {
     switch (static_cast<XrrMsgType>(type_byte))

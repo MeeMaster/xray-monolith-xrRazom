@@ -116,19 +116,25 @@ bool xrr_send_any(XrrMsgType type, const xr_vector<u8>& payload, HSteamNetConnec
     return false;
 }
 
-void xrr_relay(XrrHost& host, HSteamNetConnection exclude, const xr_vector<u8>& raw_packet,
-               XrrReach reach)
+static bool relay_reach(const xr_vector<u8>& raw_packet, XrrReach& reach)
 {
-    if (reach == XrrReach::None)
-    {
-        if (!raw_packet.empty()) refuse_unreached(static_cast<XrrMsgType>(raw_packet[0]));
-        return;
-    }
+    if (raw_packet.empty()) return false;
+    const XrrMsgType type = static_cast<XrrMsgType>(raw_packet[0]);
+    reach = xrr_msg_reach(type);
+    if (reach != XrrReach::None) return true;
+    refuse_unreached(type);
+    return false;
+}
+
+void xrr_relay(XrrHost& host, HSteamNetConnection exclude, const xr_vector<u8>& raw_packet)
+{
+    XrrReach reach;
+    if (!relay_reach(raw_packet, reach)) return;
     XrrPlayerManager& players = *host.net.get_player_manager();
     for (HSteamNetConnection conn : host.net.ready_conns(exclude, reach))
     {
         const EResult res = host.net.link().send_raw(conn, raw_packet, /*reliable*/ true);
-        if (res == k_EResultOK || raw_packet.empty()) continue;
+        if (res == k_EResultOK) continue;
         Msg("![xrRazom][RPC] RELIABLE RELAY FAILED type=0x%02X (%u bytes) res=%d — peer will desync",
             (u32)raw_packet[0], (u32)raw_packet.size(), (int)res);
         const u64 netid = players.netid_by_conn(conn);
@@ -140,14 +146,10 @@ void xrr_relay(XrrHost& host, HSteamNetConnection exclude, const xr_vector<u8>& 
     }
 }
 
-void xrr_relay_unreliable(XrrHost& host, HSteamNetConnection exclude, const xr_vector<u8>& raw_packet,
-                          XrrReach reach)
+void xrr_relay_unreliable(XrrHost& host, HSteamNetConnection exclude, const xr_vector<u8>& raw_packet)
 {
-    if (reach == XrrReach::None)
-    {
-        if (!raw_packet.empty()) refuse_unreached(static_cast<XrrMsgType>(raw_packet[0]));
-        return;
-    }
+    XrrReach reach;
+    if (!relay_reach(raw_packet, reach)) return;
     for (HSteamNetConnection conn : host.net.ready_conns(exclude, reach))
         host.net.link().send_raw(conn, raw_packet, /*reliable*/ false);
 }

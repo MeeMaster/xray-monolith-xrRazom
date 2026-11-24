@@ -373,7 +373,7 @@ void xrr_handle_detector_beep_up(XrrUp& up)
     const u64 sender_netid = up.rd.r_u64();
     if (!up.rd.good()) return;
 
-    xrr_relay_unreliable(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::DETECTOR_BEEP));
+    xrr_relay_unreliable(up.host, up.conn, up.raw);
     play_beep_at_avatar(up.host.net, sender_netid);
 }
 

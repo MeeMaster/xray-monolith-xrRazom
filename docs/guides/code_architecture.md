@@ -447,26 +447,30 @@ returns a main-thread scratch buffer that the next call overwrites, so never hol
 | `xrr_send_to(host, netid, …)` | one peer; a netid with no connection is logged and dropped |
 | `xrr_send_to_conn(conn, …)`, `xrr_send_to_conn_unreliable(conn, …, no_nagle)` | one connection, with no role: the join bulk, the rows cut and the replies to one request hold only a connection |
 | `xrr_send_any(…, originator)` | for a writer both roles call: hosting, the row's reach except the originator; as a peer, up; with neither role, nothing |
-| `xrr_relay(host, exclude, raw, reach)`, `xrr_relay_unreliable(host, exclude, raw, reach)` | forward an already-framed packet through `XrrLink::send_raw`, which bypasses the RPC-out stats because the packet was counted on its way in. The reach is the call's, not the row's (below). With `World`, a failed reliable relay closes a not-ready peer, as `xrr_send_world_to_conn` does |
+| `xrr_relay(host, exclude, raw)`, `xrr_relay_unreliable(host, exclude, raw)` | forward an already-framed packet through `XrrLink::send_raw`, which bypasses the RPC-out stats because the packet was counted on its way in. The reach is the row of the packet's type byte (below). With a `World` row, a failed reliable relay closes a not-ready peer, as `xrr_send_world_to_conn` does |
 
 **Every reliable send returns `bool`**: false when any recipient's send failed, when a peer has no link,
 or when the row declares no reach. A fan-out that finds no recipient returns true. The unreliable sends
 and the relays return nothing.
 
-**The relays still take a reach, and every relay passes its row's.** The host's own copy of a type and a
-relayed peer's copy go to the same peers. `PLAYER_STATE`, `PLAYER_DIED`,
-`PEER_ANIM`, `ACTOR_SHOTS`, `WPN_STATE_EDGE`, `PLAYER_GRENADE_THROW`, `WOUNDED_STATE`,
-`VEHICLE_STATE`, `MOUNTED_GUN_STATE` and `DETECTOR_BEEP` agree: their relays (`finish_player_state`,
-`handle_player_died`, `handle_peer_anim`, `handle_actor_shots`, `handle_weapon_state_edge`,
-`handle_player_grenade_throw`, `xrr_wounded_handle_msg`, `relay_state`,
-`xrr_handle_mounted_gun_state`, `xrr_handle_detector_beep_up`) pass the row's `READY`. `PLAYER_CHAT`'s, `PLAYER_TAG`'s and
-`PLAYER_EQUIPPED`'s rows are `CONNECTED` and their relays (`handle_player_chat`, `handle_player_tag`,
-`handle_player_equipped`) pass it, so a line, a tag or a gear change sent while a peer loads reaches it
-at its first live frame, whether the host or another peer sent it. `INTERACT`'s and `LOGIC_SECTION`'s
-rows are `WORLD` (`handle_interact`, `handle_logic_section`): a campfire toggle or button press made after
-a joiner's rows cut is applied at its first live frame, and a failed reliable send closes a
-world-subscribed peer that is not ready yet
+**A relay reads its row.** The host's own copy of a type and a relayed peer's copy go to the same peers.
+The relayed types and their reach:
+
+- `READY`: `PLAYER_STATE`, `PLAYER_DIED`, `PEER_ANIM`, `ACTOR_SHOTS`, `WPN_STATE_EDGE`,
+  `PLAYER_GRENADE_THROW` (the relay reaches the thrower too), `WOUNDED_STATE`, `VEHICLE_STATE`,
+  `MOUNTED_GUN_STATE`, `DETECTOR_BEEP`. A joiner has no avatar for them to act on, and the join bulk
+  and seeds cover the state.
+- `CONNECTED`: `PLAYER_CHAT`, `PLAYER_TAG`, `PLAYER_EQUIPPED`. Nothing seeds chat or tags, so a line or a
+  tag sent after a peer's `LOAD_LEVEL` reaches it at its first live frame, whoever sent it. A gear change
+  is parked per netid until its avatar spawns (`defer_player_equipped`), so a joiner keeps changes the
+  host's seed (`host_seed_equipped`) does not cover.
+- `WORLD`: `INTERACT`, `LOGIC_SECTION`. A campfire toggle, button press or logic section made after a
+  joiner's rows cut is applied at its first live frame
 ([xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#2-the-envelope-f1)).
+
+Run with host + two peers (`tools/xrr_test/tests/reach_unification_3p.lua`): a joining peer gets chat from
+the host and from another peer, `INTERACT` from both once world-subscribed and none before, `PEER_ANIM`
+from neither. The join-window behaviour of the other relayed types is not run †.
 
 Two sends call the static `XrrRpcDispatcher::send_reliable` / `broadcast_reliable` directly, because no
 role fits them: `xrr_send_hello` (`net/xrr_net_handshake.cpp`) runs on the poll thread before a role
@@ -825,8 +829,9 @@ silently runs a different function.
   forms (one peer, an exclusion) would not fit one shared signature.
 - Don't factor the shared prefix of the `LOAD_LEVEL` / `SHOW_START` writers: that would couple two
   independent wire formats.
-- The relays reach joining peers on purpose: a mid-join peer still needs a relayed packet. Filtering them
-  would be a behaviour change, not a dedup.
+- A relay takes no reach of its own: a relayed copy that reached other peers than the host's own copy
+  would make what a joiner sees depend on who acted. A type that needs joining peers declares
+  `CONNECTED` or `WORLD` on its row.
 
 **`on_host_level_change` keeps its raw `m_game_loaded = false`.** A narrow setter would be a third spelling
 of `set_game_loaded(false)`. Splitting `set_game_loaded`, the hinge between world entry, host transition and

@@ -178,7 +178,7 @@ static bool apply_player_state(XrrNetManager& net, HSteamNetConnection sender,
 static void finish_player_state(XrrHost& host, HSteamNetConnection sender,
                                 const xr_vector<u8>& raw, const PlayerStateSample& sample)
 {
-    xrr_relay_unreliable(host, sender, raw, xrr_msg_reach(XrrMsgType::PLAYER_STATE));
+    xrr_relay_unreliable(host, sender, raw);
 
     const xr_string& nick = host.net.get_player_manager()->peer_nickname(sample.sender_netid);
     host.net.peer_db().capture_player_state(nick.c_str(), sample.mask,
@@ -308,7 +308,7 @@ static void handle_player_equipped(XrrUp& up)
     XrrNetManager& net = up.host.net;
     apply_player_equipped(net, equipped);
 
-    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::PLAYER_EQUIPPED));
+    xrr_relay(up.host, up.conn, up.raw);
 
     // The host's world holds the peer's items, so the id names a live object.
     CObject* device = equipped.device_id != u16(-1) ? Level().Objects.net_Find(equipped.device_id) : nullptr;
@@ -466,8 +466,7 @@ static void handle_player_grenade_throw(XrrUp& up)
             cursor[3] = u8((host_grenade_id >> 24) & 0xFF);
         }
         // Excluding no connection reaches the thrower too.
-        xrr_relay(up.host, k_HSteamNetConnection_Invalid, relay,
-                  xrr_msg_reach(XrrMsgType::PLAYER_GRENADE_THROW));
+        xrr_relay(up.host, k_HSteamNetConnection_Invalid, relay);
     }
 }
 
@@ -497,7 +496,7 @@ static void handle_player_died(XrrUp& up)
         pd->health = 0.f;
 
     if (apply_player_died(up.host.net, sender_netid))
-        xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::PLAYER_DIED));
+        xrr_relay(up.host, up.conn, up.raw);
 }
 
 static void handle_player_died(XrrDown& down)
@@ -981,7 +980,7 @@ static bool apply_peer_anim(XrrNetManager& net, XrrReader& rd)
 static void handle_peer_anim(XrrUp& up)
 {
     if (apply_peer_anim(up.host.net, up.rd))
-        xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::PEER_ANIM));
+        xrr_relay(up.host, up.conn, up.raw);
 }
 
 static void handle_peer_anim(XrrDown& down)
@@ -1275,7 +1274,7 @@ static void handle_actor_shots(XrrUp& up)
     if (!shots.read(up.rd)) return;
     if (!g_pGameLevel) return;
 
-    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::ACTOR_SHOTS));
+    xrr_relay(up.host, up.conn, up.raw);
     apply_actor_shots(&up.host.net, shots);
 }
 
@@ -1365,7 +1364,7 @@ static void handle_weapon_state_edge(XrrUp& up)
     if (!edge.read(up.rd)) return;
     if (!g_pGameLevel) return;
 
-    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::WPN_STATE_EDGE));
+    xrr_relay(up.host, up.conn, up.raw);
     apply_weapon_state_edge(up.host.net, edge);
 }
 
@@ -1381,7 +1380,7 @@ static void handle_weapon_state_edge(XrrDown& down)
 static void handle_player_tag(XrrUp& up)
 {
     if (!xrr_tag_apply_wire(up.rd)) return;
-    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::PLAYER_TAG));
+    xrr_relay(up.host, up.conn, up.raw);
 }
 
 static void handle_player_tag(XrrDown& down)
@@ -1392,7 +1391,7 @@ static void handle_player_tag(XrrDown& down)
 static void handle_player_chat(XrrUp& up)
 {
     if (!xrr_chat_apply_wire(up.rd)) return;
-    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::PLAYER_CHAT));
+    xrr_relay(up.host, up.conn, up.raw);
 }
 
 static void handle_player_chat(XrrDown& down)

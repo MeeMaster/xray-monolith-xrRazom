@@ -768,9 +768,8 @@ static void relay_state(XrrHost& host, HSteamNetConnection sender,
     s_relay.assign(raw.begin(), raw.end());
     for (u32 i = 0; i < 4; ++i)
         s_relay[STATE_STAMP_OFFSET + i] = u8(stamp >> (8 * i));
-    const XrrReach reach = xrr_msg_reach(XrrMsgType::VEHICLE_STATE);
-    if (edge) xrr_relay(host, sender, s_relay, reach);
-    else      xrr_relay_unreliable(host, sender, s_relay, reach);
+    if (edge) xrr_relay(host, sender, s_relay);
+    else      xrr_relay_unreliable(host, sender, s_relay);
 }
 
 static void host_on_state(XrrHost& host, HSteamNetConnection sender, u64 netid, const xr_vector<u8>& raw,

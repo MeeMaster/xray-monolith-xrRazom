@@ -19,7 +19,8 @@ streams) and step 3 (track D step 2: no row park drops on a clock) are built and
 so is the first commit of step 5 (track B: the sends overloaded on the role in `net/xrr_send.h`, and
 a `reach` column holding each type's fan-out reach as it was, [§2](#2-the-envelope-f1)). Each still
 owes its gate ([§6](#6-migration)). Of step 5, the reach unification of the fourteen split types is
-built, not run in-game †; the level-or-world mark is left. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+built and its gate run for chat, `INTERACT` and `PEER_ANIM` in the join window (the other eleven
+types' join window not run †, [§2](#2-the-envelope-f1)); the level-or-world mark is left. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
 [§8](#8-open-questions) lists what is left: the unread items, one classification, the in-game
@@ -145,8 +146,8 @@ The form, as built (`net/xrr_send.h`,
     join bulk, the rows cut and the replies to one request hold only a connection.
   - `xrr_send_any(type, payload, originator)`, which asks the accessors, takes the originator: the
     host's fan-out skips it, which `route_any_to_any` did.
-  - The relays forward the raw packet uncounted through `xrr_relay` / `xrr_relay_unreliable` and
-    keep an explicit reach argument until each of the fourteen types is unified (below).
+  - The relays forward the raw packet uncounted through `xrr_relay` / `xrr_relay_unreliable`, to
+    the reach of the row its type byte names (below).
   - Every reliable send returns `bool`; the unreliable sends and the relays return nothing.
   - Two direct dispatcher calls stay: `HELLO` (`xrr_send_hello`, sent on the network poll thread
     before a role exists) and `SESSION_RESET` (`notify_and_close_peer_links`, which reaches
@@ -157,21 +158,25 @@ The form, as built (`net/xrr_send.h`,
   `PER_OBJECT` value: `ITEM_STATE`'s row is `WORLD`, and its one site, `send_item_fact`
   (`sync/xrr_item_facts_host.cpp`), narrows per object with `xrr_send_reach`. As built the
   column held each type's host fan-out reach as it was, so no recipient set changed †.
-  Unification is built for `PLAYER_STATE`, `PLAYER_DIED`, `PEER_ANIM`, `ACTOR_SHOTS`,
-  `WPN_STATE_EDGE`, `PLAYER_GRENADE_THROW`, `WOUNDED_STATE`, `VEHICLE_STATE`,
-  `MOUNTED_GUN_STATE` and `DETECTOR_BEEP`: their relays (`finish_player_state`,
-  `handle_player_died`, `handle_peer_anim`, `handle_actor_shots`, `handle_weapon_state_edge`,
-  `handle_player_grenade_throw`, `xrr_wounded_handle_msg`, `relay_state`,
-  `xrr_handle_mounted_gun_state`, and `xrr_handle_detector_beep_up` in place of its loop over the
-  peers) pass the row's `READY` †. `PLAYER_CHAT`'s, `PLAYER_TAG`'s and
-  `PLAYER_EQUIPPED`'s rows are `CONNECTED` and their relays (`handle_player_chat`,
-  `handle_player_tag`, `handle_player_equipped`) pass it, so the host's own lines, tags and gear
-  changes reach a loading peer too †. `INTERACT`'s row is `WORLD`, as `LOGIC_SECTION`'s is, and
-  `handle_interact` passes it: a toggle or press made after a joiner's rows cut is applied at its
-  first live frame †. No relay disagrees with its row any more. Relays reach joining peers on purpose
-  ([code_architecture.md](../../guides/code_architecture.md#decisions-that-stand)), so per type the
-  next commits choose `CONNECTED` for both or `READY` for both, and the relay then
-  reads the row. The column governs fan-outs and relays only: a send to one peer and a per-peer
+  **Unification: built.** Run with host + one peer (the scripted suite) and host + two peers
+  (`tools/xrr_test/tests/reach_unification_3p.lua`). In the join window a joining peer gets chat
+  from the host and from another peer (`CONNECTED`), `INTERACT` from both once world-subscribed
+  and none before (`WORLD`), and `PEER_ANIM` from neither (`READY`). In steady state the relays
+  reach the other peer with no echo for chat, `INTERACT`, `PEER_ANIM`, shots, wounded edges,
+  weapon edges and gear. Not run †: the join-window behaviour of relayed `PLAYER_STATE`,
+  `PLAYER_DIED`, `ACTOR_SHOTS`, `WPN_STATE_EDGE`, `PLAYER_GRENADE_THROW`, `WOUNDED_STATE`,
+  `VEHICLE_STATE`, `MOUNTED_GUN_STATE`, `DETECTOR_BEEP`, `PLAYER_TAG` and `PLAYER_EQUIPPED`.
+  One measured consequence of `INTERACT`'s `WORLD` reach: the host's campfire toggles during a
+  world load go to a world-subscribed joining peer, which queues them until its first live
+  frame. The relays take no reach; they read the row of the
+  packet's type, so the host's own copy and a relayed copy of a type reach the same peers. The
+  fourteen split types took one value each ([§8](#8-open-questions) item 2);
+  `DETECTOR_BEEP`'s loop over the peers became a relay excluding the sending connection. The old
+  relay comment, "a relayed packet is what a mid-join peer still needs", described an exemption
+  that was never designed: the ready filter was added to the host's own fan-out and the relays
+  kept reaching every peer. Of the fourteen it held for chat and tags, which nothing seeds, and for
+  gear changes, which a joiner parks per netid until the avatar spawns
+  (`defer_player_equipped`); those rows now declare `CONNECTED`. The column governs fan-outs and relays only: a send to one peer and a per-peer
   loop that picks its recipients itself † keep their choice in the call.
 - **Each host → peer type is level-scoped or world-scoped.** Every host → peer type is marked
   once: level-scoped, safe to lose at a level change, or world-scoped, which must reach a peer
@@ -1208,8 +1213,9 @@ refactors that make those steps one-line changes, and each is listed under the s
    run in-game †.
 4. Track C.
 5. Track B's send step: sends by role, the `reach` column, the level-or-world mark. The sends
-   and the column are built, not run in-game †; so is the reach of the fourteen split types †; the
-   mark is not.
+   and the column are built, not run in-game †. The reach of the fourteen split types is built and
+   run with host + one and host + two peers; eleven types' join window is not run †
+   ([§2](#2-the-envelope-f1)). The mark is not built.
 6. Track G's pollers, which need the sends' `bool` return, and track F.
 7. The routed drop.
 8. Track H.
@@ -1273,13 +1279,14 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    against its direction has no case and is dropped. Owed: the 3p run with the "no case for
    this role" line silent. Built, not run in-game †: the sends overloaded on the role with the
    tidy of the primitives, and the `reach` column holding each type's fan-out reach as it was
-   (E1). Owed: the RPC-out stats per type unchanged from a baseline run. Built, not run in-game †:
+   (E1). Owed: the RPC-out stats per type unchanged from a baseline run. Built:
    `PLAYER_STATE`'s, `PLAYER_DIED`'s, `PEER_ANIM`'s, `ACTOR_SHOTS`'s, `WPN_STATE_EDGE`'s,
    `PLAYER_GRENADE_THROW`'s, `WOUNDED_STATE`'s, `VEHICLE_STATE`'s, `MOUNTED_GUN_STATE`'s and
    `DETECTOR_BEEP`'s relays reading their row's `READY`, and `PLAYER_CHAT`'s, `PLAYER_TAG`'s and
-   `PLAYER_EQUIPPED`'s rows and relays all `CONNECTED`, and `INTERACT`'s both `WORLD`. Owed for
-   them: the 3p gate, a joining peer getting the host's own copy and a relayed copy of each type
-   under the same rule. Not built: the level-or-world mark that replaces `is_world_family` (gate: on a peer crossing a
+   `PLAYER_EQUIPPED`'s rows and relays all `CONNECTED`, and `INTERACT`'s both `WORLD`. The 3p
+   gate, a joining peer getting the host's own copy and a relayed copy under the same rule, is run
+   for `PLAYER_CHAT`, `INTERACT` and `PEER_ANIM` (`tools/xrr_test/tests/reach_unification_3p.lua`);
+   the other eleven types' join window is not run †. Not built: the level-or-world mark that replaces `is_world_family` (gate: on a peer crossing a
    level, a world-scoped message the host sends during the peer's load is applied after it).
 2. Built: the dispatcher's context (`XrrUp` / `XrrDown`), which replaced the per-handler sender
    resolutions. Left, each its own commit:
@@ -1714,9 +1721,9 @@ save, load or level request.
   (`net/xrr_net_handshake.cpp`). And the gate cannot widen alone: outside its own apply it would
   also refuse `setup_known_info`'s `give_info_portion` on the mirror, stripping the very flags the
   peer derives.
-- **Reach set at the relay call sites only.** `xrr_relay` already takes a reach,
-  so passing it at each call site gives the relays the same behaviour with no column. Considered;
-  the column is kept so that the host's own fan-out and the relay of a type read one value (E1).
+- **Reach set at the relay call sites only.** Passing a reach at each `xrr_relay` call site gives
+  the relays the same behaviour with no column. Considered; the column is kept so that the host's
+  own fan-out and the relay of a type read one value, and the relays take no reach (E1).
 - **A `relay` column that one row can honour.** Only `INTERACT`'s relay is unconditional,
   byte-identical and order-neutral; a column the dispatcher enforces for one type and twenty
   handlers ignore is worse than none (§2).
@@ -1756,9 +1763,23 @@ the record fields (track D) and the order of the steps (§6). What is left:
    and all.spawn were not searched for another NPC-info family or a document that carries a flag;
    which GAMMA mod folders are enabled was not checked; and that a corpse mirror's binder never
    loads (`loaded` stays false), so `setup_known_info` runs, was read, not run.
-2. **The reach of the fourteen types and the level-or-world mark (E1).** Each of the fourteen
-   needs its value chosen, `CONNECTED` for both the host's send and the relay or `READY` for
-   both; each host → peer type needs its mark. Chosen per type in B's send step.
+2. **The reach of the fourteen types — decided; the level-or-world mark (E1) — open.** One value
+   per type, for the host's send and the relay alike:
+   - `READY`: `PLAYER_STATE`, `PLAYER_DIED`, `ACTOR_SHOTS`, `WPN_STATE_EDGE`,
+     `PLAYER_GRENADE_THROW` (the relay keeps reaching the thrower), `WOUNDED_STATE`, `PEER_ANIM`,
+     `DETECTOR_BEEP`, `VEHICLE_STATE`, `MOUNTED_GUN_STATE`. Before Ready there is no avatar to
+     apply them to, and the join bulk and the per-type seeds cover the state.
+   - `CONNECTED`: `PLAYER_CHAT`, `PLAYER_TAG`, `PLAYER_EQUIPPED`. Nothing seeds chat or tags, so
+     a loading peer applies them at its first live frame. Only the host's gear is seeded
+     (`host_seed_equipped`); a gear change from anyone is parked per netid until the avatar
+     spawns (`defer_player_equipped`), so it is not lost.
+   - `WORLD`: `INTERACT`, as `LOGIC_SECTION`. Campfires are seeded at `CLIENT_READY`, buttons are
+     not, so a press after the rows cut is replayed at the joiner's first live frame. Low
+     confidence: `READY` would be the pick if a late `try_switch` on a peer turned out to run
+     condlist effects that are not idempotent.
+
+   `ITEM_STATE` keeps its per-object narrowing at its one site. Each host → peer type still needs
+   its mark.
 3. **Unread around the item ops and the intents** †:
    - a routed death drop against the host avatar's own death handling, and the three reject
      senders the drop's hook has no verdict for: `CFlare::OnAnimationEnd`, the reject
@@ -1907,7 +1928,7 @@ classDiagram
         xrr_send_to(host, netid, type, payload)
         xrr_send_to_conn(conn, type, payload)  join bulk, rows cut
         xrr_send_any(type, payload, originator)  role-agnostic sites
-        xrr_relay(host, exclude, raw, reach)
+        xrr_relay(host, exclude, raw)  reach from the packet's row
         reliable and unreliable by name
     }
     class EngineGates {
