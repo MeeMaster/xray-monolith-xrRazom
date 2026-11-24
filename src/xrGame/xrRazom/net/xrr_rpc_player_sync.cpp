@@ -1364,7 +1364,7 @@ static void handle_weapon_state_edge(XrrUp& up)
     if (!edge.read(up.rd)) return;
     if (!g_pGameLevel) return;
 
-    xrr_relay(up.host, up.conn, up.raw, XrrReach::Connected);
+    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::WPN_STATE_EDGE));
     apply_weapon_state_edge(up.host.net, edge);
 }
 
