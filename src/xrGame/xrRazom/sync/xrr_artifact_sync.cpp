@@ -373,14 +373,7 @@ void xrr_handle_detector_beep_up(XrrUp& up)
     const u64 sender_netid = up.rd.r_u64();
     if (!up.rd.good()) return;
 
-    XrrWriter relay;
-    relay.w_u64(sender_netid);
-    for (const auto& info : up.host.net.get_player_manager()->peers())
-    {
-        if (info.netid == sender_netid) continue;
-        xrr_send_to_conn_unreliable(info.conn, XrrMsgType::DETECTOR_BEEP, relay.buf);
-    }
-
+    xrr_relay_unreliable(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::DETECTOR_BEEP));
     play_beep_at_avatar(up.host.net, sender_netid);
 }
 
