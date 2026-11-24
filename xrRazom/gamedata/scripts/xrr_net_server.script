@@ -129,8 +129,16 @@ function OnPeerQuicksaveRequest(requester_netid)
         return
     end
 
+    -- The gates judge db.actor (campfire mode reads its position), so they judge the
+    -- requester. Only the veto: the save itself is the host's world.
     local flags = { ret = false }
-    SendScriptCallback("on_before_save_input", flags, 2, game.translate_string("st_ui_save"))
+    local avatar = xrr_use_intent.requester_avatar(requester_netid)
+    if avatar then
+        XrrPlayerIdentityCall(avatar, SendScriptCallback, "on_before_save_input", flags, 2,
+            game.translate_string("st_ui_save"))
+    else
+        SendScriptCallback("on_before_save_input", flags, 2, game.translate_string("st_ui_save"))
+    end
     if flags.ret == true then
         log("[xrRazom] PEER_QUICKSAVE_REQUEST refused by host save gate")
         xrr_script_event.send("xrr:save_refused", requester_netid, "")

@@ -465,6 +465,15 @@ reconcile) runs on peers.
   the server entity and its stored data (`hf:lamp_toggle`, the release in `hf:pickup`) or needs the live object and says what happens without it: `hf:lamp_refuel` falls back
   to the stored condition, while the stove and harvester stash verbs, `xrr:stash_pickup` and a
   workbench pickup refuse.
+- **The requester's identity is each handler's call, not the dispatcher's.** `dispatch` runs a handler
+  as the host's `db.actor`. A handler whose mod body must act as the requester resolves
+  `xrr_use_intent.requester_avatar(sender)` and runs that body under `XrrPlayerIdentityCall`
+  (`wpo:fieldstrip`, `mags:eject_ground`, the companion `wp_add` op), muting what would show on the
+  host's screen. Rejected: one swap around every handler in `dispatch`. It changes nothing for most
+  verbs and breaks `gso:corpse_stash`: GAMMA's `treasure_manager.set_random_stash` keeps the rare-stash
+  counter in the host actor's pstor (`load_var(db.actor, "toolkit_reward_count")`) and gives the kit
+  info portions to `db.actor`. Under the swap it would read the avatar's empty pstor, so a stash a peer
+  rolls could never be rare, and the info portions would land on the avatar.
 - **Hook the mod's consequence function, per mod.** Not `ui_on_interaction`: that only opens a local
   dialog, which is safe on a peer. Not a generic `bind_hf_base:use_callback` wrap: there is nothing
   generic to do there, and it covers only one mod family. Not the `hf_obj_manager` funnel: peer

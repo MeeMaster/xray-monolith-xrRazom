@@ -596,6 +596,13 @@ and gives no task, so it takes the plain `run_on_host` route: the host runs it a
 with the same `@xrr_give_psi_helmet:good` effect. The peer who talked gets the shared copy like any other
 peer. GAMMA's three overrides of `dialogs_lostzone.script` keep vanilla's body for this function.
 
+A `__dlg:` handler runs as the host's actor on purpose, with no identity swap. Of the delegated rows
+(five in `xrr_patch_quest_story_dialogs.script`, `give_before_attack_talk` in `xrr_patch_quests.script`,
+twelve New Storylines rows in `xrr_patch_new_storylines.script`), only this helmet reads `db.actor`, and
+there the host is meant to get its own copy: psi restrictors read each machine's own inventory. Run as
+the talker, the host would get none, and the talker could get two: its avatar's, and the shared one,
+whose `db.actor:object` check cannot see an item that has not onlined yet †.
+
 ### DRX questlines
 
 DRX keeps its storyline state in the actor pstor (`drx_sl_current_honcho`, `drx_sl_current_task_number`)

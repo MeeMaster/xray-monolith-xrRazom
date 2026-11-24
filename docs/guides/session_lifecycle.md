@@ -665,7 +665,10 @@ returns. The host (`handle_peer_quicksave_request`, `net/xrr_net_rpc.cpp`):
    which `OnPeerScreenMsg` shows as `st_xrr_save_refused_by_host`. The cooldown answers too: the message
    replaces the one before it on the HUD, so repeated presses do not stack †;
 2. `OnPeerQuicksaveRequest` (`xrr_net_server.script`) refuses while the host is dead, then fires the
-   host's own `on_before_save_input`. Either refusal logs (`PEER_QUICKSAVE_REQUEST refused: the host is
+   host's own `on_before_save_input` under `XrrPlayerIdentityCall` of the requester's avatar, so a gate
+   that reads `db.actor` (campfire mode's `bind_campfire.check_no_nearby_campfire`) judges the
+   requester; with no avatar yet it fires unswapped. Only that callback is swapped: the dead-host check
+   and the save itself stay the host's (`tests/peer_save_gate_identity.lua` †). Either refusal logs (`PEER_QUICKSAVE_REQUEST refused: the host is
    dead`, `PEER_QUICKSAVE_REQUEST refused by host save gate`) and sends the requester the script
    event `xrr:save_refused`, shown as `st_xrr_save_refused_by_host` †. Otherwise it writes the next
    `quicksave_N` and returns true, which stamps the cooldown; a peer's save name is ignored.
@@ -1259,9 +1262,11 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 - **Three new-game modes are off on a peer.** Azazel would take over a mirror's body. Ironman's lives
   and save-file edits are per save and per machine, with no co-op design yet. The timer is enforced
   only by the host's gate, so a peer sees no cooldown message.
-- **The host's save gate tests the host's actor.** `OnPeerQuicksaveRequest`
-  (`xrr_net_server.script`) runs the host's `on_before_save_input` chain, whose campfire and agony
-  checks read `db.actor`. So a peer's save in a campfire world also needs the host at a campfire.
+- **The host's save gate judges only what the identity swap reaches.** Under the swap in
+  `OnPeerQuicksaveRequest` a gate's `db.actor` position reads move to the requester; reads the swap
+  does not cover stay the host's: GAMMA YACS's `smart.dist_to_actor` and
+  `surge_manager.actor_in_cover()`, its `redeem_token` (spends from the host's pool), Car Fixes' `InCar`
+  flag. A refusal's `actor_menu.set_msg` still shows on the host's screen. †
 - **Lists, inputs and radios stay clickable on a locked panel** (MCM, difficulty, travel, session);
   sliders and checkboxes are disabled. A value holds where a gate sits behind the control: the
   difficulty setters, the overlay's write gate.

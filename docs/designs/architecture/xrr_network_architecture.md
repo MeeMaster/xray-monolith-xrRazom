@@ -21,7 +21,8 @@ a `reach` column holding each type's fan-out reach as it was, [§2](#2-the-envel
 owes its gate ([§6](#6-migration)). Of step 5, the reach unification of the fourteen split types is
 built and its gate run for chat, `INTERACT` and `PEER_ANIM` in the join window (the other eleven
 types' join window not run †, [§2](#2-the-envelope-f1)); the level-or-world mark, a `scope` column,
-is built and not run in-game †. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+is built and not run in-game †, and so is the quicksave identity entry of A5; its other two entries
+were not built ([§6](#6-migration), step 2 of B). Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
 [§8](#8-open-questions) lists what is left: the unread items, the in-game
@@ -760,7 +761,8 @@ Two halves, one per language, both set from the sender E2 resolved and neither a
   site is identified today (`PEER_NPC_KILLED` resolves the avatar itself, and Stage 0 removed its
   `CurrentControlEntity` fallback), so the function is added with the first site that needs it,
   not before. The recipient rule above is a rule about sites, not a second scope.
-- **Lua.** Three Lua entries run under `XrrPlayerIdentityCall` (`call_with_player_identity`,
+- **Lua.** (As built, only the quicksave entry swaps; the use-intent and `__dlg:` entries were
+  dropped, with the evidence in [§6](#6-migration), step 2 of B.) Three Lua entries run under `XrrPlayerIdentityCall` (`call_with_player_identity`,
   `xrr_patch_common.script`: swaps `db.actor`, `AC_ID`, `level.actor_moving_state` and `IsStalker`)
   of the sender's avatar, applied once at each entry, not per handler: `OnWorldUseIntent` →
   `dispatch` (today verb handlers call `requester_avatar` by hand, five sites in four scripts), the
@@ -1392,10 +1394,17 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    naming the host is refused for each checked type; that no forged copy is relayed is not
    asserted. Owed: no `refused: names` line in a normal suite run outside that test. Left, each
    its own commit:
-   - the three Lua identity entries (A5), each removing the per-verb calls and the
-     `_G.xrr_quest_accept_conn` global it replaces. Gate, 3p: peer B's use-intent on an NPC
-     credits B, not A or the host; a `__dlg:` quest effect lands on B's avatar; B saves in a
-     campfire world with the host away; a transfer to the host still credits the host.
+   - the Lua identity entries (A5). Built, not run in-game †: the quicksave entry, the requester's
+     identity around the `on_before_save_input` callback alone in `OnPeerQuicksaveRequest`. Gate:
+     `peer_save_gate_identity.lua`, a host gate that refuses sees the peer's avatar as `db.actor`
+     and `AC_ID`; B saving in a campfire world with the host away is not run †. Not built, on what
+     the code showed: the use-intent entry, because a swap around every verb in `dispatch` changes
+     nothing for most verbs and breaks `gso:corpse_stash` (GAMMA's `treasure_manager` keeps the
+     rare-stash counter in the host actor's pstor), so the verbs that need the requester keep
+     opening the identity themselves ([peer_world_actions.md](../../guides/peer_world_actions.md#decisions-that-stand));
+     the `__dlg:` entry, because its one `db.actor` row, the ISG psi helmet, credits the host on
+     purpose ([quest_task_sync.md](../../guides/quest_task_sync.md)). `_G.xrr_quest_accept_conn`
+     stays: its readers need the connection, not an identity.
    - `xrr_acting_player()` only with the first engine-side site that needs it (A5).
 
 `PACKED` enters wherever the GAMMA join measurement says, after B.
