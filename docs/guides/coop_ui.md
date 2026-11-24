@@ -283,6 +283,8 @@ Rules:
   tag. A resolved entity that is dead drops it.
 - A level change drops entity tags, since entity ids do not survive it. A spot tag carries its level
   and stays; on another level it is a map spot only.
+- A peer still loading gets every tag placed after its `LOAD_LEVEL` at its first live frame (the row's
+  reach is `CONNECTED`, host and relay alike). No tag placed earlier is replayed to a joiner.
 - Entity resolution is strict: `net_Find(host_id)` on every machine (ids are shared), with no
   fallback. A fallback by identity would re-anchor a tag on the wrong object.
 

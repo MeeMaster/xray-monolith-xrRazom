@@ -103,7 +103,7 @@ XRR_MSG( PEER_ANIM,               0, ANY,  READY,     "PEER_ANIM"     )  // item
 XRR_MSG( PEER_PUSH,               0, ANY,  NONE,      "PEER_PUSH"     )  // push an AFK avatar; walls block
 XRR_MSG( PEER_TELEPORT_REQUEST,   0, UP,   NONE,      "TP_REQ"        )  // peer reached a teleport effect
 XRR_MSG( TELEPORT_ALL,            0, DOWN, READY,     "TP_ALL"        )  // radius-gated, so teammates follow
-XRR_MSG( PLAYER_TAG,              0, ANY,  READY,     "PLAYER_TAG"    )  // PLACE/REMOVE a ping marker on an entity or a spot
+XRR_MSG( PLAYER_TAG,              0, ANY,  CONNECTED, "PLAYER_TAG"    )  // PLACE/REMOVE a ping marker on an entity or a spot
 XRR_MSG( PLAYER_CHAT,             0, ANY,  CONNECTED, "PLAYER_CHAT"   )  // global: survives level transitions
 XRR_MSG( PEER_PROGRESS,           0, ANY,  NONE,      "PEER_PROG"     )  // rank, reputation, money: the peer owns the live value, the host persists it
 XRR_MSG( PEER_PROGRESS_DELTA,     0, DOWN, NONE,      "PROG_DELTA"    )  // rank/rep the engine cascade granted the peer's proxy

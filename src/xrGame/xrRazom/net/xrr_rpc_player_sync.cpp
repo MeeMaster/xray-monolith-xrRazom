@@ -1381,7 +1381,7 @@ static void handle_weapon_state_edge(XrrDown& down)
 static void handle_player_tag(XrrUp& up)
 {
     if (!xrr_tag_apply_wire(up.rd)) return;
-    xrr_relay(up.host, up.conn, up.raw, XrrReach::Connected);
+    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::PLAYER_TAG));
 }
 
 static void handle_player_tag(XrrDown& down)

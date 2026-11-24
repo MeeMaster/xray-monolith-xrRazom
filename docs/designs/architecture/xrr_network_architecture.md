@@ -19,8 +19,8 @@ streams) and step 3 (track D step 2: no row park drops on a clock) are built and
 so is the first commit of step 5 (track B: the sends overloaded on the role in `net/xrr_send.h`, and
 a `reach` column holding each type's fan-out reach as it was, [§2](#2-the-envelope-f1)). Each still
 owes its gate ([§6](#6-migration)). Of step 5, the reach unification of the fourteen split types is
-built for ten of them, not run in-game †; `PLAYER_TAG`, `PLAYER_EQUIPPED`, `INTERACT`,
-`DETECTOR_BEEP` and the level-or-world mark are left. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+built for eleven of them, not run in-game †; `PLAYER_EQUIPPED`, `INTERACT`, `DETECTOR_BEEP`
+and the level-or-world mark are left. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
 [§8](#8-open-questions) lists what is left: the unread items, one classification, the in-game
@@ -163,10 +163,11 @@ The form, as built (`net/xrr_send.h`,
   `MOUNTED_GUN_STATE`: their relays (`finish_player_state`, `handle_player_died`,
   `handle_peer_anim`, `handle_actor_shots`, `handle_weapon_state_edge`,
   `handle_player_grenade_throw`, `xrr_wounded_handle_msg`, `relay_state`,
-  `xrr_handle_mounted_gun_state`) pass the row's `READY` †. `PLAYER_CHAT`'s row is `CONNECTED` and
-  its relay (`handle_player_chat`) passes it, so the host's own lines reach a loading peer too †.
-  Every other relay still passes its own reach (`Connected` for the player types and `INTERACT`,
-  `World` for `LOGIC_SECTION`), so for the other four types the host's send and
+  `xrr_handle_mounted_gun_state`) pass the row's `READY` †. `PLAYER_CHAT`'s and `PLAYER_TAG`'s rows
+  are `CONNECTED` and their relays (`handle_player_chat`, `handle_player_tag`) pass it, so the
+  host's own lines and tags reach a loading peer too †. Every other relay still passes its own
+  reach (`Connected` for the player types and `INTERACT`, `World` for `LOGIC_SECTION`), so for the
+  other three types the host's send and
   the relay still disagree. Relays reach joining peers on purpose
   ([code_architecture.md](../../guides/code_architecture.md#decisions-that-stand)), so per type the
   next commits choose `CONNECTED` for both or `READY` for both, and the relay then
@@ -1207,9 +1208,9 @@ refactors that make those steps one-line changes, and each is listed under the s
    run in-game †.
 4. Track C.
 5. Track B's send step: sends by role, the `reach` column, the level-or-world mark. The sends
-   and the column are built, not run in-game †; ten of the fourteen split types' reach are built,
-   not run in-game †; `PLAYER_TAG`'s, `PLAYER_EQUIPPED`'s, `INTERACT`'s, `DETECTOR_BEEP`'s and the
-   mark are not.
+   and the column are built, not run in-game †; eleven of the fourteen split types' reach are
+   built, not run in-game †; `PLAYER_EQUIPPED`'s, `INTERACT`'s, `DETECTOR_BEEP`'s and the mark are
+   not.
 6. Track G's pollers, which need the sends' `bool` return, and track F.
 7. The routed drop.
 8. Track H.
@@ -1276,8 +1277,8 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    (E1). Owed: the RPC-out stats per type unchanged from a baseline run. Built, not run in-game †:
    `PLAYER_STATE`'s, `PLAYER_DIED`'s, `PEER_ANIM`'s, `ACTOR_SHOTS`'s, `WPN_STATE_EDGE`'s,
    `PLAYER_GRENADE_THROW`'s, `WOUNDED_STATE`'s, `VEHICLE_STATE`'s and `MOUNTED_GUN_STATE`'s relays
-   reading their row's `READY`, and `PLAYER_CHAT`'s row and relay both `CONNECTED`. Not built, one
-   commit each: the reach of the other four mismatched
+   reading their row's `READY`, and `PLAYER_CHAT`'s and `PLAYER_TAG`'s rows and relays all
+   `CONNECTED`. Not built, one commit each: the reach of the other three mismatched
    types, one type per commit, the relay then reading the row (gate, 3p: a
    joining peer gets the host's own copy and a relayed copy of the type under the same rule),
    then the level-or-world mark that replaces `is_world_family` (gate: on a peer crossing a
@@ -1521,7 +1522,7 @@ the entries this design first cited had been closed a week before it was written
 
 | Track | Live | Unseen | Closed, obsolete or narrow |
 |---|---|---|---|
-| **B** leftovers | fifteen handlers act on a payload-claimed sender (hardening, E2); `PLAYER_TAG` goes to Ready peers from the host (`send_tag`) and to Connected peers by relay (`handle_player_tag`), and `PLAYER_EQUIPPED`, `INTERACT` and `DETECTOR_BEEP` have the same split (E1) | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none |
+| **B** leftovers | fifteen handlers act on a payload-claimed sender (hardening, E2); `PLAYER_EQUIPPED` goes to Ready peers from the host (`send_equipped`) and to Connected peers by relay (`handle_player_equipped`), and `INTERACT` and `DETECTOR_BEEP` have the same split (E1) | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none |
 | **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); a delegated dialog credits the host; the faction-change fee is charged to the host; the host's save gate tests the host's actor. Accepted, no gate (§7): a peer's write to the relation matrix, live under `dynamic_relations` (`game_relations.online_npc_on_death`) and bounded by the snapshot at every `CLIENT_READY`; a peer's personal-goodwill write, which the host never learns; NPC infos other than `npcx_` written locally | — | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1) |
 | **D** | no flags in the cut or in creature rows (the pin; an attach made before a join, never seen in play †) | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed |
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, the "transfer to the ground failed" branch of a drop, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
