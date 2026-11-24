@@ -496,7 +496,7 @@ static void handle_player_died(XrrUp& up)
         pd->health = 0.f;
 
     if (apply_player_died(up.host.net, sender_netid))
-        xrr_relay(up.host, up.conn, up.raw, XrrReach::Connected);
+        xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::PLAYER_DIED));
 }
 
 static void handle_player_died(XrrDown& down)
