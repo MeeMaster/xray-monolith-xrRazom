@@ -1392,7 +1392,7 @@ static void handle_player_tag(XrrDown& down)
 static void handle_player_chat(XrrUp& up)
 {
     if (!xrr_chat_apply_wire(up.rd)) return;
-    xrr_relay(up.host, up.conn, up.raw, XrrReach::Connected);
+    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::PLAYER_CHAT));
 }
 
 static void handle_player_chat(XrrDown& down)
