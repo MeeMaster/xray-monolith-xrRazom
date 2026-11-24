@@ -52,7 +52,8 @@ The regression passes are suite files too, one command each:
 Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_session`,
 `join_refused_in_world`),
 the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
-`devtools_profile`, `gamma_coop_profile`) or `repl`; run those with `-Test`.
+`devtools_profile`, `gamma_coop_profile`), the three-player `reach_unification_3p`
+(`-Peer -Peer2 peer2`) or `repl`; run those with `-Test`.
 
 A suite file holds a `save <name>` line (`-Save` overrides it), then test names in
 run order; `#` starts a comment. A `---` line starts another world, which may have
@@ -208,7 +209,7 @@ Role functions run as coroutines from `actor_on_update`, so they can block:
 | `t.defer(fn)` | run `fn` when the test ends, passed, failed or aborted |
 | `t.main(fn)` | run `fn` on the main Lua thread at the next tick, wait, return its results (errors re-raised) |
 | `t.flat_distance(a, b)` | horizontal distance between two positions |
-| `t.clear_hostiles(radius, opts)` | host: release every squad hostile to the actor (a monster squad, or a faction at war with the player) with a member within `radius` m (default 250), online or offline; logs one `clear_hostiles` line naming each and returns the count |
+| `t.clear_hostiles(radius, opts)` | host: release every squad hostile to the actor (a monster squad, or a faction at war with the player) with a member within `radius` m (default 250) on the actor's level, online or offline; logs one `clear_hostiles` line naming up to 20 and returns the count |
 
 `t.clear_hostiles` releases rather than kills, so nothing leaves a corpse, loot, news or a
 death callback in the logs a test reads. It keeps every squad spawned since the test's

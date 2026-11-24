@@ -196,6 +196,9 @@ function t.clear_hostiles(radius, opts)
     radius = radius or 250
     opts = opts or {}
     local here = db.actor:position()
+    -- Positions on other levels share the coordinate space, so distance alone matches them.
+    local graph = game_graph()
+    local here_level = graph:vertex(db.actor:game_vertex_id()):level_id()
     local community = get_actor_true_community()
     local players = XrrPlayers()
     local doomed, parts = {}, {}
@@ -209,7 +212,8 @@ function t.clear_hostiles(radius, opts)
                 if players:IsPlayerDummy(member.id) then holds_player = true end
                 if get_object_story_id(member.id) then story = true end
                 local se = alife_object(member.id)
-                local distance = se and se.position:distance_to(here)
+                local distance = se and graph:vertex(se.m_game_vertex_id):level_id() == here_level
+                                 and se.position:distance_to(here)
                 if distance and (not nearest or distance < nearest) then nearest = distance end
             end
             if nearest and nearest <= radius and not holds_player and not story then
@@ -222,8 +226,11 @@ function t.clear_hostiles(radius, opts)
     t.main(function()
         for _, squad in ipairs(doomed) do squad:remove_squad() end
     end)
-    out(string.format("clear_hostiles %.0f m: removed %d%s", radius, #doomed,
-        #parts > 0 and (" - " .. table.concat(parts, ", ")) or ""))
+    -- A log line over 4096 bytes is a fatal error in the engine's string concatenation.
+    local shown = math.min(#parts, 20)
+    out(string.format("clear_hostiles %.0f m: removed %d%s%s", radius, #doomed,
+        shown > 0 and (" - " .. table.concat(parts, ", ", 1, shown)) or "",
+        #parts > shown and (", and " .. (#parts - shown) .. " more") or ""))
     return #doomed
 end
 
