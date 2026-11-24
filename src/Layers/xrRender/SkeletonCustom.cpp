@@ -10,6 +10,7 @@
 #endif
 
 int psSkeletonUpdate = 32;
+int psSkeletonBindFallback = 1; // animated bones with no motion use their bind pose (SkeletonAnimated.cpp)
 xrCriticalSection wallmarks_cs;
 
 #ifndef _EDITOR
