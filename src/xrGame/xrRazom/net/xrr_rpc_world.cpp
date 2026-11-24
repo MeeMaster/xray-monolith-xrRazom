@@ -287,7 +287,7 @@ static void apply_interact(lua_State* L, XrrReader& rd)
 static void handle_interact(XrrUp& up)
 {
     apply_interact(up.L, up.rd);
-    xrr_relay(up.host, up.conn, up.raw, XrrReach::Connected);
+    xrr_relay(up.host, up.conn, up.raw, xrr_msg_reach(XrrMsgType::INTERACT));
 }
 
 static void handle_interact(XrrDown& down)

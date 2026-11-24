@@ -173,7 +173,7 @@ XRR_MSG( RF_BIND,                 0, DOWN, READY,     "RF_BIND"       )  // RF-r
 XRR_MSG( RADIO_CHANNEL_STATE,     0, DOWN, READY,     "RADIO_CH"      )  // one channel-clock transition, keyed by filename
 
 // Containers / world items / world objects / interactables / shared ids
-XRR_MSG( INTERACT,                0, ANY,  READY,     "INTERACT"      )  // door/campfire/button activate
+XRR_MSG( INTERACT,                0, ANY,  WORLD,     "INTERACT"      )  // door/campfire/button activate
 XRR_MSG( LOGIC_SECTION,           0, ANY,  WORLD,     "LOGIC_SECTION" )  // an object's active xr_logic section (doors, restrictors)
 XRR_MSG( RESTRICTOR_EFFECT,       0, DOWN, READY,     "RESTR_FX"      )  // host → peers: a restrictor condlist effect, run on the peer's copy; sub-action first
 XRR_MSG( WORLD_OBJECT_SPAWN,      0, DOWN, WORLD,     "W_OBJ_SPW"     )  // a world object the rows don't carry (debris, unsaved); a split copy names its source + split bone

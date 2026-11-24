@@ -100,7 +100,9 @@ Registered verbs, by patch. Most patches register a verb only when the mod funct
 | `xrr_comp` | `xrr_patch_companions` (the one verb without a namespace; a rename would break mixed-version sessions, since verb names are outside the handshake fingerprint) |
 
 **Two messages stay what they are.** `INTERACT` carries symmetric state events only (campfire,
-button; `handle_interact`, `net/xrr_rpc_world.cpp`), relayed to everyone. A campfire is applied in C++
+button; `handle_interact`, `net/xrr_rpc_world.cpp`), relayed to every world-subscribed peer (the row's
+`WORLD`, as for the host's own copy), so a joiner past its rows cut replays a press at its first live
+frame. A campfire is applied in C++
 (`xrr_world_apply_campfire`, a no-op when the flame already matches); a button goes to Lua
 `OnPlayerSwitchButton`, which presses it with `try_switch`; the press is sent from a wrap of vanilla
 `ph_button:use_callback`, and a wrap of `__init` records `storage.button_action` for that lookup.
