@@ -53,8 +53,8 @@ Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_sessio
 `join_refused_in_world`),
 the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
 `devtools_profile`, `gamma_coop_profile`), the three-player `reach_unification_3p`
-(`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load` and
-`peer_save_gate_identity`, the host + peer `row_flags_join` (it sets state in solo, before the peer
+(`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
+`stash_spot_survives_transition` and `peer_save_gate_identity`, the host + peer `row_flags_join` (it sets state in solo, before the peer
 joins, so it runs alone or first in a suite),
 or `repl`; run those with `-Test`.
 

@@ -157,7 +157,7 @@ XRR_MSG( COMMUNITY_RELATIONS,     0, DOWN, READY,     LEVEL, "COMM_RELS"     )  
 XRR_MSG( NPC_COMMUNITY_CHANGE,    0, DOWN, READY,     LEVEL, "NPC_COMM"      )
 
 // Map / PDA / notifications
-XRR_MSG( MAP_SPOT_DELTA,          0, ANY,  READY,     WORLD, "MAP_SPOT_D"    )  // role/sterrain/stash spot add + remove
+XRR_MSG( MAP_SPOT_DELTA,          0, ANY,  WORLD,     WORLD, "MAP_SPOT_D"    )  // role/sterrain/stash spot add + remove; the join bulks only add
 XRR_MSG( SQUAD_REGISTRY,          0, DOWN, READY,     WORLD, "SQUAD_REG"     )  // UPSERT/MOVE/REMOVE deltas; peers draw their own spots
 XRR_MSG( MAP_MARK,                0, ANY,  READY,     LEVEL, "MAP_MARK"      )  // player map marks, sub-action first: peer→host requests, host→all results, SNAPSHOT to a joiner, FOCUS
 XRR_MSG( GAME_NEWS,               0, DOWN, READY,     LEVEL, "GAME_NEWS"     )  // rebuilt in the peer's locale

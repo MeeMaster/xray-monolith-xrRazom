@@ -401,6 +401,14 @@ applies decides:
 3. A static box keeps its id in that world, so a tracking-only check would find it "applied" and skip
    the new world's spot.
 
+A stash spot survives the peer's own level change, and the join bulk (`emit_stash_join_bulk`) only
+adds, so a removal reaches the peer only as a delta. `MAP_SPOT_DELTA` therefore reaches `WORLD`
+(`net/xrr_msg_table.h`): a peer between the host's `clear_ready` and its `CLIENT_READY`, a joiner from
+its rows cut on and a reloader get the delta †. It waits in the inbound queue, which the peer
+dispatches only once live, and applies there, ahead of the bulk the host sends after `CLIENT_READY` †;
+the row's `WORLD` scope keeps a copy that was queued ahead of a cross-level `LOAD_LEVEL`.
+`apply_remove` finds the spot through the tracking set, which lives for the session.
+
 ## Connection health
 
 **Each machine watches its own links and warns its own player.** `net/xrr_net_health.*` polls
@@ -572,9 +580,12 @@ These are the project owner's decisions. Do not reverse them unprompted.
 - **Lua object spots:** `map_remove_all_object_spots` has no hook, unlike `map_add_object_spot` and
   `map_remove_object_spot` (`level_script.cpp`), so a host removal through it never reaches peers.
 - **Stash marks:** a host save load rebuilds the peer's world (`handle_load_level`, `net/xrr_rpc_join.cpp`),
-  so no stash spot survives one. The join bulk reconciles additions, not removals, so a stash spot that
-  survived the peer's own level change would stay when the host removed it meanwhile; whether one survives
-  is not checked †.
+  so no stash spot survives one. A removal reaching a peer in a level transition is not run †:
+  `tools/xrr_test/tests/stash_spot_survives_transition.lua` is its gate, and at `READY` reach it showed
+  the spot surviving the level change and the removal skipping the peer. A removal answering this
+  peer's own pack-up returns the backpack at the first live frame, which can be before the host has
+  handled its `CLIENT_READY`, so the backpack meets the known gap "an `ADD` recorded before
+  `CLIENT_READY` is recorded without a promote" †.
 - **Connection health:** no host broadcast of "player X is lagging" to the others.
 - **Map marks:** a mark's alpha byte is ignored (the spot keeps its own alpha). A peer's add that the
   host refuses (board full, unknown icon, no level, invalid position) is dropped silently, and the

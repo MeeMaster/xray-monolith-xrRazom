@@ -253,7 +253,7 @@ transition. Each held message logs `[xrRazom][test] CLIENT_READY from peer <neti
 drops a message held at the time. A `CLIENT_READY` already deferred for the m_data prime when the
 hold is armed waits too, but starts no frame cap: only `0` releases it. While it holds, the runner's wait for the peer's avatar blocks a
 resumed host body, so the window is driven from outside it. Put `0` in `t.defer`.
-`forced_task_during_load.lua` uses it.
+`forced_task_during_load.lua` and `stash_spot_survives_transition.lua` use it.
 
 **Host ends hosting.**
 - Each peer gets SESSION_RESET(0). It logs `SESSION_RESET received — reason=0`
