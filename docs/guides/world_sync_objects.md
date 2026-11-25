@@ -654,7 +654,9 @@ path cleared there (`FollowByPath("NULL", …)`), so vanilla's path force never 
 **The artefact channel.** A path artefact runs vanilla's path-follow (`SArtefactDetectorsSupport::
 UpdateOnFrame`) on both machines toward the same vertex. The host sends position and vertex at 5 Hz once
 it moved 5 cm (keep-alive 2 s), only for detector artefacts (`CanBeInvisible`); the peer re-binds the
-vertex, ignores an error under 10 cm, nudges up to 50 cm and teleports beyond. Reveal, detector beeps and
+vertex, ignores an error under 10 cm, nudges up to 50 cm and teleports beyond. A tick's entries go out as
+packets of up to `XRR_BULK_CHUNK_BYTES` (68 entries), all under the tick's one stamp, with no cap on the
+count. Reveal, detector beeps and
 visibility stay on `xrr_artifact_sync` for both kinds. The host passes a peer's reveal and its beep on
 to the other peers (`xrr_handle_artifact_reveal_up`, `xrr_handle_detector_beep_up`) †.
 

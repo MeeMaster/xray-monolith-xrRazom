@@ -328,8 +328,9 @@ is now that doc's row-owned park (C3).
    `DEBUG`? The `ANY` rows also need checking: a row the table comment calls "any↔any" may in fact be
    handled only on one side. Stage 1's baseline run shows which rows actually arrive where.
 2. **Opting in to `RESULT`.** Closed: §4.3 is withdrawn, so no row carries a token.
-3. **Audit findings.** All three are confirmed in the code; none has been seen in a run †:
-   - `ARTIFACT_POS` is not chunked (up to 255 × 16 B per packet, `xrr_artifact_pos_host_tick`);
+3. **Audit findings.** Both left are confirmed in the code; neither has been seen in a run †
+   (`ARTIFACT_POS` unchunked is fixed: `xrr_artifact_pos_host_tick` sends packets of up to
+   `XRR_BULK_CHUNK_BYTES`):
    - a host-side loss: `xrr_on_container_item_arrived` skips the move while the row is pending,
      a later take sends `ITEM_MOVE`, and `skip_reason` then drops a row whose root is an avatar,
      so peers get a move for an id they never received;

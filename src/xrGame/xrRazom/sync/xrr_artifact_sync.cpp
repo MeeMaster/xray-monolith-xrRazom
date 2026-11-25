@@ -7,6 +7,7 @@
 #include "../net/xrr_host_clock.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
+#include "../ai/xrr_ai_broadcast.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "Artefact.h"
@@ -23,6 +24,10 @@ static constexpr float IMPULSE_STRENGTH   = 20.f;  // correction impulse scalar 
 
 static constexpr float ART_SENT_DELTA_SQ = 0.05f * 0.05f;  // 5 cm — below the peer's CORRECT_THRESHOLD
 static constexpr u32   ART_KEEPALIVE_MS  = 2000;           // refresh vs lost unreliable packets + late arrivals
+static constexpr size_t ART_POS_HEADER_BYTES = 4 + 1;      // host now, count
+static constexpr size_t ART_POS_ENTRY_BYTES  = 2 + 12 + 2; // id, pos, patrol vertex
+static_assert((XRR_BULK_CHUNK_BYTES - ART_POS_HEADER_BYTES) / ART_POS_ENTRY_BYTES <= 255,
+              "a full ARTIFACT_POS chunk's count must fit its u8");
 struct ArtSentState { Fvector pos; u16 vertex; u32 last_ms; };
 
 struct HostArtifactLevelState
@@ -110,11 +115,19 @@ void xrr_artifact_pos_host_tick(XrrHost& host, u32 dt_ms)
 
     const u32 now = Device.dwTimeGlobal;
 
+    // The receiver gates each entry alone, so every chunk carries the tick's one stamp.
     XrrWriter writer;
     writer.w_u32(now);
     const size_t count_off = writer.buf.size();
     writer.w_u8(0);
     u8 count = 0;
+    const auto flush = [&]()
+    {
+        writer.buf[count_off] = count;
+        xrr_send_unreliable(host, XrrMsgType::ARTIFACT_POS, writer.buf);
+        writer.buf.resize(count_off + 1);
+        count = 0;
+    };
 
     xr_vector<u16> to_erase;
     for (u16 id : known)
@@ -146,12 +159,13 @@ void xrr_artifact_pos_host_tick(XrrHost& host, u32 dt_ms)
         sent.vertex  = vertex;
         sent.last_ms = now;
 
+        if (writer.buf.size() + ART_POS_ENTRY_BYTES > XRR_BULK_CHUNK_BYTES)
+            flush();
+
         writer.w_u16(id);
         writer.w_vec3(pos);
         writer.w_u16(vertex);
-
         ++count;
-        if (count == 255) break;
     }
 
     for (u16 id : to_erase)
@@ -160,10 +174,8 @@ void xrr_artifact_pos_host_tick(XrrHost& host, u32 dt_ms)
         s_host_level->art_sent.erase(id);
     }
 
-    if (count == 0) return;
-
-    writer.buf[count_off] = count;
-    xrr_send_unreliable(host, XrrMsgType::ARTIFACT_POS, writer.buf);
+    if (count > 0)
+        flush();
 }
 
 static bool is_artifact_id(u32 id)

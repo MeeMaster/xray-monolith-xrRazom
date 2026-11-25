@@ -53,6 +53,7 @@ gamma_gift_after_create
 switch_kill_refused
 script_kill_refused
 create_gate_peer_role
+artifact_pos_chunks
 corpse_join
 host_ends
 ---
