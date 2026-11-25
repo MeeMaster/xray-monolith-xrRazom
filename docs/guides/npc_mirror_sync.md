@@ -1049,7 +1049,9 @@ The stream is quiet by design. What there is:
   `late=` near 1.0 and `underrun=` near zero mean the stream keeps up.
 - `[xrRazom][RPC-out]`, every 5 s, counts outgoing messages by their short name from
   `net/xrr_msg_table.h` (`AI_STATE_B`, `NPC_EDGE_B`, `NPC_SHOTS`, `MONST_ABIL`, `HELI_ST`, `TELE_GRAB`,
-  …), so a silent channel shows as a missing name.
+  …), so a silent channel shows as a missing name. A reliable send prints `NAME:count(bytesB)`, an
+  unreliable one `NAME/u:count(bytesB)` (`XrrRpcOutStats`, `net/xrr_net_rpc.cpp`), so the unreliable
+  NPC bulk reads `AI_STATE_B/u` †.
 - Host: `[xrRazom] peer talk refused: <section> id=<id> - <reason>`, and from C++ `handle_npc_lock
   HOST: talk REFUSED`. The reason lists `use`, `meet`, `enemy_prof`, distance, `talk_enabled` and the
   rest of the gate's inputs.

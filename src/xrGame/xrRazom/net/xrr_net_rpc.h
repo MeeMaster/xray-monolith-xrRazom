@@ -56,6 +56,10 @@ void xrr_test_forge_sender_cmd(pcstr args);
 // stays queued until LOAD_LEVEL moves the drop watermark, the frame cap passes, or "0".
 void xrr_test_hold_dispatch_cmd(pcstr args);
 
+// -xrr_test only, either role: "<TYPE> [count] | off" fails the next count reliable sends of TYPE
+// (one per connection of a fan-out) after RPC-out counted them, as a GNS refusal would.
+void xrr_test_fail_send_cmd(pcstr args);
+
 // Both queue ends currently run on the main thread; the mutex is kept for a poll-thread producer.
 class XrrRpcDispatcher
 {
