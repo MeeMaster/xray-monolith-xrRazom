@@ -220,6 +220,10 @@ public:
 	IC BOOL RenderHud() { return m_huditem_flags.test(fl_renderhud); }
 	attachable_hud_item* HudItemData();
 	bool IsAttachedToHUD();
+	// The HUD view draws the object's own world model instead of a second copy (WEAPON_ENGINE_PLAN.md 7.3)
+	bool HudSharesWorldVisual() const;
+	// One kinematics callback slot serves the world and HUD callback lists on a shared model
+	void RefreshSharedVisualCallback(bool set);
 	virtual bool ParentIsActor();
 	// xrRazom: "parent is the LOCAL player" — ParentIsActor minus peer avatars
 	// (CActor-derived player dummies). Use where the body reaches local-player
