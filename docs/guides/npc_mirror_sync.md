@@ -841,6 +841,12 @@ share one shape.
   applies through `TransferInfo` at once, skipping an info the mirror already has or lacks. A mirror that
   arrives later gets its set on spawn (`on_mirror_net_spawn`, from `xrr_on_object_net_spawn`). After
   each apply, `refresh_talk_with` refreshes the peer's open talk window when that NPC is the partner.
+- **A remove with no object.** An object's infos live in the peer's a-life `CInfoPortionRegistry`
+  entry for its id, which outlives the object, and the spawn apply only adds. So a remove for a
+  registered host creature with no client object (a mirror offline here, or one whose `AL_ENT_ONL`
+  has not spawned it yet) erases that one name from the entry (`remove_from_registry`).
+  It does not use `alife():disable_info` (`AlifeRemoveInfo`), which erases every info after the
+  match too. An id with no record here, or no entry, only loses the name from the session set †.
 - **The host owns these infos.** `xrr_npc_info_write_blocked`, checked first in `TransferInfo`, drops a
   peer's local `npcx_` write to a host creature unless the sync itself is applying. That also drops
   vanilla `xr_motivator`'s `npcx_is_companion` strip at `net_spawn`. A script's write to an avatar
