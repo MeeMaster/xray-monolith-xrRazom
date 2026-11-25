@@ -1087,7 +1087,13 @@ void xrr_item_facts_peer_tick()
         }
         if (go && (it->flags & XRR_ROW_ATTACHED))
             if (CInventoryItem* itm = smart_cast<CInventoryItem*>(go))
+            {
                 xrr_apply_mirror_item_attached(itm, true);
+                const CInventoryOwner* owner = smart_cast<CInventoryOwner*>(go->H_Parent());
+                Msg("[xrRazom] client flags: id=%u sec=%s attach to %u -> attached=%d", u32(it->id),
+                    it->section.c_str(), go->H_Parent() ? u32(go->H_Parent()->ID()) : u32(-1),
+                    owner && owner->attached(itm) ? 1 : 0);
+            }
 
         if (!done && (++it->online_frames <= CLIENT_FLAGS_WAIT_FRAMES || xrr_client_spawn_queued(it->id)))
         { ++it; continue; }

@@ -411,9 +411,9 @@ field, `INV_F_ATTACHED`, sent host → peer only. It is never persisted (vanilla
   calls `xrr_on_npc_item_attach` (`sync/xrr_alife_send.cpp`) for a stalker owner, which broadcasts
   `ITEM_STATE(ATTACHED)`. Every caller lands there: `state_mgr` props, `sr_light`'s head torch,
   `xr_effects` detectors. `g_xrr_trace_prop_sync` traces it.
-- **Snapshot:** filled from the owner's attached list (`XrrItemSnapshot::from_item`). A join does not
-  carry it: a mirror's items arrive as creature rows, which have no attach flag
-  ([world_sync_creatures.md](world_sync_creatures.md#known-gaps)).
+- **Snapshot:** filled from the owner's attached list (`XrrItemSnapshot::from_item`). A join carries
+  it as the `XRR_ROW_ATTACHED` flag of the item's creature row in the join bulk; at the creature's
+  online edge that flag is 0 ([world_sync_creatures.md](world_sync_creatures.md#known-gaps)).
 - **Peer apply** (`xrr_apply_mirror_item_attached`, `sync/xrr_item_snapshot.cpp`, from `apply_to`): only
   for a live npc mirror parent, never an avatar (whose attachments follow its slots). It compares
   `owner->attached(itm)`, not `enabled()`.

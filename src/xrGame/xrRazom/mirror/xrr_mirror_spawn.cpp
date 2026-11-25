@@ -566,8 +566,8 @@ pcstr MirrorRegistry::register_row(CALifeSimulator* alife, CSE_ALifeDynamicObjec
 XrrRowsApply MirrorRegistry::apply_creature_rows(XrrReader& rd, PendingMirrorSpawn& out)
 {
     const u16 count = rd.r_u16();
-    // A row is at least 7 bytes: a garbage count must not size the allocation.
-    if (!count || count > rd.remaining() / 7) return XrrRowsApply::Malformed;
+    // A row is at least 8 bytes: a garbage count must not size the allocation.
+    if (!count || count > rd.remaining() / 8) return XrrRowsApply::Malformed;
     xr_vector<XrrHostRow> rows(count);
     // Each row's first byte, then the last row's end.
     xr_vector<const u8*> row_bytes(count + 1u);
@@ -687,6 +687,7 @@ MirrorRegistry::ChildRowCounts MirrorRegistry::register_child_rows(CALifeSimulat
         {
             held.insert(rows[i].id);
             xrr_host_row_store_blob(rows[i].id, rows[i].blob);
+            xrr_queue_row_flags(rows[i].id, rows[i].flags);
             ++counts.registered;
             continue;
         }
@@ -716,7 +717,6 @@ MirrorRegistry::ChildRowCounts MirrorRegistry::register_child_rows(CALifeSimulat
         entries.w_u16(u16(subtree.size()));
         for (const size_t i : subtree)
             entries.buf.insert(entries.buf.end(), row_bytes[i], row_bytes[i + 1]);
-        entries.buf.insert(entries.buf.end(), subtree.size(), u8(0));   // creature rows carry no client flags
         counts.parked += u32(subtree.size());
     }
     XrrReader rd(entries.buf.data(), entries.buf.size());
@@ -757,6 +757,7 @@ void MirrorRegistry::refresh_from_rows(CALifeSimulator* alife, CSE_ALifeDynamicO
         {
             present.insert(static_cast<u16>(child_id));
             xrr_host_row_store_blob(static_cast<u16>(child_id), it->second->blob);
+            xrr_queue_row_flags(static_cast<u16>(child_id), it->second->flags);
             ++kept_n;
             continue;
         }

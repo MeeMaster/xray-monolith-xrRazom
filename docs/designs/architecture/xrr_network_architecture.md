@@ -2,8 +2,8 @@
 
 **Status: proposed; track A, part of track B, steps 1 (except the trade money), 2 and 3 of
 [§6](#6-migration), step 5 (the sends by role, the `reach` column and the level-or-world mark) and
-track G's pollers, the task verdict's reach and the stash's world-lifetime parked adds of step 6 are
-built.** This is the target model for the
+track G's pollers, the task verdict's reach and the stash's world-lifetime parked adds of step 6, and
+track D step 1 (the row flags), are built.** This is the target model for the
 network and sync layer: the rules every message, every sync domain and every peer-side write
 follow, what enforces each rule, and the order in which the tree gets there. It joins the three
 flaws [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) names (F1 the
@@ -28,7 +28,9 @@ with host + one peer by its scripted test ([§6](#6-migration), B); A5's use-int
 entries were not built ([§8](#8-open-questions)). Track G's pollers of step 6 (the baseline moves
 only on a sent report) are built and not run in-game †, with a residue left ([§8](#8-open-questions)).
 Track G's `ARTIFACT_POS` chunking is built and run by its scripted test. Of track F, `FORCED_TASK`'s
-`WORLD` reach is built and its transition case run by its scripted test (C2). Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+`WORLD` reach is built and its transition case run by its scripted test (C2). Track D step 1, the
+client-only flags in every row and in the cut, is built and its join case run by its scripted test
+(C1). Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
 [§8](#8-open-questions) lists what is left: the unread items, the in-game
@@ -922,18 +924,20 @@ serialize the same thing, they call one function.
 
 | Kind | Today | Under C1 |
 |---|---|---|
-| Non-creature rows | The cut's `write_subtree` and the creation rows' `write_creation_subtree` (`sync/xrr_world_rows.cpp`) share the row format, but only `xrr_write_creation_rows` appends the flags tail (`xrr_creation_row_flags`: `XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`) | the tail moves into the shared row writer, so the cut and `xrr_write_creature_rows`' children carry it; `read_rows` already replaces (`xrr_queue_client_flags` is set-and-clear). The peer's flag queue (`client_flags`, `sync/xrr_item_facts_peer.cpp`) keeps its level lifetime (below). Nothing restates an attach at a join: creature rows carry no flag, a live mirror's binder does not tick on a peer (`CCustomMonster::shedule_Update`), so its own `sr_light` cannot re-make the attach, and `AI_TORCH` in every stalker entry only switches the light (`apply_npc_torch`, `mirror/xrr_mirror_torch.cpp`). The predicted symptom, a torch or a hand prop unattached on the joiner's mirror until the host's next attach edge, has never been seen in play † |
-| Creatures | one entry builder for the join bulk and the online edge (`xrr_write_creature_online_entry`, `sync/xrr_online_bulk.cpp`): the creature's rows, then the live-state tail (`PendingMirrorSpawn::write_tail`) | unchanged; its children gain the flags tail with the row above |
+| Non-creature rows | Every row entry (`write_row_entry`, `sync/xrr_world_rows.cpp`; read by `xrr_host_row_read`) ends in one `u8` of client-only flags (`xrr_creation_row_flags`: `XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`). The cut's rows are the engine's save rows (`CALifeObjectRegistry::get_object` reads them), so `build_cut` appends their nonzero flags as a third section after the se blobs, and `xrr_peer_build_rows` queues those of the ids it kept. `xrr_queue_row_flags` replaces (`xrr_queue_client_flags` is set-and-clear). The peer's flag queue (`client_flags`, `sync/xrr_item_facts_peer.cpp`) keeps its level lifetime (below). A live mirror's binder does not tick on a peer (`CCustomMonster::shedule_Update`), so its own `sr_light` cannot re-make an attach, and `AI_TORCH` in every stalker entry only switches the light (`apply_npc_torch`, `mirror/xrr_mirror_torch.cpp`): the child rows' flags are what restate it | built |
+| Creatures | one entry builder for the join bulk and the online edge (`xrr_write_creature_online_entry`, `sync/xrr_online_bulk.cpp`): the creature's rows, then the live-state tail (`PendingMirrorSpawn::write_tail`). A child's row carries its flags in the join bulk (`write_creature_children` with refresh); at the online edge the byte is 0, since the writer runs on the a-life thread before the children have client objects. The root's and squad rows carry 0 | built |
 | Players | the `PLAYER_STATE` join seed and the heartbeat share the full mask | unchanged |
 | Snapshot domains (tasks, stash spots, role and sterrain spots, map marks, companion infos, relations, encyclopedia, info portions, essential pstor) | each has a join writer, sent at one of four points, and separate delta writers. Phase A of `sync_join_all`: tasks, world m_data, role and sterrain spots, then `JOIN_PRE_COMPLETE`. Phase B: stash spots, map marks, achievements, routes, encyclopedia, among the level-state emitters. The actor snapshot sent with `WORLD_CREATE` (`xrr_send_actor_snapshot`, `net/xrr_net_send_level.cpp`): info portions, companion infos, essential pstor. The avatar's spawn (`restore_peer_session_state`): relations | the join's four points stay: they are ordering constraints (Phase A rides join-flow rows ahead of the peer's gate, the actor snapshot lands before the peer's first update and ends with the boot-hold terminator, relations need a live avatar, and `sync_join_all` refuses a peer that is already ready). Deltas stay deltas, with the rule that a delta's apply function is the snapshot entry's apply function, so a rebuild cannot land differently from the live stream |
 
 Enforced by: one function per row in the table above; the netproto-reviewer pair check.
 
-Closes: a `fix()` pin not in the cut
-([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)), for a join, a same-level
-reload and a save load; an attach made before a join (a head torch, a hand prop) missing on the
-joiner's mirror until the host's next attach edge, never seen in play †
-([world_sync_creatures.md](../../guides/world_sync_creatures.md#known-gaps)).
+Closes, for a join and run by script (track D step 1): a `fix()` pin not in the cut
+([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)); an attach made before a
+join missing on the joiner's mirror until the host's next attach edge
+([world_sync_creatures.md](../../guides/world_sync_creatures.md#known-gaps)). Left: a same-level
+reload and a save load carry the pin only if the host has re-pinned before the cut is built
+(vanilla does not save it) †, and an attach made before a later online edge of the mirror still
+waits for the host's next attach edge †.
 The flag queue keeps its level lifetime. A pin is not lost across a cross-level transition for
 want of it †: no machine keeps a pin past an object's offline (vanilla has no field for it), the
 mods that pin re-pin at every `net_spawn` on both machines (Hideout Furniture's binders, the
@@ -1058,7 +1062,7 @@ waits is discarded in `apply_creature_rows` (`mirror/xrr_mirror_spawn.cpp`) and 
 the create path, whose `PendingMirrorSpawn` retries the claim (`MirrorClaim::Retry`). A creature's
 child row whose claim waits rides the creation-row park †: `MirrorRegistry::register_child_rows`
 (from `apply_creature_rows` and `refresh_from_rows`) hands it, with the rows under it, to
-`xrr::creationrows::peer_handle` as an entry of its own (no client flags), logged `parked as a
+`xrr::creationrows::peer_handle` as an entry of its own (each row keeping its flags byte), logged `parked as a
 creation row`. It then lands into the creature whether that is offline or online by then, and the
 park's held `ITEM_STATE`, release handling and ends apply to it; it does not count in
 `MirrorRegistry::has_pending_spawns`. The other claim sites wait too, outside the row park: the
@@ -1360,7 +1364,8 @@ refactors that make those steps one-line changes, and each is listed under the s
 6. Track G's pollers, which need the sends' `bool` return, and track F. The pollers are built, not
    run in-game †, with a residue left ([§8](#8-open-questions)). Of F, the task verdict's reach is
    built and its transition case run by its scripted test, and the stash's parked adds end with the
-   world, their save-load case run by its scripted test.
+   world, their save-load case run by its scripted test. Track D step 1, the row flags, is built
+   beside them and its join gate run by its scripted test.
 7. The routed drop.
 8. Track H.
 
@@ -1498,11 +1503,14 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    Gate: a registered name no longer crosses; no base-level restrictor changes its
    `block_is_shared` class.
 
-**D — Rows and records. Step 2 built, not run in-game †.** No dependency. Three steps; creatures
-already come online from their rows.
-1. The flags tail into the shared row writer (C1); the flag queue keeps its lifetime. Gate: a
-   `fix()` pin holds after a join; a torch attached before the join is attached on the joiner's mirror, read off the
-   mirror's item, since the symptom has never been seen by eye. Wire: bump (rows).
+**D — Rows and records. Step 1 built and its gate run by script; step 2 built, not run in-game †.**
+No dependency. Three steps; creatures already come online from their rows.
+1. The flags byte into every row entry, and a flags section into the cut (C1); the flag queue keeps
+   its lifetime. Gate: a `fix()` pin holds after a join; a prop attached before the join is attached
+   on the joiner's mirror, read off the mirror's item, since the symptom has never been seen by eye.
+   Run with host + one peer by `row_flags_join.lua`, with a prop (`pri_a15_documents`) in place of a
+   torch: vanilla `sr_light` releases a stalker's torch by day. The torch itself, and a same-level
+   reload or a save load for the pin, are not run †. Wire: bump (rows).
 2. The row parks, built (C3, C4). As built:
    - the claim refuses an id taken with no server entity and no lease, logged, so a Wait is an
      occupant on its way out (`xrr_claim_host_id`);
@@ -1711,7 +1719,7 @@ the entries this design first cited had been closed a week before it was written
 |---|---|---|---|
 | **B** leftovers | — | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none. Built and run (`forged_sender.lua`): the fifteen handlers and the give that acted on a payload-claimed sender, now checked (hardening, E2) |
 | **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); a delegated dialog credits the host; the faction-change fee is charged to the host. Accepted, no gate (§7): a peer's write to the relation matrix, live under `dynamic_relations` (`game_relations.online_npc_on_death`) and bounded by the snapshot at every `CLIENT_READY`; a peer's personal-goodwill write, which the host never learns; NPC infos other than `npcx_` written locally | — | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1). Built and run (`peer_save_gate_identity.lua`): the host's save gate, which tested the host's actor, now tests the requester's avatar (A5's quicksave entry) |
-| **D** | no flags in the cut or in creature rows (the pin; an attach made before a join, never seen in play †) | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed |
+| **D** | a pin after a same-level reload or a save load, in the cut only if the host re-pinned before it was built †; an attach made before a mirror's later online edge, whose child rows carry 0 † | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed. Built in step 1 and run with host + one peer by its scripted test (`row_flags_join.lua`): no flags in the cut or in creature rows, for a join (a host pin; a stalker's prop attached before it, the torch itself not run †) |
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, the "transfer to the ground failed" branch of a drop, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
 | **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | the pstor baseline missing a key the peer failed to apply | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world |
 | **G** | the poller residue: the reliable pollers that still move their baseline or consume their queue on a failed send (`SQUAD_REGISTRY`, the MCM flush, the NPC edge baselines, the parts resync and item-condition gate, the reliable `VEHICLE_STATE` edge, the Lua-side pollers) and two unreliable change-only streams with no keepalive (`DISGUISE_SUSPICION`, the settled `CORPSE_POSE`) ([code_architecture.md](../../guides/code_architecture.md#known-gaps)) | — | built in step 2, not run in-game †: NPC weapon state and invulnerability lost with one dropped packet; a short control action losing its begin edge; helicopter death on two unordered paths; four unreliable streams with no stale check. Aim: it rides the heartbeat. Built in step 6, not run in-game †: the reliable pollers that moved their baseline on a failed send. Built and run with host + one peer by its scripted test: `ARTIFACT_POS` unchunked, starving the artefacts past the 255th |
@@ -1996,8 +2004,9 @@ the record fields (track D) and the order of the steps (§6). What is left:
    `esc_space_restrictor_wait_trader` on a peer (A1).
 5. **In-game checks**, which the code cannot settle. Each is the gate of the step that would fix
    it:
-   - whether a torch attached before a join is unattached on the joiner's mirror, read off the
-     mirror's item (D.1);
+   - whether a torch attached before a join is unattached on the joiner's mirror (D.1): answered
+     for a prop, attached on the mirror once its child row carries the flag; the torch itself not
+     run †;
    - whether role marks are missing on a peer after a host save load (F.1);
    - whether a stash spot survives a peer's own level change, which decides the stash reconcile
      at a transition (F.1);

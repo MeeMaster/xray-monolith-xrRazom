@@ -5,14 +5,15 @@ class CSE_ALifeDynamicObject;
 class CALifeSimulator;
 
 // One host row as the wire carries it: u16 id, u16 len + Spawn_Write(TRUE),
-// u16 len + UPDATE_Write, then the se blob field. The views point into the
-// message buffer.
+// u16 len + UPDATE_Write, the se blob field, then u8 client-only flags (XRR_ROW_*).
+// The views point into the message buffer.
 struct XrrHostRow
 {
     u16           id = 0;
     XrrStrView    spawn{};
     XrrStrView    update{};
     xr_vector<u8> blob;
+    u8            flags = 0;
 };
 
 // False on overrun.

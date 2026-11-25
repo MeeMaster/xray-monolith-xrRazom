@@ -297,8 +297,9 @@ namespace
     }
 
     // One row on the wire: u16 id, u16 len + Spawn_Write(TRUE), u16 len +
-    // UPDATE_Write, then the se blob field (xrr_host_row_read).
-    void write_row_entry(XrrWriter& writer, CSE_ALifeDynamicObject* se, bool strip_client_data, bool with_se)
+    // UPDATE_Write, the se blob field, then u8 flags (xrr_host_row_read).
+    void write_row_entry(XrrWriter& writer, CSE_ALifeDynamicObject* se, bool strip_client_data, bool with_se,
+                         u8 flags)
     {
         xr_vector<u8> kept_data;
         if (strip_client_data) kept_data.swap(se->client_data);
@@ -315,6 +316,7 @@ namespace
         writer.w_u16(u16(pkt.B.count));
         writer.w_raw(pkt.B.data, u16(pkt.B.count));
         xrr_write_se_blob_field(writer, with_se ? xrr_capture_item_se_blob(u16(se->ID)) : xr_vector<u8>());
+        writer.w_u8(flags);
     }
 
     // write_subtree's child rule; the actor-class skip mirrors add_online_impl.
@@ -333,7 +335,8 @@ namespace
                 kept.put(child);
                 continue;
             }
-            write_row_entry(writer, child, false, true);
+            // Without refresh this is the a-life thread's online edge: no client objects yet.
+            write_row_entry(writer, child, false, true, refresh ? xrr_creation_row_flags(u16(child->ID)) : 0);
             if (refreshed) kept.put(child);
             ++count;
             write_creature_children(writer, alife, child, refresh, build, count);
@@ -351,9 +354,8 @@ namespace
             kept.put(se);
             return;
         }
-        write_row_entry(writer, se, false, true);
+        write_row_entry(writer, se, false, true, xrr_creation_row_flags(u16(se->ID)));
         if (refreshed) kept.put(se);
-        build.ids.push_back(u16(se->ID));
         ++count;
         for (const ALife::_OBJECT_ID child_id : se->children)
         {
@@ -440,6 +442,20 @@ namespace
         patch_u32(build.raw.buf, se_count_at, se_count);
         const u32 se_ms = ms_since(t_se);
 
+        // The rows are vanilla's save format, which has no room for client-only state.
+        const size_t flags_count_at = build.raw.buf.size();
+        build.raw.w_u32(0);
+        u32 flags_count = 0;
+        for (const u16 id : build.ids)
+        {
+            const u8 flags = xrr_creation_row_flags(id);
+            if (!flags) continue;
+            build.raw.w_u16(id);
+            build.raw.w_u8(flags);
+            ++flags_count;
+        }
+        patch_u32(build.raw.buf, flags_count_at, flags_count);
+
         Cut& cut = s_host_session->cut;
         cut.valid   = true;
         cut.codec   = current_codec();
@@ -451,9 +467,9 @@ namespace
         const u32 compress_ms = ms_since(t_c);
         cut.packed_crc = crc32(cut.packed.data(), u32(cut.packed.size()));
 
-        Msg("[xrRazom][rows] cut for peer %llu: %u rows + %u se blobs, raw %u B -> %s %u B (%.2fx); "
+        Msg("[xrRazom][rows] cut for peer %llu: %u rows + %u se blobs + %u client flags, raw %u B -> %s %u B (%.2fx); "
             "serialize %u ms (rows %u, se %u), compress %u ms",
-            netid, u32(build.ids.size()), se_count, cut.raw_len, codec_name(cut.codec),
+            netid, u32(build.ids.size()), se_count, flags_count, cut.raw_len, codec_name(cut.codec),
             u32(cut.packed.size()), ratio(cut.raw_len, cut.packed.size()),
             rows_ms + se_ms, rows_ms, se_ms, compress_ms);
         for (const auto& kv : build.levels)
@@ -591,7 +607,7 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
 
 void xrr_write_row_entry(XrrWriter& writer, CSE_ALifeDynamicObject* se)
 {
-    write_row_entry(writer, se, /*strip_client_data*/ false, /*with_se*/ false);
+    write_row_entry(writer, se, /*strip_client_data*/ false, /*with_se*/ false, /*flags*/ 0);
 }
 
 u16 xrr_write_creature_rows(XrrWriter& writer, CSE_ALifeDynamicObject* root, bool refresh_children)
@@ -614,7 +630,7 @@ u16 xrr_write_creature_rows(XrrWriter& writer, CSE_ALifeDynamicObject* root, boo
         if (lg.valid_vertex_id(root->m_tNodeID))
             root->m_tGraphID = ai().cross_table().vertex(root->m_tNodeID).game_vertex_id();
     }
-    write_row_entry(writer, root, /*strip_client_data*/ true, /*with_se*/ false);
+    write_row_entry(writer, root, /*strip_client_data*/ true, /*with_se*/ false, /*flags*/ 0);
     root->m_tGraphID = gv;
     root->m_tNodeID  = lv;
     if (const CALifeSimulator* alife = ai().get_alife())
@@ -654,8 +670,6 @@ u16 xrr_write_creation_rows(XrrWriter& writer, CSE_ALifeDynamicObject* top)
     }
     writer.buf[count_at]     = u8(count);
     writer.buf[count_at + 1] = u8(count >> 8);
-    for (const u16 id : build.ids)
-        writer.w_u8(xrr_creation_row_flags(id));
     return count;
 }
 
@@ -770,7 +784,7 @@ namespace
 
     // The framing end to end: a row stream that parses but leaves bytes over is
     // still a writer/reader mismatch.
-    bool walk_stream(const xr_vector<u8>& raw, u32& rows, u32& se)
+    bool walk_stream(const xr_vector<u8>& raw, u32& rows, u32& se, u32& flags)
     {
         XrrReader rd(raw.data(), raw.size());
         rows = rd.r_u32();
@@ -785,6 +799,12 @@ namespace
         {
             rd.r_u16();
             if (!xrr_read_se_blob_field(rd, blob)) return false;
+        }
+        flags = rd.r_u32();
+        for (u32 i = 0; i < flags && rd.good(); ++i)
+        {
+            rd.r_u16();
+            rd.r_u8();
         }
         return rd.good() && rd.cursor == rd.end;
     }
@@ -894,8 +914,8 @@ static void peer_end(XrrReader& rd, u32 recv_ms)
         return;
     }
 
-    u32 rows = 0, se = 0;
-    if (!walk_stream(raw, rows, se))
+    u32 rows = 0, se = 0, flags = 0;
+    if (!walk_stream(raw, rows, se, flags))
     {
         peer_fail("row stream framing broken");
         return;
@@ -903,9 +923,9 @@ static void peer_end(XrrReader& rd, u32 recv_ms)
 
     s_peer.state = RowsState::Ok;
     s_peer.raw.swap(raw);
-    Msg("[xrRazom][rows] rx complete: %u rows + %u se blobs, %u chunks, %u -> %u B (%s), "
+    Msg("[xrRazom][rows] rx complete: %u rows + %u se blobs + %u client flags, %u chunks, %u -> %u B (%s), "
         "decompress %u ms, transfer %u ms, crc ok",
-        rows, se, count, packed_len, raw_len, codec_name(s_peer.codec), d_ms, recv_ms - s_peer.begin_ms);
+        rows, se, flags, count, packed_len, raw_len, codec_name(s_peer.codec), d_ms, recv_ms - s_peer.begin_ms);
 }
 
 void xrr::worldrows::peer_handle(XrrReader& rd, u32 recv_ms)
@@ -1073,10 +1093,22 @@ void xrr_peer_build_rows()
         }
     }
 
+    // The boot's end_level ran before this build, so the queue outlives it.
+    u32 flags_queued = 0;
+    const u32 flags_count = rd.r_u32();
+    for (u32 i = 0; i < flags_count && rd.good(); ++i)
+    {
+        const u16 id = rd.r_u16();
+        const u8 flags = rd.r_u8();
+        if (!rd.good() || !kept_ids.count(id)) continue;
+        xrr_queue_row_flags(id, flags);
+        ++flags_queued;
+    }
+
     Msg("%s[xrRazom][rows] peer build: %u of %u rows registered (%u unknown section, %u orphaned, "
         "%u ids taken, %u story duplicates), %u story ids, %u se blobs (%u item riders deferred), "
-        "%u host-owned, %u ground items keep client_data until online, %u ms",
+        "%u client flags queued, %u host-owned, %u ground items keep client_data until online, %u ms",
         (unknown || orphaned || taken || story_dupes) ? "!" : "", u32(kept.size()), row_count, unknown,
-        orphaned, taken, story_dupes, u32(stories.size()), se_applied, se_deferred,
+        orphaned, taken, story_dupes, u32(stories.size()), se_applied, se_deferred, flags_queued,
         u32(s_row_owned.size()), u32(s_row_data_kept.size()), ms_since(t0));
 }

@@ -5,8 +5,9 @@ struct XrrReader;
 struct XrrWriter;
 
 // The host's object registry as save rows (Spawn_Write + UPDATE_Write, parent
-// first) plus the se_object sidecar, compressed whole and sent ahead of
-// WORLD_CREATE as WORLD_ROWS sub-actions, by leading u16 sentinel.
+// first) plus the se_object sidecar and the rows' nonzero client flags (XRR_ROW_*),
+// compressed whole and sent ahead of WORLD_CREATE as WORLD_ROWS sub-actions, by
+// leading u16 sentinel.
 static constexpr u16 XRR_ROWS_BEGIN = 0xFFFF;   // u8 codec, u8 rtc9 dictionary present
 static constexpr u16 XRR_ROWS_CHUNK = 0xFFFC;   // u16 index + packed bytes
 static constexpr u16 XRR_ROWS_END   = 0xFFFB;   // u16 chunks, u32 packed_len, u32 packed_crc, u32 raw_len, u32 raw_crc
@@ -34,11 +35,12 @@ void xrr_world_rows_cut_done();
 
 // Host: a creature's online-edge rows: u16 n, its own row (client_data stripped, no
 // se blob), then its inventory parent-first by the save walk's rule. refresh_children:
-// the children are live, so their client_data is re-saved into the row (the bulk).
+// the children are live, so their client_data is re-saved into the row and their
+// client flags written (the bulk).
 class CSE_ALifeDynamicObject;
 u16 xrr_write_creature_rows(XrrWriter& writer, CSE_ALifeDynamicObject* root, bool refresh_children);
 
-// Host: one row entry (xrr_host_row_read's format) as the object stands, no se blob.
+// Host: one row entry (xrr_host_row_read's format) as the object stands, no se blob, flags 0.
 void xrr_write_row_entry(XrrWriter& writer, CSE_ALifeDynamicObject* se);
 
 // Host: the cut's root filter (the actor, creatures, squads, and the classes another
@@ -50,8 +52,8 @@ bool xrr_world_rows_skips_root(CSE_ALifeDynamicObject* se);
 bool xrr_rows_carry_root(CSE_ALifeDynamicObject* se);
 
 // Host: a newly created object and its contents: u16 n, then rows parent-first by the
-// cut's rule, each live one re-saved first, then one u8 of client-only flags per row
-// (XRR_ROW_*). 0 and nothing written when the top turns out unsaveable.
+// cut's rule, each live one re-saved first. 0 and nothing written when the top turns
+// out unsaveable.
 u16 xrr_write_creation_rows(XrrWriter& writer, CSE_ALifeDynamicObject* top);
 
 // Host: cuts inside the scope reuse the first. Only around a per-peer loop that

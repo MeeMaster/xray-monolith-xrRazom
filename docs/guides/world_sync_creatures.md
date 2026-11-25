@@ -123,9 +123,10 @@ dispatched, not later. Item facts behind the entry on the stream then find the r
    - Same creature, record online: nothing to refresh.
    - Another creature: tear the old record down, then create.
 4. **Create** (`register_row`): claim the root's id (`xrr_host_row_claim_id`), **adopt** it, register it,
-   then register each child under a parent already kept (`MirrorRegistry::register_child_rows`). A child
+   then register each child under a parent already kept and queue its row's client flags
+   (`MirrorRegistry::register_child_rows`, `xrr_queue_row_flags`). A child
    whose claim waits is not dropped †: it and the rows under it are parked as one creation-row entry
-   (`xrr::creationrows::peer_handle`, no client flags), logged `parked as a creation row`. That entry
+   (`xrr::creationrows::peer_handle`, each row keeping its flags byte), logged `parked as a creation row`. That entry
    lands into the creature whether it is offline or online by then, and the creation-row park's held
    `ITEM_STATE`, release handling and ends apply to it ([creation rows](world_sync_objects.md#peer)). A
    parked child does not count in `MirrorRegistry::has_pending_spawns`, so it holds no load screen.
@@ -670,8 +671,10 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
 - † **A squad row's squatter whose release never completes** is released again on every retry of the
   parked row once its in-flight mark (`xrr_release_in_flight`) rolls off, every few frames, for as long as
   the row stays parked: the park has no deadline, and only its once-a-minute `still waiting` line shows it.
-- **Creature rows carry no attach tail,** so an attach made before a join (a head torch, a hand prop)
-  is missing on the joiner's mirror until the host's next attach edge †. Never seen in play.
+- **A child row's flags byte is 0 at the online edge:** the writer runs on the a-life thread before the
+  children have client objects (`write_creature_children` without refresh). The join bulk carries it, so
+  an attach made before a join reaches the joiner's mirror; one made before a later online edge of the
+  mirror waits for the host's next attach edge †.
 - **`CSE_ALifeMonsterBase::on_spawn` is ungated on the peer** (`alife_monster_base.cpp`): it rolls the
   monster's inventory item and calls `spawn_item`. Its callers are `CALifeSimulatorBase::spawn_item` and
   two of the `create` overloads; the row and record paths and the gated Lua creates never reach it, but
