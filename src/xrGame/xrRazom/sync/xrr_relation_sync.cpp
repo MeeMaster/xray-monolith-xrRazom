@@ -443,10 +443,13 @@ bool xrr_proxy_goodwill_fallback(u16 from, u16 to, int& goodwill)
     return true;
 }
 
-static void host_send_relation_sync(XrrHost& host, u16 proxy_id)
+// True also when the avatar has no connected peer: nobody is left to retry for.
+static bool host_send_relation_sync(XrrHost& host, u16 proxy_id)
 {
-    u64 peer_netid = host.net.dummies().peer_netid(proxy_id);
-    if (peer_netid == 0) return;
+    const u64 peer_netid = host.net.dummies().peer_netid(proxy_id);
+    const HSteamNetConnection conn =
+        peer_netid ? host.net.get_player_manager()->conn_by_netid(peer_netid) : k_HSteamNetConnection_Invalid;
+    if (conn == k_HSteamNetConnection_Invalid) return true;
 
     // Every community, 0 where the avatar has no entry: the peer sets each one, so
     // a stale local entry is overwritten. There is no communities-only clear.
@@ -488,7 +491,7 @@ static void host_send_relation_sync(XrrHost& host, u16 proxy_id)
     }
     memcpy(&writer.buf[pers_pos], &pers_count, sizeof(u16));
 
-    xrr_send_to(host, peer_netid, XrrMsgType::RELATION_SYNC, writer.buf);
+    return xrr_send_to_conn(conn, XrrMsgType::RELATION_SYNC, writer.buf);
 }
 
 void xrr_send_relation_sync(u16 proxy_id)
@@ -537,17 +540,20 @@ static bool relation_sync_leading_edge(u16 proxy_id)
     return true;
 }
 
+// A failed leading edge leaves the slot dirty, for the flush tick to retry.
 static void host_request_relation_sync(XrrHost& host, u16 proxy_id)
 {
-    if (relation_sync_leading_edge(proxy_id))
-        host_send_relation_sync(host, proxy_id);
+    if (!relation_sync_leading_edge(proxy_id) || host_send_relation_sync(host, proxy_id)) return;
+    for (RelSyncSlot& slot : s_session->slots)
+        if (slot.proxy_id == proxy_id) slot.dirty = true;
 }
 
 void xrr_request_relation_sync(u16 proxy_id)
 {
-    if (!relation_sync_leading_edge(proxy_id)) return;
     if (XrrHost* host = xrr_host())
-        host_send_relation_sync(*host, proxy_id);
+        host_request_relation_sync(*host, proxy_id);
+    else
+        relation_sync_leading_edge(proxy_id);
 }
 
 void xrr_relation_sync_flush_tick(XrrHost& host)
@@ -560,9 +566,8 @@ void xrr_relation_sync_flush_tick(XrrHost& host)
         if (tg < it->window_end_tg) { ++it; continue; }
         if (it->dirty)
         {
-            it->dirty = false;
             it->window_end_tg = tg + REL_SYNC_WINDOW_MS;
-            host_send_relation_sync(host, it->proxy_id);
+            it->dirty = !host_send_relation_sync(host, it->proxy_id);
             ++it;
         }
         else

@@ -205,14 +205,9 @@ static void handle_player_state(XrrDown& down)
     if (!apply_player_state(down.peer.net, down.conn, sample)) return;
 
     // Not while a restore is pending: empty equipment would wipe the host's PeerDb.
-    if (!xrr_player_sync_state().sent_initial_full_to_host)
-    {
-        if (!down.peer.net.pending_restore().has_pending())
-        {
-            xrr_player_sync_state().sent_initial_full_to_host = true;
-            xrr_player_sync_send_full(/*to_netid (unused on peer)*/ 0);
-        }
-    }
+    XrrPlayerSyncState& st = xrr_player_sync_state();
+    if (!st.sent_initial_full_to_host && !down.peer.net.pending_restore().has_pending())
+        st.sent_initial_full_to_host = xrr_player_sync_send_full(/*to_netid (unused on peer)*/ 0);
 }
 
 // PLAYER_EQUIPPED

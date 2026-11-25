@@ -30,8 +30,9 @@ void xrr_level_music_host_tick(XrrHost& host)
     string_path file;
     u32 elapsed_ms, serial;
     if (!playing_track(file, elapsed_ms, serial) || serial == s_sent_serial) return;
+    // A failed send is retried next tick, with a fresher offset.
+    if (!xrr_send(host, XrrMsgType::LEVEL_MUSIC, track_payload(file, elapsed_ms).buf)) return;
     s_sent_serial = serial;
-    xrr_send(host, XrrMsgType::LEVEL_MUSIC, track_payload(file, elapsed_ms).buf);
     Msg("[xrRazom][music] host: '%s' +%ums -> all", file, elapsed_ms);
 }
 

@@ -149,19 +149,18 @@ XrrWriter focus_writer(u64 owner, const Focus& focus)
 }
 
 // To one joiner (to), or to every ready peer but `except`.
-void host_send_focus(XrrHost& host, u64 owner, const Focus& focus, HSteamNetConnection to,
+bool host_send_focus(XrrHost& host, u64 owner, const Focus& focus, HSteamNetConnection to,
                      HSteamNetConnection except = k_HSteamNetConnection_Invalid)
 {
     XrrWriter writer = focus_writer(owner, focus);
     if (to != k_HSteamNetConnection_Invalid)
-        xrr_send_to_conn(to, XrrMsgType::MAP_MARK, writer.buf);
-    else
-        xrr_send_except(host, except, XrrMsgType::MAP_MARK, writer.buf);
+        return xrr_send_to_conn(to, XrrMsgType::MAP_MARK, writer.buf);
+    return xrr_send_except(host, except, XrrMsgType::MAP_MARK, writer.buf);
 }
 
-void send_focus_up(XrrPeer& peer, u64 owner, const Focus& focus)
+bool send_focus_up(XrrPeer& peer, u64 owner, const Focus& focus)
 {
-    xrr_send(peer, XrrMsgType::MAP_MARK, focus_writer(owner, focus).buf);
+    return xrr_send(peer, XrrMsgType::MAP_MARK, focus_writer(owner, focus).buf);
 }
 
 void set_focus(u64 owner, const Focus& focus)
@@ -440,26 +439,39 @@ bool xrr_map_mark_forward(const SMapMark& mark, bool remove)
     return true;
 }
 
-// True with this player's focus when it differs from the last one sent.
-static bool take_changed_focus(Focus& mine)
+static void remember_seen_inputs()
 {
-    const u32 mark = MapMarks().selected();
-    const u16 object = MapMarks().selected_object();
-    MapFocusLevelState& level = *s_level;
-    if (!level.sent_valid || g_active_task_id != s_seen_task || mark != s_seen_mark || object != s_seen_object)
+    s_seen_task = g_active_task_id;
+    s_seen_mark = MapMarks().selected();
+    s_seen_object = MapMarks().selected_object();
+}
+
+// True with this player's focus when it differs from the last one sent.
+static bool changed_focus(Focus& mine)
+{
+    const MapFocusLevelState& level = *s_level;
+    if (level.sent_valid && g_active_task_id == s_seen_task && MapMarks().selected() == s_seen_mark
+        && MapMarks().selected_object() == s_seen_object)
+        return false;
+    mine = my_focus();
+    if (level.sent_valid && mine == level.sent)
     {
-        s_seen_task = g_active_task_id;
-        s_seen_mark = mark;
-        s_seen_object = object;
-        mine = my_focus();
-        if (!level.sent_valid || !(mine == level.sent))
-        {
-            level.sent = mine;
-            level.sent_valid = true;
-            return true;
-        }
+        remember_seen_inputs();
+        return false;
     }
-    return false;
+    return true;
+}
+
+// A failed fan-out may still have reached some peers, so after one no baseline holds and
+// the next poll sends whatever is current.
+static void settle_focus(const Focus& mine, bool sent)
+{
+    MapFocusLevelState& level = *s_level;
+    level.sent_valid = sent;
+    if (!sent)
+        return;
+    remember_seen_inputs();
+    level.sent = mine;
 }
 
 void xrr_map_focus_host_update(XrrHost& host)
@@ -467,8 +479,8 @@ void xrr_map_focus_host_update(XrrHost& host)
     if (!g_pGameLevel)
         return;
     Focus mine;
-    if (take_changed_focus(mine))
-        host_send_focus(host, 0, mine, k_HSteamNetConnection_Invalid);
+    if (changed_focus(mine))
+        settle_focus(mine, host_send_focus(host, 0, mine, k_HSteamNetConnection_Invalid));
     update_markers();
 }
 
@@ -479,8 +491,8 @@ void xrr_map_focus_peer_update(XrrPeer& peer)
     if (!peer.net.is_join_complete())
         return;
     Focus mine;
-    if (take_changed_focus(mine))
-        send_focus_up(peer, 0, mine);
+    if (changed_focus(mine))
+        settle_focus(mine, send_focus_up(peer, 0, mine));
     update_markers();
 }
 

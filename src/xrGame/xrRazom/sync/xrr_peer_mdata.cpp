@@ -137,14 +137,17 @@ KeyEncode encode_live_key(lua_State* L, int m_idx, const xr_string& key)
     return state;
 }
 
-void emit_entry(XrrPeer& peer, const xr_string& key, const u8* data, u32 len, u16& count)
+// Past a failed chunk nothing more goes, so the host holds a prefix of the sweep.
+void emit_entry(XrrPeer& peer, const xr_string& key, const u8* data, u32 len, u16& count,
+                bool& sent)
 {
+    if (!sent) return;
     s_delta.w_str(key.c_str());
     s_delta.w_u16(static_cast<u16>(len));
     if (len) s_delta.buf.insert(s_delta.buf.end(), data, data + len);
     ++count;
     if (s_delta.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-        xrr_pstor_send_delta_chunk(peer, s_delta, count, XRR_PSTOR_MDATA);
+        sent = xrr_pstor_send_delta_chunk(peer, s_delta, count, XRR_PSTOR_MDATA);
 }
 
 // Also deletes the cache keys the manifest no longer names, so the host's map
@@ -176,18 +179,29 @@ void sweep(XrrPeer& peer, lua_State* L, pcstr reason)
     u16 count = 0;
     u32 changed = 0, deleted = 0, bytes = 0;
     xr_string names;
+    bool sent = true;
 
-    for (auto it = cache.begin(); it != cache.end(); )
+    // Changes stage on a copy that only a fully sent sweep commits. Copied on the
+    // first change, since most sweeps change nothing.
+    XrrPstorByteMap next;
+    const XrrPstorByteMap* held = &cache;
+    auto staged = [&]() -> XrrPstorByteMap&
     {
-        if (std::find(world.keys.begin(), world.keys.end(), it->first) != world.keys.end()) { ++it; continue; }
-        emit_entry(peer, it->first, nullptr, 0, count);
-        names += " -" + it->first;
+        if (held == &cache) { next = cache; held = &next; }
+        return next;
+    };
+
+    for (const auto& kv : cache)
+    {
+        if (std::find(world.keys.begin(), world.keys.end(), kv.first) != world.keys.end()) continue;
+        staged().erase(kv.first);
+        emit_entry(peer, kv.first, nullptr, 0, count, sent);
+        names += " -" + kv.first;
         ++deleted;
-        it = cache.erase(it);
     }
 
     u32 total = 0;
-    for (const auto& kv : cache) total += static_cast<u32>(kv.second.size());
+    for (const auto& kv : *held) total += static_cast<u32>(kv.second.size());
 
     for (const xr_string& key : world.keys)
     {
@@ -198,23 +212,23 @@ void sweep(XrrPeer& peer, lua_State* L, pcstr reason)
         if (key_us > world.key_max_us) { world.key_max_us = key_us; world.key_max_name = key; }
         if (state == KeyEncode::SKIPPED) continue;
 
-        auto it = cache.find(key);
+        const auto it = held->find(key);
         if (state == KeyEncode::ABSENT)
         {
-            if (it == cache.end()) continue;
+            if (it == held->end()) continue;
             total -= static_cast<u32>(it->second.size());
-            cache.erase(it);
-            emit_entry(peer, key, nullptr, 0, count);
+            staged().erase(key);
+            emit_entry(peer, key, nullptr, 0, count, sent);
             names += " -" + key;
             ++deleted;
             continue;
         }
-        if (it != cache.end() && it->second == s_scratch.buf) continue;
+        if (it != held->end() && it->second == s_scratch.buf) continue;
 
         // The cache is what the host holds: a refused entry is never recorded as
         // sent, so it is retried.
         const u32 len = static_cast<u32>(s_scratch.buf.size());
-        if (pcstr cap = xrr_pstor_admit(cache, total, XRR_PEER_MDATA_CAPS, key, s_scratch.buf))
+        if (pcstr cap = xrr_pstor_admit(staged(), total, XRR_PEER_MDATA_CAPS, key, s_scratch.buf))
         {
             if (world.over_cap.insert(key).second)
                 Msg("![xrRazom][PeerMData] key '%s' over %s cap (%u B) — not reported until it "
@@ -223,7 +237,7 @@ void sweep(XrrPeer& peer, lua_State* L, pcstr reason)
         }
         world.over_cap.erase(key);
 
-        emit_entry(peer, key, s_scratch.buf.data(), len, count);
+        emit_entry(peer, key, s_scratch.buf.data(), len, count, sent);
         names += " " + key;
         bytes += len;
         ++changed;
@@ -231,13 +245,17 @@ void sweep(XrrPeer& peer, lua_State* L, pcstr reason)
 
     lua_pop(L, 1);   // m_data
 
-    xrr_pstor_send_delta_chunk(peer, s_delta, count, XRR_PSTOR_MDATA);
+    if (sent)
+        sent = xrr_pstor_send_delta_chunk(peer, s_delta, count, XRR_PSTOR_MDATA);
+    if (sent && held == &next)
+        cache.swap(next);
 
     // A boundary logs even when nothing moved, telling it from one that never ran.
     const bool boundary = std::strcmp(reason, "tick") != 0;
-    if (boundary || deleted || (s_sends && changed))
-        Msg("[xrRazom][PeerMData] sweep(%s): %u keys, %u deleted (%u B):%s",
-            reason, changed, deleted, bytes, names.c_str());
+    if (boundary || deleted || (s_sends && changed) || !sent)
+        Msg("%s[xrRazom][PeerMData] sweep(%s): %u keys, %u deleted (%u B)%s:%s",
+            sent ? "" : "!", reason, changed, deleted, bytes,
+            sent ? "" : " — send failed, cache kept", names.c_str());
 }
 
 // manifest, sub_filter — both from the one call, so the two can never be read

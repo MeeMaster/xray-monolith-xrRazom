@@ -533,8 +533,8 @@ void XrrNetManager::send_peer_live_if_settled()
     const bool alive = actor && actor->g_Alive();
     if (m_pending_restore.has_pending() && alive) return;
 
+    if (!xrr_send(m_peer_ctx, XrrMsgType::PEER_LIVE, xr_vector<u8>{})) return;
     m_live_sent = true;
-    xrr_send(m_peer_ctx, XrrMsgType::PEER_LIVE, xr_vector<u8>{});
     Msg("[xrRazom] PEER_LIVE sent — world live, gear restore %s",
         alive ? "settled" : "skipped (actor dead)");
 }

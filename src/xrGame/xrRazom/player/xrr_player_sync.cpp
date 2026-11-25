@@ -420,28 +420,23 @@ static void write_player_state(XrrWriter& writer, u64 snetid, u16 mask, const Xr
     }
 }
 
-// False when this life's death edge already went out.
-static bool write_death_edge(XrrWriter& writer, XrrNetManager& net)
-{
-    auto& st = s_player_sync;
-    if (!st.last_alive) return false;
-    st.last_alive = false;
-    writer.w_u64(net.get_my_snetid());
-    return true;
-}
-
+// last_alive clears only once the edge went out, so the dead-actor tick retries it.
 static void on_local_death(XrrHost& host)
 {
+    if (!s_player_sync.last_alive) return;
     XrrWriter writer;
-    if (write_death_edge(writer, host.net))
-        xrr_send(host, XrrMsgType::PLAYER_DIED, writer.buf);
+    writer.w_u64(host.net.get_my_snetid());
+    if (xrr_send(host, XrrMsgType::PLAYER_DIED, writer.buf))
+        s_player_sync.last_alive = false;
 }
 
 static void on_local_death(XrrPeer& peer)
 {
+    if (!s_player_sync.last_alive) return;
     XrrWriter writer;
-    if (write_death_edge(writer, peer.net))
-        xrr_send(peer, XrrMsgType::PLAYER_DIED, writer.buf);
+    writer.w_u64(peer.net.get_my_snetid());
+    if (xrr_send(peer, XrrMsgType::PLAYER_DIED, writer.buf))
+        s_player_sync.last_alive = false;
 }
 
 void xrr_player_sync_on_local_death()
@@ -592,18 +587,18 @@ void xrr_player_sync_peer_tick(XrrPeer& peer) { player_sync_tick(peer); }
 
 // Everything but the weapon is read live from the local actor. weapon_item_id
 // 0xFFFF = none.
-static void host_seed_equipped(XrrHost& host, u64 to_netid, pcstr weapon_section, u8 slot,
+static bool host_seed_equipped(XrrHost& host, u64 to_netid, pcstr weapon_section, u8 slot,
                                u16 weapon_item_id);
-static void send_equipped(XrrPeer& peer, pcstr weapon_section, u8 slot, u16 weapon_item_id);
+static bool send_equipped(XrrPeer& peer, pcstr weapon_section, u8 slot, u16 weapon_item_id);
 
-void xrr_player_sync_send_full(u64 to_netid)
+bool xrr_player_sync_send_full(u64 to_netid)
 {
     XrrHost* const host = xrr_host();
     XrrPeer* const peer = host ? nullptr : xrr_peer();
-    if (!host && !peer) return;
+    if (!host && !peer) return false;
 
     CActor* actor = Actor();
-    if (!actor) return;
+    if (!actor) return false;
 
     XrrPlayerStateWire ws;
     ws.pos = actor->Position();
@@ -637,29 +632,26 @@ void xrr_player_sync_send_full(u64 to_netid)
     XrrWriter writer;
     write_player_state(writer, net.get_my_snetid(), mask, ws);
 
-    if (host)
-    {
-        xrr_send_to(*host, to_netid, XrrMsgType::PLAYER_STATE, writer.buf);
-        Msg("[xrRazom][player-sync] send_full to peer=%llu", to_netid);
-    }
-    else
-    {
-        xrr_send(*peer, XrrMsgType::PLAYER_STATE, writer.buf);
-        Msg("[xrRazom][player-sync] send_full to host (reliable)");
-    }
+    const bool state_sent = host ? xrr_send_to(*host, to_netid, XrrMsgType::PLAYER_STATE, writer.buf)
+                                 : xrr_send(*peer, XrrMsgType::PLAYER_STATE, writer.buf);
+    if (!state_sent) return false;
 
     // poll_equipped sends only on change, so a joiner needs the full set now.
-    {
-        xr_string        weapon_sec;
-        AvatarWeaponView wv          = resolve_avatar_weapon(actor);
-        u8               active_slot = wv.slot;
-        if (wv.item)
-            weapon_sec = wv.item->object().cNameSect().c_str();
+    xr_string        weapon_sec;
+    AvatarWeaponView wv          = resolve_avatar_weapon(actor);
+    u8               active_slot = wv.slot;
+    if (wv.item)
+        weapon_sec = wv.item->object().cNameSect().c_str();
 
-        const u16 weapon_id = wv.item ? static_cast<u16>(wv.item->object().ID()) : u16(-1);
-        if (host) host_seed_equipped(*host, to_netid, weapon_sec.c_str(), active_slot, weapon_id);
-        else      send_equipped(*peer, weapon_sec.c_str(), active_slot, weapon_id);
-    }
+    const u16  weapon_id     = wv.item ? static_cast<u16>(wv.item->object().ID()) : u16(-1);
+    const bool equipped_sent = host
+        ? host_seed_equipped(*host, to_netid, weapon_sec.c_str(), active_slot, weapon_id)
+        : send_equipped(*peer, weapon_sec.c_str(), active_slot, weapon_id);
+    if (!equipped_sent) return false;
+
+    if (host) Msg("[xrRazom][player-sync] send_full to peer=%llu", to_netid);
+    else      Msg("[xrRazom][player-sync] send_full to host (reliable)");
+    return true;
 }
 
 void xrr_player_sync_reset()
@@ -791,27 +783,28 @@ static bool write_equipped(XrrWriter& writer, XrrNetManager& net,
     return true;
 }
 
-static void send_equipped(XrrHost& host, pcstr weapon_section, u8 slot, u16 weapon_item_id)
+// False also when nothing could be written: the set is still owed.
+static bool send_equipped(XrrHost& host, pcstr weapon_section, u8 slot, u16 weapon_item_id)
 {
     XrrWriter writer;
-    if (write_equipped(writer, host.net, weapon_section, slot, weapon_item_id))
-        xrr_send(host, XrrMsgType::PLAYER_EQUIPPED, writer.buf);
+    return write_equipped(writer, host.net, weapon_section, slot, weapon_item_id)
+        && xrr_send(host, XrrMsgType::PLAYER_EQUIPPED, writer.buf);
 }
 
 // The other peers already hold this set from the poll.
-static void host_seed_equipped(XrrHost& host, u64 to_netid, pcstr weapon_section, u8 slot,
+static bool host_seed_equipped(XrrHost& host, u64 to_netid, pcstr weapon_section, u8 slot,
                                u16 weapon_item_id)
 {
     XrrWriter writer;
-    if (write_equipped(writer, host.net, weapon_section, slot, weapon_item_id))
-        xrr_send_to(host, to_netid, XrrMsgType::PLAYER_EQUIPPED, writer.buf);
+    return write_equipped(writer, host.net, weapon_section, slot, weapon_item_id)
+        && xrr_send_to(host, to_netid, XrrMsgType::PLAYER_EQUIPPED, writer.buf);
 }
 
-static void send_equipped(XrrPeer& peer, pcstr weapon_section, u8 slot, u16 weapon_item_id)
+static bool send_equipped(XrrPeer& peer, pcstr weapon_section, u8 slot, u16 weapon_item_id)
 {
     XrrWriter writer;
-    if (write_equipped(writer, peer.net, weapon_section, slot, weapon_item_id))
-        xrr_send(peer, XrrMsgType::PLAYER_EQUIPPED, writer.buf);
+    return write_equipped(writer, peer.net, weapon_section, slot, weapon_item_id)
+        && xrr_send(peer, XrrMsgType::PLAYER_EQUIPPED, writer.buf);
 }
 
 void xrr_player_set_worn_light(u16 item_id)
@@ -942,11 +935,12 @@ static void poll_equipped(Role& role)
         && !fire_mode_changed && !gl_mode_changed && !lights_changed
         && !worn_light_changed)
         return;
+    const u16 weapon_id = witem ? static_cast<u16>(witem->object().ID()) : u16(-1);
+    // Baseline, force flag and gesture all wait for a sent report: a failure resends
+    // next poll and the gesture still plays once.
+    if (!send_equipped(role, weapon_sec.c_str(), slot, weapon_id)) return;
     const bool resync = st.equipped_force_send;
     st.equipped_force_send = false;
-
-    const u16 weapon_id = witem ? static_cast<u16>(witem->object().ID()) : u16(-1);
-    send_equipped(role, weapon_sec.c_str(), slot, weapon_id);
 
     // Behind PLAYER_EQUIPPED on the same ordered channel: receivers resolve the clip
     // against the new outfit's visual. The local body played it at the slot change.
@@ -972,12 +966,13 @@ static void poll_equipped(Role& role)
 void xrr_player_sync_host_poll_equipped(XrrHost& host) { poll_equipped(host); }
 void xrr_player_sync_peer_poll_equipped(XrrPeer& peer) { poll_equipped(peer); }
 
-// Recovery only: ITEM_INTENT carries live changes.
-static void send_inventory_snapshot(XrrPeer& peer)
+// Recovery only: ITEM_INTENT carries live changes. False only for a failed send:
+// with no live actor there is no snapshot to owe.
+static bool send_inventory_snapshot(XrrPeer& peer)
 {
-    if (!g_pGameLevel) return;
+    if (!g_pGameLevel) return true;
     CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
-    if (!actor || !actor->g_Alive()) return;
+    if (!actor || !actor->g_Alive()) return true;
 
     XrrWriter writer;
     writer.w_u32(actor->get_money());
@@ -1010,7 +1005,7 @@ static void send_inventory_snapshot(XrrPeer& peer)
     for (int i = 0; i < 4; ++i)
         writer.w_str(ACTOR_DEFS::g_quick_use_slots[i]);
 
-    xrr_send(peer, XrrMsgType::PLAYER_INVENTORY, writer.buf);
+    return xrr_send(peer, XrrMsgType::PLAYER_INVENTORY, writer.buf);
 }
 
 void xrr_player_inventory_tick(XrrPeer& peer)
@@ -1024,8 +1019,8 @@ void xrr_player_inventory_tick(XrrPeer& peer)
     // prime every item would reach it without its m_data riders.
     if (!xrr_item_mdata_ready()) return;
 
-    send_inventory_snapshot(peer);
-    st.inv_force_send = false;
+    if (send_inventory_snapshot(peer))
+        st.inv_force_send = false;
 }
 
 void xrr_player_inventory_send_now(XrrPeer& peer)
@@ -1061,12 +1056,11 @@ void xrr_player_quickslots_poll(XrrPeer& peer)
 
     XrrWriter writer;
     for (int i = 0; i < 4; ++i)
-    {
         writer.w_str(ACTOR_DEFS::g_quick_use_slots[i]);
-        st.last_quick_slots[i] = ACTOR_DEFS::g_quick_use_slots[i];
-    }
+    if (!xrr_send(peer, XrrMsgType::PLAYER_QUICKSLOTS, writer.buf)) return;
 
-    xrr_send(peer, XrrMsgType::PLAYER_QUICKSLOTS, writer.buf);
+    for (int i = 0; i < 4; ++i)
+        st.last_quick_slots[i] = ACTOR_DEFS::g_quick_use_slots[i];
 }
 
 // Branch order is load-bearing: tablets first among i_medical, cigars before drinks.

@@ -317,7 +317,8 @@ followed object, or else their active task. Everyone else sees it on the map in 
    join is complete. It reads `g_active_task_id`, `MapMarks().selected()` and `selected_object()`
    directly, and sends `MAP_MARK` `FOCUS` when the result (`my_focus()`) changes. A FOCUS is
    `u64 owner, u8 kind` (0 none, 1 task, 2 mark, 3 object) and the target id as text. A sender writes owner 0 for its own focus; the host's
-   relays and join set carry the owner's netid.
+   relays and join set carry the owner's netid. A failed send (on the host, any copy of the fan-out)
+   invalidates the last-sent focus, so the next poll sends the current one (`settle_focus`) †.
 2. **Host:** `host_relay_focus` stamps the owner from the connection, stores it and relays it to everyone
    else. A peer stores every owner but itself.
 3. **Every machine:** `update_markers` draws one `eFocus` point spot of type `xrr_focus_location` per

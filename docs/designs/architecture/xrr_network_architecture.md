@@ -1,7 +1,8 @@
 # xrRazom network and sync architecture
 
 **Status: proposed; track A, part of track B, steps 1 (except the trade money), 2 and 3 of
-[§6](#6-migration), and step 5 (the sends by role, the `reach` column and the level-or-world mark) are built.** This is the target model for the
+[§6](#6-migration), step 5 (the sends by role, the `reach` column and the level-or-world mark) and
+track G's pollers of step 6 are built.** This is the target model for the
 network and sync layer: the rules every message, every sync domain and every peer-side write
 follow, what enforces each rule, and the order in which the tree gets there. It joins the three
 flaws [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) names (F1 the
@@ -23,7 +24,9 @@ built and its gate run for chat, `INTERACT`, `PEER_ANIM`, `PLAYER_TAG` and `PLAY
 join window (the other nine types' join window not run †, [§2](#2-the-envelope-f1)). The level-or-world mark, a `scope` column,
 the payload-claimed sender checks (E2) and the quicksave identity entry of A5 are built and each run
 with host + one peer by its scripted test ([§6](#6-migration), B); A5's use-intent and `__dlg:`
-entries were not built ([§8](#8-open-questions)). Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+entries were not built ([§8](#8-open-questions)). Track G's pollers of step 6 (the baseline moves
+only on a sent report) are built and not run in-game †, with a residue left ([§8](#8-open-questions)).
+Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
 [§8](#8-open-questions) lists what is left: the unread items, the in-game
@@ -1343,7 +1346,8 @@ refactors that make those steps one-line changes, and each is listed under the s
    ([§2](#2-the-envelope-f1)). The mark, the payload-claimed sender checks and the quicksave
    identity entry are built and run by their scripted tests (B); the use-intent and `__dlg:`
    identity entries are not built ([§8](#8-open-questions)).
-6. Track G's pollers, which need the sends' `bool` return, and track F.
+6. Track G's pollers, which need the sends' `bool` return, and track F. The pollers are built, not
+   run in-game †, with a residue left ([§8](#8-open-questions)).
 7. The routed drop.
 8. Track H.
 
@@ -1375,8 +1379,8 @@ notice. So the tracks are ranked by the gaps proven in the code, in
 regular, so the relay and attribution steps and the "3p" gates are not rare-case work.
 
 A and the first half of B are built, so every remaining track can start; D never depended on
-either. E, G and D are built in part (steps 1, 2 and 3). The sends' `bool` return is built, so
-G's pollers can start; F's task step needed the level-or-world mark, which is built, and still
+either. E, G and D are built in part (steps 1, 2 and 3). The sends' `bool` return is built, and
+G's pollers are built on it †; F's task step needed the level-or-world mark, which is built, and still
 needs the world reach of its two types (C2).
 
 ```mermaid
@@ -1602,7 +1606,7 @@ their own requester.
    transition a task the host closed meanwhile is closed on the peer with the host's verdict,
    and its reward arrives; role marks are present on the peer after a host save load.
 
-**G — Delivery. The four streams built, not run in-game †; the pollers and the chunking not.** Its
+**G — Delivery. The four streams and the pollers built, not run in-game †; the chunking not.** Its
 streams need B's built half only; its pollers need B's send step. One
 stream per commit (E4, semantics stage 2). The stream moves need no column; the sends' `bool`
 return does touch every send site, so it lands with B's send step, and the pollers' commit
@@ -1611,7 +1615,8 @@ each with the gap it closes: NPC weapon state and invulnerability to reliable ed
 control begin edges from the hooks that already raise the end edges; helicopter death on
 `HELI_LIFECYCLE` only; the stale check on artefact positions, mounted guns and the two disguise
 streams; the pollers' baseline moving only on a sent report; `ARTIFACT_POS` chunked. The first
-four are step 2, built and not run in-game †; the pollers and the chunking are not built. As built:
+four are step 2, built and not run in-game †; the pollers are step 6, built and not run in-game †;
+the chunking is not built. As built:
 - **NPC weapon state and invulnerability** are a new inner row of `NPC_EDGE_BATCH`,
   `NPC_STATE_EDGE`, with the sub-action `NSE_WEAPON_STATE` or `NSE_INVULNERABLE`
   (`ai/xrr_ai_flags.h`). The weapon state is raised from `CWeapon::SwitchState` for a live host
@@ -1633,6 +1638,15 @@ four are step 2, built and not run in-game †; the pollers and the chunking are
   (per artefact), `MOUNTED_GUN_STATE` (per gun and driver on the host, per gun on a peer, where the
   host restamps what it relays), `PEER_DISGUISE_INPUT` and `DISGUISE_SUSPICION`. It is a strict
   compare with no re-seed; each gate is reset where its author or that author's clock can change †.
+- **The pollers.** The world m_data cache (`push_if_changed`) and the fixture mutations
+  (`sync/xrr_world_seed.cpp`) already committed only on a sent report. The unreliable streams (the
+  NPC bulk, `ARTIFACT_POS`, `VEHICLE_STATE`'s samples) get no result and heal by heartbeat or keepalive. The
+  reliable pollers move their baseline only when the send went: `PEER_PROGRESS`,
+  `PEER_PROGRESS_DELTA`, `PEER_STATS`, `PEER_CONDITION`, `PEER_PSTOR` (pstor and m_data),
+  `PLAYER_EQUIPPED`, `PLAYER_INVENTORY`, `PLAYER_QUICKSLOTS`, the `PLAYER_STATE` join seed,
+  `PLAYER_DIED`, `PEER_LIVE`, `RELATION_SYNC`, `MAP_MARK` focus, `ALIFE_ENTITY_ONLINE` squad rows,
+  `VEHICLE_DAMAGE` and `LEVEL_MUSIC` †. What is left is in
+  [code_architecture.md](../../guides/code_architecture.md#known-gaps) and [§8](#8-open-questions).
 
 Wire: a bump for the NPC edges, one for the helicopter, and one shared by the four stale-check
 streams; the control begins changed no payload. Gate per stream: the gap it closes, reproduced
@@ -1683,7 +1697,7 @@ the entries this design first cited had been closed a week before it was written
 | **D** | no flags in the cut or in creature rows (the pin; an attach made before a join, never seen in play †) | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed |
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, the "transfer to the ground failed" branch of a drop, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
 | **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | the pstor baseline missing a key the peer failed to apply | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world |
-| **G** | pollers move their baseline on a failed send; `ARTIFACT_POS` is unchunked | — | built in step 2, not run in-game †: NPC weapon state and invulnerability lost with one dropped packet; a short control action losing its begin edge; helicopter death on two unordered paths; four unreliable streams with no stale check. Aim: it rides the heartbeat |
+| **G** | `ARTIFACT_POS` is unchunked; the poller residue: the reliable pollers that still move their baseline or consume their queue on a failed send (`SQUAD_REGISTRY`, the MCM flush, the NPC edge baselines, the parts resync and item-condition gate, the reliable `VEHICLE_STATE` edge, the Lua-side pollers) and two unreliable change-only streams with no keepalive (`DISGUISE_SUSPICION`, the settled `CORPSE_POSE`) ([code_architecture.md](../../guides/code_architecture.md#known-gaps)) | — | built in step 2, not run in-game †: NPC weapon state and invulnerability lost with one dropped packet; a short control action losing its begin edge; helicopter death on two unordered paths; four unreliable streams with no stale check. Aim: it rides the heartbeat. Built in step 6, not run in-game †: the reliable pollers that moved their baseline on a failed send |
 | **H** | `ITEM_MOVE` carries no section (a move at a recycled id; a drop at a host-held id of another section destroys the dropper's item); relayed state under-reports its lag, for the avatar and for a vehicle | a `PEER_LIVE` in flight re-marks a peer live; a `CLIENT_READY` from the discarded world passes after a same-level save load; a request a peer sent before a host save load is applied to the loaded world (`dispatch_typed`) | a `DROP` re-creating a destroyed item: closed, with two early returns left |
 
 ### 6.2 How real the refusals are
@@ -1939,8 +1953,8 @@ the record fields (track D) and the order of the steps (§6). What is left:
      PeerDb. A survivor of the drop lands exactly there. `QUEST_REWARD` and `ACHIEVEMENT_EARNED`
      are `WORLD` anyway, for the items, effects and reward path the restore does not carry;
      `MONEY_TRANSFER` and `STAT_INCREMENT` carry nothing else and stay `LEVEL`. The existing
-     model is `forward_progress_delta`'s bank-before-send: the host adds the credit to the peer's
-     PeerDb record before sending it, so the restore re-seeds it. Once a type banks, its credit
+     model is `forward_progress_delta`'s bank-on-send: the host adds the credit to the peer's
+     PeerDb record once its send went, so the restore re-seeds it †. Once a type banks, its credit
      survives the transition too.
    - **The reach window of the new `WORLD` rows.** `FORCED_TASK`, `MAP_SPOT_DELTA`,
      `ACHIEVEMENT_EARNED` and `QUEST_REWARD` reach `READY`, so what the host sends from a peer's `clear_ready` to its
@@ -2042,6 +2056,13 @@ the record fields (track D) and the order of the steps (§6). What is left:
      Open: whether any verb still needs an entry-level swap.
    - **The `__dlg:` entry.** Its one `db.actor` row, the ISG psi helmet, credits the host on
      purpose. Open: whether any other `__dlg:` effect needs the requester.
+9. **Left by track G's pollers, read in the code, not fixed** †: the pollers that still move their
+   baseline or consume their queue on a failed send, and the two unreliable change-only streams with
+   no keepalive ([code_architecture.md](../../guides/code_architecture.md#known-gaps)); the cost of a
+   send that keeps failing on a live connection, retried every poll (some every frame), re-delivered
+   to the healthy peers of a fan-out and logged each time; a multi-chunk pstor or m_data report that
+   fails after an earlier chunk landed, retried as a recomputed diff
+   ([session_lifecycle.md](../../guides/session_lifecycle.md#known-gaps)).
 
 **Claims a decision rests on, and the cheapest check.** Each was read, not run.
 

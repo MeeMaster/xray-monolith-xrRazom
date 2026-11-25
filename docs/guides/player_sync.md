@@ -126,7 +126,8 @@ coalesces the seed away.
 - `AI_WEAPON_STATE` is sent only by `send_full` ([join seeding](#join-seeding)).
 
 **`PLAYER_EQUIPPED` is polled.** The sender compares its gear every 250 ms and sends on change; a join
-sends it from `send_full`. The device field is the id of whatever device is in the hand: detector,
+sends it from `send_full`. A failed send moves neither the baseline nor the force flag, so the next
+poll resends, and the [outfit gesture](#the-outfit-change) follows only a sent report (`poll_equipped`) †. The device field is the id of whatever device is in the hand: detector,
 binoculars or PDA. `XRR_WPN_MODE_UNSTATED` means "no fire mode". Item ids of `0xFFFF` mean an empty
 slot. A packet shorter than expected is dropped whole, so it never reads as "naked". The host also
 files each one into PeerDb (`capture_player_equipped`).
@@ -152,8 +153,9 @@ shooter (`xrr_is_remote_authored_or_corpse`), because the damage is dealt where 
 (`xrr_relay_npc_hit_to_peer` on the host, `xrr_send_peer_actor_hit` on a peer), and the owner's health
 returns in `PLAYER_STATE`. `apply_player_state` keeps streamed health above zero, so only
 `PLAYER_DIED` kills an avatar (`apply_death`). The host zeroes the peer's PeerDb health on that edge
-(`handle_player_died`), because the sampled stream stops before the killing blow arrives. The
-`NPC_HIT_PEER` send and receive gates: [npc_mirror_sync.md](npc_mirror_sync.md#the-hosts-hits-on-a-peer).
+(`handle_player_died`), because the sampled stream stops before the killing blow arrives. An edge whose
+send failed is retried on each dead-actor tick until it goes (`on_local_death`); a duplicate (a host
+fan-out that reached some peers) leaves an avatar already dead as it is (`apply_death`) †. The `NPC_HIT_PEER` send and receive gates: [npc_mirror_sync.md](npc_mirror_sync.md#the-hosts-hits-on-a-peer).
 
 **`PEER_PUSH` moves an idle player.**
 1. **Pusher:** after 150 ms of contact with an avatar, it sends `PEER_PUSH` to that avatar's owner.
@@ -166,8 +168,9 @@ returns in `PLAYER_STATE`. `apply_player_state` keeps streamed health above zero
 
 1. **Host:** right after spawning the joiner's avatar, it calls `xrr_player_sync_send_full(peer)`.
    This sends the host's own `PLAYER_STATE` and `PLAYER_EQUIPPED` to the joiner.
-2. **Peer:** it answers with its own `send_full`, once, on the first `PLAYER_STATE` that arrives with
-   no restore pending (`pending_restore().has_pending()`). While a restore is pending its equipment
+2. **Peer:** it answers with its own `send_full` on the first `PLAYER_STATE` that arrives with
+   no restore pending (`pending_restore().has_pending()`), and again on each later one until both its
+   reliable sends went (`sent_initial_full_to_host`) †. While a restore is pending its equipment
    is still empty, and empty equipment would wipe its PeerDb gear on the host.
 3. **`send_full`** is reliable. It adds `AI_WEAPON_STATE`, so a joiner sees a player who is mid-reload.
    It leaves out `PLAYER_PHYS`, so the receiver hard-places the body instead of interpolating from
@@ -575,7 +578,8 @@ between two changes stored a stale amount.
 
 **On the host,** `xrr_handle_peer_progress` takes the sender's row from the connection. It writes rank,
 reputation and money into PeerDb first, then forwards any drift not yet sent (the forward banks credit
-on top of that write), then sets the avatar's values and takes them as the new baseline.
+on top of that write), then sets the avatar's values. The new baseline is those values minus any drift
+whose forward failed, so that drift is still owed (`host_store_peer_progress`) †.
 
 **On the peer,** the restore sets rank, reputation and money, drops the gear bundle's older money
 (`pending_restore().drop_money()`) and seeds the reporter. Lua `OnPeerProgressRestore` then re-runs
@@ -589,14 +593,16 @@ fight-help reputation. Every rank and reputation write, Lua `game_statistics.inc
 funnels through the virtual `CInventoryOwner::SetRank` / `ChangeRank` / `SetReputation` /
 `ChangeReputation`, so drift measured on the avatar catches every source. The **drift** is the avatar's
 current rank and reputation minus a per-peer baseline.
-1. **Host:** every 500 ms, `forward_progress_delta` computes the drift, banks it into PeerDb at once,
-   moves the baseline, and sends it as `PEER_PROGRESS_DELTA`. A new avatar's first look adopts the
+1. **Host:** every 500 ms, `forward_progress_delta` computes the drift and sends it as
+   `PEER_PROGRESS_DELTA`; only a sent delta is banked into PeerDb and moves the baseline, so an unsent
+   one is re-derived on the next tick †. A new avatar's first look adopts the
    current value instead of forwarding it: before `InitSpecificCharacter` the CSE reads `NO_RANK`,
    which would ship as fake progress.
 2. **Peer:** `xrr_handle_peer_progress_delta` applies it with `CInventoryOwner::ChangeRank` /
    `ChangeReputation`, the setters the solo cascade uses, never `game_statistics.increment_rank`.
 3. **Peer:** its next `PEER_PROGRESS` reports the new totals (handled as above).
-4. **On a disconnect,** `xrr_absorb_proxy_progress_drift` banks the last drift into PeerDb instead.
+4. **On a disconnect,** `xrr_absorb_proxy_progress_drift` banks the last drift into PeerDb instead,
+   a drift whose forward failed included †.
 
 Two rules follow:
 - Credit is measured as drift, not counted per event. A death is deferred to the victim's next
@@ -700,7 +706,8 @@ avatar id is neither shared nor forwarded, and outside an apply scope it logs a 
 stray writer names itself.
 
 **On the host, a write toward the host's actor is shared** with every connected peer unless it is in
-an own-scope (`share_with_peers`): to its live avatar, then a `RELATION_SYNC` coalesced over 250 ms;
+an own-scope (`share_with_peers`): to its live avatar, then a `RELATION_SYNC` coalesced over 250 ms
+(a sync whose send failed stays dirty and goes at the next window, `xrr_relation_sync_flush_tick` †);
 otherwise to its PeerDb row (`write_saved_community_goodwill`), clamped per write, since clamping once
 at restore would turn +3500 then −600 into 2900, not 2400. A disconnected peer's row is left alone: a
 player not in the session gets no reward for a story it was not part of.
@@ -1313,7 +1320,7 @@ Code:
 ## Log lines
 
 - `[xrRazom][player-sync] send_full to peer=…` (host) and `send_full to host (reliable)` (peer): the
-  join seed ran.
+  join seed was sent; a seed whose send failed prints no `send_full` line †.
 - `[xrRazom][avatar-interp] lvInterpSteps=N (fixed_step=…, blend window ~… ms)`: logged when the window
   changes. N is 10 when healthy; 0 means the interpolation window is gone. The dedupe is a
   process-lifetime static, so a same-process rejoin with the same window logs nothing.

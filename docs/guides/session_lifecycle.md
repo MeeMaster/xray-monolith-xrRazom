@@ -546,7 +546,8 @@ unmodified client. Both log on the host.
 
 **`PEER_LIVE` is sent at the peer's first live tick.** `send_peer_live_if_settled` runs in
 `XrrNetManager::update`'s `game_live` block once per `set_game_loaded(true)`, when the gear restore has
-settled or the actor is dead. It does not wait for `JOIN_PRE_COMPLETE`, nor for the load-screen hold to
+settled or the actor is dead; a failed send leaves `m_live_sent` clear, so it is retried on each live
+tick †. It does not wait for `JOIN_PRE_COMPLETE`, nor for the load-screen hold to
 release. A `LOAD_LEVEL` replayed earlier in the same tick ends the block: `game_live` is re-tested
 after `replay_deferred_load_level`, so the peer never reports live for the world it is leaving †. On the host it can even land before `CLIENT_READY`, which `dispatch_typed` defers while the
 item m_data prime is pending. That order is harmless: the host's handler needs no join state (`mark_live`,
@@ -946,7 +947,9 @@ It also flushes at session end (`XrrNetManager::send_final_peer_reports`) and at
 admit through `xrr_pstor_admit`, in wire order: `report` emits deletes first, then the baseline's own
 keys (a refused update keeps its previous bytes, never a delete), then new keys in sorted order. The
 peer's baseline is therefore what the host holds, whatever order `lua_next` walks the table in
-(`tests/pstor_caps.lua`).
+(`tests/pstor_caps.lua`). The baseline is committed only when every chunk was sent: after a failed
+chunk nothing more goes, the old baseline stays, the next report re-sends the whole diff, and the
+report line ends `— send failed, baseline kept` †.
 
 **The restore re-arms the reporter.** The host stores the bucket in PeerDb and sends it as `RESTORE` in
 the actor snapshot, always ending with a count-0 terminator, even for an empty bucket. The reporter
@@ -975,7 +978,8 @@ manifest and `PEER_CONDITION`, and a crash-rejoin restored the staler copy; they
 `XrrNetManager::run_peer_frame_polls`) reads `alife_storage_manager.get_state()` once, encodes every
 manifest key straight off the live table into a scratch writer and byte-compares it with the cache of
 what the host holds. It sends only changes and deletes as `MDATA` per-key deltas (`len 0` = delete).
-It never fires `save_state`. Per key:
+It never fires `save_state`. Changes stage on a copy of the cache that only a fully sent sweep commits;
+after a failed chunk nothing more goes and the cache is kept, so the next sweep re-sends the diff †. Per key:
 - `nil` → delete;
 - a sub-filtered key with none of its subs present → skipped, cache untouched: a mod that has not
   filled its half yet must not erase the host's copy;
@@ -1109,6 +1113,7 @@ left out.
 | `actor-state hold: replayed N before first update` | peer | The held actor state ran |
 | `[PeerMData] sweep armed: N manifest keys, M host-held` | peer | The m_data sweep runs |
 | `[PeerMData] sweep(<reason>): N keys, M deleted (B): <names>` | peer | A boundary sweep, with the keys it sent |
+| `![xrRazom][PeerMData] sweep(<reason>): N keys, M deleted (B) — send failed, cache kept: <names>` | peer | A sweep whose send failed; the next one re-sends †. `[PeerPstor] report(…)` ends `— send failed, baseline kept` the same way |
 | `![xrRazom][PeerMData] save skipped (session end): not armed` | peer | The final m_data report was lost |
 | `[PeerPstor] task '…' merged: N host fields, M own kept` | peer | A task key merged rather than overwritten |
 | `hold shroud ON — input locked, god RT set, sound muted` / `hold shroud OFF (<reason>)` | peer | The load-screen hold's shroud, and what released it |
@@ -1334,6 +1339,10 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   Closing it needs a world epoch in `PEER_LIVE`, a payload change.
 - **A pstor key the host holds but the peer failed to apply is missing from the peer's baseline** †,
   so the peer undercounts and the host can refuse a last key the peer recorded as sent.
+- **A multi-chunk pstor or m_data report that fails after an earlier chunk landed is retried as a
+  recomputed diff** †. A key that landed and then vanished from the live table (or went back to its
+  baseline bytes) before the retry is never corrected on the host, and the cap simulation restarts from
+  a map the host no longer holds (`report`, `sweep`).
 - **A peer's `sr_teleport` cross-level route may not be caught as a group level change.** Vanilla
   `ui_sr_teleport` moves the actor with `set_actor_position`, which does not reliably reach the
   `change_level` interception that sends `PEER_LEVEL_REQUEST`. Unverified: `xrr_patch_common` now

@@ -199,7 +199,8 @@ from the creation fact.
   a `DROP` is a no-op: the drop already re-homed the entity. When the client parent lags the server one,
   the destroy waits up to `AVATAR_DROP_WAIT_FRAMES` (4) and is logged if the avatar never took it.
 - **`PLAYER_INVENTORY`**, the full report, replaces the PeerDb record wholesale
-  (`XrrPeerDb::store_inventory`, `player/xrr_peer_db.cpp`).
+  (`XrrPeerDb::store_inventory`, `player/xrr_peer_db.cpp`). The peer keeps an owed report armed
+  (`inv_force_send`) and re-sends it each tick until a send goes (`xrr_player_inventory_tick`) †.
 
 Untracked items are covered in [Which items ride the channels](#which-items-ride-the-channels).
 
@@ -590,8 +591,8 @@ source: the host's record is.
 
 **Vitals ride the same record.** Hunger, thirst, sleep, boosters, radiation and wounds are a
 Lua-built blob (`xrr_collect_condition_blob`, `xrr_net_client.script`). The peer's Lua rebuilds it
-every 5 s, and C++ sends it as `PEER_CONDITION` only when it changed (`sync/xrr_peer_report.cpp`).
-The host stores it in the peer's record and sends it back when the avatar spawns.
+every 5 s, and C++ sends it as `PEER_CONDITION` only when it changed from the last blob sent
+(`sync/xrr_peer_report.cpp`), so a failed send retries on the next push †. The host stores it in the peer's record and sends it back when the avatar spawns.
 `OnPeerConditionRestore` sets the saved levels exactly and re-baselines the thirst and sleep
 checkpoints, so the restore causes no catch-up jump. See also
 [player_sync.md](player_sync.md#health-and-vitals).

@@ -451,7 +451,11 @@ returns a main-thread scratch buffer that the next call overwrites, so never hol
 
 **Every reliable send returns `bool`**: false when any recipient's send failed, when a peer has no link,
 or when the row declares no reach. A fan-out that finds no recipient returns true. The unreliable sends
-and the relays return nothing.
+and the relays return nothing. True means the transport queued the message, not that it arrived.
+
+**A poller that diffs against a baseline moves the baseline only when its reliable report was sent**,
+so a failed send is retried by the next poll. `push_if_changed` (`sync/xrr_world_mdata.cpp`) is the
+model; the exceptions are in [Known gaps](#known-gaps) †.
 
 **A relay reads its row.** The host's own copy of a type and a relayed peer's copy go to the same peers.
 The relayed types and their reach:
@@ -973,6 +977,20 @@ with a second world entry, because a slip in reset code stays silent until re-en
   packet (`ai/xrr_ai_broadcast.*`), every NPC's interval grows by the same factor (roughly, with
   several peers), latest first
   ([npc_mirror_sync.md](npc_mirror_sync.md#host-one-tick)). `late=` in `[xrr-stats]` measures it.
+- **Pollers that still move their baseline or consume their queue regardless of the send** †:
+  - reliable: `diff_and_broadcast` (`sync/xrr_squad_sync.cpp`, `SQUAD_REGISTRY`), `XrrMcmSync::flush`
+    (`sync/xrr_mcm_sync.cpp`), the edge baselines in `XrrAiBroadcast::extract_and_dispatch_global`
+    (`ai/xrr_ai_broadcast.cpp`), `drain_ready_parts_resync` and `condition_changed_enough`
+    (`net/xrr_item_intent_send.cpp`), the `VF_EDGE` `VEHICLE_STATE`'s `sent_flags` (`stream`,
+    `sync/xrr_vehicle_sync.cpp`), and every Lua-side poller, whose bindings return nothing
+    (`xrr_patch_disguise.script`, `xrr_patch_radio_fm.script`, `xrr_patch_weather.script`,
+    `xrr_patch_quests.script`, the `xrr_item_mdata.script` poll);
+  - unreliable change-only streams with no keepalive: `DISGUISE_SUSPICION` (`disg_push_suspicion`,
+    `sync/xrr_disguise_sync.cpp`) and the settled `CORPSE_POSE` frame (`sync/xrr_corpse_sync.cpp`).
+
+  The reverse cost: a poller whose send keeps failing on a live connection retries every poll (some
+  every frame), re-delivering to the healthy peers of a fan-out and logging `RELIABLE SEND FAILED`
+  each time †.
 
 **Peer-side world logic is muted by enumeration.** Stalker planners never run on a peer, but binder-driven
 Lua that authors world state still does. `xrr_patch_client.script` mutes it row by row, so a mod's new

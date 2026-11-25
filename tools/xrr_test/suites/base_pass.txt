@@ -27,6 +27,7 @@ peer_client_patch_slots
 world_actions_fixes
 session_rules
 net_dispatch_fixes
+poller_send_failure
 peer_leaves
 ---
 save test_place

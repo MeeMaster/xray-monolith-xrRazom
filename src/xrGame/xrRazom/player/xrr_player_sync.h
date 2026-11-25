@@ -50,7 +50,7 @@ struct XrrPlayerSyncState
     bool      equipped_force_send { false };
     u32       equipped_next_poll_ms { 0 };
     // Waits for the host's first PLAYER_STATE: by then the host has registered
-    // this peer's avatar and can apply the full state.
+    // this peer's avatar and can apply the full state. Set once send_full went.
     bool      sent_initial_full_to_host { false };
 
     // false init: PLAYER_DIED fires only once a tick has announced this life.
@@ -124,7 +124,8 @@ void xrr_player_sync_on_local_death();
 void xrr_player_sync_host_poll_equipped(XrrHost& host);
 void xrr_player_sync_peer_poll_equipped(XrrPeer& peer);
 
-void xrr_player_sync_send_full(u64 to_netid);
+// True when the reliable state seed and the equipped set both went.
+bool xrr_player_sync_send_full(u64 to_netid);
 
 // Sends only while inv_force_send is armed.
 void xrr_player_inventory_tick(XrrPeer& peer);

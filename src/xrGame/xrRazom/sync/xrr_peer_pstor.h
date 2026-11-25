@@ -64,7 +64,8 @@ bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrR
 
 // Shared by both PEER_PSTOR buckets
 
-void xrr_pstor_send_delta_chunk(XrrPeer& peer, XrrWriter& writer, u16& count, u8 sub);
+// True with nothing to send. The writer is reset for the next chunk either way.
+bool xrr_pstor_send_delta_chunk(XrrPeer& peer, XrrWriter& writer, u16& count, u8 sub);
 
 // Stores value under key unless a cap refuses it, keeping `total` (the sum of
 // map's values) current. Returns the refusing cap's name, or nullptr when stored.
