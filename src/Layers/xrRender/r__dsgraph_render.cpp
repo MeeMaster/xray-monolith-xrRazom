@@ -105,11 +105,9 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 		RCache.set_xform_world(*item.pMatrix);
 		RImplementation.apply_object(item.pObject);
 		RImplementation.apply_lmaterial();
-		//if (item.b_hud_mode)
-		//{
-		//	//new feature
-		//}
-		V->Render(calcLOD(item.ssa, V->vis.sphere.R));
+		// HUD items: the held gun is always drawn at full detail. Its model is also the world model (W1 1b),
+		// whose distance LODs must not reach first person.
+		V->Render(item.b_hud_mode ? 1.f : calcLOD(item.ssa, V->vis.sphere.R));
 	}
 
 	if (_clear)
@@ -259,7 +257,6 @@ void CDSGraphManager::r_dsgraph_render_hud()
 		r_dsgraph_render_graph_sorted(RGraph.mapCamAttached);
 	}
 	RImplementation.rmNormal();
-
 #if defined(USE_DX11) //  Redotix99: for 3D Shader Based Scopes 		
 	if (scope_3D_fake_enabled)
 	{
