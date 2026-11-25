@@ -77,7 +77,7 @@ XRR_MSG( QUEST_LIST_REQUEST,      0, UP,   NONE,      LEVEL, "Q_LIST_REQ"    )  
 XRR_MSG( QUEST_LIST_RESPONSE,     0, DOWN, NONE,      LEVEL, "Q_LIST_RSP"    )  // available + ongoing task ids + pstor blob
 XRR_MSG( QUEST_ACCEPT,            0, UP,   NONE,      LEVEL, "Q_ACCEPT"      )  // task id + chosen fetch section/count
 XRR_MSG( QUEST_SKIP,              0, UP,   NONE,      LEVEL, "Q_SKIP"        )
-XRR_MSG( QUEST_REWARD,            0, DOWN, READY,     LEVEL, "Q_REWARD"      )
+XRR_MSG( QUEST_REWARD,            0, DOWN, READY,     WORLD, "Q_REWARD"      )  // items and @effects survive; a late money/rank credit is overwritten by the restore
 XRR_MSG( TASK_ENEMY_SPOT,         0, DOWN, READY,     LEVEL, "TASK_ENEMY_SP" )  // the assault "Unknown enemy" spot, 5 s keepalive
 
 // Player sync

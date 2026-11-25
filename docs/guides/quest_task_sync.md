@@ -988,6 +988,13 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   For the ISG psi helmet that blocks progression: psi zones read the local inventory, and Hernandez's
   dialog is closed by the replicated `hb_hernandez_search_labs_dialog_done`, so a peer who joins later
   never gets one. Whether Sakharov's offer stays open to a late peer is not checked.
+- A `QUEST_REWARD` still queued on a peer at its cross-level `LOAD_LEVEL` survives it (the row is
+  scoped `WORLD`) and applies at the peer's first live frame: its items and effects arrive, but its
+  money and `@increase_rank` / `@decrease_rep` are overwritten by the restore at the peer's
+  `CLIENT_READY`, because the host does not bank a reward into PeerDb †. A `@give_letter` there reads
+  the unlocked notes before `JOIN_ENCYCLOPEDIA` lands †
+  ([design §2](../designs/architecture/xrr_network_architecture.md#2-the-envelope-f1)). Covered by
+  `tools/xrr_test/tests/scope_survives_transition.lua`.
 - The DRX change-factions tasks (`drx_sl_*_cf_task_1`) charge a fee through
   `drx_sl_money_task_payment`, which is in `SUPPRESS_ON_PEER` with no capture, so the host pays it even
   when a peer did the task. The host's `xrr_local_cf_task_owner` record names the requester for the faction

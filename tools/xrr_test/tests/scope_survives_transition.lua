@@ -2,9 +2,9 @@
 -- a cross-level LOAD_LEVEL. The peer holds its non-join-flow dispatch (xrr_test_hold_dispatch),
 -- so what the host sends before its ChangeLevel is still queued when LOAD_LEVEL moves the drop
 -- watermark. The peer's "dropped ... preceded LOAD_LEVEL" line must name CONT_READY dropped and
--- FORCED_TASK, MAP_SPOT_D, SQUAD_REG and ACHV_EARN kept; on Jupiter the kept ones have applied.
--- The verdict names a task id nobody holds, so OnForcedTaskState logs and returns: a real task
--- ending on the peer is not judged here.
+-- FORCED_TASK, MAP_SPOT_D, SQUAD_REG, ACHV_EARN and Q_REWARD kept; on Jupiter the kept ones have
+-- applied, the reward's item landing once. The verdict names a task id nobody holds, so
+-- OnForcedTaskState logs and returns: a real task ending on the peer is not judged here.
 local READY  = "xrr_t_scope_ready"   -- peer -> host: "<run>:1" live on Zaton
 local STASH  = "xrr_t_scope_stash"   -- host -> peer: "<run>:<box id>", marked
 local SPOT   = "xrr_t_scope_spot"    -- peer -> host: "<run>:1" the mark arrived
@@ -12,10 +12,13 @@ local PHASE  = "xrr_t_scope_phase"   -- host -> peer: "<run>:hold"
 local HELD   = "xrr_t_scope_held"    -- peer -> host: "<run>:1" holding, box requested
 local SQUAD  = "xrr_t_scope_squad"   -- host -> peer (via PeerDb across the move): "<run>:<squad id>"
 local DONE   = "xrr_t_scope_done"    -- peer -> host: "<run>:ok" / "<run>:fail"
-local KEYS   = { READY, STASH, SPOT, PHASE, HELD, SQUAD, DONE }
+local CARRIED = "xrr_t_scope_carried" -- peer, read back on Jupiter: "<run>:<reward items held>"
+local KEYS   = { READY, STASH, SPOT, PHASE, HELD, SQUAD, DONE, CARRIED }
 
 local SPOT_TYPE   = "treasure"
 local TASK_ID     = "xrr_test_scope_task"
+local REWARD_TASK = "xrr_test_scope_reward"
+local REWARD_ITEM = "bandage"
 local ACHIEVEMENT = "invictus"
 local HOLD_FRAMES = 20000
 
@@ -83,6 +86,12 @@ local function unmarked_stash_box()
     end
 end
 
+local function count_item(section)
+    local count = 0
+    db.actor:iterate_inventory(function(_, item) if item:section() == section then count = count + 1 end end, db.actor)
+    return count
+end
+
 local function peer_nick_and_avatar()
     local players = XrrPlayers()
     for i = 1, players:GetPeerCount() do
@@ -127,6 +136,8 @@ return {
             XrrAlife():SendForcedTaskState(TASK_ID, 1)
             level.map_remove_object_spot(box, SPOT_TYPE)
             XrrPda():SendAchievementEarned(ACHIEVEMENT)
+            -- Money 0: the CLIENT_READY restore overwrites a late credit, so only the item is judged.
+            XrrAlife():SendQuestReward(REWARD_TASK, 0, REWARD_ITEM)
             local before = #log_lines(t)
             local smart = SIMBOARD.smarts_by_names["zat_sim_8"]
             local squad = smart and SIMBOARD:create_squad(smart, "stalker_sim_squad_novice")
@@ -167,6 +178,7 @@ return {
             t.wait_until(function() return level.map_has_object_spot(box, SPOT_TYPE) ~= 0 end, 30, "the stash mark")
             players:SetPeerVar(SPOT, stamped("1"))
             t.wait_until(function() return hear(PHASE) == "hold" end, 60, "the host's cue to hold")
+            players:SetPeerVar(CARRIED, stamped(tostring(count_item(REWARD_ITEM))))
             t.cmd("xrr_test_hold_dispatch " .. HOLD_FRAMES)
             XrrWorld():RequestContainerContents(box, 0)
             players:SetPeerVar(HELD, stamped("1"))
@@ -195,7 +207,7 @@ return {
         local dropped, kept = drop_counts(lines, hold_on)
         check((dropped.CONT_READY or 0) >= 1, "CONTAINER_READY dropped (LEVEL)", tostring(dropped.CONT_READY))
         check((kept.CONT_READY or 0) == 0, "CONTAINER_READY not kept", tostring(kept.CONT_READY))
-        for _, name in ipairs({ "FORCED_TASK", "MAP_SPOT_D", "SQUAD_REG", "ACHV_EARN" }) do
+        for _, name in ipairs({ "FORCED_TASK", "MAP_SPOT_D", "SQUAD_REG", "ACHV_EARN", "Q_REWARD" }) do
             check((kept[name] or 0) >= 1, name .. " kept (WORLD)", tostring(kept[name]))
             check((dropped[name] or 0) == 0, name .. " not dropped", tostring(dropped[name]))
         end
@@ -210,6 +222,16 @@ return {
               "box " .. tostring(box))
         local anchor = squad and XrrAlife():SquadAnchor(squad)
         check(anchor ~= nil and anchor ~= 65535, "the new squad is in the peer's registry", tostring(anchor))
+
+        local live = first_index_after(lines, released or hold_on, "[xrRazom] set_game_loaded(true)")
+        local reward = live and first_index_after(lines, live, "OnQuestReward task=" .. REWARD_TASK)
+        check(reward ~= nil, "the reward applied after the peer went live on Jupiter",
+              live and "no reward line" or "no live line")
+        local carried = tonumber(hear(CARRIED) or "")
+        deadline = time_global() + 20000
+        while carried and count_item(REWARD_ITEM) < carried + 1 and time_global() < deadline do t.wait(0.5) end
+        check(carried ~= nil and count_item(REWARD_ITEM) == carried + 1, "the reward's " .. REWARD_ITEM .. " arrived once",
+              tostring(carried) .. " -> " .. tostring(count_item(REWARD_ITEM)))
 
         for _, needle in ipairs({ "has no case on the", "Malformed message", "[xrRazom][SQD] unknown sub-action" }) do
             local hits = 0

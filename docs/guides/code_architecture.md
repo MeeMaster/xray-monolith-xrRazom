@@ -470,7 +470,9 @@ The relayed types and their reach:
 
 Run with host + two peers (`tools/xrr_test/tests/reach_unification_3p.lua`): a joining peer gets chat from
 the host and from another peer, `INTERACT` from both once world-subscribed and none before, `PEER_ANIM`
-from neither. The join-window behaviour of the other relayed types is not run †.
+from neither, every `PLAYER_TAG` sent in its window, and the gear changes both sent
+(`PLAYER_EQUIPPED`; the host's seed at avatar spawn can add one). The join-window behaviour of the
+other relayed types is not run †.
 
 Two sends call the static `XrrRpcDispatcher::send_reliable` / `broadcast_reliable` directly, because no
 role fits them: `xrr_send_hello` (`net/xrr_net_handshake.cpp`) runs on the poll thread before a role
@@ -630,15 +632,16 @@ first byte before that check can run, so it stays row 0. The mechanics:
   is `NONE`.
 - `scope` is `LEVEL` or `WORLD`. Only the peer reads it, in `is_dropped_by_watermark`
   (`net/xrr_net_rpc.cpp`): a cross-level `LOAD_LEVEL` drops every queued message that preceded it except
-  the `WORLD` rows ([networking.md](../engine/networking.md)). Seventeen rows are `WORLD`: the item facts,
+  the `WORLD` rows ([networking.md](../engine/networking.md)). Eighteen rows are `WORLD`: the item facts,
   the world objects and fixtures, `STATIC_RELEASED`, `DESTROYABLE_DESTROY`, `EXPLOSIVE_EXPLODE`,
   `LOGIC_SECTION`, `VEHICLE_DAMAGE`, `ANOMALY_ZONES_SYNC`, `FORCED_TASK`, `MAP_SPOT_DELTA`,
-  `SQUAD_REGISTRY` and `ACHIEVEMENT_EARNED`. The scope is independent of the reach: `INTERACT` reaches
+  `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `QUEST_REWARD`. The scope is independent of the reach: `INTERACT` reaches
   `WORLD` and is scoped `LEVEL`, because a replayed press is not idempotent and `JOIN_INTERACTABLES`
   re-seeds campfires; `FORCED_TASK` is scoped `WORLD` and still reaches `READY`.
   `tools/xrr_test/tests/scope_survives_transition.lua` saw `CONTAINER_READY` dropped and
   `FORCED_TASK`, `MAP_SPOT_DELTA`, `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `ITEM_SPAWN` kept and
-  applied on the new level; the other `WORLD` rows are not run across a transition †.
+  applied on the new level; it also covers `QUEST_REWARD`, not yet run †; the other `WORLD` rows are not
+  run across a transition †.
 - The file has no include guard. Each expansion site defines and undefines `XRR_MSG`: the enum in
   `net/xrr_net_rpc.h`; the short-name list (`k_all_shorts`), the hash (`xrr_msg_table_hash`), the name
   lookup (`xrr_msg_type_name`), the direction table (`xrr_make_dir_table`), the reach table
