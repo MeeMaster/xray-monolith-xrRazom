@@ -121,8 +121,8 @@ The decision is one gate and two fixes at the source:
 a. **`pstor_apply_actor_var` writes raw.** It sets the key in the table `xrr_get_actor_pstor()`
    returns (`lua_rawset`), as `push_live_pstor_value` already reads it, instead of calling
    `save_var`. A nil value deletes the key. Its callers are unchanged: `xrr_pstor_apply_host_value`,
-   `handle_restore` and `apply_own_overlay`. The restore never sends nil (`handle_restore` returns on
-   `len == 0`). It keeps today's refusal while `db.actor` is nil. Before the bind,
+   `handle_restore` and `apply_own_overlay`. The restore never sends nil (`handle_restore` skips an entry
+   with `len == 0`). It keeps today's refusal while `db.actor` is nil. Before the bind,
    `xrr_get_actor_pstor` returns `game_object[0].pstor_all`, and whether the actor binds that same
    table on a peer was not traced †. `handle_restore` baselines only the keys that were applied, and
    a key written into a table the actor then drops would diff as a delete and erase the host's

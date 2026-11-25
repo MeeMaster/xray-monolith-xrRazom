@@ -952,11 +952,24 @@ chunk nothing more goes, the old baseline stays, the next report re-sends the wh
 report line ends `— send failed, baseline kept` †.
 
 **The restore re-arms the reporter.** The host stores the bucket in PeerDb and sends it as `RESTORE` in
-the actor snapshot, always ending with a count-0 terminator, even for an empty bucket. The reporter
-stays disarmed until that terminator lands, and only keys that applied enter its baseline. Over a
-peer's own task key the restore adds only the fields the host's value lacks (`apply_own_overlay`). On a
-cross-level ChangeLevel the peer keeps its live pstor and the restore only seeds the baseline
-(`keeps_own_world()`).
+the actor snapshot, always ending with a count-0 terminator, even for an empty bucket. The whole
+group is held until the actor's first update, so the restore always meets a live `db.actor`. The
+reporter stays disarmed until that terminator lands, and only keys that applied enter its baseline:
+an unapplied one would diff as a delete and erase the host's copy. Each key that does not apply is
+logged (`restore: '<key>' not applied`), and a malformed entry is skipped, not the rest of its chunk
+(`handle_restore`) †. Over a peer's own task key the restore adds only the fields the host's value
+lacks (`apply_own_overlay`). On a cross-level ChangeLevel the peer keeps its live pstor and the
+restore only seeds the baseline (`keeps_own_world()`).
+
+**No report runs before the join completes** (`reports_open`, gating `xrr_peer_pstor_tick` and
+`xrr_peer_pstor_flush`) †, except on a ChangeLevel boot. The capture classifies task keys against
+`task_info`, which only the task bulk fills on a fresh boot, and the bulk lands after the first
+update whenever the host holds the `CLIENT_READY` (after a host save load, until the m_data prime).
+A report in that window would delete the peer's own task keys on the host and drop its record of
+the host's task fields, so the next one would send those as the peer's own. `JOIN_PRE_COMPLETE`
+follows the bulk, so `is_join_complete()` is the gate. A held report moves no baseline; the first
+one after the join diffs against the restored baseline. A flush that comes before the join, or after
+a `SESSION_RESET`, is skipped.
 
 ### The peer's m_data
 
@@ -1338,7 +1351,9 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 - **A `PEER_LIVE` already in flight when the host sends a `LOAD_LEVEL` re-marks the peer live** †.
   Closing it needs a world epoch in `PEER_LIVE`, a payload change.
 - **A pstor key the host holds but the peer failed to apply is missing from the peer's baseline** †,
-  so the peer undercounts and the host can refuse a last key the peer recorded as sent.
+  so the peer undercounts and the host can refuse a last key the peer recorded as sent. Only a data
+  fault leaves one unapplied (an undecodable value, an own-field overlay over a non-table, a failing
+  `save_var`), so the host keeps it and sends it again at every restore, where it is logged.
 - **A multi-chunk pstor or m_data report that fails after an earlier chunk landed is retried as a
   recomputed diff** †. A key that landed and then vanished from the live table (or went back to its
   baseline bytes) before the retry is never corrected on the host, and the cap simulation restarts from
