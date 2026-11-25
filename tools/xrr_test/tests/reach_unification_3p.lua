@@ -1,15 +1,15 @@
 -- Host + two peers (-Peer -Peer2 peer2): a copy the host relays for a peer reaches the
 -- same players as the host's own copy of that type.
---   steady  all ready: each player's chat, INTERACT, PEER_ANIM, weapon switch, shot and downed
---           edges reach the other two and never come back; PLAYER_STATE places each avatar
+--   steady  all ready: each player's chat, INTERACT, PEER_ANIM, tag, weapon switch, shot and
+--           downed edges reach the other two and never come back; PLAYER_STATE places each avatar
 --   join    peer2 rejoins; the host and peer send inside its connected-not-ready window,
---           and peer2 judges from its own log what reached it
+--           tags and gear changes included, and peer2 judges from its own log what reached it
 -- Arrivals are counted from inbound [RPC-stats] windows opened and closed by fresh lines.
 local CTL     = "xrr_t_r3_ctl"      -- host -> peer: "<run>:<seq>|<step>|<payload>"
 local ACK     = "xrr_t_r3_ack"      -- peer -> host: "<run>:<seq>|<reply>"
 local ROLE    = "xrr_t_r3_role"     -- peer -> host: "<run>:<its -xrr_role>"
 local JGO     = "xrr_t_r3_jgo"      -- host -> peer: "<run>:go" once peer2's HELLO is accepted
-local JDONE   = "xrr_t_r3_jdone"    -- peer -> host: "<run>|<chats>|<interacts>|<anims>|<weapon>"
+local JDONE   = "xrr_t_r3_jdone"    -- peer -> host: "<run>|<chats>|<interacts>|<anims>|<weapon>|<tags>|<gear>"
 local EXPECT  = "xrr_t_r3_expect"   -- host -> peer2: what went out in its join window
 local VERDICT = "xrr_t_r3_verdict"  -- peer2 -> host: "<run>" once it has judged
 
@@ -222,6 +222,57 @@ local function swing_knife(t)
     return false
 end
 
+local BOLT_SLOT = 6
+
+-- kXRR_TAG is not exported to key_bindings; EGameActions puts it two past kCAM_AUTOAIM.
+local function tag_action() return key_bindings.kCAM_AUTOAIM + 2 end
+
+-- xrr_tag_keypress tags only what the crosshair hits within 0.5-400 m.
+local function aim_at_ground(t)
+    local yaw = -db.actor:direction():getH()
+    for _, pitch in ipairs({ 0.8, -0.8 }) do
+        db.actor:set_actor_direction(yaw, pitch)
+        t.wait(0.3)
+        local range = level.get_target_dist()
+        if range >= 0.5 and range <= 20 then return range end
+    end
+end
+
+-- Every press sends one PLAYER_TAG: a PLACE, or a REMOVE when its own tag is already there.
+-- The press is debounced for 300 ms.
+local function place_tag(t)
+    if bind_to_dik(tag_action()) == 0 then
+        t.log("no key bound to xrr_tag: no tag placed")
+        return false
+    end
+    if not aim_at_ground(t) then
+        t.log("nothing within 0.5-20 m under the crosshair: no tag placed")
+        return false
+    end
+    tap(t, tag_action(), 0.1, 0.35)
+    return true
+end
+
+-- Two PLAYER_EQUIPPED: the bolt's section, then none, since a bolt is never shown strapped.
+-- Each state is held past one 250 ms poll_equipped tick.
+local function bolt_round_trip(t)
+    local bolt = db.actor:item_in_slot(BOLT_SLOT)
+    if not bolt then
+        t.log("the bolt slot is empty: no gear change")
+        return 0
+    end
+    db.actor:activate_slot(BOLT_SLOT)
+    t.wait_until(function()
+        local active = db.actor:active_item()
+        return active ~= nil and active:id() == bolt:id()
+    end, 10, "the bolt in hand")
+    t.wait(0.4)
+    db.actor:activate_slot(0)
+    t.wait_until(function() return db.actor:active_item() == nil end, 10, "the bolt to go away")
+    t.wait(0.4)
+    return 2
+end
+
 local function encode_spots(spots) return spots.host .. "," .. spots.peer .. "," .. spots.peer2 end
 
 local function decode_spots(text)
@@ -239,8 +290,8 @@ local function face_away(me, spots)
     db.actor:set_actor_direction(-vector():set(here.x - mid_x, 0, here.z - mid_z):normalize():getH())
 end
 
--- One sender's batch: 3 chats, 2 INTERACTs, a PEER_ANIM, a firearm shot and reload, a
--- knife swing, and a downed enter + exit. Returns "<switched>|<edges>|<shots>|<downed>":
+-- One sender's batch: 3 chats, 2 INTERACTs, a PEER_ANIM, a tag, a firearm shot and reload, a
+-- knife swing, and a downed enter + exit. Returns "<switched>|<edges>|<shots>|<downed>|<tagged>":
 -- switched = two different slots drawn, which poll_equipped always reports.
 local function act(t, me, ctx, round)
     local players = XrrPlayers()
@@ -253,6 +304,7 @@ local function act(t, me, ctx, round)
         t.wait(0.15)
     end
     players:SendPeerAnim(MOTION, 0.4, "")
+    local tagged = place_tag(t) and 1 or 0
 
     face_away(me, ctx.spots)
     local firearm, shots, edges = false, 0, 0
@@ -279,9 +331,9 @@ local function act(t, me, ctx, round)
     t.cmd("xrr_wounded_debug exit")
     t.cmd("xrr_wounded_debug off")
     t.wait(1)
-    t.log(string.format("round %s: %s sent switched=%d edges=%d shots=%d downed=%d", round, me, switched, edges,
-                        shots, downed))
-    return string.format("%d|%d|%d|%d", switched, edges, shots, downed)
+    t.log(string.format("round %s: %s sent switched=%d edges=%d shots=%d downed=%d tagged=%d", round, me, switched,
+                        edges, shots, downed, tagged))
+    return string.format("%d|%d|%d|%d|%d", switched, edges, shots, downed, tagged)
 end
 
 -- Every step runs as handler(t, me, ctx, payload, seq) on its role and returns the reply.
@@ -339,15 +391,16 @@ function handlers.act(t, me, ctx, payload)
 end
 
 function handlers.close(t, me, ctx, payload)
-    local actor, switched, edges, shots, downed, flips = payload:match("^(%w+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)$")
+    local actor, switched, edges, shots, downed, tagged, flips =
+        payload:match("^(%w+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)$")
     switched, edges, shots = tonumber(switched), tonumber(edges), tonumber(shots)
-    downed, flips = tonumber(downed), tonumber(flips)
+    downed, tagged, flips = tonumber(downed), tonumber(tagged), tonumber(flips)
     local to, lines = fresh_stats_line(t, #log_lines(t), "a stats line to close the round")
     local arrived = inbound(lines, ctx.round_from, to)
     local anims = #anim_receipts(lines, ctx.round_from, to)
-    t.log(string.format("round of %s, inbound on %s: PLAYER_CHAT=%d INTERACT=%d PEER_ANIM lines=%d WPN_EDGE=%d "
-                        .. "PLAYER_EQ=%d ACTOR_SHOTS=%d WOUNDED=%d", actor, me, arrived("PLAYER_CHAT"),
-                        arrived("INTERACT"), anims, arrived("WPN_EDGE"), arrived("PLAYER_EQ"),
+    t.log(string.format("round of %s, inbound on %s: PLAYER_CHAT=%d INTERACT=%d PEER_ANIM lines=%d PLAYER_TAG=%d "
+                        .. "WPN_EDGE=%d PLAYER_EQ=%d ACTOR_SHOTS=%d WOUNDED=%d", actor, me, arrived("PLAYER_CHAT"),
+                        arrived("INTERACT"), anims, arrived("PLAYER_TAG"), arrived("WPN_EDGE"), arrived("PLAYER_EQ"),
                         arrived("ACTOR_SHOTS"), arrived("WOUNDED")))
     if flips > 0 then t.log(flips .. " campfire flip(s) on the host this round: INTERACT counted as at least") end
     if actor == me then
@@ -357,6 +410,7 @@ function handlers.close(t, me, ctx, payload)
             t.check(arrived("INTERACT") == 0, label .. ": none of its INTERACTs comes back", arrived("INTERACT"))
         end
         t.check(anims == 0, label .. ": its PEER_ANIM does not come back", anims .. " line(s)")
+        t.check(arrived("PLAYER_TAG") == 0, label .. ": its tag does not come back", arrived("PLAYER_TAG"))
         t.check(arrived("ACTOR_SHOTS") == 0, label .. ": its shots do not come back", arrived("ACTOR_SHOTS"))
         return "ok"
     end
@@ -366,6 +420,9 @@ function handlers.close(t, me, ctx, payload)
     t.check((flips == 0 and interacts == 2) or (flips > 0 and interacts >= 2), label .. ": its 2 INTERACTs arrive",
             interacts)
     t.check(anims >= 1, label .. ": its PEER_ANIM arrives", anims .. " line(s)")
+    if tagged > 0 then
+        t.check(arrived("PLAYER_TAG") == 1, label .. ": its tag arrives", arrived("PLAYER_TAG"))
+    end
     if edges > 0 then
         t.check(arrived("WPN_EDGE") >= 1, label .. ": its weapon-state edges arrive", arrived("WPN_EDGE"))
     end
@@ -381,8 +438,9 @@ function handlers.close(t, me, ctx, payload)
     return "ok"
 end
 
--- Peer, while peer2 joins: 3 chats, 2 INTERACTs, a PEER_ANIM and a knife swing put away
--- again, all before JDONE, which the host reads on the same ordered link.
+-- Peer, while peer2 joins: 3 chats, 2 INTERACTs, a PEER_ANIM, a knife swing put away again,
+-- 2 tags and the bolt drawn and put away, all before JDONE, which the host reads on the same
+-- ordered link.
 function handlers.join_arm(t)
     local players = XrrPlayers()
     t.wait_until(function() return players:GetPeerVar(JGO) == stamped("go") end, 300, "the host's cue")
@@ -398,7 +456,12 @@ function handlers.join_arm(t)
     players:SendPeerAnim(MOTION, 0.5, "")
     local weapon = swing_knife(t) and 1 or 0
     holster(t)
-    players:SetPeerVar(JDONE, table.concat({ RUN, chats, interacts, 1, weapon }, "|"))
+    local tags = 0
+    for _ = 1, 2 do
+        if place_tag(t) then tags = tags + 1 end
+    end
+    local gear = bolt_round_trip(t)
+    players:SetPeerVar(JDONE, table.concat({ RUN, chats, interacts, 1, weapon, tags, gear }, "|"))
     t.log("reach_unification_3p: join burst sent")
     return "ok"
 end
@@ -450,9 +513,10 @@ local function judge_join(t)
     local who = { host = { nick = parts[3] }, peer = { nick = parts[4] }, peer2 = { nick = XrrNet():GetNickName() } }
     local host_netid, peer_netid = parts[5], parts[6]
     local sent = {}
-    for i = 7, 16 do sent[i] = tonumber(parts[i]) or 0 end
+    for i = 7, 20 do sent[i] = tonumber(parts[i]) or 0 end
     local peer_chat, peer_int, peer_anim, peer_wpn = sent[7], sent[8], sent[9], sent[10]
     local host_pre_chat, host_chat, host_int, host_anim, flips = sent[11], sent[13], sent[14], sent[15], sent[16]
+    local peer_tag, peer_gear, host_tag, host_gear = sent[17], sent[18], sent[19], sent[20]
 
     -- The join window's backlog is counted at the first dispatch after the world went live,
     -- so the second stats window after it closes the count.
@@ -480,12 +544,13 @@ local function judge_join(t)
         end
     end
     t.log(string.format("join window, sent: host chat %d before the world subscription + %d after, INTERACT 1 + %d, "
-                        .. "PEER_ANIM %d; peer chat %d, INTERACT %d, PEER_ANIM %d, weapon %d; campfire flips %d",
-                        host_pre_chat, host_chat, host_int, host_anim, peer_chat, peer_int, peer_anim, peer_wpn, flips))
-    t.log(string.format("join window, inbound since the rejoin: PLAYER_CHAT=%d INTERACT=%d WPN_EDGE=%d PLAYER_EQ=%d "
-                        .. "PLAYER_ST=%d; PEER_ANIM lines from peer=%d host=%d other=%d; %s",
-                        arrived("PLAYER_CHAT"), arrived("INTERACT"), arrived("WPN_EDGE"), arrived("PLAYER_EQ"),
-                        arrived("PLAYER_ST"), from_peer, from_host, other, lines[live]))
+                        .. "PEER_ANIM %d, tag %d, gear %d; peer chat %d, INTERACT %d, PEER_ANIM %d, weapon %d, tag %d, "
+                        .. "gear %d; campfire flips %d", host_pre_chat, host_chat, host_int, host_anim, host_tag,
+                        host_gear, peer_chat, peer_int, peer_anim, peer_wpn, peer_tag, peer_gear, flips))
+    t.log(string.format("join window, inbound since the rejoin: PLAYER_CHAT=%d INTERACT=%d PLAYER_TAG=%d WPN_EDGE=%d "
+                        .. "PLAYER_EQ=%d PLAYER_ST=%d; PEER_ANIM lines from peer=%d host=%d other=%d; %s",
+                        arrived("PLAYER_CHAT"), arrived("INTERACT"), arrived("PLAYER_TAG"), arrived("WPN_EDGE"),
+                        arrived("PLAYER_EQ"), arrived("PLAYER_ST"), from_peer, from_host, other, lines[live]))
 
     roster_check(t, "join", "peer2", who)
     if not t.check(valid, "join: the host and peer sent inside this peer's connected-not-ready window",
@@ -500,6 +565,21 @@ local function judge_join(t)
     t.check(chat == peer_chat + host_chat + host_pre_chat,
             "join: the host's chat from before its world subscription reached it",
             chat .. " arrived of " .. (peer_chat + host_chat + host_pre_chat))
+    local tag, gear = arrived("PLAYER_TAG"), arrived("PLAYER_EQ")
+    t.check(peer_tag > 0 and host_tag > 0, "join: the host and peer each placed a tag in the window",
+            "the peer " .. peer_tag .. ", the host " .. host_tag)
+    t.check(tag >= peer_tag, "join: the peer's relayed tags reached the joining peer",
+            tag .. " arrived, the peer sent " .. peer_tag)
+    t.check(tag >= peer_tag + host_tag, "join: the host's tag from its subscribed window reached it",
+            tag .. " arrived, the peer sent " .. peer_tag .. " and the host " .. host_tag)
+    t.check(tag == peer_tag + host_tag, "join: no other tag reached it", tag .. " arrived of " .. (peer_tag + host_tag))
+    -- At most one more arrives: the host's send_full seed when it spawns this peer's avatar.
+    t.check(peer_gear > 0 and host_gear > 0, "join: the host and peer each changed gear in the window",
+            "the peer " .. peer_gear .. ", the host " .. host_gear)
+    t.check(gear >= peer_gear, "join: the peer's relayed gear changes reached the joining peer",
+            gear .. " arrived, the peer sent " .. peer_gear)
+    t.check(gear >= peer_gear + host_gear, "join: the host's gear changes from its subscribed window reached it",
+            gear .. " arrived, the peer sent " .. peer_gear .. " and the host " .. host_gear)
     if flips > 0 then
         t.log("join: INTERACT not judged, " .. flips .. " campfire flip(s) on the host shared its stats name")
     else
@@ -624,9 +704,12 @@ local function host_join(t, ctx)
         players:SendPeerAnim(MOTION, 0.5, "")
         anims = 1
     end
+    local tags, gear = 0, 0
+    if not window.ready and place_tag(t) then tags = 1 end
+    if not window.ready then gear = bolt_round_trip(t) end
     window.burst_done = true
-    t.log(string.format("reach_unification_3p: host join burst sent, chat %d INTERACT %d PEER_ANIM %d",
-                        chats, interacts, anims))
+    t.log(string.format("reach_unification_3p: host join burst sent, chat %d INTERACT %d PEER_ANIM %d tag %d gear %d",
+                        chats, interacts, anims, tags, gear))
 
     t.wait_until(function() return window.ready end, 300, "peer2's CLIENT_READY")
     wait_ack(t, ctx, "peer", arm_seq, "join burst")
@@ -641,7 +724,7 @@ local function host_join(t, ctx)
                           tostring(window.peer_done), tostring(window.host_done)))
     players:SetPeerVarOf(peer2.nick, EXPECT, table.concat({ RUN, valid and 1 or 0, ctx.who.host.nick, peer.nick,
         ctx.who.host.netid, peer.netid, done[2] or 0, done[3] or 0, done[4] or 0, done[5] or 0,
-        1, 1, chats, interacts, anims, flips() }, "|"))
+        1, 1, chats, interacts, anims, flips(), done[6] or 0, done[7] or 0, tags, gear }, "|"))
     local told = flips()
     t.wait_until(function() return players:GetPeerVarOf(peer2.nick, VERDICT) == RUN end, 300, "peer2's verdict")
     unhook()
