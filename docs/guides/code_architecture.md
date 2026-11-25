@@ -399,8 +399,9 @@ hooks). One that fails the third stays in its step.
   `XrrPlayerDummyRegistry`; each class comment says which seam function calls which method;
 - state the beacon release in `XrrSquadSync::end_session` writes. Releasing a beacon that never went
   online fires the release hook at once, and its forget calls write `s_row_owned`
-  (`sync/xrr_world_rows.cpp`) and the PDA stash's peer half inside `end_session`, after their steps:
-  the third test fails, so both stay in their steps.
+  (`sync/xrr_world_rows.cpp`) inside `end_session`, after its step: the third test fails, so it stays
+  in its step. The PDA stash's parked adds are declared (World); its peer `s_tracked` and
+  `s_pending_removal` stay session statics cleared in `XrrPdaSync::on_session_end`.
 
 **None of the four lifetimes:** the broadcasters and player sync end with a "stream". `set_game_loaded(false)`
 keeps its own resets (the peer's lease pool, the pending join, the three broadcasters,

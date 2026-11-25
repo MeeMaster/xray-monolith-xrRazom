@@ -733,8 +733,8 @@ only on the host.
 Tents and sleeping bags ride rows like any object. A PDA stash spot reaches the peer before the deployed
 object's row, because the host sends the spot inside the deploy's Lua call, while the row waits for the
 next drain. So the peer's anchor is **link or wait** (`sync/xrr_pda_stash.cpp`). It links to the same id
-and section, of any class, or parks the spot in `s_parked_adds` until the object lands, the spot is
-removed, the id is released, or the session ends. **The peer never spawns or claims a stash object.** The
+and section, of any class, or parks the spot in `parked_adds` (World lifetime) until the object lands, the
+spot is removed, the id is released, or the peer's world ends. **The peer never spawns or claims a stash object.** The
 host's join bulk prunes spots whose object is gone or changed section.
 
 ### Restrictors and doors

@@ -63,6 +63,7 @@ level_transition
 ---
 save 29
 save_load_cut
+stash_parked_add_world_end
 player_record
 ---
 save 29

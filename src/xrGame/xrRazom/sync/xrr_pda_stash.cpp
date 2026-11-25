@@ -77,8 +77,8 @@ namespace
     };
     XrrPerWorld<HostPdaStashWorldState> s_host_world;
 
-    // The peer's three are not declared: the session step clears them before the
-    // squad-beacon releases after it reach forget_stash_object.
+    // Session state: apply_remove removes only a tracked spot, so ending the set with the
+    // world would orphan any spot the peer's map keeps past it.
     std::unordered_map<u32, std::unordered_map<std::string, u16>> s_tracked;
     // Stashes THIS peer packed up: the host hands their backpack back to it alone.
     std::unordered_set<u32> s_pending_removal;
@@ -86,7 +86,11 @@ namespace
     // A spot reaches the peer before its object's row (the row waits for the next
     // drain, or for the peer's post-load settle), so it waits for the object.
     struct ParkedAdd { u32 host_id; std::string spot, section, hint; };
-    xr_vector<ParkedAdd> s_parked_adds;
+    struct PeerPdaStashWorldState
+    {
+        xr_vector<ParkedAdd> parked_adds;
+    };
+    XrrPerWorld<PeerPdaStashWorldState> s_peer_world;
 
     // GetHintRaw, not GetHint: raw keeps string-ID hints as IDs for the peer to
     // translate at display time.
@@ -133,9 +137,10 @@ namespace
 
     void drop_parked_add(u32 host_id, pcstr spot)
     {
-        s_parked_adds.erase(std::remove_if(s_parked_adds.begin(), s_parked_adds.end(),
+        auto& parked_adds = s_peer_world->parked_adds;
+        parked_adds.erase(std::remove_if(parked_adds.begin(), parked_adds.end(),
             [host_id, spot](const ParkedAdd& parked) { return parked.host_id == host_id && parked.spot == spot; }),
-            s_parked_adds.end());
+            parked_adds.end());
     }
 
     void apply_add(u32 host_id, pcstr spot, pcstr section, pcstr hint)
@@ -144,14 +149,14 @@ namespace
 
         if (!anchor_held(host_id, section))
         {
-            for (ParkedAdd& parked : s_parked_adds)
+            for (ParkedAdd& parked : s_peer_world->parked_adds)
                 if (parked.host_id == host_id && parked.spot == spot)
                 {
                     parked.section = section ? section : "";
                     parked.hint    = hint ? hint : "";
                     return;
                 }
-            s_parked_adds.push_back({ host_id, spot, section ? section : "", hint ? hint : "" });
+            s_peer_world->parked_adds.push_back({ host_id, spot, section ? section : "", hint ? hint : "" });
             Msg("[xrRazom][PDA] apply_stash_add: parked host=%u spot=%s section=%s — its object has not landed",
                 host_id, spot, section ? section : "");
             return;
@@ -357,8 +362,9 @@ bool is_stash_anchor(u16 id)
 void forget_stash_object(u16 id)
 {
     s_host_world->known.erase(id);
-    s_parked_adds.erase(std::remove_if(s_parked_adds.begin(), s_parked_adds.end(),
-        [id](const ParkedAdd& parked) { return parked.host_id == id; }), s_parked_adds.end());
+    auto& parked_adds = s_peer_world->parked_adds;
+    parked_adds.erase(std::remove_if(parked_adds.begin(), parked_adds.end(),
+        [id](const ParkedAdd& parked) { return parked.host_id == id; }), parked_adds.end());
 }
 
 void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid)
@@ -412,12 +418,11 @@ namespace detail
     {
         s_tracked.clear();
         s_pending_removal.clear();
-        s_parked_adds.clear();
     }
 
     bool stash_parked_hint(u32 host_id, pcstr spot, pcstr hint)
     {
-        for (ParkedAdd& parked : s_parked_adds)
+        for (ParkedAdd& parked : s_peer_world->parked_adds)
             if (parked.host_id == host_id && parked.spot == spot)
             {
                 parked.hint = hint ? hint : "";
@@ -428,10 +433,10 @@ namespace detail
 
     void stash_tick(XrrPeer&)
     {
-        if (s_parked_adds.empty() || !g_pGameLevel || !ai().get_alife()) return;
+        if (s_peer_world->parked_adds.empty() || !g_pGameLevel || !ai().get_alife()) return;
         // Collected first: apply_add drops the entry it lands.
         xr_vector<ParkedAdd> landed;
-        for (const ParkedAdd& parked : s_parked_adds)
+        for (const ParkedAdd& parked : s_peer_world->parked_adds)
             if (anchor_held(parked.host_id, parked.section.c_str())) landed.push_back(parked);
         for (const ParkedAdd& parked : landed)
             apply_add(parked.host_id, parked.spot.c_str(), parked.section.c_str(), parked.hint.c_str());

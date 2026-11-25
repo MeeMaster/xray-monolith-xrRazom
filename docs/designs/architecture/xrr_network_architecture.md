@@ -2,7 +2,8 @@
 
 **Status: proposed; track A, part of track B, steps 1 (except the trade money), 2 and 3 of
 [§6](#6-migration), step 5 (the sends by role, the `reach` column and the level-or-world mark) and
-track G's pollers and the task verdict's reach of step 6 are built.** This is the target model for the
+track G's pollers, the task verdict's reach and the stash's world-lifetime parked adds of step 6 are
+built.** This is the target model for the
 network and sync layer: the rules every message, every sync domain and every peer-side write
 follow, what enforces each rule, and the order in which the tree gets there. It joins the three
 flaws [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) names (F1 the
@@ -1000,9 +1001,14 @@ outlive a level change reconciles there. Domain by domain:
   written for, a mark surviving the host's load of an older save, cannot occur: a save load
   rebuilds the peer's world and its map with it. A peer that kept its world gets the stash bulk
   again at each transition, so the receiver reconciles there once a stash spot is shown to
-  survive the peer's own level change, which is not checked †. What remains besides is a residue of the park, not of the snapshot: `detail::stash_peer_clear`
-  (`sync/xrr_pda_stash.cpp`) runs only at session end, so a parked add from the discarded world
-  survives and would land on an object of the same id and section in the new one †.
+  survive the peer's own level change, which is not checked †. The park's residue is closed: the
+  peer's parked adds (`sync/xrr_pda_stash.cpp`) end with its world, so one parked before a host save
+  load no longer lands on the same-id object of the loaded world (run by its scripted test). After a
+  cross-level `LOAD_LEVEL` the host's `emit_stash_join_bulk` re-sends the set, so such an add parks
+  again, and a `WORLD`-scoped `MAP_SPOT_DELTA` that survives the drop is dispatched after `end_world`,
+  so it parks against the new world †. In the
+  refused-ChangeLevel branch of `handle_load_level` (`net/xrr_rpc_join.cpp`) `end_world` has run while
+  the peer stays in its world and gets no bulk, so an add parked there is lost †.
 - **Role and sterrain spots: no change on the map side.** `apply_add_local`
   (`sync/xrr_pda_role.cpp`, `sync/xrr_pda_sterrain.cpp`) is add-only, but these spot types are
   never saved with the map (base Anomaly's `map_spots.xml` gives none of them `store=`), so a stale
@@ -1096,8 +1102,8 @@ gift parks in `pending_parented` under the peer's own actor with that queue's 36
   has: that is a channel gap (the host never announced it), not a timing one.
 - **The other waits on a record are not row parks, and stay out of the entry.** A parented item
   whose holder has no record yet (`pending_parented`, 3600 frames): its holders are mostly creatures
-  and avatars, whose rows never sit in the park. The stash's parked adds (`s_parked_adds`,
-  `sync/xrr_pda_stash.cpp`): the add is sent before its creation row, and its anchor can be an item
+  and avatars, whose rows never sit in the park. The stash's parked adds (`parked_adds`,
+  `sync/xrr_pda_stash.cpp`, World lifetime): the add is sent before its creation row, and its anchor can be an item
   inside a creature's entry †, so "no parked row, drop" would lose adds that wait correctly. A ground
   `ITEM_SPAWN` whose claim waits is not a row either: it parks in `pending_ground`
   (`sync/xrr_item_facts_peer.cpp`, level lifetime) with no deadline, retried each tick, and a later
@@ -1240,7 +1246,7 @@ run in-game †.
 | `pending_ground` (ground `ITEM_SPAWN`) | `xrr_place_ground_item`, `xrr_item_facts_peer_tick`, `sync/xrr_item_facts_peer.cpp` | an id claim that waits | did not exist: the spawn was refused → no deadline, level lifetime; a later fact for the id ends, retargets or merges into it; a long wait is traced once a minute |
 | `pending_parented` | `sync/xrr_item_facts_peer.cpp` | the holder (a live client object, or an offline record, which gets a CSE spawn) and a claimable id | 3600 frames → unchanged: its holders are mostly creatures and avatars, whose rows never sit in the park |
 | `s_pending_mutations` | `drain_pending_mutations`, `sync/xrr_world_seed.cpp` | the record, with a matching section | 3000 frames, the count restarting while the creation row is parked; no declared lifetime, survives a cross-level `LOAD_LEVEL` → unchanged: it already waits as long as a parked row; a fixture whose row was dropped for another reason still runs out † |
-| `s_parked_adds` (stash spots) | `sync/xrr_pda_stash.cpp` | the anchor's record (`anchor_held`) | none; cleared at session end only → unchanged: the add is sent before its creation row, so a "no parked row, drop" rule would lose adds that wait correctly; the world lifetime is F.1's |
+| `parked_adds` (stash spots) | `sync/xrr_pda_stash.cpp` | the anchor's record (`anchor_held`) | none; ends with the peer's world → unchanged: the add is sent before its creation row, so a "no parked row, drop" rule would lose adds that wait correctly |
 
 **Waits for the online client object: desired state applied at spawn (C3).** The record exists,
 so the row's entry cannot hold these. They keep their queues; what changes is the bound.
@@ -1353,7 +1359,8 @@ refactors that make those steps one-line changes, and each is listed under the s
    identity entries are not built ([§8](#8-open-questions)).
 6. Track G's pollers, which need the sends' `bool` return, and track F. The pollers are built, not
    run in-game †, with a residue left ([§8](#8-open-questions)). Of F, the task verdict's reach is
-   built and its transition case run by its scripted test.
+   built and its transition case run by its scripted test, and the stash's parked adds end with the
+   world, their save-load case run by its scripted test.
 7. The routed drop.
 8. Track H.
 
@@ -1599,7 +1606,7 @@ their own requester.
    it. `QUEST_REWARD` stays `READY` until that is decided. A reward's money waits for the host banking its credit ([§8](#8-open-questions) item 2). Role and sterrain spots are out: no stale one survives a world rebuild (C2). Stash spots reconcile at a transition, once a stash spot is shown to
    survive the peer's own level change. Two lifetimes are corrected here, each its own commit and each only once its defect is
    reproduced: the role spots' `tracked` set and the stash's parked adds end with the world, not
-   the session.
+   the session. The stash half is built and its save-load case run by its scripted test.
 2. The pstor baseline (C4), not designed. `handle_restore` (`sync/xrr_peer_pstor.cpp`) adds
    only the keys it applied to the baseline, on purpose: an unapplied key in the baseline would
    diff as a delete on the next report and erase the host's copy. So the fix is to apply the

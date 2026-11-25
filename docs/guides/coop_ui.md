@@ -569,9 +569,10 @@ These are the project owner's decisions. Do not reverse them unprompted.
   which a template-profile mirror rolls on its own.
 - **Lua object spots:** `map_remove_all_object_spots` has no hook, unlike `map_add_object_spot` and
   `map_remove_object_spot` (`level_script.cpp`), so a host removal through it never reaches peers.
-- **Stash marks:** when the host loads an older save on another level where a stash was never given,
-  the peer's autosave can still carry its spot. The join bulk reconciles additions, not removals, so the
-  mark stays until a rejoin. Untested.
+- **Stash marks:** a host save load rebuilds the peer's world (`handle_load_level`, `net/xrr_rpc_join.cpp`),
+  so no stash spot survives one. The join bulk reconciles additions, not removals, so a stash spot that
+  survived the peer's own level change would stay when the host removed it meanwhile; whether one survives
+  is not checked †.
 - **Connection health:** no host broadcast of "player X is lagging" to the others.
 - **Map marks:** a mark's alpha byte is ignored (the spot keeps its own alpha). A peer's add that the
   host refuses (board full, unknown icon, no level, invalid position) is dropped silently, and the

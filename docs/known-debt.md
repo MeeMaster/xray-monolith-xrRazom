@@ -39,7 +39,7 @@ in `sync/xrr_destroyable_sync.cpp`. Every other queue rolls its own expiry, in o
 - a millisecond-stamped map: the TTL maps `suppressed_items` (`sync/xrr_container_intent.cpp`), `synced_containers`
   (`sync/xrr_container_sync.cpp`), `intent_inflight` and `s_gear_inflight` (`sync/xrr_possession.cpp`);
 - no deadline, cleared by an event: `s_pending` in `sync/xrr_zone_state_sync.cpp`, `pending` in
-  `sync/xrr_heli_sync.cpp`, `s_parked_adds` (`sync/xrr_pda_stash.cpp`), `s_pending_materialize`
+  `sync/xrr_heli_sync.cpp`, the stash's `parked_adds` (`sync/xrr_pda_stash.cpp`, World lifetime), `s_pending_materialize`
   (`sync/xrr_possession.cpp`), `s_pending_blobs` (`sync/xrr_world_seed.cpp`), the creation-row and
   squad-row `s_parked` (`sync/xrr_creation_rows.cpp`, `sync/xrr_squad_rows.cpp`) and the ground-spawn
   `pending_ground` (`sync/xrr_item_facts_peer.cpp`) and the world-object `parked_spawns`
