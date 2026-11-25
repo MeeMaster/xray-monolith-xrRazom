@@ -69,11 +69,6 @@ void on_session_end()
     Msg("[xrRazom][PDA] session end");
 }
 
-void on_world_reload()
-{
-    Msg("[xrRazom][PDA] world reload — spot tracking cleared");
-}
-
 void update(XrrPeer& peer)
 {
     const u32 now = Device.dwTimeGlobal;

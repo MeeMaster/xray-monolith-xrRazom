@@ -13,9 +13,6 @@ namespace XrrPdaSync
     // The peer's received stash spots.
     void on_session_end();
 
-    // Host save load: the log line only, after the world end.
-    void on_world_reload();
-
     void update(XrrPeer& peer);
 
     // Run before CMapManager sees the spot; no-ops inside a RemoteApplyScope.

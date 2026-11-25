@@ -49,13 +49,14 @@ namespace
 
     struct PendingRole { u32 srv_id; std::string spot; u32 since_ms; u32 since_frame; };
 
-    struct PeerPdaRoleSessionState
+    // The peer's role spots are not serializable, so they die with each peer world.
+    struct PeerPdaRoleWorldState
     {
         std::unordered_map<u32, std::unordered_set<std::string>> tracked;
         xr_vector<PendingRole> pending;
         u32 last_retry_tick_ms = 0;
     };
-    XrrPerSession<PeerPdaRoleSessionState> s_peer_session;
+    XrrPerWorld<PeerPdaRoleWorldState> s_peer_world;
 
     bool mirror_here(u32 srv_id)
     {
@@ -64,7 +65,7 @@ namespace
 
     xr_vector<PendingRole>::iterator find_pending(u32 srv_id, pcstr spot)
     {
-        xr_vector<PendingRole>& pending = s_peer_session->pending;
+        xr_vector<PendingRole>& pending = s_peer_world->pending;
         return std::find_if(pending.begin(), pending.end(),
             [srv_id, spot](const PendingRole& role) { return role.srv_id == srv_id && role.spot == spot; });
     }
@@ -72,8 +73,8 @@ namespace
     // A repeat keeps the first stamp: the join bulk re-sends every marker.
     void park_role(u32 srv_id, pcstr spot)
     {
-        if (find_pending(srv_id, spot) == s_peer_session->pending.end())
-            s_peer_session->pending.push_back({ srv_id, spot, Device.dwTimeGlobal, Device.dwFrame });
+        if (find_pending(srv_id, spot) == s_peer_world->pending.end())
+            s_peer_world->pending.push_back({ srv_id, spot, Device.dwTimeGlobal, Device.dwFrame });
     }
 
     bool host_remember(u16 id, pcstr spot)
@@ -109,7 +110,7 @@ namespace
     {
         if (!spot_type || !*spot_type) return;
 
-        auto& tracked_by_srv = s_peer_session->tracked;
+        auto& tracked_by_srv = s_peer_world->tracked;
         auto tracked = tracked_by_srv.find(srv_id);
         if (tracked != tracked_by_srv.end() && tracked->second.count(spot_type))
             return;
@@ -141,9 +142,9 @@ namespace
         if (!spot_type || !*spot_type) return;
 
         const auto pending = find_pending(srv_id, spot_type);
-        if (pending != s_peer_session->pending.end()) s_peer_session->pending.erase(pending);
+        if (pending != s_peer_world->pending.end()) s_peer_world->pending.erase(pending);
 
-        auto& tracked_by_srv = s_peer_session->tracked;
+        auto& tracked_by_srv = s_peer_world->tracked;
         auto tracked = tracked_by_srv.find(srv_id);
         if (tracked == tracked_by_srv.end() || !tracked->second.count(spot_type)) return;
 
@@ -164,7 +165,7 @@ namespace
 
     void drain_pending()
     {
-        xr_vector<PendingRole>& pending = s_peer_session->pending;
+        xr_vector<PendingRole>& pending = s_peer_world->pending;
         if (pending.empty()) return;
 
         const u32 now = Device.dwTimeGlobal;
@@ -236,7 +237,7 @@ bool is_role_spot(pcstr spot_type)
 bool role_spot_on_srv(u32 srv_id)
 {
     // An id leaves the tracked set with its last marker. Always false on the host.
-    return s_peer_session->tracked.count(srv_id) != 0;
+    return s_peer_world->tracked.count(srv_id) != 0;
 }
 
 void recv_delta_role_add(u32 srv_id, pcstr spot_type)
@@ -291,16 +292,16 @@ namespace detail
 
     void role_tick(XrrPeer&, u32 now)
     {
-        PeerPdaRoleSessionState& session = *s_peer_session;
-        if (session.pending.empty()) return;
-        if (now - session.last_retry_tick_ms < RETRY_TICK_INTERVAL_MS) return;
-        session.last_retry_tick_ms = now;
+        PeerPdaRoleWorldState& world = *s_peer_world;
+        if (world.pending.empty()) return;
+        if (now - world.last_retry_tick_ms < RETRY_TICK_INTERVAL_MS) return;
+        world.last_retry_tick_ms = now;
         drain_pending();
     }
 
     void role_peer_entity_died(XrrPeer&, u16 id)
     {
-        auto& tracked_by_srv = s_peer_session->tracked;
+        auto& tracked_by_srv = s_peer_world->tracked;
         auto rt = tracked_by_srv.find(id);
         if (rt == tracked_by_srv.end()) return;
 

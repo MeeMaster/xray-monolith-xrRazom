@@ -378,7 +378,9 @@ the remembered tick and forces a full bulk.
 The peer redraws the marks at most every 500 ms (`XrrSquadSync::render`, `RENDER_INTERVAL_MS`). A spot
 anchors on the commander's mirror if one is present, else on a beacon (`ensure_beacon`). It hints the
 translated faction name and is not serialized. There is no spot when the squad's game vertex is invalid
-or its commander carries a role spot (`XrrPdaSync::role_spot_on_srv`). Otherwise the first rule that
+or its commander carries a role spot (`XrrPdaSync::role_spot_on_srv`). The peer's set of applied role
+spots (`sync/xrr_pda_role.cpp`) ends with its world, so that test is false from a `LOAD_LEVEL` until
+the host's next role add (`MAP_SPOT_DELTA`) or join bulk applies the mark again. Otherwise the first rule that
 applies decides:
 1. A warfare squad goes through `warfare_visible`, with the viewer's own warfare display options (fog,
    fog distance, hide-unfriendly), which are not synced. With fog off it shows on every level, unless

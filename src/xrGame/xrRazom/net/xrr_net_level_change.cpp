@@ -35,7 +35,6 @@
 #include "../sync/xrr_alife_teleport.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_map_mark_sync.h"
-#include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_possession.h"
 #include "ai_space.h"
 #include "script_engine.h"
@@ -696,7 +695,6 @@ static void reset_for_save_load(XrrNetManager& net)
     // Spots, queued creation rows, squad rows and the se_object send state outlive a transition but
     // not a save load: they are keyed on the discarded world's ids and timeline.
     net.end_world("level transition", "save load");
-    XrrPdaSync::on_world_reload();
     net.ai_broadcast().reset();
     net.phys_broadcast().reset();
     net.corpse_broadcast().reset();
