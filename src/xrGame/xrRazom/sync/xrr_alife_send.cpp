@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "xrr_alife_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -58,35 +59,32 @@ static void send_entity_online(XrrHost& host, const PendingMirrorSpawn& entry)
     XrrWriter writer;
     writer.w_u8(XRR_ONLINE_RECORD);
     entry.write(writer);
-    host.net.send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, writer.buf);
+    xrr_send(host, XrrMsgType::ALIFE_ENTITY_ONLINE, writer.buf);
 }
 
-void xrr_alife_send_entity_released(XrrNetManager* mgr, u32 host_id)
+void xrr_alife_send_entity_released(XrrHost& host, u32 host_id)
 {
     xrr_npc_flags_forget(static_cast<u16>(host_id));
     XrrWriter writer;
     writer.w_u32(host_id);
-    mgr->send_rpc_all(XrrMsgType::ENTITY_RELEASED, writer.buf);
+    xrr_send(host, XrrMsgType::ENTITY_RELEASED, writer.buf);
 }
 
 void xrr_send_entity_released(u16 host_id)
 {
     if (XrrHost* host = xrr_host())
-        xrr_alife_send_entity_released(&host->net, host_id);
+        xrr_alife_send_entity_released(*host, host_id);
 }
 
 // NPC flags are kept, unlike on release: the host keeps the entity, and a
 // re-online with default flags would strip e.g. a trader mirror's TRADER.
 static void send_entity_offline(XrrHost& host, u32 host_id)
 {
-    if (host.net.get_player_manager()->peers().empty()) return;
     XrrWriter writer;
     writer.w_u32(host_id);
-    // Bypasses the is_ready gate: a peer mid-rejoin may already hold this entity
-    // from the (equally ungated) join snapshot.
-    for (const auto& info : host.net.get_player_manager()->peers())
-        if (!info.departing)
-            host.net.send_rpc_to_conn(info.conn, XrrMsgType::ENTITY_OFFLINE, writer.buf);
+    // Connected, not Ready: a peer mid-rejoin may already hold this entity from
+    // the (equally ungated) join snapshot.
+    xrr_send(host, XrrMsgType::ENTITY_OFFLINE, writer.buf);
 }
 
 // id 0 names each machine's own actor, so the host actor travels as
@@ -116,7 +114,7 @@ static void send_npc_died(XrrHost& host, CGameObject* victim, u16 killer_id, u64
 
     if (!self_netid)
     {
-        host.net.send_rpc_all(XrrMsgType::NPC_DIED, build(killer_id));
+        xrr_send(host, XrrMsgType::NPC_DIED, build(killer_id));
         return;
     }
 
@@ -125,9 +123,9 @@ static void send_npc_died(XrrHost& host, CGameObject* victim, u16 killer_id, u64
     auto* pm = host.net.get_player_manager();
     for (const auto& info : pm->peers())
     {
-        if (!pm->is_ready(info.netid)) continue;   // matches send_rpc_all's ready gate
-        host.net.send_rpc_to_conn(info.conn, XrrMsgType::NPC_DIED,
-                                  info.netid == self_netid ? self_buf : other_buf);
+        if (!pm->is_ready(info.netid)) continue;   // the row's Ready reach
+        xrr_send_to_conn(info.conn, XrrMsgType::NPC_DIED,
+                         info.netid == self_netid ? self_buf : other_buf);
     }
 }
 
@@ -136,7 +134,7 @@ static void send_peer_npc_killed(XrrPeer& peer, u16 npc_id)
     XrrWriter writer;
     writer.w_u64(peer.net.get_my_snetid());
     writer.w_u16(npc_id);
-    peer.net.send_to_host_reliable(XrrMsgType::PEER_NPC_KILLED, writer.buf);
+    xrr_send(peer, XrrMsgType::PEER_NPC_KILLED, writer.buf);
 }
 
 void xrr_alife_send_artifact_paths()
@@ -164,7 +162,7 @@ void xrr_alife_send_artifact_paths()
 
     lua_pop(L, 1);  // result table
 
-    host->net.send_rpc_all(XrrMsgType::JOIN_ARTIFACT_PATHS, writer.buf);
+    xrr_send(*host, XrrMsgType::JOIN_ARTIFACT_PATHS, writer.buf);
 }
 
 void xrr_alife_send_npc_weapon_change(XrrHost& host, u32 host_id, pcstr section, u8 slot)
@@ -199,7 +197,7 @@ void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags)
     writer.w_u8(flags);
     writer.w_u8(name_len);
     writer.w_raw(anim, name_len);
-    host->net.send_rpc_all(XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, writer.buf);
+    xrr_send(*host, XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, writer.buf);
 }
 
 void xrr_send_npc_script_anim_clear(u16 npc_id)
@@ -211,7 +209,7 @@ void xrr_send_npc_script_anim_clear(u16 npc_id)
     writer.w_u16(npc_id);
     writer.w_u8(0xFFu);  // sentinel: clear all script animations
     writer.w_u8(0u);
-    host->net.send_rpc_all(XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, writer.buf);
+    xrr_send(*host, XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, writer.buf);
 }
 
 // Every enable_attachable_item caller lands here: state_mgr props, sr_light's head
@@ -440,7 +438,7 @@ void xrr_on_alife_npc_online(u16 id)
     }
     for (const auto& info : pm->peers())
         if (pm->is_ready(info.netid))
-            host->net.send_rpc_to_conn(info.conn, XrrMsgType::ALIFE_ENTITY_ONLINE, writer.buf);
+            xrr_send_to_conn(info.conn, XrrMsgType::ALIFE_ENTITY_ONLINE, writer.buf);
     Msg("[xrRazom][rows] creature online: id=%u sec=%s, %u B", u32(id), root->s_name.c_str(), u32(writer.buf.size()));
 }
 
@@ -468,7 +466,7 @@ static void xrr_broadcast_static_released(XrrHost& host, u16 id, pcstr section)
     writer.w_u16(id);
     writer.w_str(section);
     // A joiner's rows were cut before this release.
-    host.net.send_rpc_world(XrrMsgType::STATIC_RELEASED, writer.buf);
+    xrr_send(host, XrrMsgType::STATIC_RELEASED, writer.buf);
 
     static ReleaseLogBudget s_budget;
     const u32 count = release_log_tick(s_budget);
@@ -617,7 +615,7 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
 
     host->net.ai_broadcast().prune_entity(static_cast<u32>(id));
     host->net.corpse_broadcast().on_object_removed(static_cast<u16>(id));
-    xrr_alife_send_entity_released(&host->net, static_cast<u32>(id));
+    xrr_alife_send_entity_released(*host, static_cast<u32>(id));
 }
 
 static void host_on_entity_die(XrrHost& host, CGameObject* victim, CGameObject* killer)

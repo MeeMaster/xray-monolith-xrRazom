@@ -48,7 +48,7 @@ what the code does.
 |---|---|---|
 | OpenAL ownership (A) | **(c)** The voice module in `xrRazom` uses the `xrSound` device/context directly; the one engine-side addition is a *device generation* counter on the sound core, bumped wherever the context is recreated, so voice sources are rebuilt after a hot-swap. | One process image, one OpenAL (§0). `set_master_volume` already calls `alListenerf` from the main thread (`device.cpp:117,133`, `xrr_net_manager.cpp:490,508`) against the global current context; voice sources are ordinary AL sources under the same listener, so master volume applies by construction and effects volume is a multiplier we read (`Sound.h:34-35`). |
 | Threading (B) | **No new thread.** Capture drain, encode, send, decode and AL buffer feed all run on the main tick inside `XrrNetManager::update` → `run_host_frame_polls` / `run_peer_frame_polls` (`net/xrr_net_manager.cpp`). OpenAL-soft's own capture and mixer threads provide the real-time edges; ours only has to keep queues deep enough for one slow frame. | The sound thread runs in lockstep *during render* (`device.cpp:502-560`) and is idle throughout `FrameMove`, so main-tick `al*` calls never race `switch_device` (`SoundRender_CoreA.cpp:298`) or the emitter targets. A voice thread would need a mutex against code we don't own and a hand-off for every main-thread lookup (objects, registry, settings) it needs anyway. Voice touches no Lua at all, which is the `engine-mt-thread-lua-race` rule satisfied trivially. |
-| Wire and relay (C) | One row, `PLAYER_VOICE`, unreliable. Peer → host via `send_to_host_unreliable`; host forwards the received bytes per listener with `send_rpc_to_conn_unreliable` after a distance test, never decoding. Budget-exempt in `dispatch_pending` like `PLAYER_STATE`, but never coalesced. | The reliable any↔any helper `route_any_to_any` (`xrr_net_manager.cpp:1228`) is the wrong shape three times over: reliable, un-filtered, and relayed to joining peers. Per-listener filtering is the whole point, so the relay is a loop in the handler over existing primitives; no new manager method, no generalisation. |
+| Wire and relay (C) | One row, `PLAYER_VOICE`, unreliable. Peer → host via `xrr_send_unreliable(peer, …)`; host forwards the received bytes per listener with `xrr_send_to_conn_unreliable` after a distance test, never decoding. Budget-exempt in `dispatch_pending` like `PLAYER_STATE`, but never coalesced. | The reliable any↔any helper `xrr_send_any` (`net/xrr_send.h`) is the wrong shape three times over: reliable, un-filtered, and relayed to joining peers. Per-listener filtering is the whole point, so the relay is a loop in the handler over existing primitives; no new manager method, no generalisation. |
 | Falloff and occlusion (D) | The emitter's own pipeline, copied: linear `(max − d) / (max − min)` gain (`SoundRender_Emitter_FSM.cpp:360-362`) × effects volume × `get_occlusion` lerped (`:375-377`), written to `AL_GAIN`, with `AL_REFERENCE_DISTANCE` / `AL_MAX_DISTANCE` / `AL_ROLLOFF_FACTOR` set exactly as `CSoundRender_TargetA::fill_parameters` does (`SoundRender_TargetA.cpp:166-181`). `max` is the host's `xrr_voice_range`, which is also the host's culling radius. | A voice at 20 m should sound like an NPC line at 20 m. Copying the emitter formula gives that for free and keeps the two attenuation stages (manual gain + OpenAL's distance model) identical to vanilla instead of inventing a third. |
 | Codec / capture / transport | Given: libopus; OpenAL-soft capture; no Steam voice; no `xrSound` emitters. | The emitter path only plays `.ogg` sources (`SoundRender_Source_loader.cpp`), confirmed. |
 | Mouth (F) | A `virtual MotionID xrr_head_motion()` hook on `CActor` next to the two existing ones (`Actor.h:307,316`); the avatar returns `head_talk_0` while its speaker is talking. Signal = local decoder state, no wire traffic. | `head_talk_0` lives in the base `stalker_animation.omf` the avatar's `stalker_hero_1.ogf` loads, and the avatar's head part is already driven per tick (`ActorAnimation.cpp:841-846`). |
@@ -187,8 +187,8 @@ Host handler, per packet: verify `speaker_netid`; for every other peer in
 `XrrPlayerManager::peers()` that `is_live` (`xrr_player_manager.h:54`), resolve both avatars
 (`dummies().avatar_id(netid)` → `Level().Objects.net_Find`, `player/xrr_player_dummy_registry.h`;
 the host's own actor for the host) and forward when both objects exist, neither
-`getDestroy()`, and the distance is ≤ `xrr_voice_range`. Forward = `send_rpc_to_conn_unreliable`
-(`xrr_net_manager.h:246`) with the payload slice of `raw`. The host's own voice takes the same
+`getDestroy()`, and the distance is ≤ `xrr_voice_range`. Forward = `xrr_send_to_conn_unreliable`
+(`net/xrr_send.h`) with the payload slice of `raw`. The host's own voice takes the same
 loop with the network hop skipped.
 
 - **Joining peer (Phase A/B):** not `is_live`, no avatar object on the host yet → never
@@ -499,8 +499,8 @@ but *received* and drained on the main tick (`pull_inbound_messages`,
 jitter/loss/reorder policy in §3.4.
 
 **C. Wire and relay.** Row, payload, framing, budget in §3.1–3.2; relay and lifecycle in §3.3.
-Unreliable primitives used: `send_to_host_unreliable` (`xrr_net_manager.h:247`) and
-`send_rpc_to_conn_unreliable` (`:246`). `route_any_to_any` untouched.
+Unreliable sends used (`net/xrr_send.h`): `xrr_send_unreliable(peer, …)` and
+`xrr_send_to_conn_unreliable`. `xrr_send_any` untouched.
 
 **D. Spatialisation.** Lookup: speaker netid → `XrrNetManager::dummies().avatar_id(netid)` on
 either side (`u16(-1)` when unknown); netid 0 on a peer → the host avatar via

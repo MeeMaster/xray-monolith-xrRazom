@@ -299,7 +299,7 @@ void xrr_proxy_emit_join_sync_to(u64 peer_netid)
 
     const u16 joining_proxy_id = host->net.dummies().avatar_id(peer_netid);
 
-    host->net.online_bulk().begin(peer_netid);
+    host->net.online_bulk().begin(*host, peer_netid);
     u32 bulk_count = 0;
 
     for (u32 i = 0; i < count; ++i)
@@ -463,17 +463,17 @@ static void restore_peer_session_state(XrrHost& host, u64 peer_netid, u16 proxy_
 
     // Rank/rep are peer-authored; RELATION_SYNC would clobber the live value.
     if (pd)
-        xrr_send_peer_progress_restore(&host.net, peer_netid, pd->rank, pd->reputation, pd->money);
+        xrr_send_peer_progress_restore(host, peer_netid, pd->rank, pd->reputation, pd->money);
 
     if (pd)
-        xrr_send_peer_stats_restore(&host.net, peer_netid, pd->stats_blob.c_str());
+        xrr_send_peer_stats_restore(host, peer_netid, pd->stats_blob.c_str());
 
     if (pd)
-        xrr_send_peer_condition_restore(&host.net, peer_netid, pd->condition_blob.c_str());
+        xrr_send_peer_condition_restore(host, peer_netid, pd->condition_blob.c_str());
 
     if (pd)
         for (const auto& var : pd->vars)
-            xrr_send_peer_var_push(&host.net, peer_netid, var.first.c_str(), var.second.c_str());
+            xrr_send_peer_var_push(host, peer_netid, var.first.c_str(), var.second.c_str());
 
     // The party-HUD portrait source; PLAYER_EQUIPPED fires only on change.
     if (pd)
@@ -558,7 +558,7 @@ void xrr_proxy_release(u64 peer_netid)
             xrr_release_entity(host_id);
     }
 
-    xrr_alife_send_entity_released(&net, host_id);
+    xrr_alife_send_entity_released(*host, host_id);
 
     net.release_player_dummy(peer_netid);
     u8 dummy_slot; xr_string dummy_sec;

@@ -171,10 +171,14 @@ carries no stamp of the world it was sent for, so messages queued for the old wo
 apply to the next one. `handle_load_level` (`net/xrr_rpc_join.cpp`) calls
 `xrr_msg_queue_drop_preceding`, which moves a watermark to the dispatching message's `seq`:
 - `keep_world = false`: everything up to it drops at its next drain.
-- `keep_world = true` (a ChangeLevel reload keeps its world): only non-world messages drop; the World
-  families (`is_world_family`) survive, because they describe the persisted world.
+- `keep_world = true` (a ChangeLevel reload keeps its world): the rows whose scope column is `WORLD`
+  (`net/xrr_msg_table.h`, read in `is_dropped_by_watermark`) survive, because they describe the world the
+  peer keeps; every other message drops. A survivor is dispatched with the rest of the queue at the
+  peer's first live frame, after the `jf=1` messages that arrived during the load
+  (`tools/xrr_test/tests/scope_survives_transition.lua`: the kept types applied on the new level).
 
-Both drains log `inbound queue: dropped N messages that preceded LOAD_LEVEL on the wire`.
+Both drains log `inbound queue: dropped N messages that preceded LOAD_LEVEL on the wire`, with the
+count per type, and `| kept M:` with the count per type of the `WORLD`-scoped messages that survived.
 
 The watermark catches only messages that preceded `LOAD_LEVEL` on the wire. A late arrival, one the
 host sends after its `LOAD_LEVEL`, is the other half of the same problem, and the watermark cannot
@@ -259,14 +263,16 @@ against it.
 
 ## Sending
 
-**xrRazom: a failed reliable send is a drop, not a retry.** `XrrRpcDispatcher::send_reliable`
-(`net/xrr_net_rpc.h`) returns false and the message is gone. An edge-triggered sender (one that sends
+**xrRazom: a failed reliable send is a drop, not a retry.** Every reliable send in `net/xrr_send.h`
+returns false, as `XrrRpcDispatcher::send_reliable` under it does, and the message is gone. An edge-triggered sender (one that sends
 only when its state changes) must re-arm on false instead of trusting its own bookkeeping.
 
-**xrRazom: pick the recipients by reach.** The senders in `net/xrr_net_manager.h`:
-- `send_rpc_all` skips peers that are not ready yet;
-- `send_rpc_world` also reaches world-subscribed peers;
-- `send_rpc_all_incl_joining` reaches every connection.
+**xrRazom: pick the recipients by reach.** A host fan-out (`xrr_send`, `net/xrr_send.h`) goes to the
+reach its row declares in `net/xrr_msg_table.h`:
+- `READY` skips peers that are not ready yet;
+- `WORLD` also reaches world-subscribed peers;
+- `CONNECTED` reaches every connection;
+- `NONE` is a type the host never fans out.
 
 The reach table is in
 [world_sync_overview.md](../guides/world_sync_overview.md#rules-every-path-follows). A send that must

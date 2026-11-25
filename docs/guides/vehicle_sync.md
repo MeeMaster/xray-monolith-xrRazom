@@ -300,7 +300,8 @@ that happened within the last 3 s.
 **Host on receipt.** Accepts a state only from the player whose avatar holds the car's driver seat,
 so a lost entry race's stream ends there. It maps the driver's stamp onto the host clock per car
 (`driver_clock`), patches the stamp in the relayed copy in place (`relay_state`), relays the raw
-message (reliable for edges, else `relay_player_state_to_all_except`) and feeds its own ring.
+message to Ready peers, the row's reach (`xrr_relay` for edges, else `xrr_relay_unreliable`), and feeds
+its own ring. A joiner gets each car from the join seed (`send_join_states`) instead.
 
 **Peer on receipt.** Opens an entry for a car not spawned yet only for an edge.
 
@@ -334,7 +335,7 @@ exploded car, or with no active peers.
 
 `VEHICLE_DAMAGE` (`host_send_damage`): `u16 car`, `f32 health`, `u8 n` + `f32` per wheel (in
 `m_wheels_map` order), `u8 n` + `f32` per door (`m_doors` order). Reliable. Edges go to
-world-subscribed peers (`send_rpc_world`; it is in the world family, `is_world_family`); a join copy
+world-subscribed peers (`xrr_send`, the row's `WORLD` reach; its scope is `WORLD` too, so a queued edge survives a cross-level `LOAD_LEVEL`); a join copy
 goes to the joiner only. Peers never send it.
 
 **Peer apply** (`apply_damage` → `CCar::xrr_damage_apply`): set the healths and run `HitEffect` on
@@ -404,7 +405,7 @@ Outside a session vanilla's shooter stays. A visual bullet still leaves its deca
 - Host on a peer's snapshot: stops at an entry naming a missing car or one the sender's avatar does
   not drive (`xrr_vehicle_sender_drives`) and relays nothing; entries before it are already
   applied. A peer only ever sends one entry. Otherwise it applies the entries it has no authority
-  over, records them in `replayed`, and relays the raw message to every other peer.
+  over, records them in `replayed`, and relays the raw message to every other ready peer.
 - Any receiver drops a snapshot that waited more than 1 s in the queue, so one queued through a load
   starts no phantom burst. Per gun it drops an entry no newer than the newest it took, however late
   (an `XrrStampGate`, erased at the gun's destroy) †. The host's gate is per gun and per driver

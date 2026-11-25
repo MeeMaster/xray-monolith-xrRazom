@@ -3,6 +3,7 @@
 #include "xrr_pda_detail.h"
 #include "xrr_news_i18n.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_section_placement.h"
 #include "Level.h"
@@ -178,7 +179,7 @@ void send_sterrain_add(XrrHost& host, u32 server_id, pcstr spot_type,
     writer.w_u32(server_id);
     writer.w_str(spot_type ? spot_type : "");
     XrrNewsI18n::write_parts(writer, hint_parts);
-    host.net.send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, writer.buf);
+    xrr_send(host, XrrMsgType::MAP_SPOT_DELTA, writer.buf);
 }
 
 void send_sterrain_remove(XrrHost& host, u32 server_id, pcstr spot_type)
@@ -189,7 +190,7 @@ void send_sterrain_remove(XrrHost& host, u32 server_id, pcstr spot_type)
     writer.w_u8(ACT_STERRAIN_REMOVE);
     writer.w_u32(server_id);
     writer.w_str(spot_type ? spot_type : "");
-    host.net.send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, writer.buf);
+    xrr_send(host, XrrMsgType::MAP_SPOT_DELTA, writer.buf);
 }
 
 void send_role_add(XrrHost& host, u32 server_id, pcstr spot_type)
@@ -200,7 +201,7 @@ void send_role_add(XrrHost& host, u32 server_id, pcstr spot_type)
     writer.w_u8(ACT_ROLE_ADD);
     writer.w_u32(server_id);
     writer.w_str(spot_type ? spot_type : "");
-    host.net.send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, writer.buf);
+    xrr_send(host, XrrMsgType::MAP_SPOT_DELTA, writer.buf);
 }
 
 void send_role_remove(XrrHost& host, u32 server_id, pcstr spot_type)
@@ -211,7 +212,7 @@ void send_role_remove(XrrHost& host, u32 server_id, pcstr spot_type)
     writer.w_u8(ACT_ROLE_REMOVE);
     writer.w_u32(server_id);
     writer.w_str(spot_type ? spot_type : "");
-    host.net.send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, writer.buf);
+    xrr_send(host, XrrMsgType::MAP_SPOT_DELTA, writer.buf);
 }
 
 void send_stash_add(XrrHost& host, u32 server_id, pcstr spot_type, pcstr section,
@@ -233,7 +234,7 @@ void send_stash_add(XrrHost& host, u32 server_id, pcstr spot_type, pcstr section
     place.gvid = gvid;
     place.write(writer);
     XrrNewsI18n::write_parts(writer, hint_parts);
-    host.net.send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, writer.buf);
+    xrr_send(host, XrrMsgType::MAP_SPOT_DELTA, writer.buf);
 }
 
 void send_stash_remove(XrrHost& host, u32 server_id, pcstr spot_type, pcstr item_section)
@@ -246,7 +247,7 @@ void send_stash_remove(XrrHost& host, u32 server_id, pcstr spot_type, pcstr item
     writer.w_u32(server_id);
     writer.w_str(spot_type ? spot_type : "");
     writer.w_str(item_section ? item_section : "");
-    host.net.send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, writer.buf);
+    xrr_send(host, XrrMsgType::MAP_SPOT_DELTA, writer.buf);
 }
 
 void send_spot_hint(XrrHost& host, u32 server_id, pcstr spot_type,
@@ -258,10 +259,10 @@ void send_spot_hint(XrrHost& host, u32 server_id, pcstr spot_type,
     writer.w_u32(server_id);
     writer.w_str(spot_type ? spot_type : "");
     XrrNewsI18n::write_parts(writer, hint_parts);
-    host.net.send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, writer.buf);
+    xrr_send(host, XrrMsgType::MAP_SPOT_DELTA, writer.buf);
 }
 
-void detail::send_peer_stash_remove_up(XrrNetManager& net, u32 host_id, pcstr spot_type)
+void detail::send_peer_stash_remove_up(XrrPeer& peer, u32 host_id, pcstr spot_type)
 {
     Msg("[xrRazom][PDA] send PEER_STASH_REMOVE host_id=%u spot=%s", host_id, spot_type ? spot_type : "");
     XrrWriter writer;
@@ -269,22 +270,21 @@ void detail::send_peer_stash_remove_up(XrrNetManager& net, u32 host_id, pcstr sp
     writer.w_u32(host_id);
     writer.w_str(spot_type ? spot_type : "");
     writer.w_str("");
-    net.send_to_host_reliable(XrrMsgType::MAP_SPOT_DELTA, writer.buf);
+    xrr_send(peer, XrrMsgType::MAP_SPOT_DELTA, writer.buf);
 }
 
 void send_peer_stash_remove(u32 host_id, pcstr spot_type)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host()) return;
-    detail::send_peer_stash_remove_up(*mgr, host_id, spot_type);
+    if (XrrPeer* peer = xrr_peer())
+        detail::send_peer_stash_remove_up(*peer, host_id, spot_type);
 }
 
 void send_peer_stash_deploy(pcstr section, float x, float y, float z,
                             u32 lvid, u16 gvid, pcstr hint,
                             pcstr spot_type, pcstr item_section)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host()) return;
+    XrrPeer* peer = xrr_peer();
+    if (!peer) return;
     Msg("[xrRazom][PDA] send PEER_STASH_DEPLOY section=%s spot=%s item=%s pos=(%.1f,%.1f,%.1f) lvid=%u",
         section ? section : "", spot_type ? spot_type : "",
         item_section ? item_section : "", x, y, z, lvid);
@@ -298,7 +298,7 @@ void send_peer_stash_deploy(pcstr section, float x, float y, float z,
     writer.w_str(hint ? hint : "");
     writer.w_str(spot_type ? spot_type : "treasure");
     writer.w_str(item_section ? item_section : "");
-    mgr->send_to_host_reliable(XrrMsgType::PEER_STASH_DEPLOY, writer.buf);
+    xrr_send(*peer, XrrMsgType::PEER_STASH_DEPLOY, writer.buf);
 }
 
 }  // namespace XrrPdaSync

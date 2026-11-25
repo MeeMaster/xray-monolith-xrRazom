@@ -9,7 +9,7 @@
 #include "../sync/xrr_wounded.h"
 #include "../sync/xrr_vehicle_sync.h"
 #include "../sync/xrr_heli_sync.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_phase.h"
@@ -112,7 +112,7 @@ HSteamNetConnection XrrPlayerManager::conn_by_netid(u64 netid) const
 
 // Join-time sync
 
-bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
+bool XrrPlayerManager::sync_join_all(XrrHost& host, u64 netid, lua_State* L)
 {
     PeerInfo* info = find(netid);
     if (!info) return true;
@@ -134,7 +134,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
 
     // Gate-open sentinel: ends Phase A.
     Msg("[xrRazom] HOST: sending JOIN_PRE_COMPLETE to peer %llu", netid);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_PRE_COMPLETE, xr_vector<u8>{});
+    xrr_send_to_conn(conn, XrrMsgType::JOIN_PRE_COMPLETE, xr_vector<u8>{});
 
     // Phase B.
     XrrJoinSync::difficulty    (conn, netid, L);
@@ -144,9 +144,9 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::emission     (conn, netid, L);
     XrrJoinSync::stash_spots  (conn, netid);
     XrrSquadSync::emit_join_bulk(conn, netid);
-    xrr_map_mark_send_snapshot(XrrNetManager::get(), conn);
-    xrr_player_roster_on_join(XrrNetManager::get(), netid);
-    xrr_map_focus_send_join(XrrNetManager::get(), conn);
+    xrr_map_mark_send_snapshot(conn);
+    xrr_player_roster_on_join(host, netid);
+    xrr_map_focus_send_join(conn);
     XrrJoinSync::interactables  (conn, netid, L);
     XrrJoinSync::zone_states    (conn, netid);
     // After zone_states: enabling a torrid zone restarts its animator.
@@ -281,7 +281,11 @@ PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender, u64* out_netid)
 bool xrr_sent_by(const XrrUp& up, u64 claimed, pcstr what)
 {
     if (up.sender == claimed) return true;
-    Msg("![xrRazom] %s refused: names %llu, sent by %llu", what, claimed, up.sender);
+    // Once per connection and message: a forged stream would otherwise log at its send rate.
+    static xr_set<std::pair<HSteamNetConnection, xr_string>> s_logged;
+    if (s_logged.insert({ up.conn, what }).second)
+        Msg("![xrRazom] %s refused: names %llu, sent by %llu (logged once per connection)",
+            what, claimed, up.sender);
     return false;
 }
 

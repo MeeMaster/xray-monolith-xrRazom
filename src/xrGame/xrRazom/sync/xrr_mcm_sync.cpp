@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_mcm_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "Level.h"
@@ -178,9 +178,9 @@ static void host_send_pending(XrrHost& host)
             auto it = s_map.find(path);
             if (it != s_map.end()) write_entry(writer, it->first, it->second);
         }
-        // incl_joining: a peer mid-world-build must get the change too, or it
-        // diverges; its handler fills the map without a world.
-        host.net.send_rpc_all_incl_joining(XrrMsgType::MCM_AUTHORITY, writer.buf);
+        // The row's Connected reach: a peer mid-world-build must get the change too,
+        // or it diverges; its handler fills the map without a world.
+        xrr_send(host, XrrMsgType::MCM_AUTHORITY, writer.buf);
         Msg("[xrRazom] mcm authority: delta %u keys → peers", (u32)s_pending_upsert.size());
     }
 
@@ -191,7 +191,7 @@ static void host_send_pending(XrrHost& host)
         writer.w_u16(u16(s_pending_remove.size()));
         for (const auto& path : s_pending_remove)
             writer.w_str(path.c_str());
-        host.net.send_rpc_all_incl_joining(XrrMsgType::MCM_AUTHORITY, writer.buf);
+        xrr_send(host, XrrMsgType::MCM_AUTHORITY, writer.buf);
         Msg("[xrRazom] mcm authority: remove %u keys → peers", (u32)s_pending_remove.size());
     }
 }
@@ -213,7 +213,7 @@ void XrrMcmSync::send_snapshot(HSteamNetConnection conn, u64 netid)
     for (const auto& kv : s_map)
         write_entry(writer, kv.first, kv.second);
 
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::MCM_AUTHORITY, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::MCM_AUTHORITY, writer.buf);
     Msg("[xrRazom] mcm authority: snapshot %u keys → peer %llu", (u32)s_map.size(), netid);
 }
 

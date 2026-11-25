@@ -781,7 +781,7 @@ giver keeps it. A gift to the host goes into the host's actor. On a peer recipie
 - otherwise claims the host id ([the claim](world_sync_objects.md#the-claim)) and spawns the item
   baked. A claim that must wait parks the spawn.
 
-`GIVE` reaches any connected peer (`send_rpc_to`), but `ITEM_SPAWN` and `ITEM_MOVE` reach only a
+`GIVE` reaches any connected peer (`xrr_send_to`), but `ITEM_SPAWN` and `ITEM_MOVE` reach only a
 world-reachable one. A gift sent while the peer is still joining arrives alone, and takes the spawn
 arm.
 

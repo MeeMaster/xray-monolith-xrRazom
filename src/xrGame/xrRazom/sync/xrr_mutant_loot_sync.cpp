@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_mutant_loot_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -15,7 +15,7 @@
 // MUTANT_LOOT: host-locked loot from a dead mutant. The host open-locks the corpse
 // and returns its stored remainder; a fresh corpse is rolled by the peer's vanilla
 // code, so the looter's own hunt kit applies. The table itself is Lua-owned.
-// The sends keep their manager parameter for the Lua binds and ask the role themselves.
+// The sends are Lua binds' writers, so they ask the role themselves.
 
 bool xrr_mutant_loot_send_request(u16 corpse_id)
 {
@@ -25,7 +25,7 @@ bool xrr_mutant_loot_send_request(u16 corpse_id)
     XrrWriter writer;
     writer.w_u8(XRR_MLOOT_REQUEST);
     writer.w_u16(corpse_id);
-    peer->net.send_to_host_reliable(XrrMsgType::MUTANT_LOOT, writer.buf);
+    xrr_send(*peer, XrrMsgType::MUTANT_LOOT, writer.buf);
     return true;
 }
 
@@ -53,7 +53,7 @@ void xrr_mutant_loot_send_close(u16 corpse_id, bool more_loot)
         lua_pop(L, 1);          // non-function or pcall error string
         writer.w_u8(PSTOR_NIL);
     }
-    peer->net.send_to_host_reliable(XrrMsgType::MUTANT_LOOT, writer.buf);
+    xrr_send(*peer, XrrMsgType::MUTANT_LOOT, writer.buf);
 }
 
 void xrr_mutant_loot_send_looted_edge(u16 host_corpse_id, bool looted)
@@ -64,7 +64,7 @@ void xrr_mutant_loot_send_looted_edge(u16 host_corpse_id, bool looted)
     writer.w_u8(XRR_MLOOT_LOOTED);
     writer.w_u16(host_corpse_id);
     writer.w_u8(looted ? 1 : 0);
-    host->net.send_rpc_all(XrrMsgType::MUTANT_LOOT, writer.buf);
+    xrr_send(*host, XrrMsgType::MUTANT_LOOT, writer.buf);
 }
 
 void xrr_handle_mutant_loot(XrrUp& up)
@@ -99,7 +99,7 @@ void xrr_handle_mutant_loot(XrrUp& up)
         if (verdict == 0)
             pstor_write_value(writer, L, -1, 3);
         lua_pop(L, 2);
-        up.host.net.send_rpc_to_conn(up.conn, XrrMsgType::MUTANT_LOOT, writer.buf);
+        xrr_send_to_conn(up.conn, XrrMsgType::MUTANT_LOOT, writer.buf);
         return;
     }
     case XRR_MLOOT_CLOSE:     // write remaining table back, release lock

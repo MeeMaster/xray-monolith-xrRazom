@@ -8,6 +8,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 
 #include "Level.h"
@@ -53,15 +54,15 @@ void assign(XrrNetManager* mgr, PeerPlayerData& pd)
             }
 }
 
-void send_table(XrrNetManager* mgr)
+void send_table(XrrHost& host)
 {
     xr_vector<RosterEntry>& table = s_session->table;
     table.clear();
-    table.push_back({ mgr->get_my_snetid(), 0 });
-    XrrPlayerManager* pm = mgr->get_player_manager();
+    table.push_back({ host.net.get_my_snetid(), 0 });
+    XrrPlayerManager* pm = host.net.get_player_manager();
     for (const auto& peer : pm->peers())
     {
-        const PeerPlayerData* pd = mgr->peer_db().find(pm->peer_nickname(peer.netid).c_str());
+        const PeerPlayerData* pd = host.net.peer_db().find(pm->peer_nickname(peer.netid).c_str());
         if (pd && pd->palette_index < CMapMarkManager::palette_size())
             table.push_back({ peer.netid, pd->palette_index });
     }
@@ -73,8 +74,8 @@ void send_table(XrrNetManager* mgr)
         writer.w_u64(entry.netid);
         writer.w_u8(entry.index);
     }
-    mgr->send_rpc_all(XrrMsgType::PLAYER_ROSTER, writer.buf);
-    xrr_player_roster_tint_arrows(mgr);
+    xrr_send(host, XrrMsgType::PLAYER_ROSTER, writer.buf);
+    xrr_player_roster_tint_arrows(&host.net);
 }
 
 } // namespace
@@ -94,12 +95,12 @@ u32 xrr_player_color(u64 netid)
     return CMapMarkManager::palette_color(xrr_player_palette_index(netid));
 }
 
-void xrr_player_roster_on_join(XrrNetManager* mgr, u64 netid)
+void xrr_player_roster_on_join(XrrHost& host, u64 netid)
 {
-    XrrPlayerManager* pm = mgr->get_player_manager();
-    if (PeerPlayerData* pd = mgr->peer_db().find(pm->peer_nickname(netid).c_str()))
-        assign(mgr, *pd);
-    send_table(mgr);
+    XrrPlayerManager* pm = host.net.get_player_manager();
+    if (PeerPlayerData* pd = host.net.peer_db().find(pm->peer_nickname(netid).c_str()))
+        assign(&host.net, *pd);
+    send_table(host);
 }
 
 void xrr_player_roster_receive(XrrDown& down)

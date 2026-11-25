@@ -96,9 +96,10 @@ World fact keeps its world current, and a Ready fact would find nothing to land 
 a creature, an avatar) gets Ready reach ([item facts](world_sync_objects.md#item-facts)).
 
 The peer holds every non-join-flow message until its world is live, then applies them in order. A
-cross-level `LOAD_LEVEL` drops undispatched messages that preceded it. The World families are exempt
-(`is_world_family`, `net/xrr_net_rpc.cpp`): they apply after the reload, to the same persisted world.
-**Every message sent with `send_rpc_world` must be in that list.**
+cross-level `LOAD_LEVEL` drops undispatched messages that preceded it, except the rows whose scope
+column is `WORLD` (`net/xrr_msg_table.h`): they apply after the reload, to the same persisted world †.
+A world fact with `WORLD` reach is scoped `WORLD` too, unless replaying it is not idempotent and
+something re-seeds it (`INTERACT`).
 
 **One ordered stream.** All reliable traffic goes on one GNS lane, so the order in which messages are
 sent is the order in which they are applied. Several mechanisms rely on that. The row chunks precede
@@ -249,7 +250,7 @@ when `PEER_LIVE` arrives (the peer waits for the next track).
 | `ZONE_STATE` | Ready | A zone's whole engine state, per transition and in the join bulk | [anomaly zones](world_sync_objects.md#anomaly-zones) |
 | `ANOMALY_ZONES_SYNC` | World | The anomaly-field layers, after an emission and on each host arrival | [anomaly zones](world_sync_objects.md#anomaly-zones) |
 | `EMISSION` / `EMISSION_SYNC_WITH` | Ready / to the joiner | An emission's edge and the schedule | [world-wide state](#world-wide-state) |
-| `LEVEL_MUSIC` | every peer (`send_rpc_all`); the sender of `PEER_LIVE` | The host's music track and its position | [level music](#level-music) |
+| `LEVEL_MUSIC` | Ready; the sender of `PEER_LIVE` | The host's music track and its position | [level music](#level-music) |
 | `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE` | World (`ITEM_STATE`: Ready when its root is a creature or player) | Parent changes, removals with a cause, field changes | [item facts](world_sync_objects.md#item-facts) |
 | `WORLD_OBJECT_SPAWN` / `_REMOVE` | World | Break debris and unsaved world objects | [outside the rows](world_sync_objects.md#outside-the-rows) |
 | `CONTAINER_OPEN` → `CONTAINER_READY` | to the requester | The reply to opening a box, corpse or trader: flags, money, trade profile; never items | [boxes, corpses and traders](world_sync_objects.md#boxes-corpses-and-traders) |
@@ -367,7 +368,7 @@ online gates), `alife_online_offline_group.cpp` (the squad edges and the peer's 
   500 ms for `rtc9`, for about 17 % more bytes. xrCore's PPMd is the 32-bit variant and corrupts its own heap
   on x64.
 - **The cut is checked up front, never paced.** An outbox cannot help: `WORLD_CREATE` and every
-  `send_rpc_to` would overtake it, and no host tick runs during a DETACH load.
+  send to one peer would overtake it, and no host tick runs during a DETACH load.
 - **Mirror vanilla's emission fields, don't intercept the mods that read them.** One dirty check per host
   tick and one save-and-restore around the peer's `update()` cover every writer; a list of send hooks
   reopens the gap with the next mod that pokes `_delta`. Rejected: `WORLD_MDATA` (the managers write their

@@ -3,6 +3,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
 #include "xrr_net_rpc.h"
+#include "xrr_send.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_item_wire.h"
@@ -354,7 +355,7 @@ static void host_npc_lock(XrrUp& up)
         XrrWriter wr;
         wr.w_u32(npc_host_id);
         wr.w_u8(2);  // 2 = refused: not talkable / hostile to this peer
-        net.send_rpc_to_conn(sender, XrrMsgType::NPC_LOCK_RESULT, wr.buf);
+        xrr_send_to_conn(sender, XrrMsgType::NPC_LOCK_RESULT, wr.buf);
         Msg("[xrRazom] handle_npc_lock HOST: talk REFUSED npc_host_id=%u (not talkable / hostile to peer)", npc_host_id);
 
         // Vanilla's snd_on_use line for a non-talkable NPC, voiced to the proxy.
@@ -381,7 +382,7 @@ static void host_npc_lock(XrrUp& up)
         write_npc_pstor_blob(L, npc_host_id, wr);
         write_npc_start_dialog(npc_host_id, wr);
     }
-    net.send_rpc_to_conn(sender, XrrMsgType::NPC_LOCK_RESULT, wr.buf);
+    xrr_send_to_conn(sender, XrrMsgType::NPC_LOCK_RESULT, wr.buf);
 
     if (granted)
     {
@@ -400,7 +401,7 @@ static void host_npc_lock(XrrUp& up)
 
         XrrWriter bcast;
         bcast.w_u16(static_cast<u16>(npc_host_id));
-        net.send_rpc_all_except(sender, XrrMsgType::NPC_LOCK, bcast.buf);
+        xrr_send_except(up.host, sender, XrrMsgType::NPC_LOCK, bcast.buf);
 
         // Vanilla sets after_first_meet only on the host actor's own use. A
         // trade lock is no meeting: the peer may be a level away.
@@ -551,7 +552,7 @@ static void host_npc_unlock(XrrUp& up)
 
     XrrWriter writer;
     writer.w_u32(npc_host_id);
-    up.host.net.send_rpc_all_except(up.conn, XrrMsgType::NPC_UNLOCK, writer.buf);
+    xrr_send_except(up.host, up.conn, XrrMsgType::NPC_UNLOCK, writer.buf);
 }
 
 static void peer_npc_unlock(XrrDown& down)

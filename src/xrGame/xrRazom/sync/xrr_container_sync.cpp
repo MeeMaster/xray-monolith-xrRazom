@@ -9,7 +9,7 @@
 #include "xrr_item_facts_host.h"
 #include "xrr_possession.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -485,7 +485,7 @@ static void peer_request_container_contents(XrrPeer& peer, u16 id, u8 kind)
     XrrWriter writer;
     writer.w_u8(kind);
     writer.w_u32(id);
-    peer.net.send_to_host_reliable(XrrMsgType::CONTAINER_OPEN, writer.buf);
+    xrr_send(peer, XrrMsgType::CONTAINER_OPEN, writer.buf);
 
     // At request time too: one open can arrive through both StartCarBody and
     // xrr_on_object_use.
@@ -611,7 +611,7 @@ static void host_send_container_ready(XrrHost& host, HSteamNetConnection peer_co
             writer.w_str(trader_cfg_of(host, id).c_str());
     }
     writer.buf[flags_pos] = flags;
-    host.net.send_rpc_to_conn(peer_conn, XrrMsgType::CONTAINER_READY, writer.buf);
+    xrr_send_to_conn(peer_conn, XrrMsgType::CONTAINER_READY, writer.buf);
 
     Msg("[xrRazom] send_container_ready: id=%u kind=%u flags=0x%02X items=%u",
         id, static_cast<u8>(kind), flags, items);

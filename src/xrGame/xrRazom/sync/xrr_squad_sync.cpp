@@ -6,7 +6,7 @@
 #include "xrr_join_chunk.h"
 #include "xrr_entity_release.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
@@ -392,9 +392,9 @@ namespace
         writer.w_u16(count);
         writer.buf.insert(writer.buf.end(), body.buf.begin(), body.buf.end());
         if (conn == k_HSteamNetConnection_Invalid)
-            host.net.send_rpc_all(XrrMsgType::SQUAD_REGISTRY, writer.buf);
+            xrr_send(host, XrrMsgType::SQUAD_REGISTRY, writer.buf);
         else
-            XrrRpcDispatcher::send_reliable(conn, XrrMsgType::SQUAD_REGISTRY, writer.buf);
+            xrr_send_to_conn(conn, XrrMsgType::SQUAD_REGISTRY, writer.buf);
     }
 
     void prune_tombstones()
@@ -493,7 +493,7 @@ namespace
                 tick, n_upsert, n_move, n_remove, (u32)host_state.squads.size());
         }
 
-        // send_rpc_all reached exactly the ready peers; the rest keep their old tick
+        // The fan-out reached exactly the ready peers; the rest keep their old tick
         // and get emit_join_bulk's catch-up.
         XrrPlayerManager* pm = host.net.get_player_manager();
         for (const auto& peer : pm->peers())

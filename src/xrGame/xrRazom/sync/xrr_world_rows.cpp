@@ -6,7 +6,7 @@
 #include "xrr_creation_rows.h"
 #include "xrr_item_facts.h"
 #include "xrr_item_facts_host.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_sockets.h"
 #include "../core/xrr_buf.h"
@@ -551,7 +551,7 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
         begin.w_u16(XRR_ROWS_BEGIN);
         begin.w_u8(cut.codec);
         begin.w_u8(has_rtc9_dict() ? 1 : 0);
-        if (!XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WORLD_ROWS, begin.buf))
+        if (!xrr_send_to_conn(conn, XrrMsgType::WORLD_ROWS, begin.buf))
             return send_failed(conn, netid, "BEGIN", 0, chunks);
     }
 
@@ -571,7 +571,7 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
         chunk.w_u16(XRR_ROWS_CHUNK);
         chunk.w_u16(u16(i));
         chunk.buf.insert(chunk.buf.end(), cut.packed.begin() + off, cut.packed.begin() + off + len);
-        if (!XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WORLD_ROWS, chunk.buf))
+        if (!xrr_send_to_conn(conn, XrrMsgType::WORLD_ROWS, chunk.buf))
             return send_failed(conn, netid, "chunk", i, chunks);
     }
 
@@ -582,7 +582,7 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
     end.w_u32(cut.packed_crc);
     end.w_u32(cut.raw_len);
     end.w_u32(cut.raw_crc);
-    if (!XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WORLD_ROWS, end.buf))
+    if (!xrr_send_to_conn(conn, XrrMsgType::WORLD_ROWS, end.buf))
         return send_failed(conn, netid, "END", chunks, chunks);
 
     log_send_rate(conn, netid, chunks, ms_since(t0));

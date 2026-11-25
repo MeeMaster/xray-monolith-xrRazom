@@ -2,6 +2,7 @@
 #include "xrr_npc_info_sync.h"
 #include "xrr_join_chunk.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
@@ -88,7 +89,7 @@ void xrr_on_npc_info_portion(u16 id, const char* info_id, bool add)
     XrrWriter writer;
     writer.w_u16(1);
     write_entry(writer, id, info_id, add);
-    host->net.send_rpc_all_incl_joining(XrrMsgType::NPC_INFO_PORTION, writer.buf);
+    xrr_send(*host, XrrMsgType::NPC_INFO_PORTION, writer.buf);
 }
 
 bool xrr_npc_info_write_blocked(u16 id, const char* info_id)

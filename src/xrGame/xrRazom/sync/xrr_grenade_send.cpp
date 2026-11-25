@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "xrr_grenade_send.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../core/xrr_buf.h"
@@ -31,7 +32,7 @@ void xrr_send_player_grenade_throw(pcstr section, u32 grenade_id,
     writer.w_f32(vx); writer.w_f32(vy); writer.w_f32(vz);
     if (host)
     {
-        host->net.send_rpc_all(XrrMsgType::PLAYER_GRENADE_THROW, writer.buf);
+        xrr_send(*host, XrrMsgType::PLAYER_GRENADE_THROW, writer.buf);
         if (grenade_id != 0)
             host->net.phys_broadcast().mark_interesting(u16(grenade_id));
     }
@@ -39,7 +40,7 @@ void xrr_send_player_grenade_throw(pcstr section, u32 grenade_id,
     {
         // grenade_id is vestigial here: the peer's in-hand grenade is destroyed,
         // not launched; the host mints the real missile and relays its id back.
-        peer->net.send_to_host_reliable(XrrMsgType::PLAYER_GRENADE_THROW, writer.buf);
+        xrr_send(*peer, XrrMsgType::PLAYER_GRENADE_THROW, writer.buf);
     }
 }
 
@@ -94,7 +95,7 @@ void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section)
     writer.w_str(section);
     writer.w_vec3(origin);
     writer.w_vec3(vel);
-    host->net.send_rpc_all(XrrMsgType::GRENADE_THROW, writer.buf);
+    xrr_send(*host, XrrMsgType::GRENADE_THROW, writer.buf);
 
     // The 1 Hz proximity scan would miss most of a ~3.5 s flight.
     if (grenade_id != 0)

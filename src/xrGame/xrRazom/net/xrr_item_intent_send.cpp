@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "xrr_item_intent_send.h"
+#include "xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lifetime.h"
@@ -44,7 +45,7 @@ static void send_item_drop(XrrPeer& peer, const XrrItemSnapshot& snap, float x, 
     writer.w_u32(shared_id);
     // Variable length, so last.
     snap.write(writer);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 void xrr_item_intent_pickup(XrrPeer& peer, pcstr section, float x, float y, float z,
@@ -55,7 +56,7 @@ void xrr_item_intent_pickup(XrrPeer& peer, pcstr section, float x, float y, floa
     writer.w_str(section);
     writer.w_f32(x); writer.w_f32(y); writer.w_f32(z);
     writer.w_u32(shared_id);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 // Delta-inventory senders, peer -> host
@@ -77,7 +78,7 @@ static void send_inv_item_add(XrrPeer& peer, u32 peer_item_id, const XrrItemSnap
     snap.write(writer);
     writer.w_u8(slot);
     writer.w_u8(place);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 static void send_inv_item_remove(XrrPeer& peer, u32 peer_item_id, u8 reason)
@@ -86,7 +87,7 @@ static void send_inv_item_remove(XrrPeer& peer, u32 peer_item_id, u8 reason)
     writer.w_u8(XRR_INTENT_REMOVE);
     writer.w_u32(peer_item_id);
     writer.w_u8(reason);             // XrrInvRemoveReason
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 static void send_inv_item_mutate_condition(XrrPeer& peer, u32 peer_item_id, float condition)
@@ -94,7 +95,7 @@ static void send_inv_item_mutate_condition(XrrPeer& peer, u32 peer_item_id, floa
     XrrWriter writer;
     begin_inv_mutate(writer, peer_item_id, INV_F_CONDITION);
     writer.w_f32(condition);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 static void send_inv_item_mutate_count(XrrPeer& peer, u32 peer_item_id, u16 count)
@@ -102,7 +103,7 @@ static void send_inv_item_mutate_count(XrrPeer& peer, u32 peer_item_id, u16 coun
     XrrWriter writer;
     begin_inv_mutate(writer, peer_item_id, INV_F_COUNT);
     writer.w_u16(count);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 static void send_inv_item_mutate_ammo(XrrPeer& peer, u32 peer_item_id, u16 ammo_elapsed, u8 ammo_type)
@@ -111,7 +112,7 @@ static void send_inv_item_mutate_ammo(XrrPeer& peer, u32 peer_item_id, u16 ammo_
     begin_inv_mutate(writer, peer_item_id, INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
     writer.w_u16(ammo_elapsed);
     writer.w_u8(ammo_type);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 static void send_inv_item_mutate_gl(XrrPeer& peer, u32 peer_item_id, u8 gl_grenades)
@@ -119,7 +120,7 @@ static void send_inv_item_mutate_gl(XrrPeer& peer, u32 peer_item_id, u8 gl_grena
     XrrWriter writer;
     begin_inv_mutate(writer, peer_item_id, INV_F_GL_GRENADES);
     writer.w_u8(gl_grenades);        // underbarrel GL packed byte (type<<6 | count)
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 static void send_inv_item_mutate_addon_state(XrrPeer& peer, u32 peer_item_id, u8 addon_state)
@@ -131,7 +132,7 @@ static void send_inv_item_mutate_addon_state(XrrPeer& peer, u32 peer_item_id, u8
     CObject* obj = Level().Objects.net_Find(static_cast<u16>(peer_item_id));
     CWeapon* wpn = smart_cast<CWeapon*>(obj);
     writer.w_u8(wpn ? wpn->m_cur_scope : u8(0));
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 static void send_inv_item_mutate_slot_place(XrrPeer& peer, u32 peer_item_id, u8 slot, u8 place)
@@ -140,7 +141,7 @@ static void send_inv_item_mutate_slot_place(XrrPeer& peer, u32 peer_item_id, u8 
     begin_inv_mutate(writer, peer_item_id, INV_F_SLOT | INV_F_PLACE);
     writer.w_u8(slot);
     writer.w_u8(place);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 static void send_inv_item_mutate_remaining_uses(XrrPeer& peer, u32 peer_item_id, u8 remaining_uses)
@@ -148,7 +149,7 @@ static void send_inv_item_mutate_remaining_uses(XrrPeer& peer, u32 peer_item_id,
     XrrWriter writer;
     begin_inv_mutate(writer, peer_item_id, INV_F_REMAINING_USES);
     writer.w_u8(remaining_uses);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 static void send_inv_item_mutate_upgrades(XrrPeer& peer, u32 peer_item_id,
@@ -160,7 +161,7 @@ static void send_inv_item_mutate_upgrades(XrrPeer& peer, u32 peer_item_id,
     writer.w_u8(count);
     for (u8 i = 0; i < count; ++i)
         writer.w_str(upgrades[i].c_str());
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 static void send_inv_item_mutate_se(XrrPeer& peer, u32 peer_item_id, const xr_vector<u8>& se_blob)
@@ -168,7 +169,7 @@ static void send_inv_item_mutate_se(XrrPeer& peer, u32 peer_item_id, const xr_ve
     XrrWriter writer;
     begin_inv_mutate(writer, peer_item_id, INV_F_SE_DATA);
     xrr_write_se_blob_field(writer, se_blob);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 }
 
 // Engine bridge: item drop / pickup
@@ -900,7 +901,7 @@ void xrr_host_item_intent_give(XrrHost& host, u64 target_netid, u16 item_id)
             "— refused, kept", snap.section.c_str(), item_id, target_netid);
         return;
     }
-    host.net.send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send_to(host, target_netid, XrrMsgType::ITEM_INTENT, writer.buf);
 
     Msg("[xrRazom][send-to] sent target=%llu sec=%s item=%u",
         target_netid, snap.section.c_str(), item_id);
@@ -915,7 +916,7 @@ void xrr_peer_item_intent_give(XrrPeer& peer, u64 target_netid, u16 item_id)
     write_give(writer, peer.net.get_my_snetid(), target_netid, peer.net.get_nickname(), snap);
 
     xrr_mark_send_to_peer_transfer(item_id);
-    peer.net.send_to_host_reliable(XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
 
     Msg("[xrRazom][send-to] sent target=%llu sec=%s item=%u",
         target_netid, snap.section.c_str(), item_id);
@@ -941,6 +942,6 @@ void xrr_item_intent_gift_section(XrrHost& host, u64 target_netid, pcstr section
     writer.w_u64(target_netid);
     writer.w_str("");             // empty nick = quiet grant
     snap.write(writer);
-    host.net.send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send_to(host, target_netid, XrrMsgType::ITEM_INTENT, writer.buf);
     Msg("[xrRazom][use] gift-section %s cond=%.2f -> %llu", section, condition, target_netid);
 }

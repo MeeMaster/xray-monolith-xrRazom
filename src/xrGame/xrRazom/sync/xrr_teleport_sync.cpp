@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_teleport_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
@@ -98,20 +98,19 @@ void xrr_teleport_send_all(const Fvector& dest, float heading,
     if (host->net.get_player_manager()->peers().empty()) return;
     XrrWriter writer;
     tp.write(writer);
-    host->net.send_rpc_all(XrrMsgType::TELEPORT_ALL, writer.buf);
+    xrr_send(*host, XrrMsgType::TELEPORT_ALL, writer.buf);
     Msg("[xrRazom][tp] host TELEPORT_ALL dest=(%.1f,%.1f,%.1f) r=%.0f",
         dest.x, dest.y, dest.z, tp.radius);
 }
 
-void xrr_teleport_send_request(XrrNetManager* mgr, const Fvector& dest, float heading,
+void xrr_teleport_send_request(XrrPeer& peer, const Fvector& dest, float heading,
                                bool has_dir, const Fvector& origin, u16 gvid)
 {
-    if (mgr->is_host()) return;
     const XrrTeleportWire tp{ dest, heading, has_dir, origin, gvid,
                               float(g_xrr_teleport_radius) };
     XrrWriter writer;
     tp.write(writer);
-    mgr->send_to_host_reliable(XrrMsgType::PEER_TELEPORT_REQUEST, writer.buf);
+    xrr_send(peer, XrrMsgType::PEER_TELEPORT_REQUEST, writer.buf);
     Msg("[xrRazom][tp] peer PEER_TELEPORT_REQUEST dest=(%.1f,%.1f,%.1f) r=%.0f",
         dest.x, dest.y, dest.z, tp.radius);
 }
@@ -126,7 +125,7 @@ void xrr_teleport_handle_request(XrrUp& up)
     {
         XrrWriter writer;
         tp.write(writer);
-        XrrRpcDispatcher::send_reliable(up.conn, XrrMsgType::TELEPORT_ALL, writer.buf);
+        xrr_send_to_conn(up.conn, XrrMsgType::TELEPORT_ALL, writer.buf);
         Msg("[xrRazom][tp] PEER_TELEPORT_REQUEST: sync teleport is off on the host — requester moves alone");
         return;
     }
@@ -137,5 +136,5 @@ void xrr_teleport_handle_request(XrrUp& up)
     // The originator is included: it skipped its local move and waits for this echo.
     XrrWriter writer;
     tp.write(writer);
-    up.host.net.send_rpc_all(XrrMsgType::TELEPORT_ALL, writer.buf);
+    xrr_send(up.host, XrrMsgType::TELEPORT_ALL, writer.buf);
 }

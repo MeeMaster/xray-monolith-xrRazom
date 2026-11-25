@@ -469,8 +469,10 @@ the gear ids of the host's freshly loaded world.
 (`net/xrr_net_level_change.cpp`, called from `CALifeGraphRegistry::update`) seeds the actor onto the
 `pending_join()` vertex before `setup_current_level`.
 
-**Each branch drops the messages that preceded it** ([the `LOAD_LEVEL`
-drop](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)). Each also drops the held
+**The two in-game branches drop the queued messages that preceded `LOAD_LEVEL`** ([the `LOAD_LEVEL`
+drop](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)): the fresh rejoin all of them,
+the cross-level reload all but the rows whose scope is `WORLD` (`net/xrr_msg_table.h`), which describe
+the world it keeps (`tests/scope_survives_transition.lua`). The plain boot drops none. Every branch drops the held
 actor-state messages: they describe the world it replaces, and a union snapshot could not undo a held
 give, such as one a peer on the faction screen held across a host save load †. Every dispatched `LOAD_LEVEL`, of any
 kind, first flushes the peer's pstor and m_data to the host (`xrr_dispatch_join_down`); the world end
@@ -663,7 +665,12 @@ returns. The host (`handle_peer_quicksave_request`, `net/xrr_net_rpc.cpp`):
    which `OnPeerScreenMsg` shows as `st_xrr_save_refused_by_host`. The cooldown answers too: the message
    replaces the one before it on the HUD, so repeated presses do not stack †;
 2. `OnPeerQuicksaveRequest` (`xrr_net_server.script`) refuses while the host is dead, then fires the
-   host's own `on_before_save_input`. Either refusal logs (`PEER_QUICKSAVE_REQUEST refused: the host is
+   host's own `on_before_save_input` under `XrrPlayerIdentityCall` of the requester's avatar, so a gate
+   that reads `db.actor` (campfire mode's `bind_campfire.check_no_nearby_campfire`) judges the
+   requester; with no avatar yet it fires unswapped. Only that callback is swapped: the dead-host check
+   and the save itself stay the host's. `tests/peer_save_gate_identity.lua` saw the host's gate read
+   the requester's avatar as `db.actor` and `AC_ID`, and the host's actor again afterwards; the
+   no-avatar fallback and a real campfire-mode refusal are not run †. Either refusal logs (`PEER_QUICKSAVE_REQUEST refused: the host is
    dead`, `PEER_QUICKSAVE_REQUEST refused by host save gate`) and sends the requester the script
    event `xrr:save_refused`, shown as `st_xrr_save_refused_by_host` †. Otherwise it writes the next
    `quicksave_N` and returns true, which stamps the cooldown; a peer's save name is ignored.
@@ -834,8 +841,8 @@ explicitly, and the peer never writes them to its cvar.
 Traps:
 - The overlay never calls `exec_console_cmd`. `cfg_save` runs on every options Apply and at clean exit,
   so a written value would persist into the peer's own `user.ltx`.
-- Deltas go out with `send_rpc_all_incl_joining`: the ready filter would drop exactly the mid-join peer
-  they are for.
+- Deltas go out to Connected peers (`MCM_AUTHORITY`'s row reach is `CONNECTED`): the ready filter would
+  drop exactly the mid-join peer they are for.
 - A momentary trigger must be `"local"` ([Decisions](#decisions-that-stand)).
 - The host's setters compare before marking dirty. `on_game_start` re-collects the whole authored set
   on every level load, and the compare keeps unchanged values off the wire.
@@ -1063,7 +1070,8 @@ Each of these is easy to break from a module that does not own it:
 - **The dispatch gate is `_G.GameLoaded` ↔ `XrrNet():SetGameLoaded(true)`,** flipped in `xrr_callbacks`'
   `actor_on_first_update` after the actor binder's first update.
 - **Info-portion deltas relay any to any.** Engine hooks in `inventory_owner_info.cpp` send them; the
-  host re-relays to everyone but the originator (`route_any_to_any`), joining peers included. A remote
+  host re-relays to everyone but the originator (`xrr_send_any`; the rows' reach is `CONNECTED`), joining
+  peers included. A remote
   one applies inside
   `InfoPortionApplyScope` (`net/xrr_rpc_join.cpp`), so it does not echo. Names that
   `xrr::infofilter::is_local` matches (fed by `BlockInfoPortion`) never leave the machine.
@@ -1256,9 +1264,11 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 - **Three new-game modes are off on a peer.** Azazel would take over a mirror's body. Ironman's lives
   and save-file edits are per save and per machine, with no co-op design yet. The timer is enforced
   only by the host's gate, so a peer sees no cooldown message.
-- **The host's save gate tests the host's actor.** `OnPeerQuicksaveRequest`
-  (`xrr_net_server.script`) runs the host's `on_before_save_input` chain, whose campfire and agony
-  checks read `db.actor`. So a peer's save in a campfire world also needs the host at a campfire.
+- **The host's save gate judges only what the identity swap reaches.** Under the swap in
+  `OnPeerQuicksaveRequest` a gate's `db.actor` position reads move to the requester; reads the swap
+  does not cover stay the host's: GAMMA YACS's `smart.dist_to_actor` and
+  `surge_manager.actor_in_cover()`, its `redeem_token` (spends from the host's pool), Car Fixes' `InCar`
+  flag. A refusal's `actor_menu.set_msg` still shows on the host's screen. †
 - **Lists, inputs and radios stay clickable on a locked panel** (MCM, difficulty, travel, session);
   sliders and checkboxes are disabled. A value holds where a gate sits behind the control: the
   difficulty setters, the overlay's write gate.

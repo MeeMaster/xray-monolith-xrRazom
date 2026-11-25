@@ -1,7 +1,7 @@
 # xrRazom network and sync architecture
 
-**Status: proposed; track A, part of track B, and steps 1 (except the trade money), 2 and 3 of
-[§6](#6-migration) are built.** This is the target model for the
+**Status: proposed; track A, part of track B, steps 1 (except the trade money), 2 and 3 of
+[§6](#6-migration), and step 5 (the sends by role, the `reach` column and the level-or-world mark) are built.** This is the target model for the
 network and sync layer: the rules every message, every sync domain and every peer-side write
 follow, what enforces each rule, and the order in which the tree gets there. It joins the three
 flaws [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) names (F1 the
@@ -16,11 +16,17 @@ and the `XrrUp` / `XrrDown` contexts (`net/xrr_dispatch_ctx.h`). It also gave mo
 declared lifetime (`core/xrr_lifetime.h`), which several rules below now lean on. Step 1 of the
 migration order (track E's behaviour fixes, except the trade money), step 2 (track G's four
 streams) and step 3 (track D step 2: no row park drops on a clock) are built and not run in-game †;
-each still owes its gate ([§6](#6-migration)). Everything
-else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+so is the first commit of step 5 (track B: the sends overloaded on the role in `net/xrr_send.h`, and
+a `reach` column holding each type's fan-out reach as it was, [§2](#2-the-envelope-f1)). Each still
+owes its gate ([§6](#6-migration)). Of step 5, the reach unification of the fourteen split types is
+built and its gate run for chat, `INTERACT`, `PEER_ANIM`, `PLAYER_TAG` and `PLAYER_EQUIPPED` in the
+join window (the other nine types' join window not run †, [§2](#2-the-envelope-f1)). The level-or-world mark, a `scope` column,
+the payload-claimed sender checks (E2) and the quicksave identity entry of A5 are built and each run
+with host + one peer by its scripted test ([§6](#6-migration), B); A5's use-intent and `__dlg:`
+entries were not built ([§8](#8-open-questions)). Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
-[§8](#8-open-questions) lists what is left: the unread items, one classification, the in-game
+[§8](#8-open-questions) lists what is left: the unread items, the in-game
 checks and the claims a decision rests on.
 
 **Two facts about a peer's world that the rules depend on.** A peer rebuilds its world from the
@@ -45,7 +51,7 @@ contracts become explicit, one per flaw, each with one enforcer:
 
 | Contract | Rule in one sentence | Enforced by |
 |---|---|---|
-| **Envelope** (F1) | What a message *is* — direction, who it reaches, who sent it, which lifetime of an id it names — is declared once per row or fixed by the role type that sends it; handlers and call sites never re-decide it. A peer's `CLIENT_READY` and `PEER_LIVE` name the world they answer. | columns in `net/xrr_msg_table.h` (`dir` is built; `reach` is not), sends overloaded on the role types, the `XrrUp` / `XrrDown` context the dispatcher builds (built), a world number the peer echoes in those two messages; the table fingerprint in `HELLO` |
+| **Envelope** (F1) | What a message *is* — direction, who it reaches, who sent it, which lifetime of an id it names — is declared once per row or fixed by the role type that sends it; handlers and call sites never re-decide it. A peer's `CLIENT_READY` and `PEER_LIVE` name the world they answer. | columns in `net/xrr_msg_table.h` (`dir`, `reach` and the level-or-world mark `scope` are built), sends overloaded on the role types, the `XrrUp` / `XrrDown` context the dispatcher builds (built), a world number the peer echoes in those two messages; the table fingerprint in `HELLO` |
 | **Authority** (F2) | Every piece of state has one owner class. A peer writes only what it owns; a write to host-owned state is refused by the engine at the mutation *kind*, except where a refusal would also refuse the host's own apply (goodwill, the relation matrix, an NPC's infos other than `npcx_`), where the write lands on the peer's copy ([§7](#7-rejected-alternatives)); a peer changes host-owned state only through an intent the host runs as the acting player, and the host's change to the world is the answer. | one classifier per kind behind `bridge/xrr_bridge_<area>.h` gates; the sender carried by `XrrUp`; the per-kind markers the echo guards and the `npcx_` gate read; the route seams that keep a peer from applying a take, a gift or a drop before the host's fact |
 | **Convergence** (F3) | A peer's copy of host-owned state is the host's own serialization, written to the peer's *record* and replaced on a snapshot; the client object is a view built from the record; a proven cause of drift is fixed where it arises, or bounded by the next snapshot. | one serializer per kind; snapshot receivers that reconcile to the host's set; a fact for a record still in transit waits with that record's row, and a fact for an object not yet online is applied at its spawn |
 
@@ -71,8 +77,9 @@ becomes a column the dispatcher reads, a field in the frame, or a record the eng
 The envelope is designed in [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md)
 §4. Its rules, named so the sections below can cite them, with the two this doc amends marked:
 **E1** the `dir` / `relay` / `rel` columns enforced by the dispatcher — `dir` built; `rel` and
-`relay` **withdrawn** for a `reach` column and sends overloaded on the role, below; **E2** the sender resolved once from the connection and carried by the
-dispatch context (§3 A6) — built, except the check of a payload-claimed sender, below; **E3** the
+`relay` **withdrawn** for a `reach` column and sends overloaded on the role, below, both built
+with the reach unification and the level-or-world mark; **E2** the sender resolved once from the connection and carried by the
+dispatch context (§3 A6) — built, with the check of a payload-claimed sender, below; **E3** the
 `RESULT` row, a per-request token and one pending table on the peer — **withdrawn**: an intent is
 answered by the host's change to the world, and no refusal message is added beyond a refused save,
 load or level request (§3 A2); **E4** delivery classes
@@ -87,8 +94,8 @@ runs one chain by role, and a type with no case on the running role is logged on
 
 **E1: why there is no `relay` column.** A `RAW_*` relay runs in the dispatcher after the
 handler returns, forwards the bytes unchanged and is unconditional. Of the hand-written relays
-(about fourteen call sites of `relay_reliable_to_others` and the two `relay_*_except` primitives,
-in `net/xrr_rpc_player_sync.cpp`, `net/xrr_rpc_world.cpp`, `sync/xrr_vehicle_sync.cpp`,
+(about fourteen call sites of `xrr_relay` / `xrr_relay_unreliable`, `net/xrr_send.h`, in
+`net/xrr_rpc_player_sync.cpp`, `net/xrr_rpc_world.cpp`, `sync/xrr_vehicle_sync.cpp`,
 `sync/xrr_wounded.cpp` and `sync/xrr_mounted_gun_sync.cpp`) only `INTERACT`'s passes all three
 tests:
 
@@ -105,12 +112,11 @@ A column that one row can honour is worse than none, so every relay stays in its
 reach mismatch a declared relay would have fixed is closed by the `reach` column below, and E6's
 frame is written by the one helper every relay calls.
 
-**E1: sends are overloaded on the role, and the row declares reach — decided.** Measured on the
-tree: fifteen routing primitives
-([code_architecture.md](../../guides/code_architecture.md#routing-primitives)) and about 310 send
-sites, 29 of them in 18 files calling `XrrRpcDispatcher::send_reliable` / `send_unreliable` /
-`broadcast_reliable` directly (the join-bulk chunkers, `sync_join_all`, the rows cut), and three
-places that hand-roll a loop over the peers. Two findings decide the form:
+**E1: sends are overloaded on the role, and the row declares reach — decided; the sends and the
+column are built, not run in-game †.** Measured on the tree before it: fifteen routing primitives on
+`XrrNetManager` and 309 send sites, 30 of them in 19 files calling `XrrRpcDispatcher::send_reliable` /
+`send_unreliable` / `broadcast_reliable` directly (the join-bulk chunkers, `sync_join_all`, the rows
+cut), and six places that hand-roll a plain loop over the peers. Two findings decide the form:
 
 - **Reliability is already uniform.** Three of the 174 types are sent both reliably and
   unreliably (`PLAYER_STATE`, `VEHICLE_STATE`, `ARTIFACT_REVEAL`), each a deliberate stream and
@@ -125,58 +131,211 @@ places that hand-roll a loop over the peers. Two findings decide the form:
   `sync/xrr_artifact_sync.cpp`) loops every peer with a direct unreliable send. Only `ITEM_STATE` picks its reach per object (`item_state_reach`,
   `sync/xrr_item_facts_host.cpp`).
 
-The form:
+The form, as built (`net/xrr_send.h`,
+[code_architecture.md](../../guides/code_architecture.md#the-sends)):
 
 - **The role type picks the direction.** The sends are free functions overloaded on `XrrPeer`
-  and `XrrHost` (`core/xrr_roles.h`). About two thirds of the send sites already hold one
-  (about 205 go through `host.net` or `peer.net`); 55 send through a manager pointer and 17
-  through a bare manager reference, the older writer convention, and each of those takes the
-  role as a parameter or uses the role-agnostic helper. The forms:
-  `xrr_send(peer, type, payload)` goes up to the host, `xrr_send(host, type, payload)` fans out
-  to the row's reach, and `xrr_send_to(host, netid, type, payload)` goes to one peer. Each has an
-  `_unreliable` twin, and the fan-out an `_except` form for the relays. There is no base class
-  and no virtual call: the compiler picks by the argument's type, and the role structs stay
-  proofs. The role-agnostic sites (the callers of `send_up_or_fanout` and `route_any_to_any`)
-  call `xrr_send_any(type, payload)`, which asks the accessors.
-- **A `reach` column** in the table (`READY`, `WORLD`, `CONNECTED`, and `PER_OBJECT` for
-  `ITEM_STATE`, which keeps a send that takes the reach) says who a host fan-out of the type
-  goes to. A relay reads the same column, so a host's send and its relay of one type go to the
-  same peers. The comment on both relay primitives says relays reach joining peers on purpose,
-  so per type the step chooses `CONNECTED` for both or `READY` for both. Choosing the value for
-  each of the fourteen types is the classification this step does. The column governs fan-outs
-  and relays only: a send to one peer and a per-peer loop that picks its recipients itself †
-  keep their choice in the call.
-- **Each host → peer type is level-scoped or world-scoped.** Every host → peer type is marked
-  once: level-scoped, safe to lose at a level change, or world-scoped, which must reach a peer
-  that holds a world and survive that peer's `LOAD_LEVEL` drop. The mark replaces the hand-kept
-  `is_world_family` list of fourteen types (`net/xrr_net_rpc.cpp`). Its form, a column beside
-  `reach` or the family list inverted into a list of level-scoped streams, is chosen in the
-  step. Two windows lose a world-scoped message on a peer crossing a level: from `clear_ready`
-  to its `CLIENT_READY` a Ready-reach send skips it, and its `LOAD_LEVEL` drop discards every
-  queued message outside the family. Besides `FORCED_TASK` and `QUEST_REWARD` (C2), the two
-  windows lose `MAP_SPOT_DELTA` removes, the fan-out form of `STAT_INCREMENT`, `GAME_NEWS`, a
-  `MONEY_TRANSFER` credit whose sender already paid, and a `SQUAD_REGISTRY` delta †.
-- **Reliability stays in the function name**, so the standing "don't merge the `send_to_host_*`
-  pair" ([code_architecture.md](../../guides/code_architecture.md#decisions-that-stand)) holds.
-- **The tidy that lands with it.** `send_up_or_fanout` and `route_any_to_any` with its defaults
-  are one function. `relay_player_state_to_all_except` also relays vehicles and mounted guns
-  and is named for what it does. The 29 direct dispatcher sends and the three hand-rolled loops
-  that are a fan-out go through the sends. One defect surfaced: `xrr_handle_artifact_reveal_up`
-  (`sync/xrr_artifact_sync.cpp`) relays a peer's 500 ms unreliable keepalive as a reliable
-  broadcast †.
+  and `XrrHost` (`core/xrr_roles.h`). About two thirds of the send sites already held one
+  (about 205 went through `host.net` or `peer.net`); the rest sent through a manager pointer or a
+  bare manager reference, the older writer convention, and each of those writers now takes the
+  role as a parameter, a connection, or neither and sends through the role-agnostic helper. The
+  forms: `xrr_send(peer, type, payload)` goes up to the host, `xrr_send(host, type, payload)`
+  fans out to the row's reach, `xrr_send_except(host, exclude, …)` skips one connection, and
+  `xrr_send_to(host, netid, type, payload)` goes to one peer. The peer send and the host fan-out
+  have an `_unreliable` twin. There is no base class and no virtual call: the compiler picks by
+  the argument's type, and the role structs stay proofs. Where the proposal differs from what
+  was built:
+  - `xrr_send_to_conn` / `xrr_send_to_conn_unreliable` take a connection and no role, because the
+    join bulk, the rows cut and the replies to one request hold only a connection.
+  - `xrr_send_any(type, payload, originator)`, which asks the accessors, takes the originator: the
+    host's fan-out skips it, which `route_any_to_any` did.
+  - The relays forward the raw packet uncounted through `xrr_relay` / `xrr_relay_unreliable`, to
+    the reach of the row its type byte names (below).
+  - Every reliable send returns `bool`; the unreliable sends and the relays return nothing.
+  - Two direct dispatcher calls stay: `HELLO` (`xrr_send_hello`, sent on the network poll thread
+    before a role exists) and `SESSION_RESET` (`notify_and_close_peer_links`, which reaches
+    departing peers).
+- **A `reach` column** in the table (`READY`, `WORLD`, `CONNECTED`, and `NONE` for a type the host
+  never fans out; a fan-out of a `NONE` row logs once and sends nothing) says who a host fan-out of
+  the type goes to. It is hashed into the table fingerprint beside `dir`. There is no
+  `PER_OBJECT` value: `ITEM_STATE`'s row is `WORLD`, and its one site, `send_item_fact`
+  (`sync/xrr_item_facts_host.cpp`), narrows per object with `xrr_send_reach`. As built the
+  column held each type's host fan-out reach as it was, so no recipient set changed †.
+  **Unification: built.** Run with host + one peer (the scripted suite) and host + two peers
+  (`tools/xrr_test/tests/reach_unification_3p.lua`). In the join window a joining peer gets chat
+  from the host and from another peer (`CONNECTED`), `INTERACT` from both once world-subscribed
+  and none before (`WORLD`), `PEER_ANIM` from neither (`READY`), every `PLAYER_TAG` sent in its
+  window (two relayed from the other peer, one from the host) and the gear changes both sent
+  (`PLAYER_EQUIPPED`: four sent, at least four received; the host's seed at avatar spawn can add
+  one), both `CONNECTED`. In steady state the relays
+  reach the other peer with no echo for chat, `INTERACT`, `PEER_ANIM`, shots, wounded edges,
+  weapon edges and gear. Not run †: the join-window behaviour of relayed `PLAYER_STATE`,
+  `PLAYER_DIED`, `ACTOR_SHOTS`, `WPN_STATE_EDGE`, `PLAYER_GRENADE_THROW`, `WOUNDED_STATE`,
+  `VEHICLE_STATE`, `MOUNTED_GUN_STATE` and `DETECTOR_BEEP`.
+  One measured consequence of `INTERACT`'s `WORLD` reach: the host's campfire toggles during a
+  world load go to a world-subscribed joining peer, which queues them until its first live
+  frame. The relays take no reach; they read the row of the
+  packet's type, so the host's own copy and a relayed copy of a type reach the same peers. The
+  fourteen split types took one value each ([§8](#8-open-questions) item 2);
+  `DETECTOR_BEEP`'s loop over the peers became a relay excluding the sending connection. The old
+  relay comment, "a relayed packet is what a mid-join peer still needs", described an exemption
+  that was never designed: the ready filter was added to the host's own fan-out and the relays
+  kept reaching every peer. Of the fourteen it held for chat and tags, which nothing seeds, and for
+  gear changes, which a joiner parks per netid until the avatar spawns
+  (`defer_player_equipped`); those rows now declare `CONNECTED`. The column governs fan-outs and relays only: a send to one peer and a per-peer
+  loop that picks its recipients itself † keep their choice in the call.
+- **Each host → peer type is level-scoped or world-scoped — built and run.**
+  `tools/xrr_test/tests/scope_survives_transition.lua` (host + one peer, a cross-level
+  `LOAD_LEVEL`): `CONTAINER_READY` was dropped, `FORCED_TASK`, `MAP_SPOT_DELTA`, `SQUAD_REGISTRY`,
+  `ACHIEVEMENT_EARNED` and `ITEM_SPAWN` were kept and applied on the new level, and every dropped
+  type was a `LEVEL` row. `QUEST_REWARD` kept, and its item arriving once after the peer goes live,
+  is covered by the same test, not yet run †. Not run †: a real task ending on the peer from a surviving verdict, the
+  achievement's reward path, the `FORCED_TASK` host-reload hazard and the `STASH_REMOVE` backpack
+  return below, and the other `WORLD` rows across a transition. Every row
+  carries a `scope` column, `LEVEL` or `WORLD` (`net/xrr_msg_table.h`), generated into a constexpr
+  table (`xrr_make_scope_table`, `net/xrr_net_rpc.cpp`) and hashed into the table fingerprint. Only
+  the peer reads it: in `is_dropped_by_watermark`, a cross-level `LOAD_LEVEL` drops every message
+  queued ahead of it except the `WORLD` rows, which apply at the peer's first live frame. It affects
+  nothing the host sends after its `LOAD_LEVEL`, nor the fresh-rejoin branch, which drops everything
+  queued. `UP` rows and `jf=1` rows (a `jf=1` copy queued ahead of `LOAD_LEVEL` has already run when
+  the watermark moves) are `LEVEL`. Eighteen rows are `WORLD`: the item facts, the world objects
+  and fixtures, `STATIC_RELEASED`, `DESTROYABLE_DESTROY`, `EXPLOSIVE_EXPLODE`, `LOGIC_SECTION`,
+  `VEHICLE_DAMAGE`, `ANOMALY_ZONES_SYNC`, `FORCED_TASK`, `MAP_SPOT_DELTA`, `SQUAD_REGISTRY`,
+  `ACHIEVEMENT_EARNED` and `QUEST_REWARD`. Why the rows that need a reason carry their mark:
+  - `CONTAINER_READY` is `LEVEL`: it answers one peer's open of a container on the level it is
+    leaving, and applied late it would mark that container synced and run the trader and treasure
+    hooks on an id of the old level (`xrr_receive_container_ready`).
+  - `FORCED_TASK`: no bulk closes a task for being absent (`OnJoinTask`), so a dropped verdict is
+    lost; `OnForcedTaskState` returns on a task it does not hold, and `JOIN_TASK_BULK` carries only
+    tasks in progress. The survivor and the bulk have no fixed order: the bulk runs as it arrives,
+    the survivor at the first live frame. Hazard †: a peer's own verdict reaches the host's
+    `OnForcedTaskState`, which re-sends it before the host's task manager consumes it; a host that
+    changes level in between reloads with the task in progress (`forced_status` is not saved), so
+    another peer's surviving copy ends a task the host's bulk still lists. The host's own verdicts
+    are sent from `task_callback` after the task has ended, and do not hit it.
+  - `MAP_SPOT_DELTA`: the join bulks are add-only, so a dropped remove leaves a stale spot; every
+    apply is guarded by `HasMapLocation` or the tracked sets, and a role add whose NPC is not here
+    parks. New with this mark: a surviving `STASH_REMOVE` for a stash this peer packed up, which
+    the drop used to discard, now returns the backpack (`s_pending_removal` lives for the session)
+    into the actor at the first live frame. That can be before the host has handled the peer's
+    `CLIENT_READY`, so the backpack meets the known gap "an `ADD` recorded before `CLIENT_READY` is
+    recorded without a promote" †.
+  - `SQUAD_REGISTRY`: `diff_and_broadcast` advances a ready peer's tick past a fan-out, so a dropped
+    delta is never in `emit_join_bulk`'s catch-up; the upsert, move and remove are idempotent.
+  - `ACHIEVEMENT_EARNED`: `JOIN_ACHIEVEMENTS` re-seeds only the unlocked bit, so a dropped copy
+    loses the reward path: the faction unlocks three rewards write to `axr_main.config`, the
+    `actor_on_achievement_earned` listeners, the news line. `already_unlocked` guards the late
+    apply; Iron Curtain's money is overwritten by the restore, as below.
+  - `QUEST_REWARD`: nothing re-sends a reward, so a dropped copy lost its items and `@effect`s for
+    good. The host sends the restore (`restore_peer_session_state`, `player/xrr_peer_proxy.cpp`)
+    when it handles the `CLIENT_READY` the peer sends at its actor spawn, so the restore queues
+    behind the survivor. The survivor applies first, at the first live frame (`set_game_loaded(true)`
+    from `actor_on_first_update`, so `db.actor` exists), with ids from the lease `WORLD_CREATE`
+    carried. Its items, and the effects that spawn items or letters, arrive once. The relayed effects
+    of `REWARD_CAPTURE` (`xrr_patch_quest_story_effects.script`) and `xrr_give_psi_helmet` act on
+    `db.actor` and none reads the level. Its money, and `@increase_rank` / `@decrease_rep`, are then
+    overwritten †: the host's record never held them, and a new actor's reporter stays disarmed
+    until the restore seeds it (`PeerReporter`, `sync/xrr_peer_report.cpp`). That is the loss the
+    drop already caused. Nothing doubles: the restore is absolute, and the host banks no part of a
+    reward. The item's `ADD` follows the `CLIENT_READY` on the wire, so it finds the avatar
+    registered; while the host holds that `CLIENT_READY` (the m_data prime) it meets the known gap
+    "an `ADD` recorded before `CLIENT_READY` is recorded without a promote", and an avatar not yet
+    online leaves the row to `host_materialize_avatar_inventory`'s lease branch †. A `@give_letter`
+    reads the unlocked notes before `JOIN_ENCYCLOPEDIA` lands, so it can give a letter the peer
+    already read †.
+  - `INTERACT` reaches `WORLD` and is scoped `LEVEL`: a replayed press is not idempotent, and
+    `JOIN_INTERACTABLES` re-seeds campfires.
+  - `LEVEL`, because a late apply is unsafe: `HOST_FACTION_SET` (a late apply changes the peer's true faction
+    before `DISGUISE_RESTORE` arms its reporter, and the new Lua VM's first poll then seeds
+    `last_sent_true` with the new faction instead of reporting it, so the host's `pd->faction`
+    stays old, `xrr_patch_disguise.script`); `ITEM_INTENT`, whose only host → peer copy is `GIVE`
+    (the transfer form names a host id whose item sits in the recipient's avatar, and a transfer
+    into an avatar clears `flCanSave` (`sync/xrr_possession.cpp`), so the host's own level change
+    discards it; a late apply would claim that id on the new
+    level through `xrr_claim_host_id`); `ENTITY_RELEASED` (a mirror's record is spawned with
+    `flCanSave` cleared, `mirror/xrr_mirror_spawn.cpp`, so the
+    peer's ChangeLevel loses them anyway, and a late teardown would act on whatever registers at
+    the id on the new level).
+  - `LEVEL` until the host banks the credit: `STAT_INCREMENT` and `MONEY_TRANSFER`. They carry
+    only counts, rank and reputation deltas, and money, which the restore sets absolutely from
+    PeerDb. A survivor would apply ahead of the restore, as `QUEST_REWARD`'s does, and be
+    overwritten, so keeping it gains nothing ([§8](#8-open-questions) item 2). `GAME_NEWS` and
+    `PLAYER_CHAT` are `LEVEL` too: each is a line about the level left.
+
+  The mark closes the drop window only and changes no reach. The five new `WORLD` rows reach
+  `READY`, so a copy the host sends from a peer's `clear_ready` to its `CLIENT_READY` still skips
+  that peer; only `SQUAD_REGISTRY` repairs that window, through its catch-up
+  ([§8](#8-open-questions) item 2).
+- **Reliability stays in the function name** (`xrr_send` / `xrr_send_unreliable`, `xrr_relay` /
+  `xrr_relay_unreliable`), so the standing "don't merge a pair into one with a bool"
+  ([code_architecture.md](../../guides/code_architecture.md#decisions-that-stand)) holds.
+- **The tidy that landed with it.** `send_up_or_fanout` and `route_any_to_any` are one function,
+  `xrr_send_any`. `relay_player_state_to_all_except`, which also relays vehicles and mounted guns,
+  is `xrr_relay_unreliable`; the wrapper `relay_reliable_to_others` is gone. The direct
+  dispatcher sends go through the sends, except the two above. Of the six hand-rolled loops,
+  `ENTITY_OFFLINE`'s is folded into `xrr_send`; `DETECTOR_BEEP`, `DISGUISE_MIRROR`,
+  `ALIFE_ENTITY_ONLINE`, the `JOIN_DIFFICULTY` resync and `SESSION_RESET` stay loops, because
+  their recipients match no fan-out: they reach departing peers, or exclude by netid. One defect surfaced and is not fixed:
+  `xrr_handle_artifact_reveal_up` (`sync/xrr_artifact_sync.cpp`) relays a peer's 500 ms
+  unreliable keepalive as a reliable broadcast †; the host cannot tell the keepalive from an edge
+  without a payload change.
 
 E4's stream moves do not depend on this.
 
 **E2: what is built, and what is left.** On the host, `dispatch_typed` resolves the connection's
 netid once and hands it to the handler as `XrrUp::sender`; a connection with no player record is
-dropped before any handler runs. The per-handler resolutions are gone. Left: a sender the
-*payload* claims. Fifteen handlers still act on it without comparing it to `up.sender` —
-`host_give_item`, `host_npc_killed`, `handle_peer_character_select`, and the handlers of
-`PLAYER_STATE`, `PLAYER_EQUIPPED`, `PLAYER_DIED`, `PLAYER_GRENADE_THROW`, `PEER_ANIM`,
-`ACTOR_SHOTS`, `WPN_STATE_EDGE`, `CORPSE_DRAG`, `PEER_DESTROYABLE_HIT`, `PEER_HELI_HIT`,
-`DETECTOR_BEEP` and `PLAYER_TAG` — while five messages are checked with `xrr_sent_by`
-(`player/xrr_player_manager.cpp`). An unmodified client always writes its own netid, so this is
-hardening, not a live defect: a handler reads `up.sender`, or the check runs before it.
+dropped before any handler runs. The per-handler resolutions are gone.
+
+**E2: the payload-claimed sender — built and run.** A netid the *payload* names as its
+sender is a claim; the connection is the truth. Every up handler that acts on one refuses the
+message unless it equals `up.sender`, with one `xrr_sent_by` line (`player/xrr_player_manager.cpp`)
+after the read and before the first apply or relay, so a forged raw relay is neither applied nor
+forwarded. There is no central check: the claim sits at offset 0 in most types and behind a
+sub-op byte in the rest. The one read ahead of the handlers, the `PLAYER_STATE` coalescer in
+`XrrRpcDispatcher::dispatch_pending`, keeps the newest sample per payload netid; on the host a sample
+whose netid is not its connection's player stays out of it and is dispatched to be refused, so a
+forgery with a newer seq cannot drop that player's real sample. Not run †: the forgery has to
+land in the same frame as the real sample. Checked, by type:
+
+- `net/xrr_rpc_player_sync.cpp`: `handle_player_state` (`PLAYER_STATE`), `handle_player_equipped`
+  (`PLAYER_EQUIPPED`), `handle_player_grenade_throw` (`PLAYER_GRENADE_THROW`), `handle_player_died`
+  (`PLAYER_DIED`), `handle_peer_anim` (`PEER_ANIM`, read in the up handler since `apply_peer_anim`
+  is shared with the down side), `handle_actor_shots` (`ACTOR_SHOTS`), `handle_weapon_state_edge`
+  (`WPN_STATE_EDGE`), `handle_player_tag` (`PLAYER_TAG`, the owner peeked ahead of the shared
+  `xrr_tag_apply_wire`; owner 0, the host's tag, is refused from a peer).
+- `net/xrr_rpc_alife.cpp` `host_npc_killed` (`PEER_NPC_KILLED`); `net/xrr_rpc_join.cpp`
+  `handle_peer_character_select` (`PEER_CHARACTER_SELECT`); `sync/xrr_artifact_sync.cpp`
+  `xrr_handle_detector_beep_up` (`DETECTOR_BEEP`); `sync/xrr_corpse_sync.cpp`
+  `xrr_handle_corpse_drag` (`CORPSE_DRAG`); `sync/xrr_destroyable_sync.cpp`
+  `xrr_handle_peer_destroyable_hit` (`PEER_DESTROYABLE_HIT`); `sync/xrr_heli_sync.cpp`
+  `xrr_handle_peer_heli_hit` (`PEER_HELI_HIT`); `sync/xrr_wounded.cpp` `xrr_wounded_handle_msg`
+  (`WOUNDED_STATE` enter and exit, beside the rescue request and result it already checked).
+- Checked before: `CLIENT_READY`, `PEER_NPC_HIT`, `PEER_NPC_USE`; `VEHICLE_SEAT` compares its
+  occupant itself, and `ID_LEASE_REFILL` logs a mismatch and uses `up.sender`.
+
+`host_give_item` (`net/xrr_net_rpc.cpp`) does not check: it reads the giver from `up.sender` and the
+giver's nick from `peer_nickname`, since the item leaves that avatar and the forward is rebuilt.
+Fields that name another player are left alone: hit, push, money, gift and script-event targets,
+the rescuer and rescue target, a seat occupant of 0. A peer does not check the host's copies.
+Four types carry a sender claim that selects nothing and stay unchecked: `PEER_ACTOR_HIT`
+(`xrr_handle_peer_actor_hit_up` forwards the attacker to the target, whose apply ignores it),
+`MONEY_TRANSFER` (the claimed netid and nick are forwarded to the target and shown there †; a
+refund goes to `up.conn`), `FORCED_TASK` (printed by Lua †) and `PLAYER_CHAT` (the netid is
+discarded and the nick shown †). The displayed nicks of money, chat and a forwarded gift are claims a netid check does
+not cover; the gift's is now the host's.
+The refusal logs `![xrRazom] <type> refused: names <claimed>, sent by <real> (logged once per
+connection)`, once per connection and type name, so a forged stream does not log at its send rate.
+An unmodified client always writes its own netid, so this is hardening. It stops a connected peer
+naming another player; a netid forged at `HELLO` is not covered.
+
+Gate: `tools/xrr_test/tests/forged_sender.lua` (`.\test.ps1 -Test … -Peer`, also the last world of `base_pass`, since the once-per-connection
+log would hide a later test's refusal):
+the peer sends each checked type naming the host with `xrr_test_forge_sender`; the host logs one
+refusal per type, none of the "no avatar" / "no proxy" / "unknown peer" lines an apply naming the
+host would leave, and no refusal of the peer's own traffic. Run with host + one peer: each of the
+sixteen forged types was refused once and not applied, and the `base_pass` tests before it and a
+three-player run logged no refusal of a legitimate message. Not run †: that no forged copy is
+relayed, which needs a second peer forging, and forgery with three players.
 
 **E5: the epoch is an echo — decided.** The host stamps a world number into `LOAD_LEVEL` /
 `WORLD_CREATE`, and the peer echoes it in `CLIENT_READY` and `PEER_LIVE`; the host compares it
@@ -212,7 +371,7 @@ membership is implicit, so an unknown kind lands in no class and diverges silent
 |---|---|---|
 | **Host-owned** | Every entity that is not the peer's actor or its inventory; creatures' infos; the community matrix and personal (NPC ↔ player) goodwill; the essential pstor keys the host sends, less local task keys, a peer's own task fields and its own fetch roll; tasks; host-authored map spots; world fixtures' se data; the world clock | `host_owns` (`sync/xrr_entity_release.cpp`: a parent other than 0 and −1, a rows-owned or seed-owned parentless object, a host creature, squad or avatar), wrapped by `xrr_is_host_owned_entity(id)`; `xrr_is_host_creature_se`; for pstor, the host's send filter (`is_essential && !is_local_task_key`, `actor_pstor`), a replication filter rather than an ownership test, so no gate asks it (decided, [script authority gates §1](xrr_script_authority_gates.md#1-essential-pstor-keys)); `xrr_time_advance_blocked`. The matrix, personal goodwill and an NPC's infos other than `npcx_` have no peer-write gate (A1) |
 | **Player-owned** | The peer's actor and the items in it (leased ids); its own goodwill ("own" scope); its stats, condition and progress blobs; per-player pstor keys (`sync/xrr_peer_pstor.h`); se data of its own items; `ui_` and the `kLocalInfoPortions` names (`net/xrr_info_filter.cpp`) | `xrr_is_own_actor_or_item`; for goodwill, a target that is the local actor (`xrr_on_community_goodwill_written`), where `XrrOwnGoodwillScope` only routes the write own or shared; `xrr::infofilter::is_local`; the PeerDb key set |
-| **Shared by forwarding** | Community goodwill a peer's play changes ("shared" scope); actor info portions that are world facts; news | `xrr_on_community_goodwill_written` (`sync/xrr_relation_sync.cpp`) sends `PEER_GOODWILL` shared; `send_info_portion` (`net/xrr_rpc_join.cpp`) sends `JOIN_INFO_PORTIONS` through `route_any_to_any`. The peer sends up; the host applies to its own copy and fans out, so the host's copy is the one that counts. The two kinds fan out differently. Shared goodwill rides the write hook on the host's actor (`host_on_actor_goodwill` → `share_with_peers`, to every peer including the sender, as `RELATION_SYNC`); the hook serves the host's own writes too, so `xrr_handle_peer_goodwill` holds no relay. An info is re-sent per name after `InfoPortionApplyScope` closes in `handle_info_portion_payload`, filtered by `is_local`, to every peer but the originator; that one is a relay a row could declare, `HANDLER` because the host filters |
+| **Shared by forwarding** | Community goodwill a peer's play changes ("shared" scope); actor info portions that are world facts; news | `xrr_on_community_goodwill_written` (`sync/xrr_relation_sync.cpp`) sends `PEER_GOODWILL` shared; `send_info_portion` (`net/xrr_rpc_join.cpp`) sends `JOIN_INFO_PORTIONS` through `xrr_send_any`. The peer sends up; the host applies to its own copy and fans out, so the host's copy is the one that counts. The two kinds fan out differently. Shared goodwill rides the write hook on the host's actor (`host_on_actor_goodwill` → `share_with_peers`, to every peer including the sender, as `RELATION_SYNC`); the hook serves the host's own writes too, so `xrr_handle_peer_goodwill` holds no relay. An info is re-sent per name after `InfoPortionApplyScope` closes in `handle_info_portion_payload`, filtered by `is_local`, to every peer but the originator; that one is a relay a row could declare, `HANDLER` because the host filters |
 
 A player-owned write is made locally and replicated **up** as a fact (`PLAYER_STATE`, `ITEM_INTENT`
 add / remove / mutate, `PEER_GOODWILL` own, `PEER_PROGRESS`, the pstor and mdata ticks). A
@@ -328,7 +487,7 @@ or cheap.** Two kinds of `UP` row:
   and any local death that is not a script kill, since a peer's script kill of a host creature is
   refused (A1, built, not run in-game †). It stays (decided). `host_npc_killed`
   (`net/xrr_rpc_alife.cpp`) refuses an offline, dead or invulnerable victim with no log line, and
-  credits the avatar of the netid in the payload, one of E2's payload-claimed senders.
+  credits the avatar of the netid in the payload, which E2 checks against the connection.
 
 An intent takes one of two shapes. Most are **pessimistic**: the peer applies the change when the
 host's fact lands, as a client-server game does — a take, a gift, a drop, the save, load and
@@ -631,7 +790,8 @@ Two halves, one per language, both set from the sender E2 resolved and neither a
   site is identified today (`PEER_NPC_KILLED` resolves the avatar itself, and Stage 0 removed its
   `CurrentControlEntity` fallback), so the function is added with the first site that needs it,
   not before. The recipient rule above is a rule about sites, not a second scope.
-- **Lua.** Three Lua entries run under `XrrPlayerIdentityCall` (`call_with_player_identity`,
+- **Lua.** (As built, only the quicksave entry swaps; the use-intent and `__dlg:` entries were
+  dropped, with the evidence in [§6](#6-migration), step 2 of B.) Three Lua entries run under `XrrPlayerIdentityCall` (`call_with_player_identity`,
   `xrr_patch_common.script`: swaps `db.actor`, `AC_ID`, `level.actor_moving_state` and `IsStalker`)
   of the sender's avatar, applied once at each entry, not per handler: `OnWorldUseIntent` →
   `dispatch` (today verb handlers call `requester_avatar` by hand, five sites in four scripts), the
@@ -683,8 +843,8 @@ different questions, kept apart on purpose:
   raw packet, the Lua state) or an `XrrDown` on a peer, and passes it to the handler by reference.
   It is a parameter, not ambient state, so nothing is saved or restored: a handler that dispatches
   another message inline (`NPC_EDGE_BATCH`) and the three replays re-enter the dispatcher and get
-  a context of their own. The per-handler resolutions are gone; what is left of this question is
-  E2's payload-claimed sender.
+  a context of their own. The per-handler resolutions are gone, and a sender the payload claims
+  is checked against it (E2).
 - **"Is this write the host's apply, not a local one?"** is asked only by the `npcx_` setter gate
   of A1 and by the echo guards. It is *not* ambient: a death callback fired from inside a handler
   is the peer's own script writing and meets the script gates. So it stays per kind, six markers,
@@ -805,13 +965,15 @@ outlive a level change reconciles there. Domain by domain:
   does not survive. So the only stale task is one a peer carried through its own save across a
   level transition while the host ended it (or one the peer gave itself on its own accept,
   which stays optimistic under A2). Two windows lose that verdict †. The host sends `FORCED_TASK` and
-  `QUEST_REWARD` to Ready peers only (`send_up_or_fanout` and `send_rpc_all`,
+  `QUEST_REWARD` to Ready peers only (`xrr_send_any` and `xrr_send`, both rows `READY`,
   `net/xrr_rpc_pda.cpp`), and a transitioning peer is not Ready from `clear_ready` until its
-  `CLIENT_READY`. And on the peer the `LOAD_LEVEL` drop discards every queued message outside
-  `is_world_family` (`net/xrr_net_rpc.cpp`), which holds only item and world-object types. The
-  fix delivers the verdict; it does not reconstruct it. Both types are world-scoped under E1's
-  level-or-world mark, so this fix is one instance of that rule and lands with it: a reach that
-  includes a peer holding a world, and survival of the `LOAD_LEVEL` drop. World reach also
+  `CLIENT_READY`. And on the peer the `LOAD_LEVEL` drop discards every queued message whose row is
+  scoped `LEVEL`. The fix delivers the verdict; it does not reconstruct it. The drop half is
+  built: `FORCED_TASK` and `QUEST_REWARD` are scoped `WORLD`, so a verdict or reward queued ahead
+  of the peer's cross-level `LOAD_LEVEL` survives it †. Still to build: a reach that includes a
+  peer holding a world. A surviving reward's items and effects apply; its money, rank and
+  reputation are overwritten by the restore until the host banks its credit
+  ([§2](#2-the-envelope-f1), [§8](#8-open-questions) item 2). World reach also
   covers a first joiner and a same-level reloader from the cut on (`subscribe_world` in
   `xrr_level_send_world_create`); a reward item created before that peer's `CLIENT_READY` takes
   the known gap "an `ADD` recorded before `CLIENT_READY` is recorded without a promote" †.
@@ -820,7 +982,7 @@ outlive a level change reconciles there. Domain by domain:
   verdict record on the host and no terminal step in the bulk. A transitioning peer is
   world-reachable (`XrrPlayerManager::is_world_reachable`: `clear_ready` moves only the stage),
   and the cost is the one every world fact has: a failed send to such a peer closes its
-  connection (`send_rpc_world_to_conn`). Residue: a verdict received but
+  connection (`xrr_send_world_to_conn`). Residue: a verdict received but
   not yet consumed when the peer's autosave is written comes back as a task in progress,
   because `forced_status` is not saved †. `xrr_local_tasks` are out of scope.
 - **Companion infos: to change.** `XrrNpcInfoSync::handle` (`sync/xrr_npc_info_sync.cpp`) clears
@@ -1175,7 +1337,12 @@ refactors that make those steps one-line changes, and each is listed under the s
 3. Track D step 2: rows stop being dropped on a deadline, the condition C4 rests on. Built, not
    run in-game †.
 4. Track C.
-5. Track B's send step: sends by role, the `reach` column, the level-or-world mark.
+5. Track B's send step: sends by role, the `reach` column, the level-or-world mark. The sends
+   and the column are built, not run in-game †. The reach of the fourteen split types is built and
+   run with host + one and host + two peers; nine types' join window is not run †
+   ([§2](#2-the-envelope-f1)). The mark, the payload-claimed sender checks and the quicksave
+   identity entry are built and run by their scripted tests (B); the use-intent and `__dlg:`
+   identity entries are not built ([§8](#8-open-questions)).
 6. Track G's pollers, which need the sends' `bool` return, and track F.
 7. The routed drop.
 8. Track H.
@@ -1185,8 +1352,8 @@ refused buy takes the money, a refused level request locks the other players for
 are not the only proven losses: [§6.1](#61-the-gaps-behind-each-track)'s live column had D
 dropping rows on a deadline and G losing NPC weapon state with one packet, which is why G's
 streams and D's park come next. Steps 1, 2 and 3 owe their in-game gates, listed under tracks E,
-G and D. G's pollers need the `bool` return that lands with B's send step,
-and F's task fix reads the level-or-world mark, so both wait for step 5. The routed drop is the
+G and D. G's pollers need the `bool` return of B's sends, which is built, and F's task fix
+reads the level-or-world mark, which is built too, so F can start. The routed drop is the
 riskiest change in the design and fixes a rare case, so it comes late. B's other leftovers go
 with the track that needs them.
 
@@ -1208,8 +1375,9 @@ notice. So the tracks are ranked by the gaps proven in the code, in
 regular, so the relay and attribution steps and the "3p" gates are not rare-case work.
 
 A and the first half of B are built, so every remaining track can start; D never depended on
-either. E, G and D are built in part (steps 1, 2 and 3). Two edges are left, both on B's unbuilt send step: G's pollers need the sends' `bool`
-return, and F's task step needs the level-or-world mark.
+either. E, G and D are built in part (steps 1, 2 and 3). The sends' `bool` return is built, so
+G's pollers can start; F's task step needed the level-or-world mark, which is built, and still
+needs the world reach of its two types (C2).
 
 ```mermaid
 flowchart LR
@@ -1226,8 +1394,7 @@ flowchart LR
     B --> E
     B --> G
     B --> H
-    B -.->|send step| F
-    B -.->|send step for the pollers| G
+    B -.->|level-or-world mark| F
 ```
 
 **A — Stage 0 fixes. Built.** Semantics §3: the `PLAYER_DIED` relay is reliable
@@ -1237,21 +1404,50 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
 **B — Envelope and sender. Built in part.**
 1. Built: the `dir` column, hashed, and the switches cut by direction, so a message arriving
    against its direction has no case and is dropped. Owed: the 3p run with the "no case for
-   this role" line silent. Not built, one commit each (E1): the sends overloaded on the role
-   with the tidy of the primitives (gate: the RPC-out stats per type unchanged from a baseline
-   run), then the `reach` column, one of the fourteen mismatched types per commit (gate, 3p: a
-   joining peer gets the host's own copy and a relayed copy of the type under the same rule),
-   then the level-or-world mark that replaces `is_world_family` (gate: on a peer crossing a
-   level, a world-scoped message the host sends during the peer's load is applied after it).
+   this role" line silent. Built, not run in-game †: the sends overloaded on the role with the
+   tidy of the primitives, and the `reach` column holding each type's fan-out reach as it was
+   (E1). Owed: the RPC-out stats per type unchanged from a baseline run. Built:
+   `PLAYER_STATE`'s, `PLAYER_DIED`'s, `PEER_ANIM`'s, `ACTOR_SHOTS`'s, `WPN_STATE_EDGE`'s,
+   `PLAYER_GRENADE_THROW`'s, `WOUNDED_STATE`'s, `VEHICLE_STATE`'s, `MOUNTED_GUN_STATE`'s and
+   `DETECTOR_BEEP`'s relays reading their row's `READY`, and `PLAYER_CHAT`'s, `PLAYER_TAG`'s and
+   `PLAYER_EQUIPPED`'s rows and relays all `CONNECTED`, and `INTERACT`'s both `WORLD`. The 3p
+   gate, a joining peer getting the host's own copy and a relayed copy under the same rule, is run
+   for `PLAYER_CHAT`, `INTERACT`, `PEER_ANIM`, `PLAYER_TAG` and `PLAYER_EQUIPPED`
+   (`tools/xrr_test/tests/reach_unification_3p.lua`); the other nine types' join window is not run †. Built and run: the level-or-world mark, the
+   `scope` column. Gate: on a peer crossing a level, a `WORLD`-scoped message the host sent before
+   the peer's `LOAD_LEVEL` and still queued when it ran is applied on the new level, and a
+   `LEVEL`-scoped one queued the same way is named in the peer's `dropped … messages that preceded
+   LOAD_LEVEL` line; messages the host sends after its `LOAD_LEVEL` are not affected. Run with host
+   + one peer, Zaton → Jupiter: `tools/xrr_test/tests/scope_survives_transition.lua`. The peer holds
+   its non-join-flow dispatch (`xrr_test_hold_dispatch`) so the host's sends are queued when
+   `LOAD_LEVEL` arrives. `CONTAINER_READY` was dropped; `FORCED_TASK`, `MAP_SPOT_DELTA`,
+   `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `ITEM_SPAWN` were kept, and on Jupiter the verdict
+   applied after the hold's release, the stash mark was removed and the new squad was in the
+   peer's registry; every dropped type was a `LEVEL` row, and no no-case or malformed line
+   appeared. `QUEST_REWARD` is in the same test (kept, applied after the peer's
+   `set_game_loaded(true)` on Jupiter, its reward item arriving once), not yet run †. Not run †: a real task ending on the peer from a surviving verdict (the test's verdict
+   names a task nobody holds), the achievement's reward path, the `FORCED_TASK` host-reload hazard,
+   the surviving `STASH_REMOVE` backpack return, and the other `WORLD` rows across a transition.
 2. Built: the dispatcher's context (`XrrUp` / `XrrDown`), which replaced the per-handler sender
-   resolutions. Left, each its own commit:
-   - the payload-claimed sender in fifteen handlers (E2): read `up.sender`, or check it before
-     the handler. Gate: every `xrr_sent_by` verdict unchanged from a baseline; a hand-built
-     message naming another player's netid is refused.
-   - the three Lua identity entries (A5), each removing the per-verb calls and the
-     `_G.xrr_quest_accept_conn` global it replaces. Gate, 3p: peer B's use-intent on an NPC
-     credits B, not A or the host; a `__dlg:` quest effect lands on B's avatar; B saves in a
-     campfire world with the host away; a transfer to the host still credits the host.
+   resolutions. Built and run: the payload-claimed sender (E2), checked with `xrr_sent_by` in
+   fifteen more handlers (sixteen call sites, `WOUNDED_STATE` holding two) and read from
+   `up.sender` in `host_give_item`. Run with host + one peer: `forged_sender.lua`, the last test
+   of `base_pass`, refused each of the sixteen forged types once and applied none; the suite's
+   tests before it and a three-player run logged no refusal of a legitimate message. Not run †:
+   that no forged copy is relayed (needs a second peer forging), forgery with three players, the
+   `PLAYER_STATE` coalescer guard. Left, each its own commit:
+   - the Lua identity entries (A5). Built and run: the quicksave entry, the requester's identity
+     around the `on_before_save_input` callback alone in `OnPeerQuicksaveRequest`.
+     `peer_save_gate_identity.lua` (host + one peer): the host's save gate saw the requesting peer's
+     avatar as `db.actor` and `AC_ID`, and the host's actor again afterwards. Not run †: the
+     no-avatar fallback, a real campfire-mode refusal. Not built, on what
+     the code showed: the use-intent entry, because a swap around every verb in `dispatch` changes
+     nothing for most verbs and breaks `gso:corpse_stash` (GAMMA's `treasure_manager` keeps the
+     rare-stash counter in the host actor's pstor), so the verbs that need the requester keep
+     opening the identity themselves ([peer_world_actions.md](../../guides/peer_world_actions.md#decisions-that-stand));
+     the `__dlg:` entry, because its one `db.actor` row, the ISG psi helmet, credits the host on
+     purpose ([quest_task_sync.md](../../guides/quest_task_sync.md)). `_G.xrr_quest_accept_conn`
+     stays: its readers need the connection, not an identity.
    - `xrr_acting_player()` only with the first engine-side site that needs it (A5).
 
 `PACKED` enters wherever the GAMMA join measurement says, after B.
@@ -1385,12 +1581,12 @@ players' fade lifts and the host's next transition announces itself; a refused
 `wpo:replace_part` keeps the part; 3p: two peers' concurrent requests of one type each resolve to
 their own requester.
 
-**F — Snapshot domains.** Two steps. Tasks need B's send step, which lands the level-or-world mark.
+**F — Snapshot domains.** Two steps. Tasks need B's send step, whose level-or-world mark is built.
 1. Per domain, one commit (C1, C2). The companion infos: the clear strips the flag from online
-   mirrors; no dependency. Tasks: `FORCED_TASK` and `QUEST_REWARD` are world-scoped under E1's
-   mark, so they reach a peer that holds a world and survive its `LOAD_LEVEL` drop, and a
-   verdict sent during the peer's load is applied after it; this commit checks that one instance
-   of the rule. Role and sterrain spots are out: no stale one survives a world rebuild (C2). Stash spots reconcile at a transition, once a stash spot is shown to
+   mirrors; no dependency. Tasks: `FORCED_TASK` and `QUEST_REWARD` are scoped `WORLD`, so a verdict
+   or reward queued ahead of the peer's `LOAD_LEVEL` survives the drop †; this commit gives both a
+   reach that includes a peer holding a world, so one sent during the peer's load reaches it and is
+   applied after it. A reward's money waits for the host banking its credit ([§8](#8-open-questions) item 2). Role and sterrain spots are out: no stale one survives a world rebuild (C2). Stash spots reconcile at a transition, once a stash spot is shown to
    survive the peer's own level change. Two lifetimes are corrected here, each its own commit and each only once its defect is
    reproduced: the role spots' `tracked` set and the stash's parked adds end with the world, not
    the session.
@@ -1482,8 +1678,8 @@ the entries this design first cited had been closed a week before it was written
 
 | Track | Live | Unseen | Closed, obsolete or narrow |
 |---|---|---|---|
-| **B** leftovers | fifteen handlers act on a payload-claimed sender (hardening, E2); `PLAYER_CHAT` goes to Ready peers from the host (`xrr_chat_send`) and to Connected peers by relay (`handle_player_chat`), and twelve more relayed player types and `DETECTOR_BEEP` have the same split (E1) | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none |
-| **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); a delegated dialog credits the host; the faction-change fee is charged to the host; the host's save gate tests the host's actor. Accepted, no gate (§7): a peer's write to the relation matrix, live under `dynamic_relations` (`game_relations.online_npc_on_death`) and bounded by the snapshot at every `CLIENT_READY`; a peer's personal-goodwill write, which the host never learns; NPC infos other than `npcx_` written locally | — | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1) |
+| **B** leftovers | — | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none. Built and run (`forged_sender.lua`): the fifteen handlers and the give that acted on a payload-claimed sender, now checked (hardening, E2) |
+| **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); a delegated dialog credits the host; the faction-change fee is charged to the host. Accepted, no gate (§7): a peer's write to the relation matrix, live under `dynamic_relations` (`game_relations.online_npc_on_death`) and bounded by the snapshot at every `CLIENT_READY`; a peer's personal-goodwill write, which the host never learns; NPC infos other than `npcx_` written locally | — | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1). Built and run (`peer_save_gate_identity.lua`): the host's save gate, which tested the host's actor, now tests the requester's avatar (A5's quicksave entry) |
 | **D** | no flags in the cut or in creature rows (the pin; an attach made before a join, never seen in play †) | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed |
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, the "transfer to the ground failed" branch of a drop, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
 | **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | the pstor baseline missing a key the peer failed to apply | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world |
@@ -1676,9 +1872,9 @@ save, load or level request.
   (`net/xrr_net_handshake.cpp`). And the gate cannot widen alone: outside its own apply it would
   also refuse `setup_known_info`'s `give_info_portion` on the mirror, stripping the very flags the
   peer derives.
-- **Reach set at the relay call sites only.** `relay_raw_reliable_except` already takes a reach,
-  so passing it at each call site gives the relays the same behaviour with no column. Considered;
-  the column is kept so that the host's own fan-out and the relay of a type read one value (E1).
+- **Reach set at the relay call sites only.** Passing a reach at each `xrr_relay` call site gives
+  the relays the same behaviour with no column. Considered; the column is kept so that the host's
+  own fan-out and the relay of a type read one value, and the relays take no reach (E1).
 - **A `relay` column that one row can honour.** Only `INTERACT`'s relay is unconditional,
   byte-identical and order-neutral; a column the dispatcher enforces for one type and twenty
   handlers ignore is worse than none (§2).
@@ -1705,7 +1901,8 @@ save, load or level request.
 ## 8. Open questions
 
 Every decision this design had open is settled, and each is marked **decided** or **withdrawn**
-where its rule is stated: the sends, the `reach` column and the level-or-world mark (E1), the
+where its rule is stated: the sends, the `reach` column and the level-or-world mark (E1, both
+built), the
 echoed epoch (E5), the world change as the answer, with the existing answers kept and no new
 refusal message beyond a refused save, load or level request (A2), the routed drop and the
 put-back for a put and a sell (A2), the trade money moved at the click and settled per item (A2),
@@ -1718,9 +1915,40 @@ the record fields (track D) and the order of the steps (§6). What is left:
    and all.spawn were not searched for another NPC-info family or a document that carries a flag;
    which GAMMA mod folders are enabled was not checked; and that a corpse mirror's binder never
    loads (`loaded` stays false), so `setup_known_info` runs, was read, not run.
-2. **The reach of the fourteen types and the level-or-world mark (E1).** Each of the fourteen
-   needs its value chosen, `CONNECTED` for both the host's send and the relay or `READY` for
-   both; each host → peer type needs its mark. Chosen per type in B's send step.
+2. **The reach of the fourteen types and the level-or-world mark (E1) — decided.** One reach value
+   per type, for the host's send and the relay alike:
+   - `READY`: `PLAYER_STATE`, `PLAYER_DIED`, `ACTOR_SHOTS`, `WPN_STATE_EDGE`,
+     `PLAYER_GRENADE_THROW` (the relay keeps reaching the thrower), `WOUNDED_STATE`, `PEER_ANIM`,
+     `DETECTOR_BEEP`, `VEHICLE_STATE`, `MOUNTED_GUN_STATE`. Before Ready there is no avatar to
+     apply them to, and the join bulk and the per-type seeds cover the state.
+   - `CONNECTED`: `PLAYER_CHAT`, `PLAYER_TAG`, `PLAYER_EQUIPPED`. Nothing seeds chat or tags, so
+     a loading peer applies them at its first live frame. Only the host's gear is seeded
+     (`host_seed_equipped`); a gear change from anyone is parked per netid until the avatar
+     spawns (`defer_player_equipped`), so it is not lost.
+   - `WORLD`: `INTERACT`, as `LOGIC_SECTION`. Campfires are seeded at `CLIENT_READY`, buttons are
+     not, so a press after the rows cut is replayed at the joiner's first live frame. Low
+     confidence: `READY` would be the pick if a late `try_switch` on a peer turned out to run
+     condlist effects that are not idempotent.
+
+   `ITEM_STATE` keeps its per-object narrowing at its one site. Every row carries its mark, the
+   `scope` column ([§2](#2-the-envelope-f1)). Left open by it, not built:
+   - **Host banking of a credit.** `QUEST_REWARD`'s money and `@effect` rank and reputation, a
+     `MONEY_TRANSFER` credit, `STAT_INCREMENT`'s counts and deltas, and an achievement's reward
+     money are overwritten when they land between a peer's actor spawn and its
+     `restore_peer_session_state`, which sets money, rank, reputation and stats absolutely from
+     PeerDb. A survivor of the drop lands exactly there. `QUEST_REWARD` and `ACHIEVEMENT_EARNED`
+     are `WORLD` anyway, for the items, effects and reward path the restore does not carry;
+     `MONEY_TRANSFER` and `STAT_INCREMENT` carry nothing else and stay `LEVEL`. The existing
+     model is `forward_progress_delta`'s bank-before-send: the host adds the credit to the peer's
+     PeerDb record before sending it, so the restore re-seeds it. Once a type banks, its credit
+     survives the transition too.
+   - **The reach window of the new `WORLD` rows.** `FORCED_TASK`, `MAP_SPOT_DELTA`,
+     `ACHIEVEMENT_EARNED` and `QUEST_REWARD` reach `READY`, so what the host sends from a peer's `clear_ready` to its
+     `CLIENT_READY` still skips it (C2 for the verdict); `SQUAD_REGISTRY`'s catch-up repairs it.
+   - **`HOST_FACTION_SET`** is lost in both windows: a late apply would need the peer to report
+     the change after `DISGUISE_RESTORE` arms its reporter, not seed it as the joined faction.
+   - **A transfer gift (`ITEM_INTENT` `GIVE`) in flight at a level change** is lost: the host
+     already moved the item into the recipient's avatar, which its own level change does not save.
 3. **Unread around the item ops and the intents** †:
    - a routed death drop against the host avatar's own death handling, and the three reject
      senders the drop's hook has no verdict for: `CFlare::OnAnimationEnd`, the reject
@@ -1806,6 +2034,14 @@ the record fields (track D) and the order of the steps (§6). What is left:
      peer already holds among them, so a key the host deleted survives; S3 step a closes it (decided,
      not built). The item-parts resync queue is keyed by id alone, so a mark left by an id's
      previous tenant may fire on the new one (not verified).
+8. **The two A5 identity entries not built — open decisions.** Of A5's three Lua entries only the
+   quicksave entry is built ([§6](#6-migration), step 2 of B).
+   - **The use-intent entry.** A swap around every verb in `dispatch` changes nothing for most
+     verbs and breaks `gso:corpse_stash`, whose rare-stash counter GAMMA's `treasure_manager` keeps
+     in the host actor's pstor; the verbs that need the requester open the identity themselves.
+     Open: whether any verb still needs an entry-level swap.
+   - **The `__dlg:` entry.** Its one `db.actor` row, the ISG psi helmet, credits the host on
+     purpose. Open: whether any other `__dlg:` effect needs the requester.
 
 **Claims a decision rests on, and the cheapest check.** Each was read, not run.
 
@@ -1826,7 +2062,7 @@ Confirmed in the code and assigned to a track, none seen in play †: `ARTIFACT_
 ## 9. The resulting system in diagrams
 
 The target system after every step of §6, in Mermaid. Names are the doc's; the ones that exist
-today are the dispatcher and its context, the `dir` column, the create and release gates, the
+today are the dispatcher and its context, the `dir` and `reach` columns, the sends, the create and release gates, the
 apply markers, the classifiers, the records and the snapshot emitters, and the rest is proposed. Each diagram names
 the rules it draws.
 
@@ -1841,7 +2077,7 @@ classDiagram
         name
         jf
         dir  UP / DOWN / ANY
-        reach  READY / WORLD / CONNECTED / PER_OBJECT
+        reach  READY / WORLD / CONNECTED / NONE
         scope  LEVEL / WORLD, if the mark is a column
     }
     class XrrRpcDispatcher {
@@ -1865,9 +2101,12 @@ classDiagram
         <<free functions overloaded on the role, E1>>
         xrr_send(peer, type, payload)  up to the host
         xrr_send(host, type, payload)  fan-out, reach from the row
+        xrr_send_except(host, exclude, type, payload)
         xrr_send_to(host, netid, type, payload)
-        xrr_send_any(type, payload)  role-agnostic sites
-        each with an unreliable twin
+        xrr_send_to_conn(conn, type, payload)  join bulk, rows cut
+        xrr_send_any(type, payload, originator)  role-agnostic sites
+        xrr_relay(host, exclude, raw)  reach from the packet's row
+        reliable and unreliable by name
     }
     class EngineGates {
         <<bridge area headers, A1>>

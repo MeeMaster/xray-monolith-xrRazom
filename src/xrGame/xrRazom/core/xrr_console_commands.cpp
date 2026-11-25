@@ -99,6 +99,22 @@ public:
     virtual void Save(IWriter*) {}
 };
 
+class CCC_XrrTestForgeSender : public IConsole_Command
+{
+public:
+    CCC_XrrTestForgeSender(LPCSTR name) : IConsole_Command(name) {};
+    virtual void Execute(LPCSTR args) { xrr_test_forge_sender_cmd(args); }
+    virtual void Save(IWriter*) {}
+};
+
+class CCC_XrrTestHoldDispatch : public IConsole_Command
+{
+public:
+    CCC_XrrTestHoldDispatch(LPCSTR name) : IConsole_Command(name) {};
+    virtual void Execute(LPCSTR args) { xrr_test_hold_dispatch_cmd(args); }
+    virtual void Save(IWriter*) {}
+};
+
 class CCC_XrrPlayerName : public CCC_String
 {
 public:
@@ -181,5 +197,7 @@ void xrr_register_console_commands()
         CMD2(CCC_XrrTestReserveId, "xrr_test_reserve_id", true);
         CMD2(CCC_XrrTestReserveId, "xrr_test_free_id", false);
         CMD1(CCC_XrrTestHoldHello, "xrr_test_hold_hello");
+        CMD1(CCC_XrrTestForgeSender, "xrr_test_forge_sender");
+        CMD1(CCC_XrrTestHoldDispatch, "xrr_test_hold_dispatch");
     }
 }

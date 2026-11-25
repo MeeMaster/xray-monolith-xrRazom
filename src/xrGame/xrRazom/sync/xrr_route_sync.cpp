@@ -1,8 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_route_sync.h"
-#include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -56,7 +55,7 @@ void emit_join_bulk(HSteamNetConnection conn, u64 netid, lua_State* L)
     }
     lua_pop(L, 2);                                 // pop routes + result table
 
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_ROUTES, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::JOIN_ROUTES, writer.buf);
     Msg("[xrRazom] SyncJoinRoutes: opened=%d, %d route(s) -> peer %llu",
         opened ? 1 : 0, count, netid);
 }
@@ -86,7 +85,7 @@ void handle_join_bulk(XrrReader& rd, lua_State* L)
             opened ? 1 : 0, count);
 }
 
-void send_opened(XrrNetManager* mgr, pcstr map1, pcstr map2, bool no_msg, HSteamNetConnection originator)
+void send_opened(pcstr map1, pcstr map2, bool no_msg, HSteamNetConnection originator)
 {
     if (!map1 || !*map1 || !map2 || !*map2) return;
     XrrWriter writer;
@@ -94,7 +93,7 @@ void send_opened(XrrNetManager* mgr, pcstr map1, pcstr map2, bool no_msg, HSteam
     writer.w_str(map1);
     writer.w_str(map2);
     writer.w_bool(no_msg);
-    mgr->route_any_to_any(XrrMsgType::ROUTE_OPENED, writer.buf, originator);
+    xrr_send_any(XrrMsgType::ROUTE_OPENED, writer.buf, originator);
 }
 
 // XrrStrView points into the inbound packet: valid for this frame only.
@@ -132,7 +131,7 @@ void handle_opened(XrrUp& up)
         char map1[64], map2[64];
         xrr_copy_strview(map1, pr.first);
         xrr_copy_strview(map2, pr.second);
-        send_opened(&up.host.net, map1, map2, pr.no_msg, up.conn);
+        send_opened(map1, map2, pr.no_msg, up.conn);
     }
 
     Msg("[xrRazom] RouteOpened: applied %u route(s) (host=%d sender=%u)",

@@ -336,7 +336,7 @@ tick list runs every live frame):
   (10 s) has passed, the id is re-armed, not sent. A running scalar ships at most every 10 s; a key,
   string or bool change ships at the next flush.
 - Batches of `{u16 id, str section, se blob field}`, each `u16 0xFFFD (XRR_SEED_SE_MUTATE), u16 n,
-  entries`, sent `send_rpc_world` (World reach). The crcs commit only after a successful send; on failure
+  entries`, sent as `WORLD_FIXTURE` (`xrr_send`, World reach). The crcs commit only after a successful send; on failure
   the ids go back into `se_dirty`, because the channel is edge-triggered and a write-once mod never
   writes again.
 - `xrr_world_seed_forget(id)` drops the dirty and last-sent state on every destroy path
@@ -614,7 +614,7 @@ copy is online. The queue is section-fingerprinted, and its deadline is 600 onli
 ground item on the world channel. The peer pins on the first tick with a shell, an offline copy takes
 the pose into its CSE, and a pinned item skips the 0.15 m anti-sink lift.
 
-`PHYS_IMPULSE` stays Ready (`send_rpc_all`, `sync/xrr_physics_sync.cpp`): it is transient, and replayed
+`PHYS_IMPULSE` stays Ready (its row's reach, `sync/xrr_physics_sync.cpp`): it is transient, and replayed
 late it would undo the row's pose.
 
 ## Loose bodies in motion: props and artefacts
@@ -1089,8 +1089,6 @@ path exists but has not been seen in-game.
   this peer's own actor and items, host creatures and avatars; it evicts a world static or an item parented
   to a mirror or avatar with the same `id collision, releasing the local squatter` line as a genuine
   peer-local mint.
-- **`CONTAINER_READY` is still listed in `is_world_family`,** although it goes only to the requester. This
-  is a harmless leftover.
 
 **Debris, helis and zones**
 - **A joiner sees no debris and no hull** from a break or a car explosion since the host's last save (a

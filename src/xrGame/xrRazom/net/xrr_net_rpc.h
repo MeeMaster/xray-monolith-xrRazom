@@ -9,13 +9,21 @@ struct lua_State;
 // Values follow table row order: an in-build contract, never persisted or seen by Lua.
 enum class XrrMsgType : u8
 {
-#define XRR_MSG(name, jf, dir, short_name) name,
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) name,
 #include "xrr_msg_table.h"
 #undef XRR_MSG
 };
 
 // A row's declared direction: UP = peer → host, DOWN = host → peer.
 enum class XrrDir : u8 { UP, DOWN, ANY };
+
+// Which peers a fan-out reaches. World adds peers holding a row-built world that
+// are not ready yet; Connected adds every peer still joining. None: a row the host
+// never fans out.
+enum class XrrReach : u8 { Ready, World, Connected, None };
+
+// The row's reach column.
+XrrReach xrr_msg_reach(XrrMsgType type);
 
 // Hash of the slot table's row order, carried in HELLO.
 u32 xrr_msg_table_fingerprint();
@@ -37,8 +45,16 @@ u32 xrr_msg_queue_wait_ms();
 
 // Drop every queued message that preceded the one being dispatched: the queue has no
 // level generation, so LOAD_LEVEL uses this to keep the old world's backlog out of the next.
-// keep_world: a ChangeLevel keeps its world, so the world-subscribed families survive.
+// keep_world: a ChangeLevel keeps its world, so the rows scoped WORLD survive.
 void xrr_msg_queue_drop_preceding(bool keep_world);
+
+// -xrr_test only, peer: "<TYPE> [netid]" sends a minimal TYPE to the host naming a sender that
+// is not this peer (default a bogus netid), for the host's xrr_sent_by refusal.
+void xrr_test_forge_sender_cmd(pcstr args);
+
+// -xrr_test only, peer: "<frames|0>" holds the non-join-flow dispatch, so what the host sends
+// stays queued until LOAD_LEVEL moves the drop watermark, the frame cap passes, or "0".
+void xrr_test_hold_dispatch_cmd(pcstr args);
 
 // Both queue ends currently run on the main thread; the mutex is kept for a poll-thread producer.
 class XrrRpcDispatcher

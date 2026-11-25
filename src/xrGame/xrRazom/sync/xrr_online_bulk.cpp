@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_online_bulk.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "xrr_pstor_serialize.h"
 #include "xrr_world_rows.h"
 #include "../ai/xrr_ai_flags.h"
@@ -187,11 +188,12 @@ void xrr_write_creature_online_entry(XrrWriter& writer, CSE_ALifeDynamicObject* 
     tail.write_tail(writer);
 }
 
-void OnlineBulkAccumulator::begin(u64 target_netid)
+void OnlineBulkAccumulator::begin(XrrHost& host, u64 target_netid)
 {
+    m_host = &host;
     m_writer = XrrWriter{};
     m_writer.w_u16(0);                         // count, patched on send
-    m_writer.w_u64(m_mgr.get_my_snetid());     // keys the host's player dummy on the peer
+    m_writer.w_u64(host.net.get_my_snetid());  // keys the host's player dummy on the peer
     m_target_netid = target_netid;
     m_count        = 0;
 }
@@ -199,7 +201,7 @@ void OnlineBulkAccumulator::begin(u64 target_netid)
 void OnlineBulkAccumulator::send_chunk(pcstr what)
 {
     pstor_patch_u16(m_writer.buf, 0, m_count);
-    m_mgr.send_rpc_to(m_target_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_writer.buf);
+    xrr_send_to(*m_host, m_target_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_writer.buf);
     Msg("[xrRazom] AlifeOnlineBulk%s: %u entities, %u B → peer %llu",
         what, m_count, u32(m_writer.buf.size()), m_target_netid);
 }
@@ -210,7 +212,7 @@ void OnlineBulkAccumulator::flush_if_full()
     send_chunk(" mid-flush");
     m_writer = XrrWriter{};
     m_writer.w_u16(0);
-    m_writer.w_u64(m_mgr.get_my_snetid());
+    m_writer.w_u64(m_host->net.get_my_snetid());
     m_count = 0;
 }
 
@@ -245,7 +247,7 @@ void OnlineBulkAccumulator::add_entry(const XrrWriter& entry)
         send_chunk(" mid-flush");
         m_writer = XrrWriter{};
         m_writer.w_u16(0);
-        m_writer.w_u64(m_mgr.get_my_snetid());
+        m_writer.w_u64(m_host->net.get_my_snetid());
         m_count = 0;
     }
     m_writer.buf.insert(m_writer.buf.end(), entry.buf.begin(), entry.buf.end());
@@ -262,6 +264,7 @@ void OnlineBulkAccumulator::flush()
 void OnlineBulkAccumulator::reset()
 {
     m_writer.buf.clear();
+    m_host           = nullptr;
     m_count          = 0;
     m_target_netid   = 0;
     m_inbound_source = 0;

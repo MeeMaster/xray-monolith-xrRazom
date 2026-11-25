@@ -6,6 +6,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_rpc_player_sync.h"
 #include "../player/xrr_prop.h"
@@ -171,12 +172,12 @@ void publish_own_edge(u8 sub, u8 code, u64 rescuer)
     if (XrrHost* host = xrr_host())
     {
         const xr_vector<u8> edge = own_edge(host->net, sub, code, rescuer);
-        if (!edge.empty()) host->net.send_rpc_all(XrrMsgType::WOUNDED_STATE, edge);
+        if (!edge.empty()) xrr_send(*host, XrrMsgType::WOUNDED_STATE, edge);
     }
     else if (XrrPeer* peer = xrr_peer())
     {
         const xr_vector<u8> edge = own_edge(peer->net, sub, code, rescuer);
-        if (!edge.empty()) peer->net.send_to_host_reliable(XrrMsgType::WOUNDED_STATE, edge);
+        if (!edge.empty()) xrr_send(*peer, XrrMsgType::WOUNDED_STATE, edge);
     }
 }
 
@@ -201,16 +202,15 @@ void note_rescue_requested(u64 target, pcstr medkit_sect)
 
 void send_rescue_request(XrrHost& host, u64 target, pcstr medkit_sect)
 {
-    host.net.send_rpc_to(target, XrrMsgType::WOUNDED_STATE,
-                         rescue_request_payload(host.net, target, medkit_sect));
+    xrr_send_to(host, target, XrrMsgType::WOUNDED_STATE,
+                rescue_request_payload(host.net, target, medkit_sect));
     note_rescue_requested(target, medkit_sect);
 }
 
 // The host's handler forwards on the addressee field.
 void send_rescue_request(XrrPeer& peer, u64 target, pcstr medkit_sect)
 {
-    peer.net.send_to_host_reliable(XrrMsgType::WOUNDED_STATE,
-                                   rescue_request_payload(peer.net, target, medkit_sect));
+    xrr_send(peer, XrrMsgType::WOUNDED_STATE, rescue_request_payload(peer.net, target, medkit_sect));
     note_rescue_requested(target, medkit_sect);
 }
 
@@ -655,7 +655,7 @@ static void forward_to(XrrHost& host, u64 netid, const xr_vector<u8>& raw)
 {
     xr_vector<u8> payload;
     payload.assign(raw.begin() + 1, raw.end());
-    host.net.send_rpc_to(netid, XrrMsgType::WOUNDED_STATE, payload);
+    xrr_send_to(host, netid, XrrMsgType::WOUNDED_STATE, payload);
 }
 
 void xrr_wounded_handle_msg(XrrUp& up)
@@ -672,7 +672,8 @@ void xrr_wounded_handle_msg(XrrUp& up)
         const u64 snetid = rd.r_u64();
         const u8  cause  = rd.r_u8();
         if (!rd.good()) return;
-        net.relay_raw_reliable_except(up.conn, up.raw);
+        if (!xrr_sent_by(up, snetid, "WOUNDED_STATE ENTER")) return;
+        xrr_relay(up.host, up.conn, up.raw);
         news_remote_enter(net, snetid, cause);
         return;
     }
@@ -682,7 +683,8 @@ void xrr_wounded_handle_msg(XrrUp& up)
         const u8  reason  = rd.r_u8();
         const u64 rescuer = rd.r_u64();
         if (!rd.good()) return;
-        net.relay_raw_reliable_except(up.conn, up.raw);
+        if (!xrr_sent_by(up, snetid, "WOUNDED_STATE EXIT")) return;
+        xrr_relay(up.host, up.conn, up.raw);
         news_remote_exit(net, snetid, reason, rescuer);
         return;
     }
@@ -699,7 +701,7 @@ void xrr_wounded_handle_msg(XrrUp& up)
         }
         const u8 granted = owner_grants_rescue();
         const xr_vector<u8> answer = rescue_result_payload(net, rescuer, granted, sect);
-        net.send_rpc_to(rescuer, XrrMsgType::WOUNDED_STATE, answer);
+        xrr_send_to(up.host, rescuer, XrrMsgType::WOUNDED_STATE, answer);
         owner_apply_rescue_answer(rescuer, granted, sect);
         return;
     }
@@ -758,7 +760,7 @@ void xrr_wounded_handle_msg(XrrDown& down)
         const u8 granted = owner_grants_rescue();
         const xr_vector<u8> answer = rescue_result_payload(net, rescuer, granted, sect);
         // Up to the host, which forwards on the addressee field.
-        net.send_to_host_reliable(XrrMsgType::WOUNDED_STATE, answer);
+        xrr_send(down.peer, XrrMsgType::WOUNDED_STATE, answer);
         owner_apply_rescue_answer(rescuer, granted, sect);
         return;
     }

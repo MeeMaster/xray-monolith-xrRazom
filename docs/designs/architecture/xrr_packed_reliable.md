@@ -84,8 +84,8 @@ Unreliable sends never wrap.
 `RPC-out` line keeps naming `AL_ONL_BULK`, not `PACKED`, and its byte column becomes wire bytes. A
 `PACKED` row in the same line records the raw total, so the ratio stays visible.
 
-**Relays bypass it.** `relay_raw_reliable_except` and `relay_player_state_to_all_except`
-(`net/xrr_net_manager.cpp`) forward the received packet through `XrrLink::send_raw`. That packet was
+**Relays bypass it.** `xrr_relay` and `xrr_relay_unreliable`
+(`net/xrr_send.cpp`) forward the received packet through `XrrLink::send_raw`. That packet was
 already unwrapped at enqueue, so a large relayed message goes out plain. Today no relayed type crosses
 4 KB. If one does, the relays should build their packet through the wrap function. Stage 1 of
 [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) moves the byte-copy relays into
@@ -97,7 +97,7 @@ The unwrap happens in `XrrRpcDispatcher::enqueue`, before the message enters the
 `XrrRawMessage::data` becomes `[inner_type][raw payload]`, as if the message had been sent plain;
 `recv_ms` and `seq` are unchanged. `enqueue` is where `data[0]` first matters, for the join-flow flag.
 Every later reader then sees the inner type with no change: `peek_boot_message`, `take_boot_cut`, the
-`LOAD_LEVEL` watermark and `is_world_family`, the `is_actor_state_msg` hold, `PLAYER_STATE`
+`LOAD_LEVEL` watermark and its scope lookup, the `is_actor_state_msg` hold, `PLAYER_STATE`
 coalescing, `ALIFE_NPC_STATE_BULK` thinning, `purge_type`, inbound RPC stats, and `dispatch_typed`.
 
 `enqueue` drops a `PACKED` message, with a `![xrRazom][RPC]` log line naming the sender connection,

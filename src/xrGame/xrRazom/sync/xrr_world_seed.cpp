@@ -7,7 +7,7 @@
 #include "xrr_creation_rows.h"
 #include "xrr_squad_rows.h"
 #include "../player/xrr_player_sync.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
@@ -259,7 +259,7 @@ namespace
             writer.w_u16(u16(staged_ids.size()));
             writer.buf.insert(writer.buf.end(), body.buf.begin(), body.buf.end());
             // A peer not yet cut gets the current blobs in its cut.
-            const bool sent = host.net.send_rpc_world(XrrMsgType::WORLD_FIXTURE, writer.buf);
+            const bool sent = xrr_send(host, XrrMsgType::WORLD_FIXTURE, writer.buf);
 
             if (sent)
             {

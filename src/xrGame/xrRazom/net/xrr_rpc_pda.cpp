@@ -4,6 +4,7 @@
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "xrr_rpc_pda.h"
+#include "xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_news_i18n.h"
@@ -68,14 +69,14 @@ static void write_task_pstor_family(XrrWriter& writer, pcstr task_id)
     lua_pop(L, 1);              // pstor table
 }
 
-void xrr_pda_send_task_update(XrrNetManager* mgr, pcstr task, u32 giver_id, u16 stage,
+void xrr_pda_send_task_update(XrrHost& host, pcstr task, u32 giver_id, u16 stage,
                               u32 target_id, pcstr title, pcstr descr)
 {
     if (XrrJoinSync::xrr_task_is_local(task)) return;
 
     const u32 anchor = XrrJoinSync::resolve_task_marker_anchor(target_id);
     XrrWriter writer;
-    writer.w_u64(mgr->get_my_snetid());
+    writer.w_u64(host.net.get_my_snetid());
     writer.w_str(task);
     writer.w_u32(giver_id);
     writer.w_u16(stage);
@@ -87,7 +88,7 @@ void xrr_pda_send_task_update(XrrNetManager* mgr, pcstr task, u32 giver_id, u16 
     writer.w_str(title ? title : "");
     writer.w_str(descr ? descr : "");
     write_task_pstor_family(writer, task);
-    mgr->send_rpc_all(XrrMsgType::TASK_UPDATE, writer.buf);
+    xrr_send(host, XrrMsgType::TASK_UPDATE, writer.buf);
 }
 
 static void handle_task_update(XrrDown& down)
@@ -119,7 +120,7 @@ static void handle_task_update(XrrDown& down)
     xrr_lua_call_safe(L, "OnPlayerTask", 14);
 }
 
-void xrr_pda_send_task_enemy_spot(XrrNetManager* mgr, pcstr task_id, bool show,
+void xrr_pda_send_task_enemy_spot(XrrHost& host, pcstr task_id, bool show,
                                   u32 squad_srv_id)
 {
     XrrWriter writer;
@@ -131,7 +132,7 @@ void xrr_pda_send_task_enemy_spot(XrrNetManager* mgr, pcstr task_id, bool show,
         writer.w_u32(anchor);
         XrrJoinSync::task_shadow_of(anchor).write(writer);
     }
-    mgr->send_rpc_all(XrrMsgType::TASK_ENEMY_SPOT, writer.buf);
+    xrr_send(host, XrrMsgType::TASK_ENEMY_SPOT, writer.buf);
 }
 
 static void handle_task_enemy_spot(XrrDown& down)
@@ -167,7 +168,7 @@ void xrr_pda_send_forced_task_state(XrrNetManager* mgr, pcstr task_id, u8 state)
     writer.w_u64(mgr->get_my_snetid());
     writer.w_str(task_id);
     writer.w_u8(state);
-    mgr->send_up_or_fanout(XrrMsgType::FORCED_TASK, writer.buf);
+    xrr_send_any(XrrMsgType::FORCED_TASK, writer.buf);
 }
 
 static void handle_forced_task(lua_State* L, XrrReader& rd)
@@ -353,24 +354,24 @@ static void handle_peer_stash_deploy(XrrUp& up)
 
 // Quest sync
 
-void xrr_pda_send_quest_list_request(XrrNetManager* mgr, u32 npc_host_id)
+void xrr_pda_send_quest_list_request(XrrPeer& peer, u32 npc_host_id)
 {
     XrrWriter writer;
     writer.w_u32(npc_host_id);
-    mgr->send_to_host_reliable(XrrMsgType::QUEST_LIST_REQUEST, writer.buf);
+    xrr_send(peer, XrrMsgType::QUEST_LIST_REQUEST, writer.buf);
 }
 
-void xrr_pda_send_quest_list_response(XrrNetManager* mgr, HSteamNetConnection conn,
+void xrr_pda_send_quest_list_response(HSteamNetConnection conn,
                                       u32 npc_host_id, const char* blob, size_t blob_len)
 {
     XrrWriter writer;
     writer.w_u32(npc_host_id);
     const auto* bytes = reinterpret_cast<const u8*>(blob);
     writer.buf.insert(writer.buf.end(), bytes, bytes + blob_len);
-    mgr->send_rpc_to_conn(conn, XrrMsgType::QUEST_LIST_RESPONSE, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::QUEST_LIST_RESPONSE, writer.buf);
 }
 
-void xrr_pda_send_quest_accept(XrrNetManager* mgr, pcstr task_id, u32 npc_host_id,
+void xrr_pda_send_quest_accept(XrrPeer& peer, pcstr task_id, u32 npc_host_id,
                                pcstr fetch_sec, u32 fetch_count)
 {
     // Pseudo-ids (__barrier_*, __companion_*) are never in the registry and pass.
@@ -381,17 +382,17 @@ void xrr_pda_send_quest_accept(XrrNetManager* mgr, pcstr task_id, u32 npc_host_i
     // The host adopts the peer-chosen fetch item so the shared journal agrees.
     writer.w_str(fetch_sec ? fetch_sec : "");
     writer.w_u32(fetch_count);
-    mgr->send_to_host_reliable(XrrMsgType::QUEST_ACCEPT, writer.buf);
+    xrr_send(peer, XrrMsgType::QUEST_ACCEPT, writer.buf);
 }
 
-void xrr_pda_send_quest_skip(XrrNetManager* mgr, u32 npc_host_id)
+void xrr_pda_send_quest_skip(XrrPeer& peer, u32 npc_host_id)
 {
     XrrWriter writer;
     writer.w_u32(npc_host_id);
-    mgr->send_to_host_reliable(XrrMsgType::QUEST_SKIP, writer.buf);
+    xrr_send(peer, XrrMsgType::QUEST_SKIP, writer.buf);
 }
 
-void xrr_pda_send_quest_reward(XrrNetManager* mgr, pcstr task_id, s32 money,
+void xrr_pda_send_quest_reward(XrrHost& host, pcstr task_id, s32 money,
                                pcstr items_blob)
 {
     if (XrrJoinSync::xrr_task_is_local(task_id)) return;
@@ -399,7 +400,7 @@ void xrr_pda_send_quest_reward(XrrNetManager* mgr, pcstr task_id, s32 money,
     writer.w_str(task_id);
     writer.w_s32(money);
     writer.w_str(items_blob);
-    mgr->send_rpc_all(XrrMsgType::QUEST_REWARD, writer.buf);
+    xrr_send(host, XrrMsgType::QUEST_REWARD, writer.buf);
 }
 
 static void handle_quest_list_request(XrrUp& up)
@@ -477,7 +478,7 @@ static void handle_quest_reward(XrrDown& down)
 
 // PDA statistics / rankings / NPC messages
 
-void xrr_pda_send_stat_increment(XrrNetManager* mgr, u64 target_netid, pcstr key,
+void xrr_pda_send_stat_increment(XrrHost& host, u64 target_netid, pcstr key,
                                  u8 count, s16 rank_delta, s16 rep_delta)
 {
     XrrWriter writer;
@@ -486,9 +487,9 @@ void xrr_pda_send_stat_increment(XrrNetManager* mgr, u64 target_netid, pcstr key
     writer.w_i16(rank_delta);
     writer.w_i16(rep_delta);
     if (target_netid == 0)
-        mgr->send_rpc_all(XrrMsgType::STAT_INCREMENT, writer.buf);
+        xrr_send(host, XrrMsgType::STAT_INCREMENT, writer.buf);
     else
-        mgr->send_rpc_to(target_netid, XrrMsgType::STAT_INCREMENT, writer.buf);
+        xrr_send_to(host, target_netid, XrrMsgType::STAT_INCREMENT, writer.buf);
 }
 
 static void handle_stat_increment(XrrDown& down)
@@ -506,37 +507,36 @@ static void handle_stat_increment(XrrDown& down)
     xrr_lua_call_safe(L, "OnStatIncrement", 4);
 }
 
-void xrr_pda_send_ranking_request(XrrNetManager* mgr, u32 actor_rank)
+void xrr_pda_send_ranking_request(XrrPeer& peer, u32 actor_rank)
 {
     XrrWriter writer;
     writer.w_u32(actor_rank);
-    mgr->send_to_host_reliable(XrrMsgType::RANKING_REQUEST, writer.buf);
+    xrr_send(peer, XrrMsgType::RANKING_REQUEST, writer.buf);
 }
 
-void xrr_pda_send_ranking_response(XrrNetManager* mgr, HSteamNetConnection conn,
-                                   const char* blob, size_t blob_len)
+void xrr_pda_send_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len)
 {
     XrrWriter writer;
     const auto* bytes = reinterpret_cast<const u8*>(blob);
     writer.buf.insert(writer.buf.end(), bytes, bytes + blob_len);
-    mgr->send_rpc_to_conn(conn, XrrMsgType::RANKING_RESPONSE, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::RANKING_RESPONSE, writer.buf);
 }
 
-void xrr_pda_send_stash_reveal(XrrNetManager* mgr, u32 box_id, pcstr spot_type, pcstr hint)
+void xrr_pda_send_stash_reveal(XrrPeer& peer, u32 box_id, pcstr spot_type, pcstr hint)
 {
     XrrWriter writer;
     writer.w_u32(box_id);
     writer.w_str(spot_type ? spot_type : "");
     writer.w_str(hint ? hint : "");
-    mgr->send_to_host_reliable(XrrMsgType::PDA_STASH_REVEAL, writer.buf);
+    xrr_send(peer, XrrMsgType::PDA_STASH_REVEAL, writer.buf);
 }
 
-void xrr_pda_send_rf_bind(XrrNetManager* mgr, const char* blob, size_t blob_len)
+void xrr_pda_send_rf_bind(XrrHost& host, const char* blob, size_t blob_len)
 {
     XrrWriter writer;
     const auto* bytes = reinterpret_cast<const u8*>(blob);
     writer.buf.insert(writer.buf.end(), bytes, bytes + blob_len);
-    mgr->send_rpc_all(XrrMsgType::RF_BIND, writer.buf);
+    xrr_send(host, XrrMsgType::RF_BIND, writer.buf);
 }
 
 static void handle_ranking_request(XrrUp& up)

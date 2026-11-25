@@ -5,7 +5,6 @@ struct lua_State;
 struct XrrReader;
 struct XrrUp;
 struct XrrDown;
-class  XrrNetManager;
 
 // Level-transition route accessibility. ui_sr_teleport needs the opened_routes
 // flag or the route's mlr pstor entry, both host-only state: JOIN_ROUTES sends
@@ -26,6 +25,6 @@ namespace XrrRouteSync
 
     // No re-entry guard needed: the Lua apply path calls the saved original
     // open_route, never the wrapper that sends this. `no_msg` keeps the receiver's news silent.
-    void send_opened(XrrNetManager* mgr, pcstr map1, pcstr map2, bool no_msg,
+    void send_opened(pcstr map1, pcstr map2, bool no_msg,
                      HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
 }

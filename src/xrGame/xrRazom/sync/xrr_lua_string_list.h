@@ -3,7 +3,7 @@
 // the same bytes as a run of XrrWriter::w_str.
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 
 // `collector` is a zero-arg Lua global returning a flat string array.
 // Returns the entries sent; 0 when nothing was sent.
@@ -31,7 +31,7 @@ inline int xrr_emit_lua_string_list(HSteamNetConnection conn, XrrMsgType type,
     }
     lua_pop(L, 1);  // result table
 
-    XrrRpcDispatcher::send_reliable(conn, type, writer.buf);
+    xrr_send_to_conn(conn, type, writer.buf);
     return count;
 }
 

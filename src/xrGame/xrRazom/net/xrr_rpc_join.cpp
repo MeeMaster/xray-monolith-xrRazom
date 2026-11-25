@@ -4,6 +4,7 @@
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "xrr_rpc_join.h"
+#include "xrr_send.h"
 #include "xrr_rpc_pda.h"
 #include "xrr_rpc_world.h"
 #include "xrr_info_filter.h"
@@ -235,9 +236,9 @@ static void xrr_infoportion_diag_event(pcstr name, bool inbound, bool is_disable
     }
 }
 
-// originator = Invalid means locally originated.
-// include_joining: a joiner's snapshot goes out at LOAD_LEVEL, and it holds these
-// in arrival order behind a union-give snapshot, so no delta may be dropped.
+// originator = Invalid means locally originated. The rows reach joining peers: a
+// joiner's snapshot goes out at LOAD_LEVEL, and it holds these in arrival order
+// behind a union-give snapshot, so no delta may be dropped.
 static void send_info_portion(XrrNetManager* mgr, pcstr name,
                               HSteamNetConnection originator = k_HSteamNetConnection_Invalid)
 {
@@ -250,8 +251,7 @@ static void send_info_portion(XrrNetManager* mgr, pcstr name,
     XrrWriter writer;
     writer.w_u16(1);
     writer.w_str(name);
-    mgr->route_any_to_any(XrrMsgType::JOIN_INFO_PORTIONS, writer.buf, originator,
-                          /*include_joining=*/true);
+    xrr_send_any(XrrMsgType::JOIN_INFO_PORTIONS, writer.buf, originator);
 }
 
 static void send_info_portion_disabled(XrrNetManager* mgr, pcstr name,
@@ -266,8 +266,7 @@ static void send_info_portion_disabled(XrrNetManager* mgr, pcstr name,
     XrrWriter writer;
     writer.w_u16(1);
     writer.w_str(name);
-    mgr->route_any_to_any(XrrMsgType::INFO_PORTION_DISABLE, writer.buf, originator,
-                          /*include_joining=*/true);
+    xrr_send_any(XrrMsgType::INFO_PORTION_DISABLE, writer.buf, originator);
 }
 
 static void xrr_on_actor_info_portion(const char* info_id)
@@ -770,11 +769,11 @@ static void handle_show_start(XrrDown& down)
     try_show_faction_ui(L);
 }
 
-void xrr_join_send_character_select(XrrNetManager* mgr, pcstr faction, u32 money,
+void xrr_join_send_character_select(XrrPeer& peer, pcstr faction, u32 money,
                                     const xr_vector<PeerInventoryItem>& items)
 {
     XrrWriter writer;
-    writer.w_u64(mgr->get_my_snetid());
+    writer.w_u64(peer.net.get_my_snetid());
     writer.w_str(faction ? faction : "stalker");
     writer.w_u32(money);
     writer.w_u16(static_cast<u16>(items.size()));
@@ -783,7 +782,7 @@ void xrr_join_send_character_select(XrrNetManager* mgr, pcstr faction, u32 money
         writer.w_str(it.section.c_str());
         writer.w_u16(it.count);
     }
-    mgr->send_to_host_reliable(XrrMsgType::PEER_CHARACTER_SELECT, writer.buf);
+    xrr_send(peer, XrrMsgType::PEER_CHARACTER_SELECT, writer.buf);
     Msg("[xrRazom] Sent PEER_CHARACTER_SELECT: faction=%s money=%u items=%u",
         faction ? faction : "stalker", money, (u32)items.size());
 }
@@ -798,6 +797,7 @@ static void handle_peer_character_select(XrrUp& up)
     XrrStrView faction = rd.r_str();
     u32        money   = rd.r_u32();
     u16        count   = rd.r_u16();
+    if (!xrr_sent_by(up, snetid, "PEER_CHARACTER_SELECT")) return;
 
     XrrNetManager* const mgr = &up.host.net;
 
@@ -859,7 +859,7 @@ static void handle_peer_character_select(XrrUp& up)
     u32 lvid = host_actor->ai_location().level_vertex_id();
     u32 gvid = static_cast<u32>(host_actor->ai_location().game_vertex_id());
 
-    if (!xrr_level_send_load_level(mgr, snetid, Level().name().c_str(), lvid, gvid,
+    if (!xrr_level_send_load_level(up.host, snetid, Level().name().c_str(), lvid, gvid,
                                    pos.x, pos.y, pos.z, host_actor->Orientation().yaw,
                                    pd.faction.c_str(),
                                    /*with_cut=*/true, &pd,
@@ -1053,7 +1053,7 @@ static void handle_client_ready(XrrUp& up)
                 const u32 hlvid = host_actor->ai_location().level_vertex_id();
                 const u32 hgvid = static_cast<u32>(host_actor->ai_location().game_vertex_id());
                 // No bundle, no seed: a cross-level ChangeLevel carries both across.
-                xrr_level_send_load_level(mgr, snetid, host_level, hlvid, hgvid,
+                xrr_level_send_load_level(up.host, snetid, host_level, hlvid, hgvid,
                                           hpos.x, hpos.y, hpos.z, host_actor->Orientation().yaw,
                                           rpd->faction.c_str(),
                                           /*with_cut=*/false, nullptr,
@@ -1080,7 +1080,7 @@ static void handle_client_ready(XrrUp& up)
         xrr::idspace::host_grant_lease(snetid, xrr::idspace::LEASE_INITIAL);
 
     // The ready set is cleared per level and alone gates the proxy spawn.
-    if (!mgr->get_player_manager()->sync_join_all(snetid, L))
+    if (!mgr->get_player_manager()->sync_join_all(up.host, snetid, L))
         return;
 
     // A ready peer reports its live world, even one the redirect limit left where it is.
@@ -1158,7 +1158,7 @@ static void handle_client_ready(XrrUp& up)
     }
 
     // Must follow both Phase B and the join emit above.
-    mgr->send_rpc_to(snetid, XrrMsgType::JOIN_BULK_COMPLETE, xr_vector<u8>{});
+    xrr_send_to(up.host, snetid, XrrMsgType::JOIN_BULK_COMPLETE, xr_vector<u8>{});
     Msg("[xrRazom] HOST: sent JOIN_BULK_COMPLETE to peer %llu", snetid);
 }
 
@@ -1238,21 +1238,21 @@ static void handle_join_torrid_zones(XrrDown& down)
         applied, count, queue_wait_ms);
 }
 
-void xrr_join_notify_transition_pending(XrrNetManager* mgr, HSteamNetConnection originator)
+void xrr_join_notify_transition_pending(HSteamNetConnection originator)
 {
     XrrWriter writer;
     writer.w_u8(XRR_TRANSITION_NOTICE_PENDING);
-    mgr->route_any_to_any(XrrMsgType::TRANSITION_PENDING, writer.buf, originator);
+    xrr_send_any(XrrMsgType::TRANSITION_PENDING, writer.buf, originator);
     // So on_host_level_change does not announce this transition a second time.
     xrr_host_transition().mark_notice_sent(originator);
 }
 
 // Leaves the latch to the caller, which consumed it to learn a notice went out.
-void xrr_join_notify_transition_cancel(XrrNetManager* mgr)
+void xrr_join_notify_transition_cancel(XrrHost& host)
 {
     XrrWriter writer;
     writer.w_u8(XRR_TRANSITION_NOTICE_CANCEL);
-    mgr->route_any_to_any(XrrMsgType::TRANSITION_PENDING, writer.buf, k_HSteamNetConnection_Invalid);
+    xrr_send(host, XrrMsgType::TRANSITION_PENDING, writer.buf);
 }
 
 static void handle_peer_live(XrrUp& up)
@@ -1261,7 +1261,7 @@ static void handle_peer_live(XrrUp& up)
     Msg("[xrRazom] HOST: peer %llu is live — transitions and save loads no longer wait on it",
         up.sender);
     fire_peer_new_character(up.host, up.L, up.sender);
-    xrr_level_music_send_current(&up.host.net, up.conn);
+    xrr_level_music_send_current(up.conn);
 }
 
 static void handle_peer_level_request(XrrUp& up)
@@ -1276,7 +1276,7 @@ static void handle_peer_level_request(XrrUp& up)
     {
         // Not to the requester: its LOAD_LEVEL is already out, so the
         // notice would land after its reload and leave a stuck fade.
-        xrr_join_notify_transition_pending(&up.host.net, up.conn);
+        xrr_join_notify_transition_pending(up.conn);
         // The transition has run and consumed its notice; this send re-latched it.
         xrr_host_transition().consume_notice_sent();
         xrr_lua_call_safe(up.L, "OnTransitionPending", 0);
@@ -1293,7 +1293,7 @@ static void handle_peer_level_request(XrrUp& up)
     // A notice another player's accept raised still has its own transition coming.
     if (tr.consume_notice_sent_by(up.conn))
     {
-        xrr_join_notify_transition_cancel(&up.host.net);
+        xrr_join_notify_transition_cancel(up.host);
         xrr_lua_call_safe(up.L, "OnTransitionCancel", 0);
     }
 }
@@ -1309,7 +1309,7 @@ static void handle_transition_pending(XrrUp& up)
             "TRANSITION_PENDING", (u32)notice, "host");
         return;
     }
-    xrr_join_notify_transition_pending(&up.host.net, up.conn);
+    xrr_join_notify_transition_pending(up.conn);
     xrr_lua_call_safe(up.L, "OnTransitionPending", 0);
 }
 

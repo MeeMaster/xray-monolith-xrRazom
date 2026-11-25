@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "xrr_level_music_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "Level.h"
@@ -31,16 +31,16 @@ void xrr_level_music_host_tick(XrrHost& host)
     u32 elapsed_ms, serial;
     if (!playing_track(file, elapsed_ms, serial) || serial == s_sent_serial) return;
     s_sent_serial = serial;
-    host.net.send_rpc_all(XrrMsgType::LEVEL_MUSIC, track_payload(file, elapsed_ms).buf);
+    xrr_send(host, XrrMsgType::LEVEL_MUSIC, track_payload(file, elapsed_ms).buf);
     Msg("[xrRazom][music] host: '%s' +%ums -> all", file, elapsed_ms);
 }
 
-void xrr_level_music_send_current(XrrNetManager* mgr, HSteamNetConnection conn)
+void xrr_level_music_send_current(HSteamNetConnection conn)
 {
     string_path file;
     u32 elapsed_ms, serial;
     if (!playing_track(file, elapsed_ms, serial)) return;
-    mgr->send_rpc_to_conn(conn, XrrMsgType::LEVEL_MUSIC, track_payload(file, elapsed_ms).buf);
+    xrr_send_to_conn(conn, XrrMsgType::LEVEL_MUSIC, track_payload(file, elapsed_ms).buf);
     Msg("[xrRazom][music] host: '%s' +%ums -> conn %u", file, elapsed_ms, conn);
 }
 

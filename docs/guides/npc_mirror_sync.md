@@ -85,7 +85,7 @@ frame afterwards. The Hz figures below assume a host at 62.5 FPS or more.
 5. **One delta per due peer with room.** The state is compared with what that peer last received, and
    the changed fields (`AiStateMask`) are appended to that peer's packet. The room test comes before the
    peer's baseline is created, so a skip never leaves an empty baseline behind.
-6. **Flush:** one `ALIFE_NPC_STATE_BULK` per peer, through `send_rpc_to_conn_unreliable` with NoNagle,
+6. **Flush:** one `ALIFE_NPC_STATE_BULK` per peer, through `xrr_send_to_conn_unreliable` with NoNagle,
    so it is not held back to coalesce with later messages. It still goes out behind whatever was queued
    earlier in the frame (see [the packet](#the-packet)).
 
@@ -194,7 +194,7 @@ queued writes into the queued entry (`MirrorRegistry::note_invulnerable`), so th
 applies an older value over it. The weapon state has no seed: the mirror spawns idle, and a reload
 already running is not shown ([known gaps](#known-gaps)).
 
-`XrrNetManager::flush_host_npc_edges` sends the batch to every ready peer (`send_rpc_all`), edges
+`XrrNetManager::flush_host_npc_edges` sends the batch to every ready peer (`xrr_send`, the row's `READY`), edges
 first, then [`NPC_SHOTS`](#weapon-fire-and-reload): a weapon drawn and fired in one frame must arrive in
 that order.
 
@@ -411,7 +411,7 @@ listener (GBO's `set_health_ex`, a bleeding mod) from changing a mirror's health
   session, for a local dummy.
   - It skips a `CCustomZone` attacker: the peer runs the synced anomaly itself.
   - The host actor's own hit goes only with `xrr_friendly_fire()`.
-  - `NPC_HIT_PEER` is `u16` attacker id (0 = none), then `XrrHitWire`, sent to that peer (`send_rpc_to`).
+  - `NPC_HIT_PEER` is `u16` attacker id (0 = none), then `XrrHitWire`, sent to that peer (`xrr_send_to`).
 - **Peer, apply** (`xrr_handle_npc_hit_peer`). The hit goes to the peer's own actor if it is alive. The
   attacker is the mirror, corpse or avatar at that id (`MirrorRegistry::resolve_obj`) or, if none
   resolves, the actor itself: the damage applies, with no cascade. The host player's own hit (friendly
@@ -830,7 +830,7 @@ share one shape.
 - **Host.** `CInventoryOwner::TransferInfo` (`inventory_owner_info.cpp`) calls `xrr_on_info_changed`
   when an NPC's info actually changes (`had_info != add_info`), and that calls `xrr_on_npc_info_portion`
   when the owner is not a `CActor`. It sends
-  only with active peers (`send_rpc_all_incl_joining`).
+  only with active peers, to joining ones too (`xrr_send`; the row's reach is `CONNECTED`).
 - **Join snapshot.** `XrrNpcInfoSync::send_snapshot` is called from `xrr_send_actor_snapshot`, right
   behind `WORLD_CREATE` on the same reliable stream (`xrr_level_send_world_create`). It is chunked, and
   its first entry is the clear-all sentinel (id `0xFFFF`). It then lists every `npcx_` info in the host's

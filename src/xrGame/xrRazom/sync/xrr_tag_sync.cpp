@@ -6,6 +6,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_buf.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../player/xrr_player_roster.h"
 
@@ -208,12 +209,12 @@ xr_vector<u8> place_payload(const XrrTag& tag, u16 duration_sec)
 
 void send_tag(XrrHost& host, const xr_vector<u8>& payload)
 {
-    host.net.send_rpc_all(XrrMsgType::PLAYER_TAG, payload);
+    xrr_send(host, XrrMsgType::PLAYER_TAG, payload);
 }
 
 void send_tag(XrrPeer& peer, const xr_vector<u8>& payload)
 {
-    peer.net.send_to_host_reliable(XrrMsgType::PLAYER_TAG, payload);
+    xrr_send(peer, XrrMsgType::PLAYER_TAG, payload);
 }
 
 bool debounced()

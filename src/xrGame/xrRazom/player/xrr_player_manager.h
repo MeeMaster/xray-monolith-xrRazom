@@ -26,7 +26,7 @@ public:
     HSteamNetConnection conn_by_netid(u64 netid) const;
 
     // False, with nothing sent, when this peer already received its join bundle.
-    bool sync_join_all(u64 netid, lua_State* L);
+    bool sync_join_all(XrrHost& host, u64 netid, lua_State* L);
 
     // Allows re-sync on reconnect without removing the peer from the registry.
     // Back to Joining; why names the cause in the phase line.
@@ -96,7 +96,8 @@ private:
 // nullptr alone for a sender with no PeerDb record.
 PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender, u64* out_netid = nullptr);
 
-// A payload netid is only a claim: true when it names the sender's own.
+// A payload netid is only a claim: true when it names the sender's own. An up handler
+// that acts on a sender netid from its payload checks it here before relaying or applying.
 bool xrr_sent_by(const XrrUp& up, u64 claimed, pcstr what);
 
 // Host-only; nullptr elsewhere.

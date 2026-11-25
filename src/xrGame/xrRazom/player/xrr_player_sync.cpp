@@ -6,6 +6,7 @@
 #include "../ai/xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_rpc_player_sync.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -285,12 +286,12 @@ static void update_afk_counter(CActor* actor, XrrPlayerSyncState& st, u32 dt_ms)
 
 static void send_push(XrrHost& host, u64 target_netid, const xr_vector<u8>& payload)
 {
-    host.net.send_rpc_to(target_netid, XrrMsgType::PEER_PUSH, payload);
+    xrr_send_to(host, target_netid, XrrMsgType::PEER_PUSH, payload);
 }
 
 static void send_push(XrrPeer& peer, u64, const xr_vector<u8>& payload)
 {
-    peer.net.send_to_host_reliable(XrrMsgType::PEER_PUSH, payload);
+    xrr_send(peer, XrrMsgType::PEER_PUSH, payload);
 }
 
 template <class Role>
@@ -433,14 +434,14 @@ static void on_local_death(XrrHost& host)
 {
     XrrWriter writer;
     if (write_death_edge(writer, host.net))
-        host.net.send_rpc_all(XrrMsgType::PLAYER_DIED, writer.buf);
+        xrr_send(host, XrrMsgType::PLAYER_DIED, writer.buf);
 }
 
 static void on_local_death(XrrPeer& peer)
 {
     XrrWriter writer;
     if (write_death_edge(writer, peer.net))
-        peer.net.send_to_host_reliable(XrrMsgType::PLAYER_DIED, writer.buf);
+        xrr_send(peer, XrrMsgType::PLAYER_DIED, writer.buf);
 }
 
 void xrr_player_sync_on_local_death()
@@ -453,12 +454,12 @@ void xrr_player_sync_on_local_death()
 
 static void send_player_state(XrrHost& host, const xr_vector<u8>& payload)
 {
-    host.net.send_rpc_all_unreliable(XrrMsgType::PLAYER_STATE, payload);
+    xrr_send_unreliable(host, XrrMsgType::PLAYER_STATE, payload);
 }
 
 static void send_player_state(XrrPeer& peer, const xr_vector<u8>& payload)
 {
-    peer.net.send_to_host_unreliable(XrrMsgType::PLAYER_STATE, payload);
+    xrr_send_unreliable(peer, XrrMsgType::PLAYER_STATE, payload);
 }
 
 template <class Role>
@@ -638,12 +639,12 @@ void xrr_player_sync_send_full(u64 to_netid)
 
     if (host)
     {
-        host->net.send_rpc_to(to_netid, XrrMsgType::PLAYER_STATE, writer.buf);
+        xrr_send_to(*host, to_netid, XrrMsgType::PLAYER_STATE, writer.buf);
         Msg("[xrRazom][player-sync] send_full to peer=%llu", to_netid);
     }
     else
     {
-        peer->net.send_to_host_reliable(XrrMsgType::PLAYER_STATE, writer.buf);
+        xrr_send(*peer, XrrMsgType::PLAYER_STATE, writer.buf);
         Msg("[xrRazom][player-sync] send_full to host (reliable)");
     }
 
@@ -794,7 +795,7 @@ static void send_equipped(XrrHost& host, pcstr weapon_section, u8 slot, u16 weap
 {
     XrrWriter writer;
     if (write_equipped(writer, host.net, weapon_section, slot, weapon_item_id))
-        host.net.send_rpc_all(XrrMsgType::PLAYER_EQUIPPED, writer.buf);
+        xrr_send(host, XrrMsgType::PLAYER_EQUIPPED, writer.buf);
 }
 
 // The other peers already hold this set from the poll.
@@ -803,14 +804,14 @@ static void host_seed_equipped(XrrHost& host, u64 to_netid, pcstr weapon_section
 {
     XrrWriter writer;
     if (write_equipped(writer, host.net, weapon_section, slot, weapon_item_id))
-        host.net.send_rpc_to(to_netid, XrrMsgType::PLAYER_EQUIPPED, writer.buf);
+        xrr_send_to(host, to_netid, XrrMsgType::PLAYER_EQUIPPED, writer.buf);
 }
 
 static void send_equipped(XrrPeer& peer, pcstr weapon_section, u8 slot, u16 weapon_item_id)
 {
     XrrWriter writer;
     if (write_equipped(writer, peer.net, weapon_section, slot, weapon_item_id))
-        peer.net.send_to_host_reliable(XrrMsgType::PLAYER_EQUIPPED, writer.buf);
+        xrr_send(peer, XrrMsgType::PLAYER_EQUIPPED, writer.buf);
 }
 
 void xrr_player_set_worn_light(u16 item_id)
@@ -972,7 +973,7 @@ void xrr_player_sync_host_poll_equipped(XrrHost& host) { poll_equipped(host); }
 void xrr_player_sync_peer_poll_equipped(XrrPeer& peer) { poll_equipped(peer); }
 
 // Recovery only: ITEM_INTENT carries live changes.
-static void send_inventory_snapshot(XrrNetManager* mgr)
+static void send_inventory_snapshot(XrrPeer& peer)
 {
     if (!g_pGameLevel) return;
     CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
@@ -1009,14 +1010,13 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
     for (int i = 0; i < 4; ++i)
         writer.w_str(ACTOR_DEFS::g_quick_use_slots[i]);
 
-    mgr->send_to_host_reliable(XrrMsgType::PLAYER_INVENTORY, writer.buf);
+    xrr_send(peer, XrrMsgType::PLAYER_INVENTORY, writer.buf);
 }
 
-void xrr_player_inventory_tick(XrrNetManager* mgr)
+void xrr_player_inventory_tick(XrrPeer& peer)
 {
-    if (mgr->is_host()) return;
-    if (!mgr->is_game_loaded()) return;
-    if (mgr->pending_restore().has_pending()) return;
+    if (!peer.net.is_game_loaded()) return;
+    if (peer.net.pending_restore().has_pending()) return;
 
     XrrPlayerSyncState& st = s_player_sync;
     if (!st.inv_force_send) return;
@@ -1024,14 +1024,14 @@ void xrr_player_inventory_tick(XrrNetManager* mgr)
     // prime every item would reach it without its m_data riders.
     if (!xrr_item_mdata_ready()) return;
 
-    send_inventory_snapshot(mgr);
+    send_inventory_snapshot(peer);
     st.inv_force_send = false;
 }
 
-void xrr_player_inventory_send_now(XrrNetManager* mgr)
+void xrr_player_inventory_send_now(XrrPeer& peer)
 {
     s_player_sync.inv_force_send = true;
-    xrr_player_inventory_tick(mgr);
+    xrr_player_inventory_tick(peer);
 }
 
 void xrr_player_quickslots_poll(XrrPeer& peer)
@@ -1066,7 +1066,7 @@ void xrr_player_quickslots_poll(XrrPeer& peer)
         st.last_quick_slots[i] = ACTOR_DEFS::g_quick_use_slots[i];
     }
 
-    peer.net.send_to_host_reliable(XrrMsgType::PLAYER_QUICKSLOTS, writer.buf);
+    xrr_send(peer, XrrMsgType::PLAYER_QUICKSLOTS, writer.buf);
 }
 
 // Branch order is load-bearing: tablets first among i_medical, cigars before drinks.

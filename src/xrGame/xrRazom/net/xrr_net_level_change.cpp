@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "xrr_net_level_change.h"
+#include "xrr_send.h"
 #include "xrr_host_transition.h"
 #include "xrr_world_entry.h"
 #include "xrr_rpc_join.h"
@@ -195,7 +196,7 @@ bool xrr_level_change_refused()
     // A Lua-accept notice already faded the peers; retract it before the
     // abort clears the latch that records it.
     if (xrr_host_transition().consume_notice_sent())
-        xrr_join_notify_transition_cancel(&host->net);
+        xrr_join_notify_transition_cancel(*host);
     xrr_host_transition().abort();
     return true;
 }
@@ -569,7 +570,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     {
         Msg("[xrRazom] transition pending (seam C: host-initiated, no Lua wrap) "
             "-> notifying %u peers", (u32)m_players.peers().size());
-        xrr_join_notify_transition_pending(this);
+        xrr_join_notify_transition_pending();
         // Our own send re-latched it.
         tr.consume_notice_sent();
     }
@@ -654,7 +655,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         pd->bolts_await_report = !same_level;
 
         // Health rides even without a bundle, or the peer heals to full.
-        xrr_level_send_load_level(this, peer.netid, level_name, target_lvid, target_gvid,
+        xrr_level_send_load_level(m_host_ctx, peer.netid, level_name, target_lvid, target_gvid,
                                   peer_pos.x, peer_pos.y, peer_pos.z, target_angles.y,
                                   faction, /*with_cut=*/same_level,
                                   same_level ? pd : nullptr, XRR_LOAD_TRANSITION,
@@ -809,7 +810,7 @@ void xrr_level_on_host_save_load(pcstr save_name)
             spawn_pos.z += std::sin(angle) * 0.5f;
 
             // No bundle yet: ids minted now would collide with ones the save reclaims.
-            xrr_level_send_load_level(&host->net, peer.netid, level_name, best_lvid, best_gvid,
+            xrr_level_send_load_level(*host, peer.netid, level_name, best_lvid, best_gvid,
                                       spawn_pos.x, spawn_pos.y, spawn_pos.z, /*yaw=*/0.f,
                                       faction, /*with_cut=*/false,
                                       /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH,
@@ -847,7 +848,7 @@ void xrr_level_on_host_save_load(pcstr save_name)
 
             XrrWriter writer;
             writer.w_u8(1);  // reason: no peer data in loaded save
-            host->net.send_rpc_to(peer.netid, XrrMsgType::SESSION_RESET, writer.buf);
+            xrr_send_to(*host, peer.netid, XrrMsgType::SESSION_RESET, writer.buf);
 
             Msg("[xrRazom] on_host_save_load: SESSION_RESET (no data) sent to '%s' (netid=%llu)",
                 nick.c_str(), peer.netid);
@@ -907,7 +908,7 @@ void xrr_level_on_alife_load(XrrNetManager* mgr, pcstr game_name, bool loaded_fr
     }
 }
 
-void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
+void xrr_level_flush_save_load_notify(XrrHost& host)
 {
     xr_vector<XrrPendingSaveLoadNotify> pending;
     if (!xrr_host_transition().take_save_load_notify(pending)) return;
@@ -915,14 +916,14 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
     const XrrWorldRowsBatch rows_batch;
     for (const XrrPendingSaveLoadNotify& notify : pending)
     {
-        PeerPlayerData* pd = mgr->peer_db().find(notify.nick.c_str());
+        PeerPlayerData* pd = host.net.peer_db().find(notify.nick.c_str());
         if (!pd)
         {
             // The peer holds its boot for a bundle; the reset lets it abort now
             // rather than at the hold's ceiling.
             XrrWriter writer;
             writer.w_u8(1);  // reason: no peer data in loaded save
-            mgr->send_rpc_to(notify.netid, XrrMsgType::SESSION_RESET, writer.buf);
+            xrr_send_to(host, notify.netid, XrrMsgType::SESSION_RESET, writer.buf);
             Msg("! [xrRazom] save-load notify: no PeerDb entry for '%s' after the load — "
                 "SESSION_RESET (no data) sent instead of LOAD_LEVEL", notify.nick.c_str());
             continue;
@@ -930,7 +931,7 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
 
         // No LOAD_LEVEL: one landing mid-boot is deferred, and would take this
         // WORLD_CREATE, the message the boot hold waits for, down with it.
-        if (!xrr_level_send_world_create(mgr, notify.netid, notify.level_name.c_str(),
+        if (!xrr_level_send_world_create(host, notify.netid, notify.level_name.c_str(),
                                          notify.faction.c_str(), /*with_cut=*/true, pd, pd->health))
             continue;
 
@@ -1003,8 +1004,8 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
     }
 
     // Only now: the bundle is served from this world's generator and sidecar.
-    if (xrr_host())
-        xrr_level_flush_save_load_notify(mgr);
+    if (XrrHost* host = xrr_host())
+        xrr_level_flush_save_load_notify(*host);
 }
 
 bool xrr_should_hold_load()
@@ -1086,7 +1087,7 @@ void xrr_level_send_peer_request(XrrPeer& peer, u16 gvid, u32 lvid,
     writer.w_u32(lvid);
     writer.w_vec3(pos);
     writer.w_vec3(angles);
-    peer.net.send_to_host_reliable(XrrMsgType::PEER_LEVEL_REQUEST, writer.buf);
+    xrr_send(peer, XrrMsgType::PEER_LEVEL_REQUEST, writer.buf);
 
     const CGameGraph::CVertex* gv = ai().game_graph().vertex(gvid);
     LPCSTR level_name = *ai().game_graph().header().level(gv->level_id()).name();

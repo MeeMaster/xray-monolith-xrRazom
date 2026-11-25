@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_item_join.h"
 #include "xrr_item_facts_host.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_id_space.h"
@@ -29,7 +29,7 @@ static u32 send_player_item_facts(HSteamNetConnection conn, const CALifeSimulato
 
         XrrWriter writer;
         xrr_write_item_spawn(writer, cse, parent_wire);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ITEM_SPAWN, writer.buf);
+        xrr_send_to_conn(conn, XrrMsgType::ITEM_SPAWN, writer.buf);
         ++count;
     }
     return count;

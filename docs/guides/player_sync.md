@@ -175,7 +175,8 @@ returns in `PLAYER_STATE`. `apply_player_state` keeps streamed health above zero
 4. **A `PLAYER_EQUIPPED` that arrives before its avatar exists** is parked by netid
    (`dummies().defer_player_equipped`). `CXrrPeerAvatar::on_mirror_setup` applies it in the setup drain.
    A live `PLAYER_EQUIPPED` clears the parked one, so the drain never replays an older snapshot over
-   a newer one.
+   a newer one. The row's reach is `CONNECTED`, host and relay alike, so a change any player makes
+   after the joiner's `LOAD_LEVEL` is parked the same way.
 
 ## How the avatar applies state
 
@@ -314,7 +315,7 @@ tri-state weapon (`IsTriStateReload`) gets a raw `SetState(eReload)` and one
 avatar cannot feed, and it fires a no-ammo callback per shell. The edge is skipped mid slot switch.
 
 **A thrown grenade is minted once, on the host.** `PLAYER_GRENADE_THROW` carries the launch origin and
-velocity. The host spawns the missile and relays the throw to every peer, the thrower included. Each
+velocity. The host spawns the missile and relays the throw to every ready peer, the thrower included. Each
 machine re-launches it with `CMissile::peer_activate_throw` (`Missile.cpp`, from
 `drain_pending_grenades`). The host's copy is authoritative; its flight reaches the others through the
 physics stream.

@@ -203,6 +203,30 @@ itself logs `[xrRazom][test] HELLO hold on` / `off`. A peer waiting on a held HE
 `XrrNet():IsConnected()` true, so the runner does not reconnect it. Set it back to 0 in
 `t.defer`. `hello_during_load.lua` uses it.
 
+**Forged-sender hook** (read from the code, not run; registered only under the test switches).
+`t.cmd("xrr_test_forge_sender <TYPE> [netid]")` (P) sends the host one message of `<TYPE>` whose
+payload names `netid` as its sender (default a bogus `16045690984833335023`), every other field
+aimed at nothing. `<TYPE>` is one of `PLAYER_STATE`, `PLAYER_EQUIPPED`, `PLAYER_GRENADE_THROW`,
+`PLAYER_DIED`, `PEER_ANIM`, `ACTOR_SHOTS`, `WPN_STATE_EDGE`, `PLAYER_TAG`, `PEER_NPC_KILLED`,
+`DETECTOR_BEEP`, `CORPSE_DRAG`, `PEER_DESTROYABLE_HIT`, `PEER_HELI_HIT`, `PEER_CHARACTER_SELECT`,
+`WOUNDED_ENTER`, `WOUNDED_EXIT`. The peer logs `[xrRazom][test] forged <TYPE> naming <netid> sent`;
+the host logs `<name> refused: names <netid>, sent by <peer netid> (logged once per connection)`,
+where `<name>` is `<TYPE>`, or `WOUNDED_STATE ENTER` / `EXIT` for the last two. The refusal logs
+once per connection and name, so a second forgery of one type in a launch leaves no new line.
+`forged_sender.lua` uses it.
+
+**Dispatch hold hook** (read from the code, not run; registered only under the test switches).
+`t.cmd("xrr_test_hold_dispatch <frames>")` (P) stops the peer's non-join-flow dispatch
+(`dispatch_pending`): every message that is not `jf=1` stays queued, while the join-flow pump
+still runs, so a `LOAD_LEVEL` is still handled and its drop watermark judges what the hold kept.
+The hold ends at the first `LOAD_LEVEL` that moves the watermark (`dispatch hold released: LOAD_LEVEL
+moved the drop watermark`), at the frame cap (`dispatch hold released: frame cap`; at most 20000
+frames from the call), or with `xrr_test_hold_dispatch 0` (`dispatch hold off`). Setting it logs
+`[xrRazom][test] dispatch hold on: until frame <n>`. The peer receives no peer var while held. At
+the watermark the peer logs `[xrRazom] inbound queue: dropped <n> messages that preceded LOAD_LEVEL
+on the wire: NAME:count … | kept <m>: NAME:count …`, the kept part only when a `WORLD`-scoped
+message survived; names are short names. `scope_survives_transition.lua` uses it.
+
 **Host ends hosting.**
 - Each peer gets SESSION_RESET(0). It logs `SESSION_RESET received — reason=0`
   and sets `PendingError` at once. Its link closes on the next `XrrNet` update,
@@ -319,7 +343,7 @@ shadow id. Remove it with `xrr_release_direct(id)`.
 | `t.cmd("xrr_rpc_stats 1")` | both | — | Logs `[xrRazom][RPC-out] NAME:count(bytesB) …` once 5 s of wall time pass at a send, and `[xrRazom][RPC-stats] N frames … \| NAME:count(…)` on frames with inbound traffic. |
 
 Notes on `xrr_rpc_stats`:
-- Names are the third column of `src/xrGame/xrRazom/net/xrr_msg_table.h`.
+- Names are the last column (`short_name`) of each `XRR_MSG` row in `src/xrGame/xrRazom/net/xrr_msg_table.h`.
 - The last partial out-window is never logged: idle about 6 s before quitting.
 - Fan-out counts are multiplied by the peer count.
 - A line caps at 4096 characters, so a busy line can drop rare names.

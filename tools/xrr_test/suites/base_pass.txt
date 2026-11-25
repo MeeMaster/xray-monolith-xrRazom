@@ -82,3 +82,8 @@ peer_transition_latch
 # Alone in its world: the peer ends its own session in it.
 save 29
 lua_role_vocabulary
+---
+# Last of the pass: the host logs each refusal once per connection, so a later
+# test's stray refusal would go unseen.
+save 29
+forged_sender

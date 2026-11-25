@@ -482,7 +482,7 @@ namespace detail
         if (!is_stash_anchor(id)) return;   // untracked prop — not ours to forward
 
         s_pending_removal.insert(id);
-        send_peer_stash_remove_up(peer.net, id, spot_type);
+        send_peer_stash_remove_up(peer, id, spot_type);
 
         auto it = s_tracked.find(id);
         it->second.erase(spot_type);

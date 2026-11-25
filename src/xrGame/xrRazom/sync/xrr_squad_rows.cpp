@@ -7,6 +7,7 @@
 #include "xrr_entity_release.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
 #include "ai_space.h"
@@ -268,7 +269,7 @@ void xrr::squadrows::host_flush(XrrHost& host)
         }
         XrrWriter writer;
         write_entry(writer, squad);
-        host.net.send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, writer.buf);
+        xrr_send(host, XrrMsgType::ALIFE_ENTITY_ONLINE, writer.buf);
         Msg("[xrRazom][rows] squad sent: id=%u sec=%s %s, %u members, %u B", u32(id),
             squad->s_name.c_str(), online ? "online" : "offline", squad->npc_count(), u32(writer.buf.size()));
     }

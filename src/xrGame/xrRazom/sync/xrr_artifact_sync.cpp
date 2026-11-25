@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_artifact_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_host_clock.h"
 #include "../core/xrr_buf.h"
@@ -163,7 +163,7 @@ void xrr_artifact_pos_host_tick(XrrHost& host, u32 dt_ms)
     if (count == 0) return;
 
     writer.buf[count_off] = count;
-    host.net.send_rpc_all_unreliable(XrrMsgType::ARTIFACT_POS, writer.buf);
+    xrr_send_unreliable(host, XrrMsgType::ARTIFACT_POS, writer.buf);
 }
 
 static bool is_artifact_id(u32 id)
@@ -250,9 +250,9 @@ void xrr_on_artifact_revealed(u16 id)
     writer.w_u32(id);
 
     if (host)
-        host->net.send_rpc_all(XrrMsgType::ARTIFACT_REVEAL, writer.buf);
+        xrr_send(*host, XrrMsgType::ARTIFACT_REVEAL, writer.buf);
     else
-        peer->net.send_to_host_reliable(XrrMsgType::ARTIFACT_REVEAL, writer.buf);
+        xrr_send(*peer, XrrMsgType::ARTIFACT_REVEAL, writer.buf);
 }
 
 static void reveal_local_artifact(u16 id)
@@ -279,7 +279,7 @@ void xrr_handle_artifact_reveal_up(XrrUp& up)
     // peer's reveal only from here.
     XrrWriter writer;
     writer.w_u32(id32);
-    up.host.net.send_rpc_all_except(up.conn, XrrMsgType::ARTIFACT_REVEAL, writer.buf);
+    xrr_send_except(up.host, up.conn, XrrMsgType::ARTIFACT_REVEAL, writer.buf);
 
     reveal_local_artifact(id);
 }
@@ -312,9 +312,9 @@ void xrr_reveal_keepalive(u16 id)
     writer.w_u32(id);
 
     if (host)
-        host->net.send_rpc_all_unreliable(XrrMsgType::ARTIFACT_REVEAL, writer.buf);
+        xrr_send_unreliable(*host, XrrMsgType::ARTIFACT_REVEAL, writer.buf);
     else
-        peer->net.send_to_host_unreliable(XrrMsgType::ARTIFACT_REVEAL, writer.buf);
+        xrr_send_unreliable(*peer, XrrMsgType::ARTIFACT_REVEAL, writer.buf);
 }
 
 // Detector beep sync
@@ -334,9 +334,9 @@ void xrr_on_detector_beep()
     writer.w_u64((host ? host->net : peer->net).get_my_snetid());
 
     if (host)
-        host->net.send_rpc_all_unreliable(XrrMsgType::DETECTOR_BEEP, writer.buf);
+        xrr_send_unreliable(*host, XrrMsgType::DETECTOR_BEEP, writer.buf);
     else
-        peer->net.send_to_host_unreliable(XrrMsgType::DETECTOR_BEEP, writer.buf);
+        xrr_send_unreliable(*peer, XrrMsgType::DETECTOR_BEEP, writer.buf);
 }
 
 static void play_beep_at_avatar(XrrNetManager& net, u64 sender_netid)
@@ -372,15 +372,9 @@ void xrr_handle_detector_beep_up(XrrUp& up)
 
     const u64 sender_netid = up.rd.r_u64();
     if (!up.rd.good()) return;
+    if (!xrr_sent_by(up, sender_netid, "DETECTOR_BEEP")) return;
 
-    XrrWriter relay;
-    relay.w_u64(sender_netid);
-    for (const auto& info : up.host.net.get_player_manager()->peers())
-    {
-        if (info.netid == sender_netid) continue;
-        XrrRpcDispatcher::send_unreliable(info.conn, XrrMsgType::DETECTOR_BEEP, relay.buf);
-    }
-
+    xrr_relay_unreliable(up.host, up.conn, up.raw);
     play_beep_at_avatar(up.host.net, sender_netid);
 }
 

@@ -20,9 +20,11 @@ now its source for the diagnosis (§1–§2), the Stage 0 fixes (§3) and the en
   three of 173 types are sent both reliably and unreliably, each deliberately, so reliability
   stays in the function name. What varies is reach, so the table gains a `reach` column, and the
   sends become free functions overloaded on the role types. Every host → peer type is also
-  marked level-scoped or world-scoped, which replaces the hand-kept `is_world_family` list.
-- **§4.2, sender:** built as the dispatcher's context (`XrrUp::sender`). The check of a
-  payload-claimed sender before the handler is not built.
+  marked level-scoped or world-scoped, a `scope` column that replaced the hand-kept list of
+  world families (built, not run in-game †).
+- **§4.2, sender:** built as the dispatcher's context (`XrrUp::sender`), and a payload-claimed
+  sender is checked against it in each handler that acts on one (the architecture doc's E2,
+  built, not run in-game †).
 - **§4.3, request and result:** withdrawn. An intent is answered by the host's change to the
   world, which reaches the requester as the facts every peer gets. The answers that exist stay
   (`MONEY_TRANSFER`'s `REFUND`, `NPC_LOCK_RESULT`, the vehicle seat answer,
@@ -49,7 +51,7 @@ now its source for the diagnosis (§1–§2), the Stage 0 fixes (§3) and the en
 | Refusal formats | 6 (`NPC_LOCK_RESULT`, `PLAYER_NAME_CHANGE` REJECT, `MUTANT_LOOT` verdict, `VEHICLE_SEAT` `~0`, `MONEY_TRANSFER` REFUND, `RESCUE_RESULT`) |
 | Stale-packet checks | 6, of which only `xrr_kin_push` is shared |
 | Echo-guard idioms | 3 (bool scopes, depth counts, a Lua global read from C++) |
-| Sources of the sender's identity | 2: the connection (now resolved once, as `XrrUp::sender`), or a netid the payload claims (`xrr_sent_by` checks 5 messages; 15 handlers act on it unchecked) |
+| Sources of the sender's identity | 2: the connection (now resolved once, as `XrrUp::sender`), or a netid the payload claims, which `xrr_sent_by` checks against the connection wherever a handler acts on it |
 | Relay code | hand-written in each handler |
 
 This is the ["two sources of truth for one engine concept"](../../../CONTRIBUTING.md#before-you-change-something) rule applied to the envelope.

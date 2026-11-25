@@ -4,7 +4,7 @@
 #include "xrr_physics_sync.h"
 #include "xrr_mirror_map.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
 #include "Level.h"
@@ -82,24 +82,23 @@ static void send_tele_grab_msg(XrrHost& host, const XrrTeleGrabWire& grab)
 {
     XrrWriter writer;
     grab.write(writer);
-    host.net.send_rpc_all(XrrMsgType::TELE_GRAB, writer.buf);
+    xrr_send(host, XrrMsgType::TELE_GRAB, writer.buf);
 }
 
 static void send_tele_grab_to(HSteamNetConnection conn, const XrrTeleGrabWire& grab)
 {
     XrrWriter writer;
     grab.write(writer);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TELE_GRAB, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::TELE_GRAB, writer.buf);
 }
 
 // fire_mode: 0 = passive drop, 1 = throw; a throw arms the peer's collision-hit override.
-// Takes the manager, not XrrHost&: the host tick that also sends it hands over only a manager.
-static void send_tele_release_msg(XrrNetManager& net, u16 object_id, u8 fire_mode)
+static void send_tele_release_msg(XrrHost& host, u16 object_id, u8 fire_mode)
 {
     XrrWriter writer;
     writer.w_u16(object_id);
     writer.w_u8(fire_mode);
-    net.send_rpc_all(XrrMsgType::TELE_RELEASE, writer.buf);
+    xrr_send(host, XrrMsgType::TELE_RELEASE, writer.buf);
 }
 
 // Host API
@@ -127,7 +126,7 @@ void xrr_tele_on_fire_t(u16 monster_id, u16 object_id,
     if (!host || !host->net.has_active_peers()) return;
 
     s_host_level->grabs.erase(object_id);
-    send_tele_release_msg(host->net, object_id, 1);
+    send_tele_release_msg(*host, object_id, 1);
 }
 
 void xrr_tele_on_deactivate(u16 monster_id)
@@ -144,14 +143,14 @@ void xrr_tele_on_deactivate(u16 monster_id)
     }
     for (u16 oid : to_release)
     {
-        send_tele_release_msg(host->net, oid, 0);
+        send_tele_release_msg(*host, oid, 0);
         grabs.erase(oid);
     }
 }
 
 // Host tick safety net
 
-void xrr_tele_host_tick(XrrNetManager* mgr)
+void xrr_tele_host_tick(XrrHost& host)
 {
     xr_hash_map<u16, TeleGrabEntry>& grabs = s_host_level->grabs;
     if (grabs.empty()) return;
@@ -190,7 +189,7 @@ void xrr_tele_host_tick(XrrNetManager* mgr)
 
     for (u16 oid : stale)
     {
-        send_tele_release_msg(*mgr, oid, 0);
+        send_tele_release_msg(host, oid, 0);
         grabs.erase(oid);
     }
 }

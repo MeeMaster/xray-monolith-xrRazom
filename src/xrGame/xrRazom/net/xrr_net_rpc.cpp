@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "../core/xrr_lua_call.h"
 #include "xrr_net_rpc.h"
+#include "xrr_send.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_perf_stats.h"
 #include "../core/xrr_engine_bridge.h"
@@ -14,6 +15,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../core/xrr_id_space.h"
 #include "../core/xrr_item_wire.h"
+#include "../core/xrr_hit_wire.h"
 #include "../ai/xrr_ai_flags.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_corpse_sync.h"
@@ -75,7 +77,7 @@ int g_xrr_rpc_stats = 0;
 
 // Slot-table self-checks
 
-#define XRR_MSG(name, jf, dir, short_name) short_name,
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) short_name,
 static constexpr const char* k_all_shorts[] = {
 #include "xrr_msg_table.h"
 };
@@ -111,12 +113,13 @@ static constexpr u32 xrr_msg_fnv1a(const char* text, u32 hash)
     return hash;
 }
 
-// jf too: builds differing only in it would drain a message on opposite sides of
-// the peer's first-update gate. dir too: the dispatcher judges arrivals by it.
+// Every column but the short name: jf moves a drain across the first-update gate, dir
+// judges arrivals, reach picks a fan-out's peers and scope decides what outlives a
+// level change, all of which every build in one session must agree on.
 static constexpr u32 xrr_msg_table_hash()
 {
     u32 hash = 2166136261u;
-#define XRR_MSG(name, jf, dir, short_name) hash = xrr_msg_fnv1a((jf) ? #name "+" : #name, hash); hash = xrr_msg_fnv1a(#dir, hash);
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) hash = xrr_msg_fnv1a((jf) ? #name "+" : #name, hash); hash = xrr_msg_fnv1a(#dir, hash); hash = xrr_msg_fnv1a(#reach, hash); hash = xrr_msg_fnv1a(#scope, hash);
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return hash;
@@ -130,7 +133,7 @@ static const char* xrr_msg_type_name(u8 type_byte)
 {
     switch (static_cast<XrrMsgType>(type_byte))
     {
-#define XRR_MSG(name, jf, dir, short_name) case XrrMsgType::name: return short_name;
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) case XrrMsgType::name: return short_name;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     default: return "UNKNOWN";
@@ -144,13 +147,50 @@ static constexpr XrrDirTable xrr_make_dir_table()
 {
     XrrDirTable table = {};
     for (XrrDir& entry : table.by_type) entry = XrrDir::ANY;
-#define XRR_MSG(name, jf, dir, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = XrrDir::dir;
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = XrrDir::dir;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return table;
 }
 
 static constexpr XrrDirTable k_msg_dir = xrr_make_dir_table();
+
+// A byte past the last row reads as None, so a fan-out of it sends nothing.
+struct XrrReachTable { XrrReach by_type[256]; };
+
+static constexpr XrrReachTable xrr_make_reach_table()
+{
+    constexpr XrrReach READY     = XrrReach::Ready;
+    constexpr XrrReach WORLD     = XrrReach::World;
+    constexpr XrrReach CONNECTED = XrrReach::Connected;
+    constexpr XrrReach NONE      = XrrReach::None;
+    XrrReachTable table = {};
+    for (XrrReach& entry : table.by_type) entry = NONE;
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = reach;
+#include "xrr_msg_table.h"
+#undef XRR_MSG
+    return table;
+}
+
+static constexpr XrrReachTable k_msg_reach = xrr_make_reach_table();
+
+XrrReach xrr_msg_reach(XrrMsgType type) { return k_msg_reach.by_type[static_cast<u8>(type)]; }
+
+// A byte past the last row reads as LEVEL, so the LOAD_LEVEL drop takes it.
+struct XrrScopeTable { bool world[256]; };
+
+static constexpr XrrScopeTable xrr_make_scope_table()
+{
+    constexpr bool LEVEL = false;
+    constexpr bool WORLD = true;
+    XrrScopeTable table = {};
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) table.world[static_cast<u8>(XrrMsgType::name)] = scope;
+#include "xrr_msg_table.h"
+#undef XRR_MSG
+    return table;
+}
+
+static constexpr XrrScopeTable k_msg_scope = xrr_make_scope_table();
 
 struct XrrRpcStats
 {
@@ -280,42 +320,43 @@ u32 xrr_msg_queue_wait_ms()
     return GetTickCount() - s_cur_recv_ms;   // u32 arithmetic rides the 49-day wrap
 }
 
+// xrr_test_hold_dispatch: the frame the hold lapses at, 0 = off.
+static u32 s_test_hold_until_frame = 0;
+
 void xrr_msg_queue_drop_preceding(bool keep_world)
 {
     (keep_world ? s_drop_nonworld_seq : s_drop_all_seq) = s_cur_seq;
+    // Its job is done: held past here, the join bundle behind LOAD_LEVEL would wait too.
+    if (s_test_hold_until_frame)
+    {
+        s_test_hold_until_frame = 0;
+        Msg("[xrRazom][test] dispatch hold released: LOAD_LEVEL moved the drop watermark");
+    }
 }
 
-// The families a world-subscribed peer receives: they describe the persisted
-// world, which a ChangeLevel reload keeps.
-static bool is_world_family(u8 type_byte)
+void xrr_test_hold_dispatch_cmd(pcstr args)
 {
-    switch (static_cast<XrrMsgType>(type_byte))
+    int frames = -1;
+    if (!xrr_peer() || !args || sscanf(args, "%d", &frames) != 1 || frames < 0)
     {
-    case XrrMsgType::ITEM_SPAWN:
-    case XrrMsgType::ITEM_MOVE:
-    case XrrMsgType::ITEM_REMOVE:
-    case XrrMsgType::ITEM_STATE:
-    case XrrMsgType::STATIC_RELEASED:
-    case XrrMsgType::WORLD_OBJECT_SPAWN:
-    case XrrMsgType::WORLD_OBJECT_REMOVE:
-    case XrrMsgType::CONTAINER_READY:
-    case XrrMsgType::DESTROYABLE_DESTROY:
-    case XrrMsgType::EXPLOSIVE_EXPLODE:
-    case XrrMsgType::LOGIC_SECTION:
-    case XrrMsgType::WORLD_FIXTURE:
-    case XrrMsgType::VEHICLE_DAMAGE:
-    case XrrMsgType::ANOMALY_ZONES_SYNC:
-        return true;
-    default:
-        return false;
+        Msg("![xrRazom][test] xrr_test_hold_dispatch <frames|0>: needs a peer link and a frame count");
+        return;
     }
+    if (frames == 0)
+    {
+        s_test_hold_until_frame = 0;
+        Msg("[xrRazom][test] dispatch hold off");
+        return;
+    }
+    s_test_hold_until_frame = Device.dwFrame + u32(std::min(frames, 20000));
+    Msg("[xrRazom][test] dispatch hold on: until frame %u", s_test_hold_until_frame);
 }
 
 static bool is_dropped_by_watermark(const XrrRawMessage& msg)
 {
     if (msg.seq == 0) return false;
     if (msg.seq <= s_drop_all_seq) return true;
-    return msg.seq <= s_drop_nonworld_seq && !(!msg.data.empty() && is_world_family(msg.data[0]));
+    return msg.seq <= s_drop_nonworld_seq && !(!msg.data.empty() && k_msg_scope.world[msg.data[0]]);
 }
 
 void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32 size, u32 recv_ms)
@@ -386,6 +427,7 @@ void XrrRpcDispatcher::flush()
     // Budget-deferred messages are session state too.
     m_deferred.clear();
     m_join_flow_pending = false;
+    s_test_hold_until_frame = 0;
 }
 
 void XrrRpcDispatcher::requeue_superseded_boot(xr_vector<XrrRawMessage>& front)
@@ -642,15 +684,16 @@ static void host_give_item(XrrUp& up)
 {
     GiftMsg gift;
     if (!gift.read(up.rd)) return;
-    const u64 sender_netid = gift.sender_netid;
-    const u64 target_netid = gift.target_netid;
-    const xr_string& sender_nick = gift.sender_nick;
-    XrrItemSnapshot& snap = gift.snap;
     XrrNetManager& net = up.host.net;
+    // The giver is the connection, not the payload: the item leaves that avatar.
+    const u64 sender_netid = up.sender;
+    const xr_string sender_nick = net.get_player_manager()->peer_nickname(sender_netid);
+    const u64 target_netid = gift.target_netid;
+    XrrItemSnapshot& snap = gift.snap;
 
     // The real entity moves so its id survives. A peer giver touches nothing
     // locally, so its avatar still holds the item here.
-    const u16 giver_avatar = sender_netid ? net.dummies().avatar_id(sender_netid) : u16(-1);
+    const u16 giver_avatar = net.dummies().avatar_id(sender_netid);
     const bool host_is_recipient =
         (target_netid == 0 || target_netid == net.get_my_snetid());
 
@@ -699,7 +742,7 @@ static void host_give_item(XrrUp& up)
     writer.w_u64(target_netid);
     writer.w_str(sender_nick.c_str());
     snap.write(writer);
-    net.send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, writer.buf);
+    xrr_send_to(up.host, target_netid, XrrMsgType::ITEM_INTENT, writer.buf);
     Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s id=%u (transferred)",
         sender_netid, target_netid, snap.section.c_str(), snap.item_id);
 }
@@ -1117,7 +1160,7 @@ struct XrrJoinFlowTable { bool by_type[256]; };
 static constexpr XrrJoinFlowTable xrr_make_join_flow_table()
 {
     XrrJoinFlowTable table = {};
-#define XRR_MSG(name, jf, dir, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = (jf) != 0;
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) table.by_type[static_cast<u8>(XrrMsgType::name)] = (jf) != 0;
 #include "xrr_msg_table.h"
 #undef XRR_MSG
     return table;
@@ -1143,11 +1186,15 @@ static bool keeps_wire_order(HSteamNetConnection sender)
     return players->discards_reports(players->netid_by_conn(sender));
 }
 
-// By type: a bare count can't tell a lost join bulk from stale world deltas.
+// By type: a bare count can't tell a lost join bulk from stale world deltas. The kept side
+// counts the WORLD-scoped messages that preceded the watermark, so a survivor is told apart
+// from one never queued.
 struct WatermarkDrops
 {
     u32 by_type[256] = {};
     u32 total = 0;
+    u32 kept_by_type[256] = {};
+    u32 kept_total = 0;
 
     void add(const XrrRawMessage& msg)
     {
@@ -1155,14 +1202,35 @@ struct WatermarkDrops
         if (!msg.data.empty()) ++by_type[msg.data[0]];
     }
 
+    // Called once per drain that moved the watermark, so a survivor counts once per such drain.
+    void keep(const XrrRawMessage& msg)
+    {
+        if (msg.seq == 0 || msg.seq > s_drop_nonworld_seq) return;
+        ++kept_total;
+        if (!msg.data.empty()) ++kept_by_type[msg.data[0]];
+    }
+
+    static int list(char* out, int size, const u32 (&counts)[256])
+    {
+        int pos = 0;
+        for (int type_index = 0; type_index < 256 && pos < size - 32; ++type_index)
+            if (counts[type_index])
+                pos += xr_sprintf(out + pos, size - pos, " %s:%u", xrr_msg_type_name((u8)type_index), counts[type_index]);
+        return pos;
+    }
+
+    // list() writes an entry only with 32 bytes left (an entry is at most 28); the kept header
+    // (at most 19) is written only with 64 left, so no write can overrun the buffer.
     void log() const
     {
-        if (!total) return;
-        char desc[160] = {0};
-        int  pos = 0;
-        for (int type_index = 0; type_index < 256 && pos < (int)sizeof(desc) - 32; ++type_index)
-            if (by_type[type_index])
-                pos += xr_sprintf(desc + pos, sizeof(desc) - pos, " %s:%u", xrr_msg_type_name((u8)type_index), by_type[type_index]);
+        if (!total && !kept_total) return;
+        char desc[1024] = {0};
+        int  pos = list(desc, sizeof(desc), by_type);
+        if (kept_total && pos < (int)sizeof(desc) - 64)
+        {
+            pos += xr_sprintf(desc + pos, sizeof(desc) - pos, " | kept %u:", kept_total);
+            list(desc + pos, sizeof(desc) - pos, kept_by_type);
+        }
         Msg("[xrRazom] inbound queue: dropped %u messages that preceded LOAD_LEVEL on the wire:%s", total, desc);
     }
 };
@@ -1179,6 +1247,7 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
     }
     std::deque<XrrRawMessage> keep;
     WatermarkDrops dropped;
+    bool watermark_moved = false;
     while (!local.empty())
     {
         auto& msg = local.front();
@@ -1191,6 +1260,7 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
             // onto itself): everything kept so far preceded it on the wire.
             if ((s_drop_all_seq == msg.seq || s_drop_nonworld_seq == msg.seq) && !keep.empty())
             {
+                watermark_moved = true;
                 std::deque<XrrRawMessage> survivors;
                 for (XrrRawMessage& kept : keep)
                 {
@@ -1204,6 +1274,9 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
             keep.push_back(std::move(msg));
         local.pop_front();
     }
+    if (watermark_moved)
+        for (const XrrRawMessage& kept : keep)
+            dropped.keep(kept);
     dropped.log();
     if (!keep.empty())
     {
@@ -1239,6 +1312,12 @@ static PsHead ps_head(const xr_vector<u8>& framed)
 void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 {
     PROF_EVENT("xrr::dispatch");
+    if (s_test_hold_until_frame)
+    {
+        if (xrr_peer() && Device.dwFrame < s_test_hold_until_frame) return;
+        s_test_hold_until_frame = 0;
+        Msg("[xrRazom][test] dispatch hold released: frame cap, or no peer link");
+    }
     // This frame's arrivals only: re-merging the backlog would grow per-frame work with it.
     xr_vector<XrrRawMessage> msgs;
     {
@@ -1267,7 +1346,11 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
             s_filtered_nonworld = s_drop_nonworld_seq;
             const auto it = std::remove_if(m_deferred.begin(), m_deferred.end(),
                                            [&dropped](const XrrRawMessage& queued) {
-                                               if (!is_dropped_by_watermark(queued)) return false;
+                                               if (!is_dropped_by_watermark(queued))
+                                               {
+                                                   dropped.keep(queued);
+                                                   return false;
+                                               }
                                                dropped.add(queued);
                                                return true;
                                            });
@@ -1332,12 +1415,20 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     // Coalesce PLAYER_STATE to the newest sequence per avatar, not per connection (a host
     // relays every player's stream over its one connection to a peer) and not by arrival
     // (a reordered frame can end on an older one). Function-static, main-thread only.
+    // On the host a sample naming another player than its connection's stays out of the
+    // race, so it cannot displace that player's real one; its handler refuses it.
+    XrrHost* const coalescing_host = xrr_host();
+    const auto names_other_player = [coalescing_host](const XrrRawMessage& msg, const PsHead& head) {
+        return coalescing_host
+            && coalescing_host->net.get_player_manager()->netid_by_conn(msg.sender) != head.netid;
+    };
     static std::unordered_map<u64, size_t> last_ps;
     last_ps.clear();
     for (size_t i = 0; i < msgs.size(); ++i)
     {
         if (msgs[i].data.empty() || msgs[i].data[0] != PS_TYPE) continue;
         const PsHead head = ps_head(msgs[i].data);
+        if (names_other_player(msgs[i], head)) continue;
         auto it = last_ps.find(head.netid);
         if (it == last_ps.end())
             last_ps.emplace(head.netid, i);
@@ -1385,7 +1476,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         auto& msg = msgs[i];
         if (msg.data.empty() || msg.data[0] != PS_TYPE) continue;
         const PsHead head = ps_head(msg.data);
-        if (last_ps[head.netid] == i || (head.mask & AI_WEAPON_STATE))
+        if (names_other_player(msg, head) || last_ps[head.netid] == i || (head.mask & AI_WEAPON_STATE))
             dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
         else if (g_xrr_rpc_stats)
             s_rpc_stats.by_type[PS_TYPE].coalesced++;
@@ -1501,4 +1592,149 @@ void XrrRpcDispatcher::dispatch_one(lua_State* L, HSteamNetConnection sender,
     dispatch_typed(L, static_cast<XrrMsgType>(type_byte), rd, sender, raw);
     if (!rd.good())
         Msg("[xrRazom][RPC] Malformed message type=0x%02X (truncated payload)", type_byte);
+}
+
+// Each payload is its reader's minimum aimed at nothing (no object, empty strings),
+// so a forgery the host failed to refuse would still be inert.
+void xrr_test_forge_sender_cmd(pcstr args)
+{
+    XrrPeer* peer = xrr_peer();
+    string64 name = "";
+    u64 forged = 0xDEADBEEFDEADBEEFull;
+    if (!peer || !args || sscanf(args, "%63s %llu", name, &forged) < 1)
+    {
+        Msg("![xrRazom][test] xrr_test_forge_sender <TYPE> [netid]: needs a peer link and a type");
+        return;
+    }
+    const auto named = [&](pcstr candidate) { return _stricmp(name, candidate) == 0; };
+    Fvector zero;
+    zero.set(0.f, 0.f, 0.f);
+    const XrrHitWire hit{};
+    const u16 no_id = u16(-1);
+
+    XrrWriter writer;
+    XrrMsgType type;
+    if (named("PLAYER_STATE"))
+    {
+        type = XrrMsgType::PLAYER_STATE;
+        writer.w_u64(forged);
+        writer.w_u16(0);   // seq
+        writer.w_u16(0);   // mask: no fields
+    }
+    else if (named("PLAYER_EQUIPPED"))
+    {
+        type = XrrMsgType::PLAYER_EQUIPPED;
+        writer.w_u64(forged);
+        writer.w_str("");  // visual
+        writer.w_str("");  // armor
+        writer.w_str("");  // weapon
+        writer.w_u8(0);    // active slot
+        writer.w_u8(0);    // addon state
+        writer.w_u16(no_id);
+        writer.w_u8(0);    // fire mode
+        writer.w_u8(0);    // gl mode
+        writer.w_u8(0);    // lights
+        writer.w_str("");  // helmet
+        for (int slot = 0; slot < 5; ++slot) writer.w_u16(no_id);
+    }
+    else if (named("PLAYER_GRENADE_THROW"))
+    {
+        type = XrrMsgType::PLAYER_GRENADE_THROW;
+        writer.w_u64(forged);
+        writer.w_u32(0);
+        writer.w_str("");
+        writer.w_vec3(zero);
+        writer.w_vec3(zero);
+    }
+    else if (named("PLAYER_DIED"))
+    {
+        type = XrrMsgType::PLAYER_DIED;
+        writer.w_u64(forged);
+    }
+    else if (named("PEER_ANIM"))
+    {
+        type = XrrMsgType::PEER_ANIM;
+        writer.w_u64(forged);
+        writer.w_str("");  // motion
+        writer.w_u8(0);    // flags
+        writer.w_f32(0.f); // duration
+        writer.w_str("");  // sound
+        writer.w_str("");  // item
+    }
+    else if (named("ACTOR_SHOTS"))
+    {
+        type = XrrMsgType::ACTOR_SHOTS;
+        writer.w_u64(forged);
+        writer.w_u8(0);    // shells
+        writer.w_vec3(zero);
+        writer.w_vec3(zero);
+    }
+    else if (named("WPN_STATE_EDGE"))
+    {
+        type = XrrMsgType::WPN_STATE_EDGE;
+        writer.w_u64(forged);
+        for (int field = 0; field < 5; ++field) writer.w_u8(0);
+    }
+    else if (named("PLAYER_TAG"))
+    {
+        type = XrrMsgType::PLAYER_TAG;
+        writer.w_u8(1);    // op: remove
+        writer.w_u64(forged);
+    }
+    else if (named("PEER_NPC_KILLED"))
+    {
+        type = XrrMsgType::PEER_NPC_KILLED;
+        writer.w_u64(forged);
+        writer.w_u16(0);   // id 0, which the handler never kills
+    }
+    else if (named("DETECTOR_BEEP"))
+    {
+        type = XrrMsgType::DETECTOR_BEEP;
+        writer.w_u64(forged);
+    }
+    else if (named("CORPSE_DRAG"))
+    {
+        type = XrrMsgType::CORPSE_DRAG;
+        writer.w_u64(forged);
+        writer.w_u16(no_id);
+        writer.w_u8(0);    // action: release
+        writer.w_u16(0);
+    }
+    else if (named("PEER_DESTROYABLE_HIT") || named("PEER_HELI_HIT"))
+    {
+        type = named("PEER_HELI_HIT") ? XrrMsgType::PEER_HELI_HIT : XrrMsgType::PEER_DESTROYABLE_HIT;
+        writer.w_u64(forged);
+        writer.w_u16(no_id);
+        hit.write(writer);
+    }
+    else if (named("PEER_CHARACTER_SELECT"))
+    {
+        type = XrrMsgType::PEER_CHARACTER_SELECT;
+        writer.w_u64(forged);
+        writer.w_str("");  // faction
+        writer.w_u32(0);   // money
+        writer.w_u16(0);   // item count
+    }
+    else if (named("WOUNDED_ENTER"))
+    {
+        type = XrrMsgType::WOUNDED_STATE;
+        writer.w_u8(XRR_WND_ENTER);
+        writer.w_u64(forged);
+        writer.w_u8(0);    // cause
+    }
+    else if (named("WOUNDED_EXIT"))
+    {
+        type = XrrMsgType::WOUNDED_STATE;
+        writer.w_u8(XRR_WND_EXIT);
+        writer.w_u64(forged);
+        writer.w_u8(0);    // reason
+        writer.w_u64(0);   // no rescuer
+    }
+    else
+    {
+        Msg("![xrRazom][test] xrr_test_forge_sender: no forgery for '%s'", name);
+        return;
+    }
+    xrr_send(*peer, type, writer.buf);
+    Msg("[xrRazom][test] forged %s naming %llu sent", name, forged);
 }

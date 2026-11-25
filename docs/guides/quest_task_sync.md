@@ -596,6 +596,13 @@ and gives no task, so it takes the plain `run_on_host` route: the host runs it a
 with the same `@xrr_give_psi_helmet:good` effect. The peer who talked gets the shared copy like any other
 peer. GAMMA's three overrides of `dialogs_lostzone.script` keep vanilla's body for this function.
 
+A `__dlg:` handler runs as the host's actor on purpose, with no identity swap. Of the delegated rows
+(five in `xrr_patch_quest_story_dialogs.script`, `give_before_attack_talk` in `xrr_patch_quests.script`,
+twelve New Storylines rows in `xrr_patch_new_storylines.script`), only this helmet reads `db.actor`, and
+there the host is meant to get its own copy: psi restrictors read each machine's own inventory. Run as
+the talker, the host would get none, and the talker could get two: its avatar's, and the shared one,
+whose `db.actor:object` check cannot see an item that has not onlined yet †.
+
 ### DRX questlines
 
 DRX keeps its storyline state in the actor pstor (`drx_sl_current_honcho`, `drx_sl_current_task_number`)
@@ -663,7 +670,7 @@ around their call (`without_dialog_sham`).
 ## Info portions
 
 The actor's info portions are one bidirectional channel. A give or a disable on any machine goes to
-the host, which applies it and forwards it to the other peers (`route_any_to_any`,
+the host, which applies it and forwards it to the other peers (`xrr_send_any` with the originator,
 `net/xrr_rpc_join.cpp`). The join sends the host's whole set in `JOIN_INFO_PORTIONS`.
 
 **Some names stay on their machine.** `xrr::infofilter::is_local` (`net/xrr_info_filter.cpp`) never
@@ -981,6 +988,13 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   For the ISG psi helmet that blocks progression: psi zones read the local inventory, and Hernandez's
   dialog is closed by the replicated `hb_hernandez_search_labs_dialog_done`, so a peer who joins later
   never gets one. Whether Sakharov's offer stays open to a late peer is not checked.
+- A `QUEST_REWARD` still queued on a peer at its cross-level `LOAD_LEVEL` survives it (the row is
+  scoped `WORLD`) and applies at the peer's first live frame: its items and effects arrive, but its
+  money and `@increase_rank` / `@decrease_rep` are overwritten by the restore at the peer's
+  `CLIENT_READY`, because the host does not bank a reward into PeerDb †. A `@give_letter` there reads
+  the unlocked notes before `JOIN_ENCYCLOPEDIA` lands †
+  ([design §2](../designs/architecture/xrr_network_architecture.md#2-the-envelope-f1)). Covered by
+  `tools/xrr_test/tests/scope_survives_transition.lua`.
 - The DRX change-factions tasks (`drx_sl_*_cf_task_1`) charge a fee through
   `drx_sl_money_task_payment`, which is in `SUPPRESS_ON_PEER` with no capture, so the host pays it even
   when a peer did the task. The host's `xrr_local_cf_task_owner` record names the requester for the faction

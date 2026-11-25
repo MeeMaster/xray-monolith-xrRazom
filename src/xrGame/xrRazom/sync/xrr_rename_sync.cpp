@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_rename_sync.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
@@ -107,7 +107,7 @@ void send_request(XrrPeer& peer, pcstr new_name)
     XrrWriter writer;
     writer.w_u8(XRR_NAME_REQUEST);
     writer.w_str(new_name ? new_name : "");
-    peer.net.send_to_host_reliable(XrrMsgType::PLAYER_NAME_CHANGE, writer.buf);
+    xrr_send(peer, XrrMsgType::PLAYER_NAME_CHANGE, writer.buf);
 }
 
 // Every ready peer, the renamed one included. A joining peer is skipped safely:
@@ -119,16 +119,16 @@ void send_notify(XrrHost& host, u64 netid, pcstr old_name, pcstr new_name)
     writer.w_u64(netid);
     writer.w_str(old_name ? old_name : "");
     writer.w_str(new_name ? new_name : "");
-    host.net.send_rpc_all(XrrMsgType::PLAYER_NAME_CHANGE, writer.buf);
+    xrr_send(host, XrrMsgType::PLAYER_NAME_CHANGE, writer.buf);
 }
 
-void send_reject(XrrHost& host, HSteamNetConnection conn, u8 reason, pcstr attempted)
+void send_reject(HSteamNetConnection conn, u8 reason, pcstr attempted)
 {
     XrrWriter writer;
     writer.w_u8(XRR_NAME_REJECT);
     writer.w_u8(reason);
     writer.w_str(attempted ? attempted : "");
-    host.net.send_rpc_to_conn(conn, XrrMsgType::PLAYER_NAME_CHANGE, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::PLAYER_NAME_CHANGE, writer.buf);
 }
 
 // Stricter than the HELLO check, which reuses offline peer_db entries so a
@@ -185,7 +185,7 @@ void host_apply_name_change(XrrHost& host, lua_State* L, u64 netid,
         Msg("[xrRazom][rename] rejected '%s' → '%s' (reason %u)",
             current.c_str(), attempted.c_str(), verdict);
         if (reply_conn != k_HSteamNetConnection_Invalid)
-            send_reject(host, reply_conn, verdict, attempted.c_str());
+            send_reject(reply_conn, verdict, attempted.c_str());
         else
         {
             // Roll xrr_player_name back to the name in use, or Options keeps

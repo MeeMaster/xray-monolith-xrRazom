@@ -3,7 +3,7 @@
 #include "xrr_corpse_sync.h"
 #include "../core/xrr_perf_stats.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_host_clock.h"
 #include "../core/xrr_buf.h"
@@ -272,7 +272,7 @@ void XrrCorpseBroadcast::on_host_tick(XrrHost& host, u32 dt_ms)
         if (count > 0 && writer.buf.size() + entry_bytes > XRR_BULK_CHUNK_BYTES)
         {
             memcpy(writer.buf.data() + count_off, &count, 2);
-            host.net.send_rpc_all_unreliable(XrrMsgType::CORPSE_POSE, writer.buf);
+            xrr_send_unreliable(host, XrrMsgType::CORPSE_POSE, writer.buf);
             writer.buf.clear();
             writer.w_u32(now);
             count_off = writer.buf.size();
@@ -298,7 +298,7 @@ void XrrCorpseBroadcast::on_host_tick(XrrHost& host, u32 dt_ms)
     if (count > 0)
     {
         memcpy(writer.buf.data() + count_off, &count, 2);
-        host.net.send_rpc_all_unreliable(XrrMsgType::CORPSE_POSE, writer.buf);
+        xrr_send_unreliable(host, XrrMsgType::CORPSE_POSE, writer.buf);
     }
 }
 
@@ -515,7 +515,7 @@ static void send_corpse_drag(XrrPeer& peer, u16 corpse_id, u8 action, u16 elemen
 
     XrrWriter writer;
     drag.write(writer);
-    peer.net.send_to_host_reliable(XrrMsgType::CORPSE_DRAG, writer.buf);
+    xrr_send(peer, XrrMsgType::CORPSE_DRAG, writer.buf);
 }
 
 bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element)
@@ -552,6 +552,7 @@ void xrr_handle_corpse_drag(XrrUp& up)
 {
     XrrCorpseDragWire drag;
     if (!drag.read(up.rd)) return;
+    if (!xrr_sent_by(up, drag.sender, "CORPSE_DRAG")) return;
 
     if (!g_pGameLevel) return;
 

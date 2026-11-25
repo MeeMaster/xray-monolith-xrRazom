@@ -10,7 +10,7 @@
 #include "xrr_route_sync.h"
 #include "xrr_encyclopedia_sync.h"
 #include "xrr_zone_state_sync.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_rpc_world.h"
 #include "../net/xrr_info_filter.h"
 #include "../net/xrr_time_authority.h"
@@ -281,7 +281,7 @@ void difficulty(HSteamNetConnection conn, u64 netid, lua_State* L)
 
     lua_pop(L, 2);  // state, module
 
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_DIFFICULTY, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::JOIN_DIFFICULTY, writer.buf);
     Msg("[xrRazom] SyncJoinDifficulty → peer %llu", netid);
 }
 
@@ -314,7 +314,7 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
         XrrWriter writer;
         writer.w_u64(netid);
         wire.write(writer);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::EMISSION_SYNC_WITH, writer.buf);
+        xrr_send_to_conn(conn, XrrMsgType::EMISSION_SYNC_WITH, writer.buf);
     };
     send(false, 1);    // surge
     send(true,  15);   // psi
@@ -337,7 +337,7 @@ void time_sync(HSteamNetConnection conn, u64 netid)
     // Join flag: the peer rebaselines its condition clock so the host's elapsed
     // playtime isn't billed as starvation. The event-driven TIME_SYNC omits it.
     writer.w_u8(1);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TIME_SYNC, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::TIME_SYNC, writer.buf);
     Msg("[xrRazom][JoinSync] time_sync: game_time=%llu tf=%.1f -> peer=%llu",
         game_time_ms, time_factor, netid);
 }
@@ -365,7 +365,7 @@ void weather_sync(HSteamNetConnection conn, u64 netid)
         writer.w_u8(u8(XrrWeatherJoinTail::Fx));
         writer.w_str(env.CurrentWeatherName.c_str());
         writer.w_f32(env.wfx_time);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WEATHER_SYNC, writer.buf);
+        xrr_send_to_conn(conn, XrrMsgType::WEATHER_SYNC, writer.buf);
         Msg("[xrRazom][JoinSync] weather_sync: weather=%s fx=%s remaining=%.1f -> peer=%llu",
             weather_name ? weather_name : "(null)", env.CurrentWeatherName.c_str(), env.wfx_time, netid);
         return;
@@ -388,7 +388,7 @@ void weather_sync(HSteamNetConnection conn, u64 netid)
         writer.w_str(to);
         writer.w_f32(weight);
     }
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WEATHER_SYNC, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::WEATHER_SYNC, writer.buf);
     Msg("[xrRazom][JoinSync] weather_sync: weather=%s blend=%s->%s w=%.3f -> peer=%llu",
         weather_name ? weather_name : "(null)", from ? from : "-", to ? to : "-", weight, netid);
 }
@@ -632,6 +632,6 @@ void xrr_send_actor_snapshot(HSteamNetConnection conn, u64 netid, lua_State* L)
 
     XrrWriter writer;
     writer.w_u8(XRR_PSTOR_SNAPSHOT_END);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::PEER_PSTOR, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::PEER_PSTOR, writer.buf);
     Msg("[xrRazom] actor snapshot → peer %llu (SNAPSHOT_END)", netid);
 }

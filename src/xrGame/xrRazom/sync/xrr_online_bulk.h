@@ -2,7 +2,7 @@
 #include "../core/xrr_buf.h"
 #include "../mirror/xrr_mirror_registry.h"
 
-class XrrNetManager;
+struct XrrHost;
 
 // Body yaw in rotateY convention, not getHPB's negated heading.
 float xrr_spawn_body_yaw(class CObject* obj);
@@ -40,10 +40,8 @@ constexpr u32 XRR_ONLINE_ENTRY_MAX_BYTES = 480 * 1024;
 class OnlineBulkAccumulator
 {
 public:
-    explicit OnlineBulkAccumulator(XrrNetManager& mgr) : m_mgr(mgr) {}
-
     // Send-side
-    void begin(u64 target_netid);
+    void begin(XrrHost& host, u64 target_netid);
     void add_entity(const PendingMirrorSpawn& entry);
     // Returns the entry's bytes.
     u32  add_creature_rows(CSE_ALifeDynamicObject* root, class CCustomMonster* live);
@@ -66,7 +64,7 @@ private:
     // A creature with its inventory is 5-30 KB; GNS caps a message at 512 KB.
     static constexpr u32 CHUNK_BYTES    = 128 * 1024;
 
-    XrrNetManager& m_mgr;
+    XrrHost*       m_host{ nullptr };
     XrrWriter      m_writer;
     u16            m_count{ 0 };
     u64            m_target_netid{ 0 };

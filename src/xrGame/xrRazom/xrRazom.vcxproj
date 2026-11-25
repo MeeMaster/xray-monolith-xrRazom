@@ -335,10 +335,12 @@
     <ClCompile Include="net\xrr_rpc_pda.cpp" />
     <ClCompile Include="net\xrr_rpc_npc_trade.cpp" />
     <ClCompile Include="net\xrr_net_script.cpp" />
+    <ClCompile Include="net\xrr_send.cpp" />
     <ClCompile Include="net\xrr_net_sockets.cpp" />
     <ClCompile Include="net\xrr_steam.cpp" />
     <ClCompile Include="net\xrr_transport.cpp" />
     <ClInclude Include="net\xrr_link.h" />
+    <ClInclude Include="net\xrr_send.h" />
     <ClInclude Include="net\xrr_item_intent_send.h" />
     <ClInclude Include="net\xrr_rpc_join.h" />
     <ClInclude Include="net\xrr_rpc_npc_trade.h" />

@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_heli_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_host_clock.h"
 #include "../core/xrr_buf.h"
@@ -142,7 +142,7 @@ void xrr_send_peer_heli_hit(u16 id, const SHit& hit)
     writer.w_u16(id);
     XrrHitWire::from(hit).write(writer);
 
-    peer->net.send_to_host_reliable(XrrMsgType::PEER_HELI_HIT, writer.buf);
+    xrr_send(*peer, XrrMsgType::PEER_HELI_HIT, writer.buf);
 }
 
 static void write_lifecycle(XrrWriter& writer, u16 id, u8 evt)
@@ -158,7 +158,7 @@ static void send_lifecycle(CHelicopter* heli, u8 evt)
 
     XrrWriter writer;
     write_lifecycle(writer, static_cast<u16>(heli->ID()), evt);
-    host->net.send_rpc_all(XrrMsgType::HELI_LIFECYCLE, writer.buf);
+    xrr_send(*host, XrrMsgType::HELI_LIFECYCLE, writer.buf);
 }
 
 void xrr_on_heli_die(CHelicopter* heli)     { send_lifecycle(heli, HELI_EVT_DEATH); }
@@ -173,7 +173,7 @@ void xrr_heli_send_join(HSteamNetConnection conn)
         if (!heli || heli->state() != CHelicopter::eDead) continue;
         XrrWriter writer;
         write_lifecycle(writer, id, HELI_EVT_DEATH);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELI_LIFECYCLE, writer.buf);
+        xrr_send_to_conn(conn, XrrMsgType::HELI_LIFECYCLE, writer.buf);
     }
 }
 
@@ -264,7 +264,7 @@ void xrr_heli_host_tick(XrrHost& host, u32 dt_ms)
 
     if (count == 0) return;
     memcpy(writer.buf.data() + count_off, &count, 2);
-    host.net.send_rpc_all_unreliable(XrrMsgType::HELI_STATE, writer.buf);
+    xrr_send_unreliable(host, XrrMsgType::HELI_STATE, writer.buf);
 }
 
 void xrr_handle_heli_state(XrrReader& rd)
@@ -323,6 +323,7 @@ void xrr_handle_peer_heli_hit(XrrUp& up)
     const u16 target_id    = rd.r_u16();
     const XrrHitWire wire  = XrrHitWire::read(rd);
     if (!rd.good()) return;
+    if (!xrr_sent_by(up, sender_netid, "PEER_HELI_HIT")) return;
 
     const u16 attacker_host_id = up.host.net.dummies().avatar_id(sender_netid);
     if (attacker_host_id == u16(-1))

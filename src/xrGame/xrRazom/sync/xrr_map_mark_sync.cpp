@@ -9,6 +9,7 @@
 #include "../core/xrr_roles.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_send.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_roster.h"
 
@@ -153,14 +154,14 @@ void host_send_focus(XrrHost& host, u64 owner, const Focus& focus, HSteamNetConn
 {
     XrrWriter writer = focus_writer(owner, focus);
     if (to != k_HSteamNetConnection_Invalid)
-        host.net.send_rpc_to_conn(to, XrrMsgType::MAP_MARK, writer.buf);
+        xrr_send_to_conn(to, XrrMsgType::MAP_MARK, writer.buf);
     else
-        host.net.send_rpc_all_except(except, XrrMsgType::MAP_MARK, writer.buf);
+        xrr_send_except(host, except, XrrMsgType::MAP_MARK, writer.buf);
 }
 
-void send_focus_up(XrrNetManager& net, u64 owner, const Focus& focus)
+void send_focus_up(XrrPeer& peer, u64 owner, const Focus& focus)
 {
-    net.send_to_host_reliable(XrrMsgType::MAP_MARK, focus_writer(owner, focus).buf);
+    xrr_send(peer, XrrMsgType::MAP_MARK, focus_writer(owner, focus).buf);
 }
 
 void set_focus(u64 owner, const Focus& focus)
@@ -306,17 +307,17 @@ static void host_send_upsert(XrrHost& host, const SMapMark& mark)
 {
     XrrWriter writer = op_writer(XrrMapMarkOp::UPSERT);
     write_mark(writer, mark);
-    host.net.send_rpc_all(XrrMsgType::MAP_MARK, writer.buf);
+    xrr_send(host, XrrMsgType::MAP_MARK, writer.buf);
 }
 
 static void host_send_remove(XrrHost& host, u32 id)
 {
     XrrWriter writer = op_writer(XrrMapMarkOp::REMOVE);
     writer.w_u32(id);
-    host.net.send_rpc_all(XrrMsgType::MAP_MARK, writer.buf);
+    xrr_send(host, XrrMsgType::MAP_MARK, writer.buf);
 }
 
-void xrr_map_mark_send_snapshot(XrrNetManager* mgr, HSteamNetConnection conn)
+void xrr_map_mark_send_snapshot(HSteamNetConnection conn)
 {
     const CMapMarkManager& marks = MapMarks();
     XrrWriter writer = op_writer(XrrMapMarkOp::SNAPSHOT);
@@ -324,7 +325,7 @@ void xrr_map_mark_send_snapshot(XrrNetManager* mgr, HSteamNetConnection conn)
     writer.w_u16(u16(marks.marks().size()));
     for (const auto& it : marks.marks())
         write_mark(writer, it.second);
-    mgr->send_rpc_to_conn(conn, XrrMsgType::MAP_MARK, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::MAP_MARK, writer.buf);
 }
 
 // A new mark goes up with id 0.
@@ -339,7 +340,7 @@ static void peer_send_request(XrrPeer& peer, const SMapMark& mark, bool remove)
         req.owner = 0;
         write_mark(writer, req);
     }
-    peer.net.send_to_host_reliable(XrrMsgType::MAP_MARK, writer.buf);
+    xrr_send(peer, XrrMsgType::MAP_MARK, writer.buf);
 }
 
 void xrr_map_mark_receive(XrrUp& up)
@@ -479,11 +480,11 @@ void xrr_map_focus_peer_update(XrrPeer& peer)
         return;
     Focus mine;
     if (take_changed_focus(mine))
-        send_focus_up(peer.net, 0, mine);
+        send_focus_up(peer, 0, mine);
     update_markers();
 }
 
-void xrr_map_focus_send_join(XrrNetManager* mgr, HSteamNetConnection conn)
+void xrr_map_focus_send_join(HSteamNetConnection conn)
 {
     if (XrrHost* host = xrr_host())
     {
@@ -492,20 +493,23 @@ void xrr_map_focus_send_join(XrrNetManager* mgr, HSteamNetConnection conn)
             host_send_focus(*host, kv.first, kv.second, conn);
         return;
     }
-    send_focus_up(*mgr, 0, my_focus());
+    XrrPeer* peer = xrr_peer();
+    if (!peer)
+        return;
+    send_focus_up(*peer, 0, my_focus());
     for (const auto& kv : s_focus)
-        send_focus_up(*mgr, kv.first, kv.second);
+        send_focus_up(*peer, kv.first, kv.second);
 }
 
-void xrr_map_focus_on_peer_left(XrrNetManager* mgr, u64 netid)
+void xrr_map_focus_on_peer_left(u64 netid)
 {
     if (!s_focus.count(netid))
         return;
     set_focus(netid, Focus());
     if (XrrHost* host = xrr_host())
         host_send_focus(*host, netid, Focus(), k_HSteamNetConnection_Invalid);
-    else
-        send_focus_up(*mgr, netid, Focus());
+    else if (XrrPeer* peer = xrr_peer())
+        send_focus_up(*peer, netid, Focus());
 }
 
 // A peer missed every FOCUS sent while it loaded; the host's join set rebuilds the table.

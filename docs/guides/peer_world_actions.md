@@ -100,7 +100,10 @@ Registered verbs, by patch. Most patches register a verb only when the mod funct
 | `xrr_comp` | `xrr_patch_companions` (the one verb without a namespace; a rename would break mixed-version sessions, since verb names are outside the handshake fingerprint) |
 
 **Two messages stay what they are.** `INTERACT` carries symmetric state events only (campfire,
-button; `handle_interact`, `net/xrr_rpc_world.cpp`), relayed to everyone. A campfire is applied in C++
+button; `handle_interact`, `net/xrr_rpc_world.cpp`), relayed to every world-subscribed peer (the row's
+`WORLD`, as for the host's own copy), so a joiner past its rows cut replays a press at its first live
+frame. The host's own campfire toggles during a world load reach such a joiner too, which queues them
+until its first live frame. A campfire is applied in C++
 (`xrr_world_apply_campfire`, a no-op when the flame already matches); a button goes to Lua
 `OnPlayerSwitchButton`, which presses it with `try_switch`; the press is sent from a wrap of vanilla
 `ph_button:use_callback`, and a wrap of `__init` records `storage.button_action` for that lookup.
@@ -462,6 +465,15 @@ reconcile) runs on peers.
   the server entity and its stored data (`hf:lamp_toggle`, the release in `hf:pickup`) or needs the live object and says what happens without it: `hf:lamp_refuel` falls back
   to the stored condition, while the stove and harvester stash verbs, `xrr:stash_pickup` and a
   workbench pickup refuse.
+- **The requester's identity is each handler's call, not the dispatcher's.** `dispatch` runs a handler
+  as the host's `db.actor`. A handler whose mod body must act as the requester resolves
+  `xrr_use_intent.requester_avatar(sender)` and runs that body under `XrrPlayerIdentityCall`
+  (`wpo:fieldstrip`, `mags:eject_ground`, the companion `wp_add` op), muting what would show on the
+  host's screen. Rejected: one swap around every handler in `dispatch`. It changes nothing for most
+  verbs and breaks `gso:corpse_stash`: GAMMA's `treasure_manager.set_random_stash` keeps the rare-stash
+  counter in the host actor's pstor (`load_var(db.actor, "toolkit_reward_count")`) and gives the kit
+  info portions to `db.actor`. Under the swap it would read the avatar's empty pstor, so a stash a peer
+  rolls could never be rare, and the info portions would land on the avatar.
 - **Hook the mod's consequence function, per mod.** Not `ui_on_interaction`: that only opens a local
   dialog, which is safe on a peer. Not a generic `bind_hf_base:use_callback` wrap: there is nothing
   generic to do there, and it covers only one mod family. Not the `hf_obj_manager` funnel: peer

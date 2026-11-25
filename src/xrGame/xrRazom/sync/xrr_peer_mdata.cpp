@@ -137,19 +137,19 @@ KeyEncode encode_live_key(lua_State* L, int m_idx, const xr_string& key)
     return state;
 }
 
-void emit_entry(XrrNetManager* mgr, const xr_string& key, const u8* data, u32 len, u16& count)
+void emit_entry(XrrPeer& peer, const xr_string& key, const u8* data, u32 len, u16& count)
 {
     s_delta.w_str(key.c_str());
     s_delta.w_u16(static_cast<u16>(len));
     if (len) s_delta.buf.insert(s_delta.buf.end(), data, data + len);
     ++count;
     if (s_delta.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-        xrr_pstor_send_delta_chunk(mgr, s_delta, count, XRR_PSTOR_MDATA);
+        xrr_pstor_send_delta_chunk(peer, s_delta, count, XRR_PSTOR_MDATA);
 }
 
 // Also deletes the cache keys the manifest no longer names, so the host's map
 // converges on the manifest instead of carrying orphans.
-void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
+void sweep(XrrPeer& peer, lua_State* L, pcstr reason)
 {
     PeerMdataWorldState& world = *s_peer_world_state;
     XrrPstorByteMap& cache = s_peer_session->cache;
@@ -180,7 +180,7 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
     for (auto it = cache.begin(); it != cache.end(); )
     {
         if (std::find(world.keys.begin(), world.keys.end(), it->first) != world.keys.end()) { ++it; continue; }
-        emit_entry(mgr, it->first, nullptr, 0, count);
+        emit_entry(peer, it->first, nullptr, 0, count);
         names += " -" + it->first;
         ++deleted;
         it = cache.erase(it);
@@ -204,7 +204,7 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
             if (it == cache.end()) continue;
             total -= static_cast<u32>(it->second.size());
             cache.erase(it);
-            emit_entry(mgr, key, nullptr, 0, count);
+            emit_entry(peer, key, nullptr, 0, count);
             names += " -" + key;
             ++deleted;
             continue;
@@ -223,7 +223,7 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
         }
         world.over_cap.erase(key);
 
-        emit_entry(mgr, key, s_scratch.buf.data(), len, count);
+        emit_entry(peer, key, s_scratch.buf.data(), len, count);
         names += " " + key;
         bytes += len;
         ++changed;
@@ -231,7 +231,7 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
 
     lua_pop(L, 1);   // m_data
 
-    xrr_pstor_send_delta_chunk(mgr, s_delta, count, XRR_PSTOR_MDATA);
+    xrr_pstor_send_delta_chunk(peer, s_delta, count, XRR_PSTOR_MDATA);
 
     // A boundary logs even when nothing moved, telling it from one that never ran.
     const bool boundary = std::strcmp(reason, "tick") != 0;
@@ -366,7 +366,7 @@ void xrr_peer_mdata_tick(XrrPeer& peer, lua_State* L)
 
     CTimerBase sweep_timer;
     sweep_timer.Start();
-    sweep(&peer.net, L, "tick");
+    sweep(peer, L, "tick");
     const u32 us = u32(sweep_timer.GetElapsed_sec() * 1000000.f);
 
     // On its own clock, never off a send: an UNCHANGED sweep's cost is the number
@@ -386,14 +386,14 @@ void xrr_peer_mdata_tick(XrrPeer& peer, lua_State* L)
     world.key_max_name.clear();
 }
 
-void xrr_peer_mdata_send(XrrNetManager* mgr, lua_State* L, pcstr reason, bool final)
+void xrr_peer_mdata_send(XrrPeer& peer, lua_State* L, pcstr reason, bool final)
 {
-    if (!mgr || mgr->is_host() || !L) return;
+    if (!L) return;
     if (!s_peer_world_state->armed)
     {
         // Only a skipped LAST boundary is an error: the next join re-applies the
         // host's old keys over live state.
-        if (mgr->is_session_active())
+        if (peer.net.is_session_active())
             Msg("%s[xrRazom][PeerMData] save skipped (%s): not armed",
                 final ? "!" : "", reason);
         return;
@@ -402,12 +402,12 @@ void xrr_peer_mdata_send(XrrNetManager* mgr, lua_State* L, pcstr reason, bool fi
     if (!xrr_lua_call_safe(L, "xrr_peer_mdata_prime", 0))
         Msg("![xrRazom][PeerMData] prime failed (%s) — copy-class keys stay at their last fire",
             reason);
-    sweep(mgr, L, reason);
+    sweep(peer, L, reason);
 }
 
 void xrr_peer_mdata_on_level_change(XrrPeer& peer, lua_State* L)
 {
-    xrr_peer_mdata_send(&peer.net, L, "level change");
+    xrr_peer_mdata_send(peer, L, "level change");
 }
 
 bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob, u64 at)

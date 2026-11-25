@@ -2,6 +2,7 @@
 #include <steam/steamnetworkingtypes.h>
 
 struct XrrReader;
+struct XrrHost;
 class  XrrNetManager;
 
 // Host-side tracking
@@ -29,7 +30,7 @@ void xrr_tele_on_fire_t    (u16 monster_id, u16 object_id,
                              float tx, float ty, float tz, float fire_time);
 void xrr_tele_on_deactivate(u16 monster_id);
 
-void xrr_tele_host_tick(XrrNetManager* mgr);
+void xrr_tele_host_tick(XrrHost& host);
 bool xrr_tele_is_grabbed(u16 object_id);
 void xrr_tele_mark_grabbed_interesting(XrrNetManager* mgr);
 

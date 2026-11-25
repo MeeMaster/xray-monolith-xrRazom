@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_rpc_npc_hit.h"
 #include "xrr_net_rpc.h"
+#include "xrr_send.h"
 #include "xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_hit_wire.h"
@@ -203,7 +204,7 @@ void xrr_handle_peer_npc_hit(XrrUp& up)
         echo.w_f32(target->GetfHealth());
         echo.w_f32(_max(target->conditions().GetHealthLost(), 0.f));
         wire.write(echo);
-        net.send_rpc_to(sender_netid, XrrMsgType::PEER_NPC_HIT_ECHO, echo.buf);
+        xrr_send_to(up.host, sender_netid, XrrMsgType::PEER_NPC_HIT_ECHO, echo.buf);
     }
 
     // Coalesced: this runs once per bullet under sustained fire.
@@ -248,7 +249,7 @@ void xrr_handle_peer_actor_hit_up(XrrUp& up)
         writer.w_u64(sender_netid);
         writer.w_u64(target_netid);
         wire.write(writer);
-        up.host.net.send_rpc_to(target_netid, XrrMsgType::PEER_ACTOR_HIT, writer.buf);
+        xrr_send_to(up.host, target_netid, XrrMsgType::PEER_ACTOR_HIT, writer.buf);
         return;
     }
 
@@ -451,7 +452,7 @@ void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
     XrrHitWire::from(hit).write(writer);
     scales.write(writer);
 
-    peer->net.send_to_host_reliable(XrrMsgType::PEER_NPC_HIT, writer.buf);
+    xrr_send(*peer, XrrMsgType::PEER_NPC_HIT, writer.buf);
 }
 
 // Reported unconditionally: the friendly-fire rule is the host's to apply.
@@ -477,7 +478,7 @@ void xrr_send_peer_actor_hit(u16 target_id, const SHit& hit)
     writer.w_u64(target_netid);
     XrrHitWire::from(hit).write(writer);
 
-    peer->net.send_to_host_reliable(XrrMsgType::PEER_ACTOR_HIT, writer.buf);
+    xrr_send(*peer, XrrMsgType::PEER_ACTOR_HIT, writer.buf);
 }
 
 // NPC_HIT_PEER send: the player the proxy stands for takes the hit.
@@ -507,5 +508,5 @@ void xrr_relay_npc_hit_to_peer(u16 proxy_id, const SHit& hit)
     XrrWriter writer;
     writer.w_u16(static_cast<u16>(attacker_id));   // 0 = no / non-NPC attacker
     XrrHitWire::from(hit).write(writer);
-    host->net.send_rpc_to(peer_netid, XrrMsgType::NPC_HIT_PEER, writer.buf);
+    xrr_send_to(*host, peer_netid, XrrMsgType::NPC_HIT_PEER, writer.buf);
 }

@@ -4,7 +4,6 @@
 struct lua_State;
 struct PeerPlayerData;
 struct XrrWriter;
-class  XrrNetManager;
 struct XrrPeer;
 struct XrrReader;
 
@@ -36,7 +35,7 @@ void xrr_peer_mdata_tick(XrrPeer& peer, lua_State* L);
 // Peer: a boundary — fire save_state, then sweep, so copy-class keys (rebuilt
 // inside save_state, invisible to a live read) reach the host too. Only
 // `final` (end_session) earns the error prefix on a skipped boundary.
-void xrr_peer_mdata_send(XrrNetManager* mgr, lua_State* L, pcstr reason, bool final = false);
+void xrr_peer_mdata_send(XrrPeer& peer, lua_State* L, pcstr reason, bool final = false);
 
 // Peer: the boundary above; the world end after it disarms the channel. The new
 // VM's m_data is a fresh skeleton until the WORLD_CREATE blob lands, and sweeping

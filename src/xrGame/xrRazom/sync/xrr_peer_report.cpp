@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_peer_report.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lifetime.h"
@@ -71,45 +71,45 @@ static void send_peer_progress_report(XrrPeer& peer, s32 rank, s32 rep, u32 mone
     writer.w_s32(rank);
     writer.w_s32(rep);
     writer.w_u32(money);
-    peer.net.send_to_host_reliable(XrrMsgType::PEER_PROGRESS, writer.buf);
+    xrr_send(peer, XrrMsgType::PEER_PROGRESS, writer.buf);
 }
 
-void xrr_send_peer_progress_restore(XrrNetManager* mgr, u64 peer_netid, s32 rank, s32 rep,
+void xrr_send_peer_progress_restore(XrrHost& host, u64 peer_netid, s32 rank, s32 rep,
                                     u32 money)
 {
     XrrWriter writer;
     writer.w_s32(rank);
     writer.w_s32(rep);
     writer.w_u32(money);
-    mgr->send_rpc_to(peer_netid, XrrMsgType::PEER_PROGRESS, writer.buf);
+    xrr_send_to(host, peer_netid, XrrMsgType::PEER_PROGRESS, writer.buf);
 }
 
 static void send_peer_stats_report(XrrPeer& peer, pcstr blob)
 {
     XrrWriter writer;
     writer.w_str(blob);
-    peer.net.send_to_host_reliable(XrrMsgType::PEER_STATS, writer.buf);
+    xrr_send(peer, XrrMsgType::PEER_STATS, writer.buf);
 }
 
-void xrr_send_peer_stats_restore(XrrNetManager* mgr, u64 peer_netid, pcstr blob)
+void xrr_send_peer_stats_restore(XrrHost& host, u64 peer_netid, pcstr blob)
 {
     XrrWriter writer;
     writer.w_str(blob);
-    mgr->send_rpc_to(peer_netid, XrrMsgType::PEER_STATS, writer.buf);
+    xrr_send_to(host, peer_netid, XrrMsgType::PEER_STATS, writer.buf);
 }
 
 static void send_peer_condition_report(XrrPeer& peer, pcstr blob)
 {
     XrrWriter writer;
     writer.w_str(blob);
-    peer.net.send_to_host_reliable(XrrMsgType::PEER_CONDITION, writer.buf);
+    xrr_send(peer, XrrMsgType::PEER_CONDITION, writer.buf);
 }
 
-void xrr_send_peer_condition_restore(XrrNetManager* mgr, u64 peer_netid, pcstr blob)
+void xrr_send_peer_condition_restore(XrrHost& host, u64 peer_netid, pcstr blob)
 {
     XrrWriter writer;
     writer.w_str(blob);
-    mgr->send_rpc_to(peer_netid, XrrMsgType::PEER_CONDITION, writer.buf);
+    xrr_send_to(host, peer_netid, XrrMsgType::PEER_CONDITION, writer.buf);
 }
 
 // Peer-authored: a dozen local game_statistics sources the host never sees.
@@ -293,7 +293,7 @@ static void forward_progress_delta(XrrHost& host, u64 netid,
     XrrWriter writer;
     writer.w_s32(dr);
     writer.w_s32(dp);
-    host.net.send_rpc_to(netid, XrrMsgType::PEER_PROGRESS_DELTA, writer.buf);
+    xrr_send_to(host, netid, XrrMsgType::PEER_PROGRESS_DELTA, writer.buf);
 }
 
 void xrr_peer_progress_delta_tick(XrrHost& host)
@@ -480,20 +480,20 @@ void xrr_handle_peer_condition(XrrDown& down)
 
 // PEER_VAR: peer-authored key->value store, host-persisted. Same shape both
 // directions; empty value deletes.
-void xrr_send_peer_var_set(XrrNetManager* mgr, pcstr key, pcstr value)
+void xrr_send_peer_var_set(XrrPeer& peer, pcstr key, pcstr value)
 {
     XrrWriter writer;
     writer.w_str(key);
     writer.w_str(value ? value : "");
-    mgr->send_to_host_reliable(XrrMsgType::PEER_VAR, writer.buf);
+    xrr_send(peer, XrrMsgType::PEER_VAR, writer.buf);
 }
 
-void xrr_send_peer_var_push(XrrNetManager* mgr, u64 peer_netid, pcstr key, pcstr value)
+void xrr_send_peer_var_push(XrrHost& host, u64 peer_netid, pcstr key, pcstr value)
 {
     XrrWriter writer;
     writer.w_str(key);
     writer.w_str(value ? value : "");
-    mgr->send_rpc_to(peer_netid, XrrMsgType::PEER_VAR, writer.buf);
+    xrr_send_to(host, peer_netid, XrrMsgType::PEER_VAR, writer.buf);
 }
 
 static bool read_peer_var(XrrReader& rd, xr_string& out_key, xr_string& out_value)

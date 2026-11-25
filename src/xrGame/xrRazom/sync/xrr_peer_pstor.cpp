@@ -5,7 +5,7 @@
 #include "xrr_pstor_serialize.h"
 #include "xrr_pstor_essentials.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_world_entry.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../player/xrr_player_manager.h"
@@ -264,7 +264,7 @@ void flush_restore_chunk(HSteamNetConnection conn, XrrWriter& writer, u16& count
 {
     if (count == 0) return;
     pstor_patch_u16(writer.buf, 1, count);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::PEER_PSTOR, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::PEER_PSTOR, writer.buf);
     writer.buf.clear();
     writer.w_u8(XRR_PSTOR_RESTORE);
     writer.w_u16(0);
@@ -274,7 +274,7 @@ void flush_restore_chunk(HSteamNetConnection conn, XrrWriter& writer, u16& count
 
 // Admits in the order it emits: deletes, then the baseline's keys, then new keys
 // sorted, so the next baseline is what the host will hold whatever lua_next's order.
-void report(XrrNetManager* mgr, lua_State* L, pcstr reason)
+void report(XrrPeer& peer, lua_State* L, pcstr reason)
 {
     std::map<xr_string, Capture> names;
     if (!collect_capturable(L, names))
@@ -293,7 +293,7 @@ void report(XrrNetManager* mgr, lua_State* L, pcstr reason)
         writer.buf.insert(writer.buf.end(), value.begin(), value.end());
         ++count;
         if (writer.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-            xrr_pstor_send_delta_chunk(mgr, writer, count, XRR_PSTOR_DELTA);
+            xrr_pstor_send_delta_chunk(peer, writer, count, XRR_PSTOR_DELTA);
     };
 
     PeerPstorWorldState& world = *s_peer_world_state;
@@ -349,7 +349,7 @@ void report(XrrNetManager* mgr, lua_State* L, pcstr reason)
         ++changed;
     }
     lua_pop(L, 1);  // pstor table
-    xrr_pstor_send_delta_chunk(mgr, writer, count, XRR_PSTOR_DELTA);
+    xrr_pstor_send_delta_chunk(peer, writer, count, XRR_PSTOR_DELTA);
 
     if (changed || deleted)
         Msg("[xrRazom][PeerPstor] report(%s): %u keys, %u deleted (%u B, %u held)",
@@ -463,11 +463,11 @@ void handle_restore(XrrReader& rd, lua_State* L)
 
 // Public entry points
 
-void xrr_pstor_send_delta_chunk(XrrNetManager* mgr, XrrWriter& writer, u16& count, u8 sub)
+void xrr_pstor_send_delta_chunk(XrrPeer& peer, XrrWriter& writer, u16& count, u8 sub)
 {
     if (count == 0) return;
     pstor_patch_u16(writer.buf, 1, count);
-    mgr->send_to_host_reliable(XrrMsgType::PEER_PSTOR, writer.buf);
+    xrr_send(peer, XrrMsgType::PEER_PSTOR, writer.buf);
     writer.buf.clear();
     writer.w_u8(sub);
     writer.w_u16(0);
@@ -539,18 +539,18 @@ void xrr_peer_pstor_tick(XrrPeer& peer, lua_State* L)
     u32& next_report_ms = s_peer_session->next_report_ms;
     if (now < next_report_ms) return;
     next_report_ms = now + REPORT_PERIOD_MS;
-    report(&peer.net, L, "tick");
+    report(peer, L, "tick");
 }
 
-void xrr_peer_pstor_flush(XrrNetManager* mgr, lua_State* L, pcstr reason)
+void xrr_peer_pstor_flush(XrrPeer& peer, lua_State* L, pcstr reason)
 {
-    if (!mgr || mgr->is_host() || !s_peer_world_state->armed || !L) return;
-    report(mgr, L, reason);
+    if (!s_peer_world_state->armed || !L) return;
+    report(peer, L, reason);
 }
 
 void xrr_peer_pstor_on_level_change(XrrPeer& peer, lua_State* L)
 {
-    xrr_peer_pstor_flush(&peer.net, L, "level change");
+    xrr_peer_pstor_flush(peer, L, "level change");
     xrr_peer_mdata_on_level_change(peer, L);
 }
 
@@ -681,7 +681,7 @@ void xrr_peer_pstor_send_restore(HSteamNetConnection conn, u64 netid)
     }
     flush_restore_chunk(conn, writer, count, chunks);
     // Terminator — always, even for an empty bucket, so the reporter arms.
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::PEER_PSTOR, writer.buf);
+    xrr_send_to_conn(conn, XrrMsgType::PEER_PSTOR, writer.buf);
 
     if (total)
         Msg("[xrRazom][PeerPstor] restore → %s: %u keys (%u chunks)",

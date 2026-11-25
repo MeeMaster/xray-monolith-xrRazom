@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_npc_use.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
@@ -36,7 +36,7 @@ bool xrr_relay_mirror_npc_use(CGameObject* target)
     XrrWriter writer;
     writer.w_u64(peer->net.get_my_snetid());
     writer.w_u16(tid);
-    peer->net.send_to_host_reliable(XrrMsgType::PEER_NPC_USE, writer.buf);
+    xrr_send(*peer, XrrMsgType::PEER_NPC_USE, writer.buf);
 
     Msg("[xrRazom][npc_use] relay use of monster %u to host", tid);
     return true;                                       // caller skips the local use()

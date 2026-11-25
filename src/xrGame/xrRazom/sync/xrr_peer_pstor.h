@@ -4,7 +4,6 @@
 
 struct lua_State;
 struct XrrWriter;
-class  XrrNetManager;
 struct XrrPeer;
 struct XrrReader;
 struct XrrUp;
@@ -46,7 +45,7 @@ constexpr XrrPstorCaps XRR_PEER_PSTOR_CAPS{ XRR_PEER_PSTOR_KEY_MAX, XRR_PEER_PST
 void xrr_peer_pstor_tick(XrrPeer& peer, lua_State* L);
 
 // Peer: immediate report, for a clean leave while the link is still up.
-void xrr_peer_pstor_flush(XrrNetManager* mgr, lua_State* L, pcstr reason);
+void xrr_peer_pstor_flush(XrrPeer& peer, lua_State* L, pcstr reason);
 
 // Peer: flush at level-transition start, m_data channel included; the world end
 // after it disarms both.
@@ -65,7 +64,7 @@ bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrR
 
 // Shared by both PEER_PSTOR buckets
 
-void xrr_pstor_send_delta_chunk(XrrNetManager* mgr, XrrWriter& writer, u16& count, u8 sub);
+void xrr_pstor_send_delta_chunk(XrrPeer& peer, XrrWriter& writer, u16& count, u8 sub);
 
 // Stores value under key unless a cap refuses it, keeping `total` (the sum of
 // map's values) current. Returns the refusing cap's name, or nullptr when stored.
