@@ -240,6 +240,21 @@ it (the flush runs at a session's reset). Unreliable sends and relays (`xrr_rela
 peer's connection (`xrr_send_world_to_conn`). Put `off` in `t.defer`. `poller_send_failure.lua`
 uses it.
 
+**CLIENT_READY hold hook** (run, released by `0`; the frame cap not run; registered only under the test switches).
+`t.cmd("xrr_test_hold_client_ready <frames>")` (H) defers every inbound `CLIENT_READY` through the
+host's m_data-prime deferral (`host_holds_client_ready`, `XrrHostTransition::defer_client_ready`), so
+the peer stays not Ready, with no avatar on the host, while a world-subscribed one keeps getting
+`WORLD`-reach messages. Arming logs `[xrRazom][test] CLIENT_READY hold on: <n> frames from the first
+held`; the frames count from the first held message (at most 20000), so it can be armed before a
+transition. Each held message logs `[xrRazom][test] CLIENT_READY from peer <netid> held until frame
+<n>` once. `xrr_test_hold_client_ready 0` lifts it (`CLIENT_READY hold off`), as does the frame cap
+(`CLIENT_READY hold released: frame cap`); the held message then replays on the next live frame
+(`HOST: replaying <n> deferred CLIENT_READY`). A session flush clears it, and a host level change
+drops a message held at the time. A `CLIENT_READY` already deferred for the m_data prime when the
+hold is armed waits too, but starts no frame cap: only `0` releases it. While it holds, the runner's wait for the peer's avatar blocks a
+resumed host body, so the window is driven from outside it. Put `0` in `t.defer`.
+`forced_task_during_load.lua` uses it.
+
 **Host ends hosting.**
 - Each peer gets SESSION_RESET(0). It logs `SESSION_RESET received — reason=0`
   and sets `PendingError` at once. Its link closes on the next `XrrNet` update,

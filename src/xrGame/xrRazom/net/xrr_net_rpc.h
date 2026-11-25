@@ -60,6 +60,12 @@ void xrr_test_hold_dispatch_cmd(pcstr args);
 // (one per connection of a fan-out) after RPC-out counted them, as a GNS refusal would.
 void xrr_test_fail_send_cmd(pcstr args);
 
+// -xrr_test only, host: "<frames|0>" defers every inbound CLIENT_READY with the m_data-prime
+// deferral, until "0" or the frame cap counted from the first one held.
+void xrr_test_hold_client_ready_cmd(pcstr args);
+// True while that hold stands; logs the frame cap's release.
+bool xrr_test_holds_client_ready();
+
 // Both queue ends currently run on the main thread; the mutex is kept for a poll-thread producer.
 class XrrRpcDispatcher
 {

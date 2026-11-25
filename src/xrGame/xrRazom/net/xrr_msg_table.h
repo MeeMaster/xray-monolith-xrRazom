@@ -72,7 +72,7 @@ XRR_MSG( WORLD_MDATA,             0, DOWN, CONNECTED, LEVEL, "WORLD_MDATA"   )  
 
 // Tasks & quests
 XRR_MSG( TASK_UPDATE,             0, DOWN, READY,     LEVEL, "TASK_UPDATE"   )
-XRR_MSG( FORCED_TASK,             0, ANY,  READY,     WORLD, "FORCED_TASK"   )  // a terminal verdict: no bulk closes a task for being absent
+XRR_MSG( FORCED_TASK,             0, ANY,  WORLD,     WORLD, "FORCED_TASK"   )  // a terminal verdict: no bulk closes a task for being absent
 XRR_MSG( QUEST_LIST_REQUEST,      0, UP,   NONE,      LEVEL, "Q_LIST_REQ"    )  // tasks of a locked NPC
 XRR_MSG( QUEST_LIST_RESPONSE,     0, DOWN, NONE,      LEVEL, "Q_LIST_RSP"    )  // available + ongoing task ids + pstor blob
 XRR_MSG( QUEST_ACCEPT,            0, UP,   NONE,      LEVEL, "Q_ACCEPT"      )  // task id + chosen fetch section/count

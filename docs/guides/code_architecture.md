@@ -641,7 +641,7 @@ first byte before that check can run, so it stays row 0. The mechanics:
   `LOGIC_SECTION`, `VEHICLE_DAMAGE`, `ANOMALY_ZONES_SYNC`, `FORCED_TASK`, `MAP_SPOT_DELTA`,
   `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `QUEST_REWARD`. The scope is independent of the reach: `INTERACT` reaches
   `WORLD` and is scoped `LEVEL`, because a replayed press is not idempotent and `JOIN_INTERACTABLES`
-  re-seeds campfires; `FORCED_TASK` is scoped `WORLD` and still reaches `READY`.
+  re-seeds campfires; `QUEST_REWARD` is scoped `WORLD` and still reaches `READY`.
   `tools/xrr_test/tests/scope_survives_transition.lua` saw `CONTAINER_READY` dropped and
   `FORCED_TASK`, `MAP_SPOT_DELTA`, `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `ITEM_SPAWN` kept and
   applied on the new level; it also covers `QUEST_REWARD`, not yet run †; the other `WORLD` rows are not

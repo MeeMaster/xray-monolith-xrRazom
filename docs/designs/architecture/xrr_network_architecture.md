@@ -2,7 +2,7 @@
 
 **Status: proposed; track A, part of track B, steps 1 (except the trade money), 2 and 3 of
 [§6](#6-migration), step 5 (the sends by role, the `reach` column and the level-or-world mark) and
-track G's pollers of step 6 are built.** This is the target model for the
+track G's pollers and the task verdict's reach of step 6 are built.** This is the target model for the
 network and sync layer: the rules every message, every sync domain and every peer-side write
 follow, what enforces each rule, and the order in which the tree gets there. It joins the three
 flaws [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) names (F1 the
@@ -26,7 +26,8 @@ the payload-claimed sender checks (E2) and the quicksave identity entry of A5 ar
 with host + one peer by its scripted test ([§6](#6-migration), B); A5's use-intent and `__dlg:`
 entries were not built ([§8](#8-open-questions)). Track G's pollers of step 6 (the baseline moves
 only on a sent report) are built and not run in-game †, with a residue left ([§8](#8-open-questions)).
-Track G's `ARTIFACT_POS` chunking is built and run by its scripted test. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+Track G's `ARTIFACT_POS` chunking is built and run by its scripted test. Of track F, `FORCED_TASK`'s
+`WORLD` reach is built and its transition case run by its scripted test (C2). Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
 [§8](#8-open-questions) lists what is left: the unread items, the in-game
@@ -967,25 +968,29 @@ outlive a level change reconciles there. Domain by domain:
   that joins, or reloads with the host, starts with an empty task list, because its Lua state
   does not survive. So the only stale task is one a peer carried through its own save across a
   level transition while the host ended it (or one the peer gave itself on its own accept,
-  which stays optimistic under A2). Two windows lose that verdict †. The host sends `FORCED_TASK` and
-  `QUEST_REWARD` to Ready peers only (`xrr_send_any` and `xrr_send`, both rows `READY`,
-  `net/xrr_rpc_pda.cpp`), and a transitioning peer is not Ready from `clear_ready` until its
-  `CLIENT_READY`. And on the peer the `LOAD_LEVEL` drop discards every queued message whose row is
-  scoped `LEVEL`. The fix delivers the verdict; it does not reconstruct it. The drop half is
-  built: `FORCED_TASK` and `QUEST_REWARD` are scoped `WORLD`, so a verdict or reward queued ahead
-  of the peer's cross-level `LOAD_LEVEL` survives it †. Still to build: a reach that includes a
-  peer holding a world. A surviving reward's items and effects apply; its money, rank and
+  which stays optimistic under A2). Two windows can lose that verdict. A `READY` row
+  (`xrr_send_any` and `xrr_send`, `net/xrr_rpc_pda.cpp`) skips a transitioning peer, which is not
+  Ready from `clear_ready` until its `CLIENT_READY`. And on the peer the `LOAD_LEVEL` drop discards
+  every queued message whose row is scoped `LEVEL`. The fix delivers the verdict; it does not
+  reconstruct it. Both windows are closed for the verdict: `FORCED_TASK` and
+  `QUEST_REWARD` are scoped `WORLD`, so a verdict or reward queued ahead of the peer's cross-level
+  `LOAD_LEVEL` survives it †, and `FORCED_TASK`'s row reaches `WORLD`. Run with host + one peer
+  (`tools/xrr_test/tests/forced_task_during_load.lua`, Zaton → Jupiter, the peer's `CLIENT_READY`
+  held on the host by `xrr_test_hold_client_ready`): the host ended a task both held, the verdict
+  went out while the hold stood, and the peer applied it after its `set_game_loaded(true)` and
+  dropped the task. `QUEST_REWARD` still reaches `READY`; whether it joins depends on the host
+  banking its credit ([§8](#8-open-questions) item 2). A surviving reward's items and effects apply; its money, rank and
   reputation are overwritten by the restore until the host banks its credit
   ([§2](#2-the-envelope-f1), [§8](#8-open-questions) item 2). World reach also
   covers a first joiner and a same-level reloader from the cut on (`subscribe_world` in
-  `xrr_level_send_world_create`); a reward item created before that peer's `CLIENT_READY` takes
+  `xrr_level_send_world_create`), not run for the verdict †; a reward item created before that peer's `CLIENT_READY` takes
   the known gap "an `ADD` recorded before `CLIENT_READY` is recorded without a promote" †.
-  The dispatcher already holds such a message through the load and dispatches it at the
+  The dispatcher holds such a message through the load and dispatches it at the
   actor's first update, after the peer's task manager has loaded from its save †. There is no
   verdict record on the host and no terminal step in the bulk. A transitioning peer is
   world-reachable (`XrrPlayerManager::is_world_reachable`: `clear_ready` moves only the stage),
   and the cost is the one every world fact has: a failed send to such a peer closes its
-  connection (`xrr_send_world_to_conn`). Residue: a verdict received but
+  connection (`xrr_send_world_to_conn`), not run †. Residue: a verdict received but
   not yet consumed when the peer's autosave is written comes back as a task in progress,
   because `forced_status` is not saved †. `xrr_local_tasks` are out of scope.
 - **Companion infos: to change.** `XrrNpcInfoSync::handle` (`sync/xrr_npc_info_sync.cpp`) clears
@@ -1347,7 +1352,8 @@ refactors that make those steps one-line changes, and each is listed under the s
    identity entry are built and run by their scripted tests (B); the use-intent and `__dlg:`
    identity entries are not built ([§8](#8-open-questions)).
 6. Track G's pollers, which need the sends' `bool` return, and track F. The pollers are built, not
-   run in-game †, with a residue left ([§8](#8-open-questions)).
+   run in-game †, with a residue left ([§8](#8-open-questions)). Of F, the task verdict's reach is
+   built and its transition case run by its scripted test.
 7. The routed drop.
 8. Track H.
 
@@ -1380,8 +1386,8 @@ regular, so the relay and attribution steps and the "3p" gates are not rare-case
 
 A and the first half of B are built, so every remaining track can start; D never depended on
 either. E, G and D are built in part (steps 1, 2 and 3). The sends' `bool` return is built, and
-G's pollers are built on it †; F's task step needed the level-or-world mark, which is built, and still
-needs the world reach of its two types (C2).
+G's pollers are built on it †; F's task step needed the level-or-world mark, which is built, and the
+world reach of its two types (C2), built for `FORCED_TASK`; `QUEST_REWARD`'s waits on the credit banking.
 
 ```mermaid
 flowchart LR
@@ -1588,9 +1594,9 @@ their own requester.
 **F — Snapshot domains.** Two steps. Tasks need B's send step, whose level-or-world mark is built.
 1. Per domain, one commit (C1, C2). The companion infos: the clear strips the flag from online
    mirrors; no dependency. Tasks: `FORCED_TASK` and `QUEST_REWARD` are scoped `WORLD`, so a verdict
-   or reward queued ahead of the peer's `LOAD_LEVEL` survives the drop †; this commit gives both a
-   reach that includes a peer holding a world, so one sent during the peer's load reaches it and is
-   applied after it. A reward's money waits for the host banking its credit ([§8](#8-open-questions) item 2). Role and sterrain spots are out: no stale one survives a world rebuild (C2). Stash spots reconcile at a transition, once a stash spot is shown to
+   or reward queued ahead of the peer's `LOAD_LEVEL` survives the drop †; `FORCED_TASK`'s row
+   reaches `WORLD` (built), so a verdict sent during the peer's load reaches it and is applied after
+   it. `QUEST_REWARD` stays `READY` until that is decided. A reward's money waits for the host banking its credit ([§8](#8-open-questions) item 2). Role and sterrain spots are out: no stale one survives a world rebuild (C2). Stash spots reconcile at a transition, once a stash spot is shown to
    survive the peer's own level change. Two lifetimes are corrected here, each its own commit and each only once its defect is
    reproduced: the role spots' `tracked` set and the stash's parked adds end with the world, not
    the session.
@@ -1603,8 +1609,9 @@ their own requester.
    Gate per domain of step 1: a join and the
    same state reached by deltas produce identical peer state (one scripted test); a companion
    dismissed while its mirror stays online loses its flag on the peer; after a cross-level
-   transition a task the host closed meanwhile is closed on the peer with the host's verdict,
-   and its reward arrives; role marks are present on the peer after a host save load.
+   transition a task the host closed meanwhile is closed on the peer with the host's verdict
+   (run by `tools/xrr_test/tests/forced_task_during_load.lua`), and its reward arrives (not
+   built); role marks are present on the peer after a host save load.
 
 **G — Delivery. The four streams and the pollers built, not run in-game †; the chunking built and run.** Its
 streams need B's built half only; its pollers need B's send step. One
@@ -1959,9 +1966,10 @@ the record fields (track D) and the order of the steps (§6). What is left:
      model is `forward_progress_delta`'s bank-on-send: the host adds the credit to the peer's
      PeerDb record once its send went, so the restore re-seeds it †. Once a type banks, its credit
      survives the transition too.
-   - **The reach window of the new `WORLD` rows.** `FORCED_TASK`, `MAP_SPOT_DELTA`,
-     `ACHIEVEMENT_EARNED` and `QUEST_REWARD` reach `READY`, so what the host sends from a peer's `clear_ready` to its
-     `CLIENT_READY` still skips it (C2 for the verdict); `SQUAD_REGISTRY`'s catch-up repairs it.
+   - **The reach window of the new `WORLD` rows.** `MAP_SPOT_DELTA`, `ACHIEVEMENT_EARNED` and
+     `QUEST_REWARD` reach `READY`, so what the host sends from a peer's `clear_ready` to its
+     `CLIENT_READY` still skips it; `SQUAD_REGISTRY`'s catch-up repairs it. `FORCED_TASK` reaches
+     `WORLD` (C2).
    - **`HOST_FACTION_SET`** is lost in both windows: a late apply would need the peer to report
      the change after `DISGUISE_RESTORE` arms its reporter, not seed it as the joined faction.
    - **A transfer gift (`ITEM_INTENT` `GIVE`) in flight at a level change** is lost: the host
@@ -2066,15 +2074,20 @@ the record fields (track D) and the order of the steps (§6). What is left:
    to the healthy peers of a fan-out and logged each time; a multi-chunk pstor or m_data report that
    fails after an earlier chunk landed, retried as a recomputed diff
    ([session_lifecycle.md](../../guides/session_lifecycle.md#known-gaps)).
+10. **Gear ids taken at a held `CLIENT_READY`, cause not determined.** Under
+    `xrr_test_hold_client_ready`, the release of the held `CLIENT_READY` logged eight host lines
+    `[possess] gear id N (bolt/bolt_bullet) already taken at CLIENT_READY — occupant reserved, NO entity`
+    (`retake_recorded_gear_ids`, `sync/xrr_possession.cpp`, which logs at most eight).
 
-**Claims a decision rests on, and the cheapest check.** Each was read, not run.
+**Claims a decision rests on, and the cheapest check.** Each was read, not run, unless its row
+says run.
 
 | Claim | Rule | Cheapest check |
 |---|---|---|
 | A drop whose item the script releases on its next line sends nothing | A2 | a scripted test under `tools/xrr_test/tests`: a peer picks up a wallet; assert no ground item on the host |
 | No `REMOVE` follows a put or a sell of an item that is not on the ground | A2 | the host log: no `InvRemove no-op` line for the put or sold item (`put_sell_put_back` in `base_pass`) |
 | A peer's corpse copy derives its body-search flags itself | A1 | scripted: `has_info("dar_password_info1")` on a peer's `dar_corpse_kalugin` after a join; read to pass today † |
-| The dispatcher holds a verdict through the load | C2 | scripted: the host fails a task during a peer's transition; compare the `OnForcedTaskState` line with the peer's task list |
+| The dispatcher holds a verdict through the load | C2 | partly run, host + one peer: `tools/xrr_test/tests/forced_task_during_load.lua` — a verdict sent while the host held the peer's `CLIENT_READY` applied after the peer's `set_game_loaded(true)` and the task left its journal; the test does not place the send before the peer went live, so the hold through the load itself is not shown |
 | A reward item given before `CLIENT_READY` survives | C2 | the same test with an item reward; look for it on the host's avatar |
 | Only two causes of drift are proven | C4 | grep a long session's peer log for `dropped … messages that preceded LOAD_LEVEL`, by type |
 | A refused buy is reachable without the lock's timeout or a divergence | A2 | read `xrr_host_process_buy`: its `!obj` and `!owner` returns |

@@ -397,6 +397,40 @@ void xrr_test_fail_send_cmd(pcstr args)
     Msg("![xrRazom][test] xrr_test_fail_send: no message type '%s'", name);
 }
 
+// xrr_test_hold_client_ready: how many frames the hold lasts from its first held CLIENT_READY,
+// and the frame it lapses at (0 until one is held). Armed before a transition, so the load's
+// frames do not eat the hold.
+static u32 s_test_ready_hold_frames = 0;
+static u32 s_test_ready_hold_until  = 0;
+
+void xrr_test_hold_client_ready_cmd(pcstr args)
+{
+    int frames = -1;
+    if (!xrr_host() || !args || sscanf(args, "%d", &frames) != 1 || frames < 0)
+    {
+        Msg("![xrRazom][test] xrr_test_hold_client_ready <frames|0>: needs a hosted session and a frame count");
+        return;
+    }
+    s_test_ready_hold_until  = 0;
+    s_test_ready_hold_frames = u32(std::min(frames, 20000));
+    if (frames == 0)
+    {
+        Msg("[xrRazom][test] CLIENT_READY hold off");
+        return;
+    }
+    Msg("[xrRazom][test] CLIENT_READY hold on: %u frames from the first held", s_test_ready_hold_frames);
+}
+
+bool xrr_test_holds_client_ready()
+{
+    if (!s_test_ready_hold_frames) return false;
+    if (!s_test_ready_hold_until || Device.dwFrame < s_test_ready_hold_until) return true;
+    s_test_ready_hold_frames = 0;
+    s_test_ready_hold_until  = 0;
+    Msg("[xrRazom][test] CLIENT_READY hold released: frame cap");
+    return false;
+}
+
 static bool is_dropped_by_watermark(const XrrRawMessage& msg)
 {
     if (msg.seq == 0) return false;
@@ -474,6 +508,8 @@ void XrrRpcDispatcher::flush()
     m_join_flow_pending = false;
     s_test_hold_until_frame = 0;
     s_test_fail_left = 0;
+    s_test_ready_hold_frames = 0;
+    s_test_ready_hold_until  = 0;
 }
 
 void XrrRpcDispatcher::requeue_superseded_boot(xr_vector<XrrRawMessage>& front)
@@ -963,6 +999,14 @@ static bool host_holds_client_ready(XrrHost& host, u64 netid, XrrReader& rd, HSt
                                     const xr_vector<u8>& raw)
 {
     if (!host_client_ready_passes_discard(host, netid, rd)) return true;
+    if (xrr_test_holds_client_ready())
+    {
+        if (!s_test_ready_hold_until)
+            s_test_ready_hold_until = Device.dwFrame + s_test_ready_hold_frames;
+        xrr_host_transition().defer_client_ready(sender, raw);
+        Msg("[xrRazom][test] CLIENT_READY from peer %llu held until frame %u", netid, s_test_ready_hold_until);
+        return true;
+    }
     if (xrr_item_mdata_ready()) return false;
 
     xrr_host_transition().defer_client_ready(sender, raw);

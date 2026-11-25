@@ -797,7 +797,7 @@ void XrrNetManager::check_coop_boot_landing(lua_State* L)
 void XrrNetManager::replay_deferred_client_ready(lua_State* L)
 {
     if (!xrr_host_transition().has_deferred_client_ready()) return;
-    if (!xrr_item_mdata_ready()) return;
+    if (!xrr_item_mdata_ready() || xrr_test_holds_client_ready()) return;
 
     xr_vector<XrrRawMessage> ready_backlog;
     xrr_host_transition().take_deferred_client_ready(ready_backlog);

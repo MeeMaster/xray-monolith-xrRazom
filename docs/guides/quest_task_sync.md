@@ -69,7 +69,7 @@ correct there.
 |---|---|---|---|
 | `JOIN_TASK_BULK` | host → joiner, Phase A | Per task: id, giver, stage, marker anchor + shadow placement, the host's title and descr | `OnJoinTask` |
 | `TASK_UPDATE` | host → all | The same fields as one bulk entry, plus the task's pstor family (`pstor[tid]`, `<tid>_fetch`, `<tid>_fetch_count`) | `OnPlayerTask` |
-| `FORCED_TASK` | peer → host, host → all | A verdict: 1 fail, 2 complete, 3 cancelled | `OnForcedTaskState` |
+| `FORCED_TASK` | peer → host, host → all, including a peer that holds a world but is not Ready yet (reach `WORLD`: a joiner from its rows cut, a reloader, a peer in a level transition) | A verdict: 1 fail, 2 complete, 3 cancelled | `OnForcedTaskState` |
 | `TASK_ENEMY_SPOT` | host → all | The assault task's "Unknown enemy" squad spot, show / hide, 5 s keepalive | `OnTaskEnemySpot` |
 | `QUEST_LIST_REQUEST` → `_RESPONSE` | peer → host → that peer | An NPC's available and ongoing tasks, their vars and offer previews | `OnQuestListRequest` / `OnQuestListResponse` |
 | `QUEST_ACCEPT` | peer → host | A task id, or a pseudo-id for a [delegated action](#dialog-actions-the-host-runs), + the NPC + the peer's fetch pick | `OnQuestAccept` |
@@ -951,9 +951,12 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   update create it would be cleaner; `dialogs.last_task_id` and the DRX giver counters would need
   checking first.
 - The host re-sends the whole task bulk after every level transition and re-gives each task through
-  `give_task`; the silent restore hides it. A completion a peer missed (a `FORCED_TASK` lost while it
-  was away) has no reconciliation path, and since verdicts come only from `FORCED_TASK` the peer's own
-  condlists cannot complete it either.
+  `give_task`; the silent restore hides it. A verdict sent during a peer's level transition reaches it
+  (run by `tools/xrr_test/tests/forced_task_during_load.lua`); during a first join or a same-level
+  reload it should too, not run †. A completion a peer missed while disconnected, or a verdict received
+  but not yet consumed when its autosave is written (`forced_status` is not saved †), has no
+  reconciliation path, and since verdicts come only from `FORCED_TASK` the peer's own condlists cannot
+  complete it either.
 - A completed quest can still look live after a load or level change, solo too: vanilla
   `CGeneralTask:load_state` does not restore `last_check_task`, and nothing clears `<tid>_fetch` or
   `_M[tid]`, so a stage-255 repeat record reads as running (QoL Bundle's `fetch_item_icon` marks its
