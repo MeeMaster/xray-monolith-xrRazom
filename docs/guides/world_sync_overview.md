@@ -224,7 +224,8 @@ run on a worker (`seqParallel`), so the shared fields sit behind `m_HostMusicLoc
 
 **Host:** `PublishPlaying` records each track start with a process-wide serial, and `Update` keeps the
 elapsed time while a session is active. `xrr_level_music_host_tick` (from `XrrNetManager::run_host_broadcasts`)
-sends to all once per serial. `xrr_level_music_send_current` answers a peer's `PEER_LIVE`
+sends to all once per serial, recording the serial only when the send went: a failed one retries next
+tick with a fresher offset †. `xrr_level_music_send_current` answers a peer's `PEER_LIVE`
 (`net/xrr_rpc_join.cpp`), so a join, rejoin or peer level load starts mid-track.
 
 **Peer:** while `xrr_is_peer_session()`, `Update` runs no picker of its own; it plays only what

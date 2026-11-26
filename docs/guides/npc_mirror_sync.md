@@ -841,6 +841,12 @@ share one shape.
   applies through `TransferInfo` at once, skipping an info the mirror already has or lacks. A mirror that
   arrives later gets its set on spawn (`on_mirror_net_spawn`, from `xrr_on_object_net_spawn`). After
   each apply, `refresh_talk_with` refreshes the peer's open talk window when that NPC is the partner.
+- **A remove with no object.** An object's infos live in the peer's a-life `CInfoPortionRegistry`
+  entry for its id, which outlives the object, and the spawn apply only adds. So a remove for a
+  registered host creature with no client object (a mirror offline here, or one whose `AL_ENT_ONL`
+  has not spawned it yet) erases that one name from the entry (`remove_from_registry`).
+  It does not use `alife():disable_info` (`AlifeRemoveInfo`), which erases every info after the
+  match too. An id with no record here, or no entry, only loses the name from the session set †.
 - **The host owns these infos.** `xrr_npc_info_write_blocked`, checked first in `TransferInfo`, drops a
   peer's local `npcx_` write to a host creature unless the sync itself is applying. That also drops
   vanilla `xr_motivator`'s `npcx_is_companion` strip at `net_spawn`. A script's write to an avatar
@@ -1049,7 +1055,9 @@ The stream is quiet by design. What there is:
   `late=` near 1.0 and `underrun=` near zero mean the stream keeps up.
 - `[xrRazom][RPC-out]`, every 5 s, counts outgoing messages by their short name from
   `net/xrr_msg_table.h` (`AI_STATE_B`, `NPC_EDGE_B`, `NPC_SHOTS`, `MONST_ABIL`, `HELI_ST`, `TELE_GRAB`,
-  …), so a silent channel shows as a missing name.
+  …), so a silent channel shows as a missing name. A reliable send prints `NAME:count(bytesB)`, an
+  unreliable one `NAME/u:count(bytesB)` (`XrrRpcOutStats`, `net/xrr_net_rpc.cpp`), so the unreliable
+  NPC bulk reads `AI_STATE_B/u` †.
 - Host: `[xrRazom] peer talk refused: <section> id=<id> - <reason>`, and from C++ `handle_npc_lock
   HOST: talk REFUSED`. The reason lists `use`, `meet`, `enemy_prof`, distance, `talk_enabled` and the
   rest of the gate's inputs.

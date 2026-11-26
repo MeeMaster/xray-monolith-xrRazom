@@ -72,7 +72,7 @@ XRR_MSG( WORLD_MDATA,             0, DOWN, CONNECTED, LEVEL, "WORLD_MDATA"   )  
 
 // Tasks & quests
 XRR_MSG( TASK_UPDATE,             0, DOWN, READY,     LEVEL, "TASK_UPDATE"   )
-XRR_MSG( FORCED_TASK,             0, ANY,  READY,     WORLD, "FORCED_TASK"   )  // a terminal verdict: no bulk closes a task for being absent
+XRR_MSG( FORCED_TASK,             0, ANY,  WORLD,     WORLD, "FORCED_TASK"   )  // a terminal verdict: no bulk closes a task for being absent
 XRR_MSG( QUEST_LIST_REQUEST,      0, UP,   NONE,      LEVEL, "Q_LIST_REQ"    )  // tasks of a locked NPC
 XRR_MSG( QUEST_LIST_RESPONSE,     0, DOWN, NONE,      LEVEL, "Q_LIST_RSP"    )  // available + ongoing task ids + pstor blob
 XRR_MSG( QUEST_ACCEPT,            0, UP,   NONE,      LEVEL, "Q_ACCEPT"      )  // task id + chosen fetch section/count
@@ -157,7 +157,7 @@ XRR_MSG( COMMUNITY_RELATIONS,     0, DOWN, READY,     LEVEL, "COMM_RELS"     )  
 XRR_MSG( NPC_COMMUNITY_CHANGE,    0, DOWN, READY,     LEVEL, "NPC_COMM"      )
 
 // Map / PDA / notifications
-XRR_MSG( MAP_SPOT_DELTA,          0, ANY,  READY,     WORLD, "MAP_SPOT_D"    )  // role/sterrain/stash spot add + remove
+XRR_MSG( MAP_SPOT_DELTA,          0, ANY,  WORLD,     WORLD, "MAP_SPOT_D"    )  // role/sterrain/stash spot add + remove; the join bulks only add
 XRR_MSG( SQUAD_REGISTRY,          0, DOWN, READY,     WORLD, "SQUAD_REG"     )  // UPSERT/MOVE/REMOVE deltas; peers draw their own spots
 XRR_MSG( MAP_MARK,                0, ANY,  READY,     LEVEL, "MAP_MARK"      )  // player map marks, sub-action first: peer→host requests, host→all results, SNAPSHOT to a joiner, FOCUS
 XRR_MSG( GAME_NEWS,               0, DOWN, READY,     LEVEL, "GAME_NEWS"     )  // rebuilt in the peer's locale

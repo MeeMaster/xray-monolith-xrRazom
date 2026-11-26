@@ -483,8 +483,13 @@ in the handler then disarms both, whose channel state is world state (see
 clears the pending join and the await flags. Left armed, they would make the next changer contact
 transition the peer alone, with `CLIENT_READY` suppressed. It also applies an empty m_data blob, so the
 sweep re-arms on the level the peer stayed on: the transition's WORLD_CREATE is discarded with no boot
-in flight (`tests/refused_change_level.lua`). The rollback does not undo what the handler tore down
-before it chose its branch (the join flags, the level caches, the pending restore). When the
+in flight (`tests/refused_change_level.lua`). Before it chose its branch the handler's `end_world`
+has already ended every peer Level and World state (the level caches, the pending restore, the
+id-space flags, the pstor reporter, the stash's parked adds, the role spots' tracking and parked
+marks), and the handler has invalidated the stash and squad anchors. A refusal of a real
+`LOAD_LEVEL` leaves the peer on a level the host is not on, never ready again, so nothing of that
+world is still in use; the m_data re-arm is the one piece restored, for the `SendLoadLevel` case of
+`tests/refused_change_level.lua`. When the
 `LOAD_LEVEL` came from a host transition, `on_host_level_change` has also cleared the peer's ready and
 live marks (`clear_ready`) and no `CLIENT_READY` follows, so `xrr_level_any_peer_in_flight` reports
 that peer, and refuses every later host transition and save load, until it disconnects †
@@ -546,7 +551,8 @@ unmodified client. Both log on the host.
 
 **`PEER_LIVE` is sent at the peer's first live tick.** `send_peer_live_if_settled` runs in
 `XrrNetManager::update`'s `game_live` block once per `set_game_loaded(true)`, when the gear restore has
-settled or the actor is dead. It does not wait for `JOIN_PRE_COMPLETE`, nor for the load-screen hold to
+settled or the actor is dead; a failed send leaves `m_live_sent` clear, so it is retried on each live
+tick †. It does not wait for `JOIN_PRE_COMPLETE`, nor for the load-screen hold to
 release. A `LOAD_LEVEL` replayed earlier in the same tick ends the block: `game_live` is re-tested
 after `replay_deferred_load_level`, so the peer never reports live for the world it is leaving †. On the host it can even land before `CLIENT_READY`, which `dispatch_typed` defers while the
 item m_data prime is pending. That order is harmless: the host's handler needs no join state (`mark_live`,
@@ -946,14 +952,32 @@ It also flushes at session end (`XrrNetManager::send_final_peer_reports`) and at
 admit through `xrr_pstor_admit`, in wire order: `report` emits deletes first, then the baseline's own
 keys (a refused update keeps its previous bytes, never a delete), then new keys in sorted order. The
 peer's baseline is therefore what the host holds, whatever order `lua_next` walks the table in
-(`tests/pstor_caps.lua`).
+(`tests/pstor_caps.lua`). The entries of each sent chunk are committed to the baseline
+(`xrr_pstor_commit_sent`), so the baseline is what the host was sent. After a failed chunk nothing
+more goes, since the host admits entries in wire order against its caps and only a sent prefix
+admits there as it did in the peer's simulation; the rest is retried by the next report, whose line
+ends `— send failed, <d> of <n> entries sent, the rest retried` †. `tests/pstor_partial_report.lua`
+is its gate (not run †).
 
 **The restore re-arms the reporter.** The host stores the bucket in PeerDb and sends it as `RESTORE` in
-the actor snapshot, always ending with a count-0 terminator, even for an empty bucket. The reporter
-stays disarmed until that terminator lands, and only keys that applied enter its baseline. Over a
-peer's own task key the restore adds only the fields the host's value lacks (`apply_own_overlay`). On a
-cross-level ChangeLevel the peer keeps its live pstor and the restore only seeds the baseline
-(`keeps_own_world()`).
+the actor snapshot, always ending with a count-0 terminator, even for an empty bucket. The whole
+group is held until the actor's first update, so the restore always meets a live `db.actor`. The
+reporter stays disarmed until that terminator lands, and only keys that applied enter its baseline:
+an unapplied one would diff as a delete and erase the host's copy. Each key that does not apply is
+logged (`restore: '<key>' not applied`), and a malformed entry is skipped, not the rest of its chunk
+(`handle_restore`) †. Over a peer's own task key the restore adds only the fields the host's value
+lacks (`apply_own_overlay`). On a cross-level ChangeLevel the peer keeps its live pstor and the
+restore only seeds the baseline (`keeps_own_world()`).
+
+**No report runs before the join completes** (`reports_open`, gating `xrr_peer_pstor_tick` and
+`xrr_peer_pstor_flush`) †, except on a ChangeLevel boot. The capture classifies task keys against
+`task_info`, which only the task bulk fills on a fresh boot, and the bulk lands after the first
+update whenever the host holds the `CLIENT_READY` (after a host save load, until the m_data prime).
+A report in that window would delete the peer's own task keys on the host and drop its record of
+the host's task fields, so the next one would send those as the peer's own. `JOIN_PRE_COMPLETE`
+follows the bulk, so `is_join_complete()` is the gate. A held report moves no baseline; the first
+one after the join diffs against the restored baseline. A flush that comes before the join, or after
+a `SESSION_RESET`, is skipped.
 
 ### The peer's m_data
 
@@ -975,7 +999,9 @@ manifest and `PEER_CONDITION`, and a crash-rejoin restored the staler copy; they
 `XrrNetManager::run_peer_frame_polls`) reads `alife_storage_manager.get_state()` once, encodes every
 manifest key straight off the live table into a scratch writer and byte-compares it with the cache of
 what the host holds. It sends only changes and deletes as `MDATA` per-key deltas (`len 0` = delete).
-It never fires `save_state`. Per key:
+It never fires `save_state`. Changes stage on a copy of the cache, and each sent chunk's entries are
+committed from it (`xrr_pstor_commit_sent`); after a failed chunk nothing more goes, so the next sweep
+re-sends only what the host was not sent †. Per key:
 - `nil` → delete;
 - a sub-filtered key with none of its subs present → skipped, cache untouched: a mod that has not
   filled its half yet must not erase the host's copy;
@@ -1109,6 +1135,7 @@ left out.
 | `actor-state hold: replayed N before first update` | peer | The held actor state ran |
 | `[PeerMData] sweep armed: N manifest keys, M host-held` | peer | The m_data sweep runs |
 | `[PeerMData] sweep(<reason>): N keys, M deleted (B): <names>` | peer | A boundary sweep, with the keys it sent |
+| `![xrRazom][PeerMData] sweep(<reason>): N keys, M deleted (B) — send failed, <d> of <n> entries sent, the rest retried: <names>` | peer | A sweep whose send failed after `d` of its `n` entries; the next one re-sends the rest †. `[PeerPstor] report(…)` ends `— send failed, <d> of <n> entries sent, the rest retried` the same way |
 | `![xrRazom][PeerMData] save skipped (session end): not armed` | peer | The final m_data report was lost |
 | `[PeerPstor] task '…' merged: N host fields, M own kept` | peer | A task key merged rather than overwritten |
 | `hold shroud ON — input locked, god RT set, sound muted` / `hold shroud OFF (<reason>)` | peer | The load-screen hold's shroud, and what released it |
@@ -1333,7 +1360,9 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 - **A `PEER_LIVE` already in flight when the host sends a `LOAD_LEVEL` re-marks the peer live** †.
   Closing it needs a world epoch in `PEER_LIVE`, a payload change.
 - **A pstor key the host holds but the peer failed to apply is missing from the peer's baseline** †,
-  so the peer undercounts and the host can refuse a last key the peer recorded as sent.
+  so the peer undercounts and the host can refuse a last key the peer recorded as sent. Only a data
+  fault leaves one unapplied (an undecodable value, an own-field overlay over a non-table, a failing
+  `save_var`), so the host keeps it and sends it again at every restore, where it is logged.
 - **A peer's `sr_teleport` cross-level route may not be caught as a group level change.** Vanilla
   `ui_sr_teleport` moves the actor with `set_actor_position`, which does not reliably reach the
   `change_level` interception that sends `PEER_LEVEL_REQUEST`. Unverified: `xrr_patch_common` now

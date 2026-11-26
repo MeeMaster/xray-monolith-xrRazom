@@ -55,7 +55,9 @@ bool xrr_host_row_read(XrrReader& rd, XrrHostRow& row)
     row.id     = rd.r_u16();
     row.spawn  = rd.r_str_raw(rd.r_u16());
     row.update = rd.r_str_raw(rd.r_u16());
-    return xrr_read_se_blob_field(rd, row.blob) && rd.good();
+    if (!xrr_read_se_blob_field(rd, row.blob)) return false;
+    row.flags = rd.r_u8();
+    return rd.good();
 }
 
 CSE_ALifeDynamicObject* xrr_host_row_create(const XrrHostRow& row)

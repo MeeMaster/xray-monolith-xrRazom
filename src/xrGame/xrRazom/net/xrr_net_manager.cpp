@@ -533,8 +533,8 @@ void XrrNetManager::send_peer_live_if_settled()
     const bool alive = actor && actor->g_Alive();
     if (m_pending_restore.has_pending() && alive) return;
 
+    if (!xrr_send(m_peer_ctx, XrrMsgType::PEER_LIVE, xr_vector<u8>{})) return;
     m_live_sent = true;
-    xrr_send(m_peer_ctx, XrrMsgType::PEER_LIVE, xr_vector<u8>{});
     Msg("[xrRazom] PEER_LIVE sent — world live, gear restore %s",
         alive ? "settled" : "skipped (actor dead)");
 }
@@ -797,7 +797,7 @@ void XrrNetManager::check_coop_boot_landing(lua_State* L)
 void XrrNetManager::replay_deferred_client_ready(lua_State* L)
 {
     if (!xrr_host_transition().has_deferred_client_ready()) return;
-    if (!xrr_item_mdata_ready()) return;
+    if (!xrr_item_mdata_ready() || xrr_test_holds_client_ready()) return;
 
     xr_vector<XrrRawMessage> ready_backlog;
     xrr_host_transition().take_deferred_client_ready(ready_backlog);

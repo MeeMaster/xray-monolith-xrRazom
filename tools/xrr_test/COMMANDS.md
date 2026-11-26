@@ -227,6 +227,42 @@ the watermark the peer logs `[xrRazom] inbound queue: dropped <n> messages that 
 on the wire: NAME:count … | kept <m>: NAME:count …`, the kept part only when a `WORLD`-scoped
 message survived; names are short names. `scope_survives_transition.lua` uses it.
 
+**Send-failure hook** (registered only under the test switches).
+`t.cmd("xrr_test_fail_send <TYPE> [count] [skip] [peer]")` (H or P) lets the next `skip` (default 0)
+reliable sends of `<TYPE>` on that machine through, then fails the next `count` (default 1), as a
+GNS refusal would: `XrrRpcDispatcher::send_reliable_pkt` returns false without sending, after
+`[RPC-out]` has counted the send. `skip` reaches a later chunk of a multi-chunk report (`1` fails
+its second). A send let through logs nothing. `<TYPE>` is the row name or
+its short name (`PEER_PROGRESS` or `PEER_PROG`). Each fan-out connection is one send, so `1` on a
+host with two peers fails only the first peer's copy. `[peer]` (H only, so `count` and `skip` must
+be given before it) is a peer's netid as a decimal string, `XrrPlayers():GetPeerNetidAt(i)`: it is
+resolved to that peer's connection when armed, and only sends to that connection count toward
+`skip` and fail. An unknown netid, or one given on a peer, arms nothing and logs
+`![xrRazom][test] xrr_test_fail_send: '<peer>' is no connected peer of a hosted session`. Each
+failure logs `[xrRazom][test] send of <NAME> failed by test (<n> left)`, `<NAME>` the short name,
+followed by ` to peer <netid>` when armed for one. Arming logs `send failure on: next <n>
+reliable send(s) of <NAME>, <skip> passed first`, followed by `, to peer <netid>` when armed for
+one; every arm replaces the previous one, peer included. `xrr_test_fail_send off` (`send failure off`) and a session flush clear
+it (the flush runs at a session's reset). Unreliable sends and relays (`xrr_relay`, `send_raw`) are never failed. **Never arm it on a
+`WORLD`-reach type on the host:** a failed world send to a peer that is not ready yet closes that
+peer's connection (`xrr_send_world_to_conn`). Put `off` in `t.defer`. `poller_send_failure.lua`,
+`pstor_partial_report.lua` (`skip`, not run) and `fanout_one_peer_fails_3p.lua` (`peer`, not run) use it.
+
+**CLIENT_READY hold hook** (run, released by `0`; the frame cap not run; registered only under the test switches).
+`t.cmd("xrr_test_hold_client_ready <frames>")` (H) defers every inbound `CLIENT_READY` through the
+host's m_data-prime deferral (`host_holds_client_ready`, `XrrHostTransition::defer_client_ready`), so
+the peer stays not Ready, with no avatar on the host, while a world-subscribed one keeps getting
+`WORLD`-reach messages. Arming logs `[xrRazom][test] CLIENT_READY hold on: <n> frames from the first
+held`; the frames count from the first held message (at most 20000), so it can be armed before a
+transition. Each held message logs `[xrRazom][test] CLIENT_READY from peer <netid> held until frame
+<n>` once. `xrr_test_hold_client_ready 0` lifts it (`CLIENT_READY hold off`), as does the frame cap
+(`CLIENT_READY hold released: frame cap`); the held message then replays on the next live frame
+(`HOST: replaying <n> deferred CLIENT_READY`). A session flush clears it, and a host level change
+drops a message held at the time. A `CLIENT_READY` already deferred for the m_data prime when the
+hold is armed waits too, but starts no frame cap: only `0` releases it. While it holds, the runner's wait for the peer's avatar blocks a
+resumed host body, so the window is driven from outside it. Put `0` in `t.defer`.
+`forced_task_during_load.lua` and `stash_spot_survives_transition.lua` use it.
+
 **Host ends hosting.**
 - Each peer gets SESSION_RESET(0). It logs `SESSION_RESET received — reason=0`
   and sets `PendingError` at once. Its link closes on the next `XrrNet` update,
@@ -340,14 +376,18 @@ shadow id. Remove it with `xrr_release_direct(id)`.
 | `level.set_weather_fx(name)` | H | RPC | Relays itself. |
 | `t.cmd("g_god 1")` | both, per machine | sync | Exists only when launched with `-dbg` (`src/xrGame/console_commands.cpp:3059`). `test.ps1` does not pass it, but the engine appends `<install>\commandline.txt`, and both local installs carry `-smap2048 -dbg` there. Check the log's `command line` line. Hits on a player apply on that player's machine, so each side needs its own. The runner turns it on at every test's `BEGIN`. |
 | `db.actor:set_health_ex(1)` | both | sync | No-`-dbg` alternative: top up in a loop. |
-| `t.cmd("xrr_rpc_stats 1")` | both | — | Logs `[xrRazom][RPC-out] NAME:count(bytesB) …` once 5 s of wall time pass at a send, and `[xrRazom][RPC-stats] N frames … \| NAME:count(…)` on frames with inbound traffic. |
+| `t.cmd("xrr_rpc_stats 1")` | both | — | Logs `[xrRazom][RPC-out] NAME:count(bytesB) NAME/u:count(bytesB) …` once 5 s of wall time pass at a send, and `[xrRazom][RPC-stats] N frames … \| NAME:count(…)` on frames with inbound traffic. |
 
 Notes on `xrr_rpc_stats`:
 - Names are the last column (`short_name`) of each `XRR_MSG` row in `src/xrGame/xrRazom/net/xrr_msg_table.h`.
+- `[RPC-out]` splits by reliability: `NAME:` counts reliable sends, `NAME/u:` unreliable ones,
+  each printed only when non-zero. A type sent both ways (`VEH_ST`) shows both entries. Failed
+  reliable sends are counted too. Inbound `[RPC-stats]` has no split.
 - The last partial out-window is never logged: idle about 6 s before quitting.
 - Fan-out counts are multiplied by the peer count.
 - A line caps at 4096 characters, so a busy line can drop rare names.
-- Sum the counts with `NAME:(\d+)\(` over the archived log.
+- Sum the counts with `NAME:(\d+)\(` over the archived log (reliable only; `NAME/u:(\d+)\(` for
+  unreliable). A generic `(\w+):(\d+)\(` parser reads an unreliable entry's name as `u`.
 
 ## 11. Recipes for the planned scenarios (untested)
 

@@ -63,8 +63,9 @@ namespace
     xr_map<u16, xr_vector<u16>> s_wanted;
     xr_map<u16, u16>            s_owner;
 
-    // A row whose id's old occupant is still being released. The host sends a row once,
-    // so an entry ends only when it lands, is refused, or is forgotten with the id or the world.
+    // A row whose id's old occupant is still being released. The host resends a row only
+    // after a failed send, so an entry ends only when it lands, is refused, or is forgotten with
+    // the id or the world.
     struct ParkedRow
     {
         xr_vector<u8> bytes;
@@ -259,17 +260,26 @@ void xrr::squadrows::host_flush(XrrHost& host)
         if (!squad) continue;
         const bool online = squad->m_bOnline;
         {
-            // Recorded whether or not a peer is ready: a superset is harmless.
+            // Recorded before the send, whether or not a peer is ready or it lands: a superset
+            // is harmless.
             std::lock_guard<std::mutex> lk(s_lock);
             if (online)
                 s_sent_online.insert(id);
-            else if (!s_sent_online.erase(id))
+            else if (!s_sent_online.count(id))
                 continue;   // no peer holds a member of a squad never sent online
             s_held.insert(id);
         }
         XrrWriter writer;
         write_entry(writer, squad);
-        xrr_send(host, XrrMsgType::ALIFE_ENTITY_ONLINE, writer.buf);
+        const bool sent = xrr_send(host, XrrMsgType::ALIFE_ENTITY_ONLINE, writer.buf);
+        {
+            std::lock_guard<std::mutex> lk(s_lock);
+            if (!sent)
+                s_dirty.insert(id);
+            else if (!online)
+                s_sent_online.erase(id);
+        }
+        if (!sent) continue;
         Msg("[xrRazom][rows] squad sent: id=%u sec=%s %s, %u members, %u B", u32(id),
             squad->s_name.c_str(), online ? "online" : "offline", squad->npc_count(), u32(writer.buf.size()));
     }

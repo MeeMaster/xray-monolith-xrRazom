@@ -330,7 +330,8 @@ callbacks and its local collision strikes.
 
 **Damage levels.** The host marks a car dirty on any car, wheel or door `ApplyDamage`, and when the
 car comes online (its own `RestoreEffect` ran before the entry existed). Each tick it sends one
-`VEHICLE_DAMAGE` per dirty car when it may send; the mark is cleared without sending for a dead or
+`VEHICLE_DAMAGE` per dirty car when it may send, and clears the mark only when that send went (a
+failed one retries next tick †); the mark is cleared without sending for a dead or
 exploded car, or with no active peers.
 
 `VEHICLE_DAMAGE` (`host_send_damage`): `u16 car`, `f32 health`, `u8 n` + `f32` per wheel (in
@@ -645,3 +646,5 @@ failed driver-seat reattach of a standing actor has no fallback.
 - Model risks: seat heights and facing per model, camera clipping in the BTR, replay jitter felt by
   a passenger, a car holding only passengers whose shell sleeps. The UAZ back seat was tested.
 - `remote_control` and drone cars get no special handling, and no config in the repo uses them.
+- A reliable `VF_EDGE` `VEHICLE_STATE` moves `sent_flags` even when its send fails (`stream`,
+  `send_state` returns nothing), so that edge is never resent as an edge †.

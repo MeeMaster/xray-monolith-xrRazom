@@ -21,11 +21,12 @@ static bool fan_out(XrrHost& host, XrrReach reach, HSteamNetConnection exclude, 
     if (reach == XrrReach::None) return refuse_unreached(type);
     if (reach == XrrReach::World)
     {
-        bool all_ok = true;
-        for (HSteamNetConnection conn : host.net.ready_conns(exclude, XrrReach::World))
-            if (!xrr_send_world_to_conn(host, conn, type, payload))
-                all_ok = false;
-        return all_ok;
+        const xr_vector<HSteamNetConnection>& conns = host.net.ready_conns(exclude, XrrReach::World);
+        bool any_ok = conns.empty();
+        for (HSteamNetConnection conn : conns)
+            if (xrr_send_world_to_conn(host, conn, type, payload))
+                any_ok = true;
+        return any_ok;
     }
     return XrrRpcDispatcher::broadcast_reliable(host.net.ready_conns(exclude, reach), type, payload);
 }

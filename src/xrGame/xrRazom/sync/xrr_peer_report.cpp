@@ -65,13 +65,13 @@ struct PeerReportSessionState
 };
 static XrrPerSession<PeerReportSessionState> s_peer_session;
 
-static void send_peer_progress_report(XrrPeer& peer, s32 rank, s32 rep, u32 money)
+static bool send_peer_progress_report(XrrPeer& peer, s32 rank, s32 rep, u32 money)
 {
     XrrWriter writer;
     writer.w_s32(rank);
     writer.w_s32(rep);
     writer.w_u32(money);
-    xrr_send(peer, XrrMsgType::PEER_PROGRESS, writer.buf);
+    return xrr_send(peer, XrrMsgType::PEER_PROGRESS, writer.buf);
 }
 
 void xrr_send_peer_progress_restore(XrrHost& host, u64 peer_netid, s32 rank, s32 rep,
@@ -84,11 +84,11 @@ void xrr_send_peer_progress_restore(XrrHost& host, u64 peer_netid, s32 rank, s32
     xrr_send_to(host, peer_netid, XrrMsgType::PEER_PROGRESS, writer.buf);
 }
 
-static void send_peer_stats_report(XrrPeer& peer, pcstr blob)
+static bool send_peer_stats_report(XrrPeer& peer, pcstr blob)
 {
     XrrWriter writer;
     writer.w_str(blob);
-    xrr_send(peer, XrrMsgType::PEER_STATS, writer.buf);
+    return xrr_send(peer, XrrMsgType::PEER_STATS, writer.buf);
 }
 
 void xrr_send_peer_stats_restore(XrrHost& host, u64 peer_netid, pcstr blob)
@@ -98,11 +98,11 @@ void xrr_send_peer_stats_restore(XrrHost& host, u64 peer_netid, pcstr blob)
     xrr_send_to(host, peer_netid, XrrMsgType::PEER_STATS, writer.buf);
 }
 
-static void send_peer_condition_report(XrrPeer& peer, pcstr blob)
+static bool send_peer_condition_report(XrrPeer& peer, pcstr blob)
 {
     XrrWriter writer;
     writer.w_str(blob);
-    xrr_send(peer, XrrMsgType::PEER_CONDITION, writer.buf);
+    return xrr_send(peer, XrrMsgType::PEER_CONDITION, writer.buf);
 }
 
 void xrr_send_peer_condition_restore(XrrHost& host, u64 peer_netid, pcstr blob)
@@ -134,10 +134,10 @@ static void send_progress_if_changed(XrrPeer& peer)
         && money == session.last_sent_money)
         return;
 
+    if (!send_peer_progress_report(peer, rank, rep, money)) return;   // a failure retries
     session.last_sent_rank  = rank;
     session.last_sent_rep   = rep;
     session.last_sent_money = money;
-    send_peer_progress_report(peer, rank, rep, money);
 }
 
 void xrr_peer_progress_poll(XrrPeer& peer)
@@ -170,8 +170,8 @@ static void peer_stats_set(XrrPeer& peer, pcstr blob)
     if (!session.stats.armed()) return;
     if (!blob || !blob[0] || session.last_sent_stats_blob == blob) return;
 
-    session.last_sent_stats_blob = blob;
-    send_peer_stats_report(peer, blob);
+    if (send_peer_stats_report(peer, blob))
+        session.last_sent_stats_blob = blob;
 }
 
 void xrr_peer_stats_set(pcstr blob)
@@ -192,8 +192,8 @@ static void peer_condition_set(XrrPeer& peer, pcstr blob)
     if (!session.condition.armed()) return;
     if (!blob || !blob[0] || session.last_sent_condition_blob == blob) return;
 
-    session.last_sent_condition_blob = blob;
-    send_peer_condition_report(peer, blob);
+    if (send_peer_condition_report(peer, blob))
+        session.last_sent_condition_blob = blob;
 }
 
 void xrr_peer_condition_set(pcstr blob)
@@ -263,7 +263,8 @@ pcstr xrr_local_peer_var(pcstr key)
 }
 
 // Engine cascades (per-hit ATTACK rep, per-kill rep, fight-help rep) credit the
-// PROXY, which the peer can't run locally.
+// PROXY, which the peer can't run locally. An unsent delta leaves base and bank
+// where they were: the next tick re-derives it, a leave absorbs it.
 static void forward_progress_delta(XrrHost& host, u64 netid,
                                    PeerPlayerData* pd, CInventoryOwner* iown)
 {
@@ -281,19 +282,19 @@ static void forward_progress_delta(XrrHost& host, u64 netid,
     const s32 dr = cur_rank - pd->fwd_rank_base;
     const s32 dp = cur_rep  - pd->fwd_rep_base;
     if (dr == 0 && dp == 0) return;
-    Msg("[xrRazom][progress] fwd peer=%llu rank%+d rep%+d", netid, dr, dp);
-    pd->fwd_rank_base = cur_rank;
-    pd->fwd_rep_base  = cur_rep;
-
-    // Bank the forwarded amount immediately: a peer that drops before its next
-    // report would otherwise lose it, since the base has already moved past it.
-    pd->rank       += dr;
-    pd->reputation += dp;
 
     XrrWriter writer;
     writer.w_s32(dr);
     writer.w_s32(dp);
-    xrr_send_to(host, netid, XrrMsgType::PEER_PROGRESS_DELTA, writer.buf);
+    if (!xrr_send_to(host, netid, XrrMsgType::PEER_PROGRESS_DELTA, writer.buf)) return;
+    Msg("[xrRazom][progress] fwd peer=%llu rank%+d rep%+d", netid, dr, dp);
+    pd->fwd_rank_base = cur_rank;
+    pd->fwd_rep_base  = cur_rep;
+
+    // Banked too: a peer that drops before its next report would otherwise lose
+    // it, since the base has moved past it.
+    pd->rank       += dr;
+    pd->reputation += dp;
 }
 
 void xrr_peer_progress_delta_tick(XrrHost& host)
@@ -372,17 +373,21 @@ static void host_store_peer_progress(XrrHost& host, u64 sender,
     CObject* obj = Level().Objects.net_Find(proxy_id);
     if (CInventoryOwner* iown = smart_cast<CInventoryOwner*>(obj))
     {
-        // Cascade credit that landed since the last delta tick would be
-        // erased by the absolute write below — forward it first.
+        // Cascade credit that landed since the last delta tick would be erased by
+        // the absolute write below — forward it first, and carry what did not go.
+        s32 unsent_rank = 0, unsent_rep = 0;
         if (pd)
+        {
             forward_progress_delta(host, netid, pd, iown);
+            unsent_rank = iown->Rank()       - pd->fwd_rank_base;
+            unsent_rep  = iown->Reputation() - pd->fwd_rep_base;
+        }
         iown->SetRank(rank);
         iown->SetReputation(rep);
         if (pd)
         {
-            // The absolute write is the new baseline.
-            pd->fwd_rank_base  = rank;
-            pd->fwd_rep_base   = rep;
+            pd->fwd_rank_base  = rank - unsent_rank;
+            pd->fwd_rep_base   = rep  - unsent_rep;
             pd->fwd_base_valid = true;
         }
     }

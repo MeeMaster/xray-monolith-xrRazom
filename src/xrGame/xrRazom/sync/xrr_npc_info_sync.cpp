@@ -72,6 +72,17 @@ namespace
         refresh_talk_with(io);
     }
 
+    // An offline mirror's infos stay in the a-life registry its next object reads, and the
+    // spawn apply only adds. Not AlifeRemoveInfo: it erases every info after the match too.
+    void remove_from_registry(u16 id, const shared_str& name)
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        KNOWN_INFO_VECTOR* known = alife ? alife->registry().get<CInfoPortionRegistry>().object(id, true) : nullptr;
+        if (!known) return;
+        if (auto it = std::find(known->begin(), known->end(), name); it != known->end())
+            known->erase(it);
+    }
+
     void write_entry(XrrWriter& writer, u16 id, pcstr name, bool add)
     {
         writer.w_u16(id);
@@ -154,6 +165,8 @@ void XrrNpcInfoSync::handle(XrrDown& down)
 
         if (CInventoryOwner* io = online_mirror(id))
             apply(io, name, add);
+        else if (!add && xrr_host_creature_at(id))
+            remove_from_registry(id, name);
     }
 }
 

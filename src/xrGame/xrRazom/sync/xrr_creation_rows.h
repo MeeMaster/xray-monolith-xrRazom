@@ -10,10 +10,14 @@ enum : u8
     XRR_ROW_ATTACHED = 0x02,   // bone-attached by its stalker owner (a head torch)
 };
 
+// Peer: a row's flags, applied once its copy is online. Replaces, never merges: a
+// recycled id must not inherit the last tenant's bits.
+void xrr_queue_row_flags(u16 id, u8 flags);
+
 // Objects the host creates mid-session reach peers as rows, at creation and on any
 // level: the peer holds the host's non-creature registry and onlines it itself.
 // The register seam records {id, section}; a main-thread drain writes each finished
-// root with its contents as a WORLD_FIXTURE DELTA entry: u16 n_rows + rows + u8 flags each.
+// root with its contents as a WORLD_FIXTURE DELTA entry: u16 n_rows + rows.
 
 // Host: forgets a pending creation released before the drain. Ids recycle.
 void xrr_creation_rows_forget(u16 id);

@@ -56,6 +56,17 @@ void xrr_test_forge_sender_cmd(pcstr args);
 // stays queued until LOAD_LEVEL moves the drop watermark, the frame cap passes, or "0".
 void xrr_test_hold_dispatch_cmd(pcstr args);
 
+// -xrr_test only, either role: "<TYPE> [count] [skip] [peer netid] | off" lets skip reliable sends
+// of TYPE pass, then fails the next count (one per connection of a fan-out) after RPC-out counted
+// them, as a GNS refusal would. A host given a peer counts and fails only that peer's sends.
+void xrr_test_fail_send_cmd(pcstr args);
+
+// -xrr_test only, host: "<frames|0>" defers every inbound CLIENT_READY with the m_data-prime
+// deferral, until "0" or the frame cap counted from the first one held.
+void xrr_test_hold_client_ready_cmd(pcstr args);
+// True while that hold stands; logs the frame cap's release.
+bool xrr_test_holds_client_ready();
+
 // Both queue ends currently run on the main thread; the mutex is kept for a poll-thread producer.
 class XrrRpcDispatcher
 {
@@ -94,7 +105,8 @@ public:
     // no_nagle: send now instead of waiting to coalesce with later messages.
     static void send_unreliable(HSteamNetConnection conn, XrrMsgType type,
                                 const xr_vector<u8>& payload, bool no_nagle = false);
-    // False if ANY recipient's send failed.
+    // True with no recipient or when any took it: a listed peer's send fails only while its
+    // connection closes, so a retry for it would re-deliver to the rest.
     static bool broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
                                    XrrMsgType type, const xr_vector<u8>& payload);
     static void broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,

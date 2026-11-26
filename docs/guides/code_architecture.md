@@ -399,8 +399,9 @@ hooks). One that fails the third stays in its step.
   `XrrPlayerDummyRegistry`; each class comment says which seam function calls which method;
 - state the beacon release in `XrrSquadSync::end_session` writes. Releasing a beacon that never went
   online fires the release hook at once, and its forget calls write `s_row_owned`
-  (`sync/xrr_world_rows.cpp`) and the PDA stash's peer half inside `end_session`, after their steps:
-  the third test fails, so both stay in their steps.
+  (`sync/xrr_world_rows.cpp`) inside `end_session`, after its step: the third test fails, so it stays
+  in its step. The PDA stash's parked adds are declared (World); its peer `s_tracked` and
+  `s_pending_removal` stay session statics cleared in `XrrPdaSync::on_session_end`.
 
 **None of the four lifetimes:** the broadcasters and player sync end with a "stream". `set_game_loaded(false)`
 keeps its own resets (the peer's lease pool, the pending join, the three broadcasters,
@@ -449,9 +450,20 @@ returns a main-thread scratch buffer that the next call overwrites, so never hol
 | `xrr_send_any(…, originator)` | for a writer both roles call: hosting, the row's reach except the originator; as a peer, up; with neither role, nothing |
 | `xrr_relay(host, exclude, raw)`, `xrr_relay_unreliable(host, exclude, raw)` | forward an already-framed packet through `XrrLink::send_raw`, which bypasses the RPC-out stats because the packet was counted on its way in. The reach is the row of the packet's type byte (below). With a `World` row, a failed reliable relay closes a not-ready peer, as `xrr_send_world_to_conn` does |
 
-**Every reliable send returns `bool`**: false when any recipient's send failed, when a peer has no link,
-or when the row declares no reach. A fan-out that finds no recipient returns true. The unreliable sends
-and the relays return nothing.
+**Every reliable send returns `bool`**: a send to one recipient is false when its send failed or a peer
+has no link; a fan-out is false when the row declares no reach or when every recipient's send failed,
+and true with no recipient (`XrrRpcDispatcher::broadcast_reliable`, `fan_out` in `net/xrr_send.cpp`) †.
+A reliable send to a listed peer fails in practice only while that peer's connection is closing, before
+`drain_pending_disconnects` marks it departing (a live connection whose send buffer fills is the open
+exception, [the network design's §8](../designs/architecture/xrr_network_architecture.md#8-open-questions)),
+so a fan-out that one peer accepted counts as sent. The
+accepted residue: a peer whose copy failed while another accepted misses that report until the next
+change, and that peer is closing. The unreliable sends and the relays return nothing. True means the
+transport queued the message, not that it arrived.
+
+**A poller that diffs against a baseline moves the baseline only when its reliable report was sent**,
+so a failed send is retried by the next poll. `push_if_changed` (`sync/xrr_world_mdata.cpp`) is the
+model; the exceptions are in [Known gaps](#known-gaps) †.
 
 **A relay reads its row.** The host's own copy of a type and a relayed peer's copy go to the same peers.
 The relayed types and their reach:
@@ -637,7 +649,7 @@ first byte before that check can run, so it stays row 0. The mechanics:
   `LOGIC_SECTION`, `VEHICLE_DAMAGE`, `ANOMALY_ZONES_SYNC`, `FORCED_TASK`, `MAP_SPOT_DELTA`,
   `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `QUEST_REWARD`. The scope is independent of the reach: `INTERACT` reaches
   `WORLD` and is scoped `LEVEL`, because a replayed press is not idempotent and `JOIN_INTERACTABLES`
-  re-seeds campfires; `FORCED_TASK` is scoped `WORLD` and still reaches `READY`.
+  re-seeds campfires; `QUEST_REWARD` is scoped `WORLD` and still reaches `READY`.
   `tools/xrr_test/tests/scope_survives_transition.lua` saw `CONTAINER_READY` dropped and
   `FORCED_TASK`, `MAP_SPOT_DELTA`, `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `ITEM_SPAWN` kept and
   applied on the new level; it also covers `QUEST_REWARD`, not yet run †; the other `WORLD` rows are not
@@ -973,6 +985,21 @@ with a second world entry, because a slip in reset code stays silent until re-en
   packet (`ai/xrr_ai_broadcast.*`), every NPC's interval grows by the same factor (roughly, with
   several peers), latest first
   ([npc_mirror_sync.md](npc_mirror_sync.md#host-one-tick)). `late=` in `[xrr-stats]` measures it.
+- **Pollers that still move their baseline or consume their queue regardless of the send** †:
+  - reliable: `diff_and_broadcast` (`sync/xrr_squad_sync.cpp`, `SQUAD_REGISTRY`), `XrrMcmSync::flush`
+    (`sync/xrr_mcm_sync.cpp`), the edge baselines in `XrrAiBroadcast::extract_and_dispatch_global`
+    and the `NPC_SHOTS` queue cleared by `flush_npc_shots` (`ai/xrr_ai_broadcast.cpp`),
+    `drain_ready_parts_resync` and `condition_changed_enough`
+    (`net/xrr_item_intent_send.cpp`), the `VF_EDGE` `VEHICLE_STATE`'s `sent_flags` (`stream`,
+    `sync/xrr_vehicle_sync.cpp`), and every Lua-side poller, whose bindings return nothing
+    (`xrr_patch_disguise.script`, `xrr_patch_radio_fm.script`, `xrr_patch_weather.script`,
+    `xrr_patch_quests.script`, the `xrr_item_mdata.script` poll);
+  - unreliable change-only streams with no keepalive: `DISGUISE_SUSPICION` (`disg_push_suspicion`,
+    `sync/xrr_disguise_sync.cpp`) and the settled `CORPSE_POSE` frame (`sync/xrr_corpse_sync.cpp`).
+
+  The reverse cost: a poller whose send to its one recipient keeps failing on a live connection, or
+  whose fan-out fails for every recipient, retries every poll (some every frame) and logs
+  `RELIABLE SEND FAILED` each time †.
 
 **Peer-side world logic is muted by enumeration.** Stalker planners never run on a peer, but binder-driven
 Lua that authors world state still does. `xrr_patch_client.script` mutes it row by row, so a mod's new

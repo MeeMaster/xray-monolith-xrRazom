@@ -27,6 +27,7 @@ peer_client_patch_slots
 world_actions_fixes
 session_rules
 net_dispatch_fixes
+poller_send_failure
 peer_leaves
 ---
 save test_place
@@ -52,6 +53,7 @@ gamma_gift_after_create
 switch_kill_refused
 script_kill_refused
 create_gate_peer_role
+artifact_pos_chunks
 corpse_join
 host_ends
 ---
@@ -61,6 +63,8 @@ level_transition
 ---
 save 29
 save_load_cut
+stash_parked_add_world_end
+role_marks_after_save_load
 player_record
 ---
 save 29

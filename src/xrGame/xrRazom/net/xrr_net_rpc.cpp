@@ -247,20 +247,22 @@ static XrrRpcStats s_rpc_stats = {};
 struct XrrRpcOutStats
 {
     struct Entry { u32 count; u32 bytes; };
-    Entry by_type[256];
+    Entry reliable[256];
+    Entry unreliable[256];
     u32   last_log_time;
 
     void reset()
     {
-        memset(by_type, 0, sizeof(by_type));
+        memset(reliable, 0, sizeof(reliable));
+        memset(unreliable, 0, sizeof(unreliable));
         last_log_time = GetTickCount();
     }
 
-    void record(XrrMsgType type, u32 payload_bytes, u32 peer_count)
+    void record(XrrMsgType type, u32 payload_bytes, u32 peer_count, bool is_reliable)
     {
-        u8 type_byte = static_cast<u8>(type);
-        by_type[type_byte].count += peer_count;
-        by_type[type_byte].bytes += (1 + payload_bytes) * peer_count;
+        Entry& entry = (is_reliable ? reliable : unreliable)[static_cast<u8>(type)];
+        entry.count += peer_count;
+        entry.bytes += (1 + payload_bytes) * peer_count;
     }
 
     void maybe_log()
@@ -272,16 +274,22 @@ struct XrrRpcOutStats
         int pos = 0;
         pos += xr_sprintf(buf + pos, sizeof(buf) - pos, "[xrRazom][RPC-out] ");
 
+        // A reliable count keeps the bare name, so its consumers stand; unreliable ones read NAME/u.
         bool any = false;
         for (int type_index = 0; type_index < 256; ++type_index)
         {
-            const Entry& entry = by_type[type_index];
-            if (entry.count == 0) continue;
-            any = true;
-            int wrote = xr_sprintf(buf + pos, sizeof(buf) - pos,
-                                   "%s:%u(%uB) ", xrr_msg_type_name((u8)type_index), entry.count, entry.bytes);
-            pos += wrote;
-            if (pos >= (int)sizeof(buf) - 64) break;
+            const char*  name             = xrr_msg_type_name((u8)type_index);
+            const Entry& reliable_entry   = reliable[type_index];
+            const Entry& unreliable_entry = unreliable[type_index];
+            if (reliable_entry.count)
+                pos += xr_sprintf(buf + pos, sizeof(buf) - pos, "%s:%u(%uB) ",
+                                  name, reliable_entry.count, reliable_entry.bytes);
+            if (unreliable_entry.count)
+                pos += xr_sprintf(buf + pos, sizeof(buf) - pos, "%s/u:%u(%uB) ",
+                                  name, unreliable_entry.count, unreliable_entry.bytes);
+            any = any || reliable_entry.count || unreliable_entry.count;
+            // Room for both entries of the next type.
+            if (pos >= (int)sizeof(buf) - 128) break;
         }
         if (any)
             Msg("%s", buf);
@@ -350,6 +358,102 @@ void xrr_test_hold_dispatch_cmd(pcstr args)
     }
     s_test_hold_until_frame = Device.dwFrame + u32(std::min(frames, 20000));
     Msg("[xrRazom][test] dispatch hold on: until frame %u", s_test_hold_until_frame);
+}
+
+// xrr_test_fail_send: the type whose reliable sends fail, how many are left to fail, how many
+// still pass before the first failure, and the one peer they are limited to (Invalid: any).
+static XrrMsgType          s_test_fail_type = XrrMsgType::HELLO;
+static u32                 s_test_fail_left = 0;
+static u32                 s_test_fail_skip = 0;
+static HSteamNetConnection s_test_fail_conn = k_HSteamNetConnection_Invalid;
+static u64                 s_test_fail_peer = 0;
+
+#define XRR_MSG(name, jf, dir, reach, scope, short_name) #name,
+static constexpr const char* k_all_names[] = {
+#include "xrr_msg_table.h"
+};
+#undef XRR_MSG
+
+void xrr_test_fail_send_cmd(pcstr args)
+{
+    string64 name = "", peer_text = "";
+    int count = 1, skip = 0;
+    if (!args || sscanf(args, "%63s %d %d %63s", name, &count, &skip, peer_text) < 1 || count < 1 || skip < 0)
+    {
+        Msg("![xrRazom][test] xrr_test_fail_send <TYPE> [count] [skip] [peer netid] | off: needs a type, a positive count and no negative skip");
+        return;
+    }
+    if (_stricmp(name, "off") == 0)
+    {
+        s_test_fail_left = 0;
+        Msg("[xrRazom][test] send failure off");
+        return;
+    }
+    HSteamNetConnection conn = k_HSteamNetConnection_Invalid;
+    u64 peer_netid = 0;
+    if (peer_text[0])
+    {
+        XrrHost* const host = xrr_host();
+        if (peer_text[strspn(peer_text, "0123456789")] == '\0')
+            peer_netid = _strtoui64(peer_text, nullptr, 10);
+        if (host && peer_netid)
+            conn = host->net.get_player_manager()->conn_by_netid(peer_netid);
+        if (conn == k_HSteamNetConnection_Invalid)
+        {
+            Msg("![xrRazom][test] xrr_test_fail_send: '%s' is no connected peer of a hosted session", peer_text);
+            return;
+        }
+    }
+    // Row order is the type byte, so a row index is the type.
+    for (size_t i = 0; i < k_msg_row_count; ++i)
+    {
+        if (_stricmp(name, k_all_names[i]) != 0 && _stricmp(name, k_all_shorts[i]) != 0) continue;
+        s_test_fail_type = static_cast<XrrMsgType>(i);
+        s_test_fail_left = u32(count);
+        s_test_fail_skip = u32(skip);
+        s_test_fail_conn = conn;
+        s_test_fail_peer = peer_netid;
+        string64 target = "";
+        if (peer_netid) xr_sprintf(target, ", to peer %llu", peer_netid);
+        Msg("[xrRazom][test] send failure on: next %u reliable send(s) of %s, %u passed first%s",
+            s_test_fail_left, k_all_shorts[i], s_test_fail_skip, target);
+        return;
+    }
+    Msg("![xrRazom][test] xrr_test_fail_send: no message type '%s'", name);
+}
+
+// xrr_test_hold_client_ready: how many frames the hold lasts from its first held CLIENT_READY,
+// and the frame it lapses at (0 until one is held). Armed before a transition, so the load's
+// frames do not eat the hold.
+static u32 s_test_ready_hold_frames = 0;
+static u32 s_test_ready_hold_until  = 0;
+
+void xrr_test_hold_client_ready_cmd(pcstr args)
+{
+    int frames = -1;
+    if (!xrr_host() || !args || sscanf(args, "%d", &frames) != 1 || frames < 0)
+    {
+        Msg("![xrRazom][test] xrr_test_hold_client_ready <frames|0>: needs a hosted session and a frame count");
+        return;
+    }
+    s_test_ready_hold_until  = 0;
+    s_test_ready_hold_frames = u32(std::min(frames, 20000));
+    if (frames == 0)
+    {
+        Msg("[xrRazom][test] CLIENT_READY hold off");
+        return;
+    }
+    Msg("[xrRazom][test] CLIENT_READY hold on: %u frames from the first held", s_test_ready_hold_frames);
+}
+
+bool xrr_test_holds_client_ready()
+{
+    if (!s_test_ready_hold_frames) return false;
+    if (!s_test_ready_hold_until || Device.dwFrame < s_test_ready_hold_until) return true;
+    s_test_ready_hold_frames = 0;
+    s_test_ready_hold_until  = 0;
+    Msg("[xrRazom][test] CLIENT_READY hold released: frame cap");
+    return false;
 }
 
 static bool is_dropped_by_watermark(const XrrRawMessage& msg)
@@ -428,6 +532,9 @@ void XrrRpcDispatcher::flush()
     m_deferred.clear();
     m_join_flow_pending = false;
     s_test_hold_until_frame = 0;
+    s_test_fail_left = 0;
+    s_test_ready_hold_frames = 0;
+    s_test_ready_hold_until  = 0;
 }
 
 void XrrRpcDispatcher::requeue_superseded_boot(xr_vector<XrrRawMessage>& front)
@@ -485,7 +592,20 @@ bool XrrRpcDispatcher::send_reliable_pkt(HSteamNetConnection conn,
                                          u32 payload_bytes)
 {
     if (conn == k_HSteamNetConnection_Invalid) return false;
-    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, payload_bytes, 1);
+    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, payload_bytes, 1, true);
+    const bool test_hit = s_test_fail_left && type == s_test_fail_type
+        && (s_test_fail_conn == k_HSteamNetConnection_Invalid || conn == s_test_fail_conn);
+    if (test_hit && s_test_fail_skip)
+        --s_test_fail_skip;
+    else if (test_hit)
+    {
+        --s_test_fail_left;
+        string64 target = "";
+        if (s_test_fail_peer) xr_sprintf(target, " to peer %llu", s_test_fail_peer);
+        Msg("[xrRazom][test] send of %s failed by test (%u left)%s",
+            xrr_msg_type_name(static_cast<u8>(type)), s_test_fail_left, target);
+        return false;
+    }
     const EResult res = SteamNetworkingSockets()->SendMessageToConnection(
         conn, pkt.data(), static_cast<u32>(pkt.size()),
         k_nSteamNetworkingSend_Reliable, nullptr);
@@ -510,7 +630,7 @@ void XrrRpcDispatcher::send_unreliable(HSteamNetConnection conn,
                                        const xr_vector<u8>& payload, bool no_nagle)
 {
     if (conn == k_HSteamNetConnection_Invalid) return;
-    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), 1);
+    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), 1, false);
     auto pkt = make_packet(type, payload);
     SteamNetworkingSockets()->SendMessageToConnection(
         conn, pkt.data(), static_cast<u32>(pkt.size()),
@@ -527,12 +647,12 @@ bool XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& 
     // SendMessageToConnection copies synchronously, so one packet serves the fan-out.
     const auto pkt = make_packet(type, payload);
     const u32  payload_bytes = (u32)payload.size();
-    bool all_ok = true;
+    bool any_ok = false;
     for (auto conn : peers)
-        if (!send_reliable_pkt(conn, type, pkt, payload_bytes))
-            all_ok = false;
+        if (send_reliable_pkt(conn, type, pkt, payload_bytes))
+            any_ok = true;
     if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
-    return all_ok;
+    return any_ok;
 }
 
 void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,
@@ -540,7 +660,7 @@ void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>
                                              const xr_vector<u8>& payload)
 {
     if (peers.empty()) return;
-    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), (u32)peers.size());
+    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), (u32)peers.size(), false);
     auto pkt = make_packet(type, payload);
     for (auto conn : peers)
     {
@@ -910,6 +1030,14 @@ static bool host_holds_client_ready(XrrHost& host, u64 netid, XrrReader& rd, HSt
                                     const xr_vector<u8>& raw)
 {
     if (!host_client_ready_passes_discard(host, netid, rd)) return true;
+    if (xrr_test_holds_client_ready())
+    {
+        if (!s_test_ready_hold_until)
+            s_test_ready_hold_until = Device.dwFrame + s_test_ready_hold_frames;
+        xrr_host_transition().defer_client_ready(sender, raw);
+        Msg("[xrRazom][test] CLIENT_READY from peer %llu held until frame %u", netid, s_test_ready_hold_until);
+        return true;
+    }
     if (xrr_item_mdata_ready()) return false;
 
     xrr_host_transition().defer_client_ready(sender, raw);

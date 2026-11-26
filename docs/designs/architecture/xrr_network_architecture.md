@@ -1,7 +1,10 @@
 # xrRazom network and sync architecture
 
 **Status: proposed; track A, part of track B, steps 1 (except the trade money), 2 and 3 of
-[§6](#6-migration), and step 5 (the sends by role, the `reach` column and the level-or-world mark) are built.** This is the target model for the
+[§6](#6-migration), step 5 (the sends by role, the `reach` column and the level-or-world mark) and
+track G's pollers, the task verdict's reach, the stash's world-lifetime parked adds, the role
+spots' world-lifetime tracking and the map-spot delta's reach of step 6, and
+track D step 1 (the row flags), are built.** This is the target model for the
 network and sync layer: the rules every message, every sync domain and every peer-side write
 follow, what enforces each rule, and the order in which the tree gets there. It joins the three
 flaws [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) names (F1 the
@@ -23,7 +26,14 @@ built and its gate run for chat, `INTERACT`, `PEER_ANIM`, `PLAYER_TAG` and `PLAY
 join window (the other nine types' join window not run †, [§2](#2-the-envelope-f1)). The level-or-world mark, a `scope` column,
 the payload-claimed sender checks (E2) and the quicksave identity entry of A5 are built and each run
 with host + one peer by its scripted test ([§6](#6-migration), B); A5's use-intent and `__dlg:`
-entries were not built ([§8](#8-open-questions)). Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+entries were not built ([§8](#8-open-questions)). Track G's pollers of step 6 (the baseline moves
+only on a sent report) are built and not run in-game †, with a residue left ([§8](#8-open-questions)).
+Track G's `ARTIFACT_POS` chunking is built and run by its scripted test. Of track F, `FORCED_TASK`'s
+`WORLD` reach is built and its transition case run by its scripted test, and the stash's parked adds
+and the role spots' tracking end with the peer's world, each save-load case run by its scripted test
+(C2), and `MAP_SPOT_DELTA`'s `WORLD` reach is built and not run in-game †. Track D step 1, the
+client-only flags in every row and in the cut, is built and its join case run by its scripted test
+(C1). Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
 [§8](#8-open-questions) lists what is left: the unread items, the in-game
@@ -219,7 +229,8 @@ The form, as built (`net/xrr_send.h`,
     the drop used to discard, now returns the backpack (`s_pending_removal` lives for the session)
     into the actor at the first live frame. That can be before the host has handled the peer's
     `CLIENT_READY`, so the backpack meets the known gap "an `ADD` recorded before `CLIENT_READY` is
-    recorded without a promote" †.
+    recorded without a promote" †. The row's `WORLD` reach widens that to a remove sent during the
+    peer's load.
   - `SQUAD_REGISTRY`: `diff_and_broadcast` advances a ready peer's tick past a fan-out, so a dropped
     delta is never in `emit_join_bulk`'s catch-up; the upsert, move and remove are idempotent.
   - `ACHIEVEMENT_EARNED`: `JOIN_ACHIEVEMENTS` re-seeds only the unlocked bit, so a dropped copy
@@ -917,18 +928,20 @@ serialize the same thing, they call one function.
 
 | Kind | Today | Under C1 |
 |---|---|---|
-| Non-creature rows | The cut's `write_subtree` and the creation rows' `write_creation_subtree` (`sync/xrr_world_rows.cpp`) share the row format, but only `xrr_write_creation_rows` appends the flags tail (`xrr_creation_row_flags`: `XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`) | the tail moves into the shared row writer, so the cut and `xrr_write_creature_rows`' children carry it; `read_rows` already replaces (`xrr_queue_client_flags` is set-and-clear). The peer's flag queue (`client_flags`, `sync/xrr_item_facts_peer.cpp`) keeps its level lifetime (below). Nothing restates an attach at a join: creature rows carry no flag, a live mirror's binder does not tick on a peer (`CCustomMonster::shedule_Update`), so its own `sr_light` cannot re-make the attach, and `AI_TORCH` in every stalker entry only switches the light (`apply_npc_torch`, `mirror/xrr_mirror_torch.cpp`). The predicted symptom, a torch or a hand prop unattached on the joiner's mirror until the host's next attach edge, has never been seen in play † |
-| Creatures | one entry builder for the join bulk and the online edge (`xrr_write_creature_online_entry`, `sync/xrr_online_bulk.cpp`): the creature's rows, then the live-state tail (`PendingMirrorSpawn::write_tail`) | unchanged; its children gain the flags tail with the row above |
+| Non-creature rows | Every row entry (`write_row_entry`, `sync/xrr_world_rows.cpp`; read by `xrr_host_row_read`) ends in one `u8` of client-only flags (`xrr_creation_row_flags`: `XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`). The cut's rows are the engine's save rows (`CALifeObjectRegistry::get_object` reads them), so `build_cut` appends their nonzero flags as a third section after the se blobs, and `xrr_peer_build_rows` queues those of the ids it kept. `xrr_queue_row_flags` replaces (`xrr_queue_client_flags` is set-and-clear). The peer's flag queue (`client_flags`, `sync/xrr_item_facts_peer.cpp`) keeps its level lifetime (below). A live mirror's binder does not tick on a peer (`CCustomMonster::shedule_Update`), so its own `sr_light` cannot re-make an attach, and `AI_TORCH` in every stalker entry only switches the light (`apply_npc_torch`, `mirror/xrr_mirror_torch.cpp`): the child rows' flags are what restate it | built |
+| Creatures | one entry builder for the join bulk and the online edge (`xrr_write_creature_online_entry`, `sync/xrr_online_bulk.cpp`): the creature's rows, then the live-state tail (`PendingMirrorSpawn::write_tail`). A child's row carries its flags in the join bulk (`write_creature_children` with refresh); at the online edge the byte is 0, since the writer runs on the a-life thread before the children have client objects. The root's and squad rows carry 0 | built |
 | Players | the `PLAYER_STATE` join seed and the heartbeat share the full mask | unchanged |
 | Snapshot domains (tasks, stash spots, role and sterrain spots, map marks, companion infos, relations, encyclopedia, info portions, essential pstor) | each has a join writer, sent at one of four points, and separate delta writers. Phase A of `sync_join_all`: tasks, world m_data, role and sterrain spots, then `JOIN_PRE_COMPLETE`. Phase B: stash spots, map marks, achievements, routes, encyclopedia, among the level-state emitters. The actor snapshot sent with `WORLD_CREATE` (`xrr_send_actor_snapshot`, `net/xrr_net_send_level.cpp`): info portions, companion infos, essential pstor. The avatar's spawn (`restore_peer_session_state`): relations | the join's four points stay: they are ordering constraints (Phase A rides join-flow rows ahead of the peer's gate, the actor snapshot lands before the peer's first update and ends with the boot-hold terminator, relations need a live avatar, and `sync_join_all` refuses a peer that is already ready). Deltas stay deltas, with the rule that a delta's apply function is the snapshot entry's apply function, so a rebuild cannot land differently from the live stream |
 
 Enforced by: one function per row in the table above; the netproto-reviewer pair check.
 
-Closes: a `fix()` pin not in the cut
-([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)), for a join, a same-level
-reload and a save load; an attach made before a join (a head torch, a hand prop) missing on the
-joiner's mirror until the host's next attach edge, never seen in play †
-([world_sync_creatures.md](../../guides/world_sync_creatures.md#known-gaps)).
+Closes, for a join and run by script (track D step 1): a `fix()` pin not in the cut
+([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)); an attach made before a
+join missing on the joiner's mirror until the host's next attach edge
+([world_sync_creatures.md](../../guides/world_sync_creatures.md#known-gaps)). Left: a same-level
+reload and a save load carry the pin only if the host has re-pinned before the cut is built
+(vanilla does not save it) †, and an attach made before a later online edge of the mirror still
+waits for the host's next attach edge †.
 The flag queue keeps its level lifetime. A pin is not lost across a cross-level transition for
 want of it †: no machine keeps a pin past an object's offline (vanilla has no field for it), the
 mods that pin re-pin at every `net_spawn` on both machines (Hideout Furniture's binders, the
@@ -964,44 +977,75 @@ outlive a level change reconciles there. Domain by domain:
   that joins, or reloads with the host, starts with an empty task list, because its Lua state
   does not survive. So the only stale task is one a peer carried through its own save across a
   level transition while the host ended it (or one the peer gave itself on its own accept,
-  which stays optimistic under A2). Two windows lose that verdict †. The host sends `FORCED_TASK` and
-  `QUEST_REWARD` to Ready peers only (`xrr_send_any` and `xrr_send`, both rows `READY`,
-  `net/xrr_rpc_pda.cpp`), and a transitioning peer is not Ready from `clear_ready` until its
-  `CLIENT_READY`. And on the peer the `LOAD_LEVEL` drop discards every queued message whose row is
-  scoped `LEVEL`. The fix delivers the verdict; it does not reconstruct it. The drop half is
-  built: `FORCED_TASK` and `QUEST_REWARD` are scoped `WORLD`, so a verdict or reward queued ahead
-  of the peer's cross-level `LOAD_LEVEL` survives it †. Still to build: a reach that includes a
-  peer holding a world. A surviving reward's items and effects apply; its money, rank and
+  which stays optimistic under A2). Two windows can lose that verdict. A `READY` row
+  (`xrr_send_any` and `xrr_send`, `net/xrr_rpc_pda.cpp`) skips a transitioning peer, which is not
+  Ready from `clear_ready` until its `CLIENT_READY`. And on the peer the `LOAD_LEVEL` drop discards
+  every queued message whose row is scoped `LEVEL`. The fix delivers the verdict; it does not
+  reconstruct it. Both windows are closed for the verdict: `FORCED_TASK` and
+  `QUEST_REWARD` are scoped `WORLD`, so a verdict or reward queued ahead of the peer's cross-level
+  `LOAD_LEVEL` survives it †, and `FORCED_TASK`'s row reaches `WORLD`. Run with host + one peer
+  (`tools/xrr_test/tests/forced_task_during_load.lua`, Zaton → Jupiter, the peer's `CLIENT_READY`
+  held on the host by `xrr_test_hold_client_ready`): the host ended a task both held, the verdict
+  went out while the hold stood, and the peer applied it after its `set_game_loaded(true)` and
+  dropped the task. `QUEST_REWARD` still reaches `READY`; whether it joins depends on the host
+  banking its credit ([§8](#8-open-questions) item 2). A surviving reward's items and effects apply; its money, rank and
   reputation are overwritten by the restore until the host banks its credit
   ([§2](#2-the-envelope-f1), [§8](#8-open-questions) item 2). World reach also
   covers a first joiner and a same-level reloader from the cut on (`subscribe_world` in
-  `xrr_level_send_world_create`); a reward item created before that peer's `CLIENT_READY` takes
+  `xrr_level_send_world_create`), not run for the verdict †; a reward item created before that peer's `CLIENT_READY` takes
   the known gap "an `ADD` recorded before `CLIENT_READY` is recorded without a promote" †.
-  The dispatcher already holds such a message through the load and dispatches it at the
+  The dispatcher holds such a message through the load and dispatches it at the
   actor's first update, after the peer's task manager has loaded from its save †. There is no
   verdict record on the host and no terminal step in the bulk. A transitioning peer is
   world-reachable (`XrrPlayerManager::is_world_reachable`: `clear_ready` moves only the stage),
   and the cost is the one every world fact has: a failed send to such a peer closes its
-  connection (`xrr_send_world_to_conn`). Residue: a verdict received but
+  connection (`xrr_send_world_to_conn`), not run †. Residue: a verdict received but
   not yet consumed when the peer's autosave is written comes back as a task in progress,
   because `forced_status` is not saved †. `xrr_local_tasks` are out of scope.
 - **Companion infos: to change.** `XrrNpcInfoSync::handle` (`sync/xrr_npc_info_sync.cpp`) clears
   the peer's map on `kClearAll` and never strips the flag from a mirror that is online, so
   `HasInfo` stays set on it. The clear applies the removal to online mirrors.
-- **Stash spots: a reconcile at a transition, if a spot survives one.** The gap this rule was
+- **Stash spots: the remove is delivered, not reconciled.** The gap this rule was
   written for, a mark surviving the host's load of an older save, cannot occur: a save load
-  rebuilds the peer's world and its map with it. A peer that kept its world gets the stash bulk
-  again at each transition, so the receiver reconciles there once a stash spot is shown to
-  survive the peer's own level change, which is not checked †. What remains besides is a residue of the park, not of the snapshot: `detail::stash_peer_clear`
-  (`sync/xrr_pda_stash.cpp`) runs only at session end, so a parked add from the discarded world
-  survives and would land on an object of the same id and section in the new one †.
+  rebuilds the peer's world and its map with it. A stash spot does survive the peer's own level
+  change (`tools/xrr_test/tests/stash_spot_survives_transition.lua`, host + one peer, Zaton →
+  Jupiter): the stash bulk after its `CLIENT_READY` placed nothing, every spot being on the map
+  already, and a remove the host sent while the peer's `CLIENT_READY` was held skipped the peer at
+  `READY` reach and left the spot. No receiver reconcile is needed: `MAP_SPOT_DELTA`'s row reaches
+  `WORLD`, so that remove reaches the peer, waits in its inbound queue until it is live, and finds the spot through the
+  session-lifetime `s_tracked` (`apply_remove`, `sync/xrr_pda_stash.cpp`), built and not run †. Every
+  other sub-action is idempotent against the bulk that follows it: a stash add is guarded by
+  `HasMapLocation` or parks against the new world, a role add parks until its mirror lands and the
+  bulk's copy keeps the park, a smart-terrain add is guarded by `HasMapLocation`, a hint for a spot
+  not yet here is dropped and the bulk carries the current one. A role add parked at the first live
+  frame keeps that stamp through the bulk's copy (`park_role`, `sync/xrr_pda_role.cpp`), so a mirror
+  landing past both `PENDING_ROLE_TTL_MS` and `PENDING_ROLE_TTL_FRAMES` after that frame
+  (`drain_pending`), the bulk having come first, loses the mark; a park given up before the bulk is parked again by it †. The park's residue is closed: the
+  peer's parked adds (`sync/xrr_pda_stash.cpp`) end with its world, so one parked before a host save
+  load no longer lands on the same-id object of the loaded world (run by its scripted test). After a
+  cross-level `LOAD_LEVEL` the host's `emit_stash_join_bulk` re-sends the set, so such an add parks
+  again, and a `WORLD`-scoped `MAP_SPOT_DELTA` that survives the drop is dispatched after `end_world`,
+  so it parks against the new world †. In the
+  refused-ChangeLevel branch of `handle_load_level` (`net/xrr_rpc_join.cpp`) `end_world` has run while
+  the peer stays in its world and gets no bulk, so an add parked there is lost. The refused peer is
+  already stranded off the host's level and never ready again
+  ([session_lifecycle.md](../../guides/session_lifecycle.md#load_level-and-its-three-branches), refused ChangeLevel), so
+  no playable world loses it †.
 - **Role and sterrain spots: no change on the map side.** `apply_add_local`
   (`sync/xrr_pda_role.cpp`, `sync/xrr_pda_sterrain.cpp`) is add-only, but these spot types are
   never saved with the map (base Anomaly's `map_spots.xml` gives none of them `store=`), so a stale
-  one cannot outlive its world. A different defect sits on the tracking side †: the peer's
-  `tracked` set has a session lifetime and `apply_add_local` returns early on a tracked pair, so
-  after a world rebuild that keeps the session the bulk's marks for ids already tracked are
-  skipped. That is a lifetime to correct, not a reconcile to add.
+  one cannot outlive its world. The tracking side had a lifetime defect: `apply_add_local` returns
+  early on a tracked pair, and the peer's `tracked` set outlived the world, so a mark the host sent
+  again after a world rebuild was skipped. The set and the parked `pending` now end with the world
+  (`sync/xrr_pda_role.cpp`); a host save load followed by a `MAP_SPOT_DELTA` role add for a mark the peer had
+  tracked is run by its scripted test (`role_marks_after_save_load.lua`). Not run †: the join bulk's
+  route for such a mark, a cross-level transition with a recurring id, and the standing role NPCs
+  (traders, barmen), whose mirrors may place their own spot from the logic's `level_spot`. In the
+  refused-ChangeLevel branch of `handle_load_level` `end_world` has run while the peer keeps its
+  world and its spots, so a later role remove for a mark tracked before finds nothing tracked and
+  leaves the spot. The refused peer is already stranded off the host's level and never ready again
+  ([session_lifecycle.md](../../guides/session_lifecycle.md#load_level-and-its-three-branches), refused ChangeLevel), so
+  no playable world loses it †.
 - **Info portions and encyclopedia** stay monotone: a give cascade and an unlock converge by
   nature, and `INFO_PORTION_DISABLE` is the removal path. A stale info the host no longer holds
   lasts until the peer's next rebuild (C4).
@@ -1044,7 +1088,7 @@ waits is discarded in `apply_creature_rows` (`mirror/xrr_mirror_spawn.cpp`) and 
 the create path, whose `PendingMirrorSpawn` retries the claim (`MirrorClaim::Retry`). A creature's
 child row whose claim waits rides the creation-row park †: `MirrorRegistry::register_child_rows`
 (from `apply_creature_rows` and `refresh_from_rows`) hands it, with the rows under it, to
-`xrr::creationrows::peer_handle` as an entry of its own (no client flags), logged `parked as a
+`xrr::creationrows::peer_handle` as an entry of its own (each row keeping its flags byte), logged `parked as a
 creation row`. It then lands into the creature whether that is offline or online by then, and the
 park's held `ITEM_STATE`, release handling and ends apply to it; it does not count in
 `MirrorRegistry::has_pending_spawns`. The other claim sites wait too, outside the row park: the
@@ -1088,8 +1132,8 @@ gift parks in `pending_parented` under the peer's own actor with that queue's 36
   has: that is a channel gap (the host never announced it), not a timing one.
 - **The other waits on a record are not row parks, and stay out of the entry.** A parented item
   whose holder has no record yet (`pending_parented`, 3600 frames): its holders are mostly creatures
-  and avatars, whose rows never sit in the park. The stash's parked adds (`s_parked_adds`,
-  `sync/xrr_pda_stash.cpp`): the add is sent before its creation row, and its anchor can be an item
+  and avatars, whose rows never sit in the park. The stash's parked adds (`parked_adds`,
+  `sync/xrr_pda_stash.cpp`, World lifetime): the add is sent before its creation row, and its anchor can be an item
   inside a creature's entry †, so "no parked row, drop" would lose adds that wait correctly. A ground
   `ITEM_SPAWN` whose claim waits is not a row either: it parks in `pending_ground`
   (`sync/xrr_item_facts_peer.cpp`, level lifetime) with no deadline, retried each tick, and a later
@@ -1167,7 +1211,9 @@ a peer-side divergence is never seen by the host. The two proven causes of drift
 
 - **The pstor baseline.** `handle_restore` (`sync/xrr_peer_pstor.cpp`) adds only the keys it
   applied to the baseline, on purpose: an unapplied key there would diff as a delete and erase
-  the host's copy. The fix is to apply such a key later (track F, step 2; not designed).
+  the host's copy. A key that arrives before the actor exists is held by the actor-state hold and
+  restored at the actor's first update; `handle_restore` skips a malformed entry and logs it, and
+  the peer's pstor report waits for the join (track F, step 2; built, not run in-game †).
 - **The community matrix.** A peer's own write, live under dynamic relations (A1), and a pegged
   value re-rolled at random on each machine, for which the host sends no delta when its own value
   did not change. No gate is built ([§7](#7-rejected-alternatives)); the snapshot below bounds it.
@@ -1203,8 +1249,10 @@ no longer reaches it: the claim refuses that one at once. Frame counts that drop
 also stay: `pending_parented` (3600), `pending_moves` (120 or 3600, re-armed while the row is
 parked) and the mutations past their row (§4.3).
 
-Closes: "a pstor key the host holds but the peer failed to apply is missing from the peer's
-baseline" † ([session_lifecycle.md](../../guides/session_lifecycle.md#known-gaps)).
+Closes: "a pstor key that arrives before the actor exists is missing from the peer's baseline"
+(the actor-state hold restores it at the first update, run by `save_load_cut`); a key that is
+malformed stays unapplied, logged †
+([session_lifecycle.md](../../guides/session_lifecycle.md#known-gaps)).
 Bounded, not closed: the peer-side community-matrix drift, which lasts until the peer's next
 `CLIENT_READY` †.
 
@@ -1232,7 +1280,7 @@ run in-game †.
 | `pending_ground` (ground `ITEM_SPAWN`) | `xrr_place_ground_item`, `xrr_item_facts_peer_tick`, `sync/xrr_item_facts_peer.cpp` | an id claim that waits | did not exist: the spawn was refused → no deadline, level lifetime; a later fact for the id ends, retargets or merges into it; a long wait is traced once a minute |
 | `pending_parented` | `sync/xrr_item_facts_peer.cpp` | the holder (a live client object, or an offline record, which gets a CSE spawn) and a claimable id | 3600 frames → unchanged: its holders are mostly creatures and avatars, whose rows never sit in the park |
 | `s_pending_mutations` | `drain_pending_mutations`, `sync/xrr_world_seed.cpp` | the record, with a matching section | 3000 frames, the count restarting while the creation row is parked; no declared lifetime, survives a cross-level `LOAD_LEVEL` → unchanged: it already waits as long as a parked row; a fixture whose row was dropped for another reason still runs out † |
-| `s_parked_adds` (stash spots) | `sync/xrr_pda_stash.cpp` | the anchor's record (`anchor_held`) | none; cleared at session end only → unchanged: the add is sent before its creation row, so a "no parked row, drop" rule would lose adds that wait correctly; the world lifetime is F.1's |
+| `parked_adds` (stash spots) | `sync/xrr_pda_stash.cpp` | the anchor's record (`anchor_held`) | none; ends with the peer's world → unchanged: the add is sent before its creation row, so a "no parked row, drop" rule would lose adds that wait correctly |
 
 **Waits for the online client object: desired state applied at spawn (C3).** The record exists,
 so the row's entry cannot hold these. They keep their queues; what changes is the bound.
@@ -1246,7 +1294,7 @@ so the row's entry cannot hold these. They keep their queues; what changes is th
 | `pending_explosions` | `sync/xrr_destroyable_sync.cpp` | the destroyable's client object; queued only when the record is online or spawned at runtime | 600 frames → unchanged; for an offline copy the fact writes the record's destroyed state |
 | `pending_fixups` (world objects) | `sync/xrr_world_objects.cpp` | a client object with a shell | 60 frames, dropped silently → unchanged |
 | `pending` (zone state) | `XrrZoneStateSync::apply_pending`, `sync/xrr_zone_state_sync.cpp` | the zone's client object | none; cleared by the spawn, a static release or the objects lifetime → unchanged: it is this shape already |
-| `pending` (role spots) | `drain_pending`, `sync/xrr_pda_role.cpp` | the mirror's record and its client object | 30 s and 600 frames, both; nothing re-sends after expiry → bounded by the mirror's release instead |
+| `pending` (role spots) | `drain_pending`, `sync/xrr_pda_role.cpp` | the mirror's record and its client object | 30 s and 600 frames, both; nothing re-sends after expiry; ends with the peer's world, and the next join bulk re-sends → bounded by the mirror's release instead |
 
 **The mirror's caches and its wait on its own item (C3): unchanged, except one clock.**
 
@@ -1343,7 +1391,12 @@ refactors that make those steps one-line changes, and each is listed under the s
    ([§2](#2-the-envelope-f1)). The mark, the payload-claimed sender checks and the quicksave
    identity entry are built and run by their scripted tests (B); the use-intent and `__dlg:`
    identity entries are not built ([§8](#8-open-questions)).
-6. Track G's pollers, which need the sends' `bool` return, and track F.
+6. Track G's pollers, which need the sends' `bool` return, and track F. The pollers are built, not
+   run in-game †, with a residue left ([§8](#8-open-questions)). Of F, the task verdict's reach is
+   built and its transition case run by its scripted test, and the stash's parked adds and the role
+   spots' tracking end with the world, each save-load case run by its scripted test; the map-spot
+   delta's `WORLD` reach is built, not run †. Track D step 1, the row flags, is built
+   beside them and its join gate run by its scripted test.
 7. The routed drop.
 8. Track H.
 
@@ -1375,9 +1428,10 @@ notice. So the tracks are ranked by the gaps proven in the code, in
 regular, so the relay and attribution steps and the "3p" gates are not rare-case work.
 
 A and the first half of B are built, so every remaining track can start; D never depended on
-either. E, G and D are built in part (steps 1, 2 and 3). The sends' `bool` return is built, so
-G's pollers can start; F's task step needed the level-or-world mark, which is built, and still
-needs the world reach of its two types (C2).
+either. E, G and D are built in part (steps 1, 2 and 3). The sends' `bool` return is built, and
+G's pollers are built on it †; F's task step needed the level-or-world mark, which is built, and the
+world reach of its two types (C2), built for `FORCED_TASK`; `QUEST_REWARD`'s waits on the credit banking.
+The stash step needed the world reach of `MAP_SPOT_DELTA`, which is built.
 
 ```mermaid
 flowchart LR
@@ -1481,11 +1535,14 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    Gate: a registered name no longer crosses; no base-level restrictor changes its
    `block_is_shared` class.
 
-**D — Rows and records. Step 2 built, not run in-game †.** No dependency. Three steps; creatures
-already come online from their rows.
-1. The flags tail into the shared row writer (C1); the flag queue keeps its lifetime. Gate: a
-   `fix()` pin holds after a join; a torch attached before the join is attached on the joiner's mirror, read off the
-   mirror's item, since the symptom has never been seen by eye. Wire: bump (rows).
+**D — Rows and records. Step 1 built and its gate run by script; step 2 built, not run in-game †.**
+No dependency. Three steps; creatures already come online from their rows.
+1. The flags byte into every row entry, and a flags section into the cut (C1); the flag queue keeps
+   its lifetime. Gate: a `fix()` pin holds after a join; a prop attached before the join is attached
+   on the joiner's mirror, read off the mirror's item, since the symptom has never been seen by eye.
+   Run with host + one peer by `row_flags_join.lua`, with a prop (`pri_a15_documents`) in place of a
+   torch: vanilla `sr_light` releases a stalker's torch by day. The torch itself, and a same-level
+   reload or a save load for the pin, are not run †. Wire: bump (rows).
 2. The row parks, built (C3, C4). As built:
    - the claim refuses an id taken with no server entity and no lease, logged, so a Wait is an
      occupant on its way out (`xrr_claim_host_id`);
@@ -1584,25 +1641,35 @@ their own requester.
 **F — Snapshot domains.** Two steps. Tasks need B's send step, whose level-or-world mark is built.
 1. Per domain, one commit (C1, C2). The companion infos: the clear strips the flag from online
    mirrors; no dependency. Tasks: `FORCED_TASK` and `QUEST_REWARD` are scoped `WORLD`, so a verdict
-   or reward queued ahead of the peer's `LOAD_LEVEL` survives the drop †; this commit gives both a
-   reach that includes a peer holding a world, so one sent during the peer's load reaches it and is
-   applied after it. A reward's money waits for the host banking its credit ([§8](#8-open-questions) item 2). Role and sterrain spots are out: no stale one survives a world rebuild (C2). Stash spots reconcile at a transition, once a stash spot is shown to
-   survive the peer's own level change. Two lifetimes are corrected here, each its own commit and each only once its defect is
+   or reward queued ahead of the peer's `LOAD_LEVEL` survives the drop †; `FORCED_TASK`'s row
+   reaches `WORLD` (built), so a verdict sent during the peer's load reaches it and is applied after
+   it. `QUEST_REWARD` stays `READY` until that is decided. A reward's money waits for the host banking its credit ([§8](#8-open-questions) item 2). Role and sterrain spots are out: no stale one survives a world rebuild (C2). A stash spot
+   survives the peer's own level change (run), so `MAP_SPOT_DELTA`'s row reaches `WORLD` (built):
+   a remove sent during the peer's load reaches it instead of a reconcile at the transition. Two lifetimes are corrected here, each its own commit and each only once its defect is
    reproduced: the role spots' `tracked` set and the stash's parked adds end with the world, not
-   the session.
-2. The pstor baseline (C4), not designed. `handle_restore` (`sync/xrr_peer_pstor.cpp`) adds
-   only the keys it applied to the baseline, on purpose: an unapplied key in the baseline would
-   diff as a delete on the next report and erase the host's copy. So the fix is to apply the
-   key later, not to record it. Gate: a key that arrived before the actor existed is present on
-   the peer after its first update.
+   the session. Both halves are built and each has its save-load case run by its scripted test.
+2. The pstor baseline (C4), designed in
+   [xrr_pstor_restore_baseline.md](xrr_pstor_restore_baseline.md): no later apply is needed, since
+   the actor-state hold already replays the restore at the actor's first update (run by
+   `save_load_cut`), and what still leaves a key unapplied is a data fault a retry repeats. Built,
+   not run in-game †: `handle_restore` skips a malformed entry and logs each key it did not apply;
+   the peer's pstor report waits for the join (`reports_open`), so no report runs before the task
+   bulk, where it would delete the peer's own task keys on the host and send host task fields as
+   its own.
+   Gate: `tools/xrr_test/tests/pstor_first_report.lua` (written, not run †), which also checks that
+   a key that arrived before the actor existed is present after the first update.
 
    Gate per domain of step 1: a join and the
    same state reached by deltas produce identical peer state (one scripted test); a companion
    dismissed while its mirror stays online loses its flag on the peer; after a cross-level
-   transition a task the host closed meanwhile is closed on the peer with the host's verdict,
-   and its reward arrives; role marks are present on the peer after a host save load.
+   transition a task the host closed meanwhile is closed on the peer with the host's verdict
+   (run by `tools/xrr_test/tests/forced_task_during_load.lua`), and its reward arrives (not
+   built); role marks are present on the peer after a host save load (run through a `MAP_SPOT_DELTA` role add by
+   `role_marks_after_save_load.lua`; through the join bulk †); a stash spot the host removed during
+   the peer's cross-level load is gone on the peer (`stash_spot_survives_transition.lua`, not run at
+   `WORLD` reach †).
 
-**G — Delivery. The four streams built, not run in-game †; the pollers and the chunking not.** Its
+**G — Delivery. The four streams and the pollers built, not run in-game †; the chunking built and run.** Its
 streams need B's built half only; its pollers need B's send step. One
 stream per commit (E4, semantics stage 2). The stream moves need no column; the sends' `bool`
 return does touch every send site, so it lands with B's send step, and the pollers' commit
@@ -1611,7 +1678,8 @@ each with the gap it closes: NPC weapon state and invulnerability to reliable ed
 control begin edges from the hooks that already raise the end edges; helicopter death on
 `HELI_LIFECYCLE` only; the stale check on artefact positions, mounted guns and the two disguise
 streams; the pollers' baseline moving only on a sent report; `ARTIFACT_POS` chunked. The first
-four are step 2, built and not run in-game †; the pollers and the chunking are not built. As built:
+four are step 2, built and not run in-game †; the pollers are step 6, built and not run in-game †;
+the chunking is built and run with host + one peer by its scripted test. As built:
 - **NPC weapon state and invulnerability** are a new inner row of `NPC_EDGE_BATCH`,
   `NPC_STATE_EDGE`, with the sub-action `NSE_WEAPON_STATE` or `NSE_INVULNERABLE`
   (`ai/xrr_ai_flags.h`). The weapon state is raised from `CWeapon::SwitchState` for a live host
@@ -1633,9 +1701,21 @@ four are step 2, built and not run in-game †; the pollers and the chunking are
   (per artefact), `MOUNTED_GUN_STATE` (per gun and driver on the host, per gun on a peer, where the
   host restamps what it relays), `PEER_DISGUISE_INPUT` and `DISGUISE_SUSPICION`. It is a strict
   compare with no re-seed; each gate is reset where its author or that author's clock can change †.
+- **The pollers.** The world m_data cache (`push_if_changed`) and the fixture mutations
+  (`sync/xrr_world_seed.cpp`) already committed only on a sent report. The unreliable streams (the
+  NPC bulk, `ARTIFACT_POS`, `VEHICLE_STATE`'s samples) get no result and heal by heartbeat or keepalive. The
+  reliable pollers move their baseline only when the send went: `PEER_PROGRESS`,
+  `PEER_PROGRESS_DELTA`, `PEER_STATS`, `PEER_CONDITION`, `PEER_PSTOR` (pstor and m_data),
+  `PLAYER_EQUIPPED`, `PLAYER_INVENTORY`, `PLAYER_QUICKSLOTS`, the `PLAYER_STATE` join seed,
+  `PLAYER_DIED`, `PEER_LIVE`, `RELATION_SYNC`, `MAP_MARK` focus, `ALIFE_ENTITY_ONLINE` squad rows,
+  `VEHICLE_DAMAGE` and `LEVEL_MUSIC` †. What is left is in
+  [code_architecture.md](../../guides/code_architecture.md#known-gaps) and [§8](#8-open-questions).
+- **`ARTIFACT_POS` chunked**: `xrr_artifact_pos_host_tick` sends a tick's entries as packets of up to
+  `XRR_BULK_CHUNK_BYTES` (68 entries), all under the tick's one stamp, with no cap on the count; the
+  receiver already took each entry alone. Run with 300 path artefacts (`artifact_pos_chunks.lua`).
 
 Wire: a bump for the NPC edges, one for the helicopter, and one shared by the four stale-check
-streams; the control begins changed no payload. Gate per stream: the gap it closes, reproduced
+streams; the control begins and the chunking changed no payload. Gate per stream: the gap it closes, reproduced
 before and after; RPC-out per type and reliability otherwise unchanged.
 
 **H — World identity.** Needs B's built half only. Four steps, independent of each other. Already
@@ -1680,10 +1760,10 @@ the entries this design first cited had been closed a week before it was written
 |---|---|---|---|
 | **B** leftovers | — | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none. Built and run (`forged_sender.lua`): the fifteen handlers and the give that acted on a payload-claimed sender, now checked (hardening, E2) |
 | **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); a delegated dialog credits the host; the faction-change fee is charged to the host. Accepted, no gate (§7): a peer's write to the relation matrix, live under `dynamic_relations` (`game_relations.online_npc_on_death`) and bounded by the snapshot at every `CLIENT_READY`; a peer's personal-goodwill write, which the host never learns; NPC infos other than `npcx_` written locally | — | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1). Built and run (`peer_save_gate_identity.lua`): the host's save gate, which tested the host's actor, now tests the requester's avatar (A5's quicksave entry) |
-| **D** | no flags in the cut or in creature rows (the pin; an attach made before a join, never seen in play †) | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed |
+| **D** | a pin after a same-level reload or a save load, in the cut only if the host re-pinned before it was built †; an attach made before a mirror's later online edge, whose child rows carry 0 † | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed. Built in step 1 and run with host + one peer by its scripted test (`row_flags_join.lua`): no flags in the cut or in creature rows, for a join (a host pin; a stalker's prop attached before it, the torch itself not run †) |
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, the "transfer to the ground failed" branch of a drop, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
-| **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | the pstor baseline missing a key the peer failed to apply | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world |
-| **G** | pollers move their baseline on a failed send; `ARTIFACT_POS` is unchunked | — | built in step 2, not run in-game †: NPC weapon state and invulnerability lost with one dropped packet; a short control action losing its begin edge; helicopter death on two unordered paths; four unreliable streams with no stale check. Aim: it rides the heartbeat |
+| **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | — | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world. Built and run by its scripted test: a role mark the peer had tracked skipped after a host save load, now applied (the join-bulk route not run †). Built, not run †: a stash remove sent during a peer's level change, which skipped the peer at `READY` reach and left its surviving spot, now reaches it (`MAP_SPOT_DELTA` at `WORLD`). Built, not run †: the pstor baseline gap, whose early-key case the actor-state hold already closes, now has `handle_restore` skip and log a malformed entry and the peer's first pstor report held until the join completes (`reports_open`) |
+| **G** | the poller residue: the reliable pollers that still move their baseline or consume their queue on a failed send (`SQUAD_REGISTRY`, the MCM flush, the NPC edge baselines, the parts resync and item-condition gate, the reliable `VEHICLE_STATE` edge, the Lua-side pollers) and two unreliable change-only streams with no keepalive (`DISGUISE_SUSPICION`, the settled `CORPSE_POSE`) ([code_architecture.md](../../guides/code_architecture.md#known-gaps)) | — | built in step 2, not run in-game †: NPC weapon state and invulnerability lost with one dropped packet; a short control action losing its begin edge; helicopter death on two unordered paths; four unreliable streams with no stale check. Aim: it rides the heartbeat. Built in step 6, not run in-game †: the reliable pollers that moved their baseline on a failed send. Built and run with host + one peer by its scripted test: `ARTIFACT_POS` unchunked, starving the artefacts past the 255th |
 | **H** | `ITEM_MOVE` carries no section (a move at a recycled id; a drop at a host-held id of another section destroys the dropper's item); relayed state under-reports its lag, for the avatar and for a vehicle | a `PEER_LIVE` in flight re-marks a peer live; a `CLIENT_READY` from the discarded world passes after a same-level save load; a request a peer sent before a host save load is applied to the loaded world (`dispatch_typed`) | a `DROP` re-creating a destroyed item: closed, with two early returns left |
 
 ### 6.2 How real the refusals are
@@ -1939,12 +2019,13 @@ the record fields (track D) and the order of the steps (§6). What is left:
      PeerDb. A survivor of the drop lands exactly there. `QUEST_REWARD` and `ACHIEVEMENT_EARNED`
      are `WORLD` anyway, for the items, effects and reward path the restore does not carry;
      `MONEY_TRANSFER` and `STAT_INCREMENT` carry nothing else and stay `LEVEL`. The existing
-     model is `forward_progress_delta`'s bank-before-send: the host adds the credit to the peer's
-     PeerDb record before sending it, so the restore re-seeds it. Once a type banks, its credit
+     model is `forward_progress_delta`'s bank-on-send: the host adds the credit to the peer's
+     PeerDb record once its send went, so the restore re-seeds it †. Once a type banks, its credit
      survives the transition too.
-   - **The reach window of the new `WORLD` rows.** `FORCED_TASK`, `MAP_SPOT_DELTA`,
-     `ACHIEVEMENT_EARNED` and `QUEST_REWARD` reach `READY`, so what the host sends from a peer's `clear_ready` to its
-     `CLIENT_READY` still skips it (C2 for the verdict); `SQUAD_REGISTRY`'s catch-up repairs it.
+   - **The reach window of the new `WORLD` rows.** `ACHIEVEMENT_EARNED` and `QUEST_REWARD` reach
+     `READY`, so what the host sends from a peer's `clear_ready` to its `CLIENT_READY` still skips
+     it; `SQUAD_REGISTRY`'s catch-up repairs it. `FORCED_TASK` and `MAP_SPOT_DELTA` reach `WORLD`
+     (C2).
    - **`HOST_FACTION_SET`** is lost in both windows: a late apply would need the peer to report
      the change after `DISGUISE_RESTORE` arms its reporter, not seed it as the joined faction.
    - **A transfer gift (`ITEM_INTENT` `GIVE`) in flight at a level change** is lost: the host
@@ -1964,11 +2045,15 @@ the record fields (track D) and the order of the steps (§6). What is left:
    `esc_space_restrictor_wait_trader` on a peer (A1).
 5. **In-game checks**, which the code cannot settle. Each is the gate of the step that would fix
    it:
-   - whether a torch attached before a join is unattached on the joiner's mirror, read off the
-     mirror's item (D.1);
-   - whether role marks are missing on a peer after a host save load (F.1);
-   - whether a stash spot survives a peer's own level change, which decides the stash reconcile
-     at a transition (F.1);
+   - whether a torch attached before a join is unattached on the joiner's mirror (D.1): answered
+     for a prop, attached on the mirror once its child row carries the flag; the torch itself not
+     run †;
+   - whether role marks are missing on a peer after a host save load (F.1): answered for a mark the
+     peer had tracked and the host sends again, missing before the tracked set ended with the world;
+     whether the standing role NPCs' mirrors place their own spot is not established †;
+   - whether a stash spot survives a peer's own level change (F.1): answered, it survives, and a
+     remove sent during the load skipped the peer at `READY` reach; the remove's delivery at
+     `WORLD` reach is not run †;
    - whether the campfire slide of §6 is the script-animation clear the host does not send (G);
    - whether a pin on the peer's copy survives that copy cycling offline and online while the
      host's object stays online (C1).
@@ -2042,21 +2127,36 @@ the record fields (track D) and the order of the steps (§6). What is left:
      Open: whether any verb still needs an entry-level swap.
    - **The `__dlg:` entry.** Its one `db.actor` row, the ISG psi helmet, credits the host on
      purpose. Open: whether any other `__dlg:` effect needs the requester.
+9. **Left by track G's pollers, read in the code, not fixed** †: the pollers that still move their
+   baseline or consume their queue on a failed send, and the two unreliable change-only streams with
+   no keepalive ([code_architecture.md](../../guides/code_architecture.md#known-gaps)); the cost of a
+   send that keeps failing on a live connection, retried every poll (some every frame) and logged
+   each time. A host fan-out counts as sent once any peer took it (`broadcast_reliable`, `fan_out`),
+   so a peer whose copy failed while another accepted misses that report until the next change;
+   such a peer is closing †.
+10. **Gear ids taken at a held `CLIENT_READY`, cause not determined.** Under
+    `xrr_test_hold_client_ready`, the release of the held `CLIENT_READY` logged eight host lines
+    `[possess] gear id N (bolt/bolt_bullet) already taken at CLIENT_READY — occupant reserved, NO entity`
+    (`retake_recorded_gear_ids`, `sync/xrr_possession.cpp`, which logs at most eight).
+11. **A live connection whose GNS send buffer fills — open, read in the code, not run** †. Once its queued bytes pass
+    `XRR_NET_SEND_BUFFER_BYTES` (`net/xrr_net_sockets.h`), every reliable send to it is refused with
+    `k_EResultLimitExceeded` and lost with no repair, while the connection stays open and listed.
+    Open: whether the host closes such a peer.
 
-**Claims a decision rests on, and the cheapest check.** Each was read, not run.
+**Claims a decision rests on, and the cheapest check.** Each was read, not run, unless its row
+says run.
 
 | Claim | Rule | Cheapest check |
 |---|---|---|
 | A drop whose item the script releases on its next line sends nothing | A2 | a scripted test under `tools/xrr_test/tests`: a peer picks up a wallet; assert no ground item on the host |
 | No `REMOVE` follows a put or a sell of an item that is not on the ground | A2 | the host log: no `InvRemove no-op` line for the put or sold item (`put_sell_put_back` in `base_pass`) |
 | A peer's corpse copy derives its body-search flags itself | A1 | scripted: `has_info("dar_password_info1")` on a peer's `dar_corpse_kalugin` after a join; read to pass today † |
-| The dispatcher holds a verdict through the load | C2 | scripted: the host fails a task during a peer's transition; compare the `OnForcedTaskState` line with the peer's task list |
+| The dispatcher holds a verdict through the load | C2 | partly run, host + one peer: `tools/xrr_test/tests/forced_task_during_load.lua` — a verdict sent while the host held the peer's `CLIENT_READY` applied after the peer's `set_game_loaded(true)` and the task left its journal; the test does not place the send before the peer went live, so the hold through the load itself is not shown |
 | A reward item given before `CLIENT_READY` survives | C2 | the same test with an item reward; look for it on the host's avatar |
 | Only two causes of drift are proven | C4 | grep a long session's peer log for `dropped … messages that preceded LOAD_LEVEL`, by type |
 | A refused buy is reachable without the lock's timeout or a divergence | A2 | read `xrr_host_process_buy`: its `!obj` and `!owner` returns |
 
-Confirmed in the code and assigned to a track, none seen in play †: `ARTIFACT_POS` is unchunked
-(G); a container arrival is skipped while its creation row is queued (D); the join seed's
+Confirmed in the code and assigned to a track, none seen in play †: a container arrival is skipped while its creation row is queued (D); the join seed's
 `PLAYER_STATE` runs ahead of earlier reliable messages (B).
 
 ## 9. The resulting system in diagrams

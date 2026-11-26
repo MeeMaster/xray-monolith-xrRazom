@@ -317,7 +317,8 @@ followed object, or else their active task. Everyone else sees it on the map in 
    join is complete. It reads `g_active_task_id`, `MapMarks().selected()` and `selected_object()`
    directly, and sends `MAP_MARK` `FOCUS` when the result (`my_focus()`) changes. A FOCUS is
    `u64 owner, u8 kind` (0 none, 1 task, 2 mark, 3 object) and the target id as text. A sender writes owner 0 for its own focus; the host's
-   relays and join set carry the owner's netid.
+   relays and join set carry the owner's netid. A failed send (on the host, a fan-out no peer took)
+   keeps the last-sent focus, so the next poll sends the current one if it still differs (`settle_focus`) †.
 2. **Host:** `host_relay_focus` stamps the owner from the connection, stores it and relays it to everyone
    else. A peer stores every owner but itself.
 3. **Every machine:** `update_markers` draws one `eFocus` point spot of type `xrr_focus_location` per
@@ -377,7 +378,9 @@ the remembered tick and forces a full bulk.
 The peer redraws the marks at most every 500 ms (`XrrSquadSync::render`, `RENDER_INTERVAL_MS`). A spot
 anchors on the commander's mirror if one is present, else on a beacon (`ensure_beacon`). It hints the
 translated faction name and is not serialized. There is no spot when the squad's game vertex is invalid
-or its commander carries a role spot (`XrrPdaSync::role_spot_on_srv`). Otherwise the first rule that
+or its commander carries a role spot (`XrrPdaSync::role_spot_on_srv`). The peer's set of applied role
+spots (`sync/xrr_pda_role.cpp`) ends with its world, so that test is false from a `LOAD_LEVEL` until
+the host's next role add (`MAP_SPOT_DELTA`) or join bulk applies the mark again. Otherwise the first rule that
 applies decides:
 1. A warfare squad goes through `warfare_visible`, with the viewer's own warfare display options (fog,
    fog distance, hide-unfriendly), which are not synced. With fog off it shows on every level, unless
@@ -397,6 +400,14 @@ applies decides:
 2. The peer still boots a fresh world, without the old spots.
 3. A static box keeps its id in that world, so a tracking-only check would find it "applied" and skip
    the new world's spot.
+
+A stash spot survives the peer's own level change, and the join bulk (`emit_stash_join_bulk`) only
+adds, so a removal reaches the peer only as a delta. `MAP_SPOT_DELTA` therefore reaches `WORLD`
+(`net/xrr_msg_table.h`): a peer between the host's `clear_ready` and its `CLIENT_READY`, a joiner from
+its rows cut on and a reloader get the delta †. It waits in the inbound queue, which the peer
+dispatches only once live, and applies there, ahead of the bulk the host sends after `CLIENT_READY` †;
+the row's `WORLD` scope keeps a copy that was queued ahead of a cross-level `LOAD_LEVEL`.
+`apply_remove` finds the spot through the tracking set, which lives for the session.
 
 ## Connection health
 
@@ -568,9 +579,13 @@ These are the project owner's decisions. Do not reverse them unprompted.
   which a template-profile mirror rolls on its own.
 - **Lua object spots:** `map_remove_all_object_spots` has no hook, unlike `map_add_object_spot` and
   `map_remove_object_spot` (`level_script.cpp`), so a host removal through it never reaches peers.
-- **Stash marks:** when the host loads an older save on another level where a stash was never given,
-  the peer's autosave can still carry its spot. The join bulk reconciles additions, not removals, so the
-  mark stays until a rejoin. Untested.
+- **Stash marks:** a host save load rebuilds the peer's world (`handle_load_level`, `net/xrr_rpc_join.cpp`),
+  so no stash spot survives one. A removal sent during a peer's level change reaches it at `WORLD`
+  reach; `tools/xrr_test/tests/stash_spot_survives_transition.lua` passed at that reach with the host
+  and one peer. Three players are not run †. A removal answering this peer's own pack-up returns the
+  backpack at the first live frame, which can be before the host has handled its `CLIENT_READY`, so
+  the backpack meets the known gap "an `ADD` recorded before `CLIENT_READY` is recorded without a
+  promote" †.
 - **Connection health:** no host broadcast of "player X is lagging" to the others.
 - **Map marks:** a mark's alpha byte is ignored (the spot keeps its own alpha). A peer's add that the
   host refuses (board full, unknown icon, no level, invalid position) is dropped silently, and the

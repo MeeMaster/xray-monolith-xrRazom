@@ -853,7 +853,7 @@ void xrr_handle_vehicle_state(XrrDown& down)
 
 // Health lives on the host: it sends a car's healths on every damage level reached, and each
 // copy applies the levels they reach. conn Invalid: to every peer.
-static void host_send_damage(XrrHost& host, HSteamNetConnection conn, CCar* car)
+static bool host_send_damage(XrrHost& host, HSteamNetConnection conn, CCar* car)
 {
     XrrWriter& writer = s_damage_writer;
     writer.buf.clear();
@@ -867,9 +867,8 @@ static void host_send_damage(XrrHost& host, HSteamNetConnection conn, CCar* car)
         writer.w_f32(kv.second.GetHealth());
 
     if (conn == k_HSteamNetConnection_Invalid)
-        xrr_send(host, XrrMsgType::VEHICLE_DAMAGE, writer.buf);
-    else
-        xrr_send_to_conn(conn, XrrMsgType::VEHICLE_DAMAGE, writer.buf);
+        return xrr_send(host, XrrMsgType::VEHICLE_DAMAGE, writer.buf);
+    return xrr_send_to_conn(conn, XrrMsgType::VEHICLE_DAMAGE, writer.buf);
 }
 
 static void apply_damage(CCar* car, float health, const xr_vector<float>& wheels, const xr_vector<float>& doors)
@@ -979,11 +978,8 @@ static void host_motion_tick(XrrHost& host)
             // Death goes out as the explode edge; a joiner gets the healths in its join state.
             if (!car->g_Alive() || car->b_exploded || !host.net.has_active_peers())
                 net_state.damage_dirty = false;
-            else if (may_send)
-            {
-                host_send_damage(host, k_HSteamNetConnection_Invalid, car);
+            else if (may_send && host_send_damage(host, k_HSteamNetConnection_Invalid, car))
                 net_state.damage_dirty = false;
-            }
         }
 
         if (car != mine && car->Engaged())

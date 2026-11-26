@@ -75,7 +75,12 @@ One byte stream per cut, compressed whole:
 ```
 u32 n_rows, n_rows × (u16 len + Spawn_Write(TRUE), u16 len + UPDATE_Write)   — parent first
 u32 n_se,   n_se   × (u16 id, se blob field)                                 — the se_object sidecar
+u32 n_flag, n_flag × (u16 id, u8 flags)                                      — nonzero client-only flags
 ```
+
+The rows are vanilla's save rows (read by `CALifeObjectRegistry::get_object`), which have no room for
+client-only state, so a row's flags (`XRR_ROW_*`, [wire](#wire)) ride the third section. Creature
+subtrees are filtered out of the cut, so in practice it carries `XRR_ROW_FIXED` only.
 
 The sidecar is `m_data.se_object[id]` for every written row that has one (all.spawn statics included),
 plus an item's declared m_data riders (`xrr_capture_item_se_blob`).
@@ -227,7 +232,7 @@ deprecated no-op ([lua_api.md](lua_api.md)).
   suppression ledger, and the entry goes to every other peer alone (`send_single`).
 - **Write** (`xrr_write_creation_rows`): the top and its subtree by the cut's rule, each live one
   refreshed first. A condition, an ammo count or a freeze set after the mint therefore rides the row.
-  The per-row client-flags byte is read off the live client object (`xrr_creation_row_flags`,
+  Each row's client-flags byte is read off the live client object (`xrr_creation_row_flags`,
   `sync/xrr_item_facts_host.cpp`), which a fresh creation usually does not have yet. So a pin or a torch
   set later travels as `ITEM_STATE` into the same peer queue (see [item facts](#item-facts)).
 - **Send:** at most 128 roots per tick, in batches of up to 128 KB. An entry over 480 KB is logged and
@@ -241,7 +246,8 @@ twice.
 ### Wire
 
 `WORLD_FIXTURE`, sub-action `XRR_FIXTURE_DELTA`: `u16 n_entries`, then each entry is `u16 n_rows`,
-the rows (`u16 id`, the two packets, the se blob field), and one `u8` of client-only flags per row:
+the rows. A row (`xrr_host_row_read`, the same entry as creature and squad rows) is `u16 id`, the two packets,
+the se blob field and one `u8` of client-only flags:
 - `XRR_ROW_FIXED`: a ground item with every physics element `Fix()`-ed (a mod pin);
 - `XRR_ROW_ATTACHED`: a stalker's bone-attached prop (a head torch).
 
@@ -607,8 +613,9 @@ another section, it sends `ITEM_REMOVE RETIRE`. If the host has the same section
 converges the loser.
 
 **Client-only flags.** `fixed` and `attached` cannot live in a CSE. They go to one per-id queue on the
-peer (`xrr_queue_client_flags`), fed by creation rows and by `ITEM_STATE`, which applies them once the
-copy is online. The queue is section-fingerprinted, and its deadline is 600 online frames
+peer (`xrr_queue_client_flags`), fed by the cut's flags section (`xrr_peer_build_rows`, for the ids it
+kept), by creation rows, by a creature's child rows, and by `ITEM_STATE`, which applies them once the
+copy is online; each applied attach logs `client flags: id=… sec=… attach to … -> attached=0|1`. The queue is section-fingerprinted, and its deadline is 600 online frames
 (`CLIENT_FLAGS_WAIT_FRAMES`). The pin is a host fact: `cphysics_shell_scripted::freeze` / `unfreeze`
 (`physics_shell_scripted.cpp`) call `xrr_on_item_shell_frozen`, which sends `ITEM_STATE` `FIXED` for a
 ground item on the world channel. The peer pins on the first tick with a shell, an offline copy takes
@@ -654,7 +661,9 @@ path cleared there (`FollowByPath("NULL", …)`), so vanilla's path force never 
 **The artefact channel.** A path artefact runs vanilla's path-follow (`SArtefactDetectorsSupport::
 UpdateOnFrame`) on both machines toward the same vertex. The host sends position and vertex at 5 Hz once
 it moved 5 cm (keep-alive 2 s), only for detector artefacts (`CanBeInvisible`); the peer re-binds the
-vertex, ignores an error under 10 cm, nudges up to 50 cm and teleports beyond. Reveal, detector beeps and
+vertex, ignores an error under 10 cm, nudges up to 50 cm and teleports beyond. A tick's entries go out as
+packets of up to `XRR_BULK_CHUNK_BYTES` (68 entries), all under the tick's one stamp, with no cap on the
+count. Reveal, detector beeps and
 visibility stay on `xrr_artifact_sync` for both kinds. The host passes a peer's reveal and its beep on
 to the other peers (`xrr_handle_artifact_reveal_up`, `xrr_handle_detector_beep_up`) †.
 
@@ -731,8 +740,8 @@ only on the host.
 Tents and sleeping bags ride rows like any object. A PDA stash spot reaches the peer before the deployed
 object's row, because the host sends the spot inside the deploy's Lua call, while the row waits for the
 next drain. So the peer's anchor is **link or wait** (`sync/xrr_pda_stash.cpp`). It links to the same id
-and section, of any class, or parks the spot in `s_parked_adds` until the object lands, the spot is
-removed, the id is released, or the session ends. **The peer never spawns or claims a stash object.** The
+and section, of any class, or parks the spot in `parked_adds` (World lifetime) until the object lands, the
+spot is removed, the id is released, or the peer's world ends. **The peer never spawns or claims a stash object.** The
 host's join bulk prunes spots whose object is gone or changed section.
 
 ### Restrictors and doors
@@ -984,7 +993,7 @@ The world-wide ones (why rows, why not the host's save, why the whole registry) 
 ## Log lines that prove it
 
 Host:
-- `[rows] cut for peer N: R rows + S se blobs, raw … -> rtc … B; serialize … ms, compress … ms`, then
+- `[rows] cut for peer N: R rows + S se blobs + F client flags, raw … -> rtc … B; serialize … ms, compress … ms`, then
   one line per level, `filtered roots: …`, `refresh: N live objects in X ms, 0 load/save mismatches;
   largest row B (section)`, and `cut -> peer N: … send rate …`.
 - `Sent WORLD_CREATE + actor snapshot to peer … cut=0|1`: `cut=0` on a transition.
@@ -994,9 +1003,10 @@ Host:
 - `[idspace] STATIC_RELEASED: id=… section=…`.
 
 Peer:
-- `[rows] rx BEGIN: codec=rtc`, then `rx complete: … crc ok`.
+- `[rows] rx BEGIN: codec=rtc`, then `rx complete: R rows + S se blobs + F client flags, … crc ok`.
 - `[rows] peer build: N of N rows registered (0 unknown section, 0 orphaned, 0 ids taken, 0 story
-  duplicates) …`.
+  duplicates) …, F client flags queued, …`.
+- `client flags: id=… sec=… attach to … -> attached=1` for each attach applied.
 - `[worldseed] deferred blobs flushed: N stored, M orphaned`.
 - `[creation] created: id=… parent=…, N children (K skipped)`, `created online: … into …`, `already held —
   kept`.
@@ -1056,8 +1066,9 @@ path exists but has not been seen in-game.
   replayed and refused.
 - **`ITEM_MOVE` carries no section,** so a move can move a stale copy of another item at a recycled id.
 - **A peer drop at a host-held id of another section** destroys the dropper's item.
-- **A pin set by `fix()` on the host is not in the cut,** and the peer's client-flags queue is cleared on a
-  cross-level `LOAD_LEVEL`.
+- **The peer's client-flags queue is cleared on a cross-level `LOAD_LEVEL`.** A join carries a host pin in
+  the cut; after a same-level reload or a save load the pin reaches the cut only if the host has pinned
+  the item again before the cut is built (vanilla does not save it) †.
 - **A quest spot on an item an NPC carries** loses its marker on the peer when that item is released there.
   It comes back at the next join.
 - **A phantom item on the peer** (one the host does not hold) is not swept when the box opens. It is

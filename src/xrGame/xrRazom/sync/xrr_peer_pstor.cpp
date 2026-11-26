@@ -286,14 +286,22 @@ void report(XrrPeer& peer, lua_State* L, pcstr reason)
     writer.w_u16(0);
     u16 count = 0;
     u32 changed = 0, deleted = 0, bytes = 0;
+    bool sent = true;
+    xr_vector<xr_string> emitted;
+    size_t delivered = 0;
     auto emit = [&](const xr_string& key, const xr_vector<u8>& value)
     {
+        if (!sent) return;
         writer.w_str(key.c_str());
         writer.w_u16(static_cast<u16>(value.size()));
         writer.buf.insert(writer.buf.end(), value.begin(), value.end());
         ++count;
+        emitted.push_back(key);
         if (writer.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-            xrr_pstor_send_delta_chunk(peer, writer, count, XRR_PSTOR_DELTA);
+        {
+            sent = xrr_pstor_send_delta_chunk(peer, writer, count, XRR_PSTOR_DELTA);
+            if (sent) delivered = emitted.size();
+        }
     };
 
     PeerPstorWorldState& world = *s_peer_world_state;
@@ -349,17 +357,25 @@ void report(XrrPeer& peer, lua_State* L, pcstr reason)
         ++changed;
     }
     lua_pop(L, 1);  // pstor table
-    xrr_pstor_send_delta_chunk(peer, writer, count, XRR_PSTOR_DELTA);
+    if (sent)
+        sent = xrr_pstor_send_delta_chunk(peer, writer, count, XRR_PSTOR_DELTA);
+    if (sent) delivered = emitted.size();
+    xrr_pstor_commit_sent(world.baseline, next, emitted, delivered);
 
     if (changed || deleted)
-        Msg("[xrRazom][PeerPstor] report(%s): %u keys, %u deleted (%u B, %u held)",
-            reason, changed, deleted, bytes, static_cast<u32>(next.size()));
+    {
+        string128 failed = "";
+        if (!sent)
+            xr_sprintf(failed, " — send failed, %u of %u entries sent, the rest retried",
+                       static_cast<u32>(delivered), changed + deleted);
+        Msg("%s[xrRazom][PeerPstor] report(%s): %u keys, %u deleted (%u B, %u held)%s",
+            sent ? "" : "!", reason, changed, deleted, bytes,
+            static_cast<u32>(world.baseline.size()), failed);
+    }
     if (count_refused != world.count_refused && count_refused)
         Msg("![xrRazom][PeerPstor] %u new key(s) over the %u-key cap at capture — not stored",
             count_refused, XRR_PEER_PSTOR_COUNT_MAX);
     world.count_refused = count_refused;
-
-    world.baseline = std::move(next);
 }
 
 void handle_delta(XrrUp& up)
@@ -429,11 +445,16 @@ void handle_restore(XrrReader& rd, lua_State* L)
     {
         XrrStrView key = rd.r_str();
         const u16 len = rd.r_u16();
-        if (!rd.good() || key.len == 0 || len == 0) return;
-
-        xr_vector<u8> value(len);
-        rd.r_raw(value.data(), len);
         if (!rd.good()) return;
+        xr_vector<u8> value(len);
+        if (len) rd.r_raw(value.data(), len);
+        if (!rd.good()) return;
+        if (key.len == 0 || len == 0)
+        {
+            Msg("![xrRazom][PeerPstor] restore: malformed entry (key %u B, value %u B) — skipped",
+                static_cast<u32>(key.len), static_cast<u32>(len));
+            continue;
+        }
 
         // The host's bytes as baseline: the first report then sends it the live
         // values, and deletes what the peer dropped.
@@ -444,8 +465,8 @@ void handle_restore(XrrReader& rd, lua_State* L)
             continue;
         }
 
-        // Applied keys only: an unapplied one (no actor yet) would diff as a
-        // delete and erase the host's stored copy.
+        // Applied keys only: an unapplied one would diff as a delete and erase the
+        // host's copy.
         XrrReader vr(value.data(), static_cast<u32>(value.size()));
         const bool task_key = XrrPstorEssentials::is_task_id_key(key.ptr, key.len);
         const bool applied = L && (task_key
@@ -456,22 +477,45 @@ void handle_restore(XrrReader& rd, lua_State* L)
             ++world.restore_applied;
             world.baseline[xr_string(key.ptr, key.len)] = std::move(value);
         }
+        else
+            Msg("![xrRazom][PeerPstor] restore: '%.*s' not applied — the host keeps its copy",
+                static_cast<int>(key.len), key.ptr);
     }
+}
+
+// Until the join completes the task bulk may be missing, and a capture against an
+// empty task_info deletes the own task keys on the host and drops host_baseline.
+// A ChangeLevel's task_info is its own reload's, valid before the bulk.
+bool reports_open(XrrPeer& peer)
+{
+    return xrr_world_entry().keeps_own_world() || peer.net.is_join_complete();
 }
 
 } // namespace
 
 // Public entry points
 
-void xrr_pstor_send_delta_chunk(XrrPeer& peer, XrrWriter& writer, u16& count, u8 sub)
+bool xrr_pstor_send_delta_chunk(XrrPeer& peer, XrrWriter& writer, u16& count, u8 sub)
 {
-    if (count == 0) return;
+    if (count == 0) return true;
     pstor_patch_u16(writer.buf, 1, count);
-    xrr_send(peer, XrrMsgType::PEER_PSTOR, writer.buf);
+    const bool sent = xrr_send(peer, XrrMsgType::PEER_PSTOR, writer.buf);
     writer.buf.clear();
     writer.w_u8(sub);
     writer.w_u16(0);
     count = 0;
+    return sent;
+}
+
+void xrr_pstor_commit_sent(XrrPstorByteMap& held, const XrrPstorByteMap& next,
+                           const xr_vector<xr_string>& emitted, size_t delivered)
+{
+    for (size_t i = 0; i < delivered; ++i)
+    {
+        const auto it = next.find(emitted[i]);
+        if (it == next.end()) held.erase(emitted[i]);
+        else                  held[emitted[i]] = it->second;
+    }
 }
 
 pcstr xrr_pstor_admit(XrrPstorByteMap& map, u32& total, const XrrPstorCaps& caps,
@@ -534,7 +578,7 @@ XrrPstorStoreStats xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap&
 
 void xrr_peer_pstor_tick(XrrPeer& peer, lua_State* L)
 {
-    if (!s_peer_world_state->armed || !L) return;
+    if (!s_peer_world_state->armed || !L || !reports_open(peer)) return;
     const u32 now = Device.dwTimeGlobal;
     u32& next_report_ms = s_peer_session->next_report_ms;
     if (now < next_report_ms) return;
@@ -544,7 +588,7 @@ void xrr_peer_pstor_tick(XrrPeer& peer, lua_State* L)
 
 void xrr_peer_pstor_flush(XrrPeer& peer, lua_State* L, pcstr reason)
 {
-    if (!s_peer_world_state->armed || !L) return;
+    if (!s_peer_world_state->armed || !L || !reports_open(peer)) return;
     report(peer, L, reason);
 }
 
