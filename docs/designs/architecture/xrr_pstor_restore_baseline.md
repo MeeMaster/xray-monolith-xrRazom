@@ -58,8 +58,8 @@ its first update.
 
 `PeerPstorWorldState` (`armed`, `baseline`, `host_baseline`) is `XrrPerWorld`. `handle_load_level`
 ends the world after `xrr_dispatch_join_down` has flushed the old one. The `RESTORE` terminator arms
-the reporter and sets `next_report_ms = 0` (session-scoped), so the first report runs on the next
-live frame. `report` commits the new baseline only when every chunk was sent.
+the reporter and sets `next_report_ms = 0` (session-scoped), so the first report runs on the first
+frame `reports_open` holds: the join has completed, or the peer keeps its own world. `report` commits to the baseline the entries of each chunk that was sent, up to the first failed one.
 
 ## 3. The gate's case is closed by the actor-state hold
 
@@ -203,8 +203,9 @@ This is the correct end state, but by then the peer's real own fields are gone. 
 restore of the polluted bucket runs `apply_own_overlay`, which puts back on the peer every field
 the host's live table lacks, including a field the host has since dropped †.
 
-`report`'s rule of committing the baseline only when every chunk was sent does not change any of
-this. That rule only matters when a send fails, and these deletes and adds are sent successfully.
+`report`'s rule of committing to the baseline only the entries of the chunks that were sent does not
+change any of this. That rule only matters when a send fails, and these deletes and adds are sent
+successfully.
 
 The path, read in the code: the terminator in `handle_restore` sets `armed` and
 `next_report_ms = 0`; `XrrNetManager::tick_peer` runs `run_peer_frame_polls` on every live frame,
@@ -299,7 +300,3 @@ build. Not in a suite: the peer leaves and rejoins inside the world, and it save
    The queued-rejoin and `Superseded` edges of `XrrWorldEntry::enter` are not read.
 4. **Key names in a report's delete line?** The five-key delete above could not be attributed. One
    more `Msg` per deleted key at the first report after arming would make the next one readable.
-5. **The other stale sentences.** §6 step 2 of the network architecture design and the
-   [session_lifecycle.md](../../guides/session_lifecycle.md#known-gaps) gap are edited. C4's
-   "pstor baseline" bullet, its "Closes" line and track F's row in §6.1 still describe the step as
-   undesigned.

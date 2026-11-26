@@ -483,8 +483,13 @@ in the handler then disarms both, whose channel state is world state (see
 clears the pending join and the await flags. Left armed, they would make the next changer contact
 transition the peer alone, with `CLIENT_READY` suppressed. It also applies an empty m_data blob, so the
 sweep re-arms on the level the peer stayed on: the transition's WORLD_CREATE is discarded with no boot
-in flight (`tests/refused_change_level.lua`). The rollback does not undo what the handler tore down
-before it chose its branch (the join flags, the level caches, the pending restore). When the
+in flight (`tests/refused_change_level.lua`). Before it chose its branch the handler's `end_world`
+has already ended every peer Level and World state (the level caches, the pending restore, the
+id-space flags, the pstor reporter, the stash's parked adds, the role spots' tracking and parked
+marks), and the handler has invalidated the stash and squad anchors. A refusal of a real
+`LOAD_LEVEL` leaves the peer on a level the host is not on, never ready again, so nothing of that
+world is still in use; the m_data re-arm is the one piece restored, for the `SendLoadLevel` case of
+`tests/refused_change_level.lua`. When the
 `LOAD_LEVEL` came from a host transition, `on_host_level_change` has also cleared the peer's ready and
 live marks (`clear_ready`) and no `CLIENT_READY` follows, so `xrr_level_any_peer_in_flight` reports
 that peer, and refuses every later host transition and save load, until it disconnects †
@@ -947,9 +952,12 @@ It also flushes at session end (`XrrNetManager::send_final_peer_reports`) and at
 admit through `xrr_pstor_admit`, in wire order: `report` emits deletes first, then the baseline's own
 keys (a refused update keeps its previous bytes, never a delete), then new keys in sorted order. The
 peer's baseline is therefore what the host holds, whatever order `lua_next` walks the table in
-(`tests/pstor_caps.lua`). The baseline is committed only when every chunk was sent: after a failed
-chunk nothing more goes, the old baseline stays, the next report re-sends the whole diff, and the
-report line ends `— send failed, baseline kept` †.
+(`tests/pstor_caps.lua`). The entries of each sent chunk are committed to the baseline
+(`xrr_pstor_commit_sent`), so the baseline is what the host was sent. After a failed chunk nothing
+more goes, since the host admits entries in wire order against its caps and only a sent prefix
+admits there as it did in the peer's simulation; the rest is retried by the next report, whose line
+ends `— send failed, <d> of <n> entries sent, the rest retried` †. `tests/pstor_partial_report.lua`
+is its gate (not run †).
 
 **The restore re-arms the reporter.** The host stores the bucket in PeerDb and sends it as `RESTORE` in
 the actor snapshot, always ending with a count-0 terminator, even for an empty bucket. The whole
@@ -991,8 +999,9 @@ manifest and `PEER_CONDITION`, and a crash-rejoin restored the staler copy; they
 `XrrNetManager::run_peer_frame_polls`) reads `alife_storage_manager.get_state()` once, encodes every
 manifest key straight off the live table into a scratch writer and byte-compares it with the cache of
 what the host holds. It sends only changes and deletes as `MDATA` per-key deltas (`len 0` = delete).
-It never fires `save_state`. Changes stage on a copy of the cache that only a fully sent sweep commits;
-after a failed chunk nothing more goes and the cache is kept, so the next sweep re-sends the diff †. Per key:
+It never fires `save_state`. Changes stage on a copy of the cache, and each sent chunk's entries are
+committed from it (`xrr_pstor_commit_sent`); after a failed chunk nothing more goes, so the next sweep
+re-sends only what the host was not sent †. Per key:
 - `nil` → delete;
 - a sub-filtered key with none of its subs present → skipped, cache untouched: a mod that has not
   filled its half yet must not erase the host's copy;
@@ -1126,7 +1135,7 @@ left out.
 | `actor-state hold: replayed N before first update` | peer | The held actor state ran |
 | `[PeerMData] sweep armed: N manifest keys, M host-held` | peer | The m_data sweep runs |
 | `[PeerMData] sweep(<reason>): N keys, M deleted (B): <names>` | peer | A boundary sweep, with the keys it sent |
-| `![xrRazom][PeerMData] sweep(<reason>): N keys, M deleted (B) — send failed, cache kept: <names>` | peer | A sweep whose send failed; the next one re-sends †. `[PeerPstor] report(…)` ends `— send failed, baseline kept` the same way |
+| `![xrRazom][PeerMData] sweep(<reason>): N keys, M deleted (B) — send failed, <d> of <n> entries sent, the rest retried: <names>` | peer | A sweep whose send failed after `d` of its `n` entries; the next one re-sends the rest †. `[PeerPstor] report(…)` ends `— send failed, <d> of <n> entries sent, the rest retried` the same way |
 | `![xrRazom][PeerMData] save skipped (session end): not armed` | peer | The final m_data report was lost |
 | `[PeerPstor] task '…' merged: N host fields, M own kept` | peer | A task key merged rather than overwritten |
 | `hold shroud ON — input locked, god RT set, sound muted` / `hold shroud OFF (<reason>)` | peer | The load-screen hold's shroud, and what released it |
@@ -1354,10 +1363,6 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   so the peer undercounts and the host can refuse a last key the peer recorded as sent. Only a data
   fault leaves one unapplied (an undecodable value, an own-field overlay over a non-table, a failing
   `save_var`), so the host keeps it and sends it again at every restore, where it is logged.
-- **A multi-chunk pstor or m_data report that fails after an earlier chunk landed is retried as a
-  recomputed diff** †. A key that landed and then vanished from the live table (or went back to its
-  baseline bytes) before the retry is never corrected on the host, and the cap simulation restarts from
-  a map the host no longer holds (`report`, `sweep`).
 - **A peer's `sr_teleport` cross-level route may not be caught as a group level change.** Vanilla
   `ui_sr_teleport` moves the actor with `set_actor_position`, which does not reliably reach the
   `change_level` interception that sends `PEER_LEVEL_REQUEST`. Unverified: `xrr_patch_common` now

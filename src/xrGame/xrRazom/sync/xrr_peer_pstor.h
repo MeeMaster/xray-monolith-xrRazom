@@ -67,6 +67,12 @@ bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrR
 // True with nothing to send. The writer is reset for the next chunk either way.
 bool xrr_pstor_send_delta_chunk(XrrPeer& peer, XrrWriter& writer, u16& count, u8 sub);
 
+// Copies the first `delivered` of the emitted keys from next into held, a key next
+// lacks as a delete, so held is what the host was sent. A report stops at its first
+// failed chunk: the host admits in wire order, and only a sent prefix admits as next did.
+void xrr_pstor_commit_sent(XrrPstorByteMap& held, const XrrPstorByteMap& next,
+                           const xr_vector<xr_string>& emitted, size_t delivered);
+
 // Stores value under key unless a cap refuses it, keeping `total` (the sum of
 // map's values) current. Returns the refusing cap's name, or nullptr when stored.
 // Host store and peer capture both admit through it in wire order, so the

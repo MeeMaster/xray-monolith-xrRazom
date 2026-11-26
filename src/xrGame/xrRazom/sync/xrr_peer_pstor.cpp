@@ -286,8 +286,9 @@ void report(XrrPeer& peer, lua_State* L, pcstr reason)
     writer.w_u16(0);
     u16 count = 0;
     u32 changed = 0, deleted = 0, bytes = 0;
-    // Past a failed chunk nothing more goes, so the host holds a prefix of this diff.
     bool sent = true;
+    xr_vector<xr_string> emitted;
+    size_t delivered = 0;
     auto emit = [&](const xr_string& key, const xr_vector<u8>& value)
     {
         if (!sent) return;
@@ -295,8 +296,12 @@ void report(XrrPeer& peer, lua_State* L, pcstr reason)
         writer.w_u16(static_cast<u16>(value.size()));
         writer.buf.insert(writer.buf.end(), value.begin(), value.end());
         ++count;
+        emitted.push_back(key);
         if (writer.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
+        {
             sent = xrr_pstor_send_delta_chunk(peer, writer, count, XRR_PSTOR_DELTA);
+            if (sent) delivered = emitted.size();
+        }
     };
 
     PeerPstorWorldState& world = *s_peer_world_state;
@@ -354,19 +359,23 @@ void report(XrrPeer& peer, lua_State* L, pcstr reason)
     lua_pop(L, 1);  // pstor table
     if (sent)
         sent = xrr_pstor_send_delta_chunk(peer, writer, count, XRR_PSTOR_DELTA);
+    if (sent) delivered = emitted.size();
+    xrr_pstor_commit_sent(world.baseline, next, emitted, delivered);
 
     if (changed || deleted)
+    {
+        string128 failed = "";
+        if (!sent)
+            xr_sprintf(failed, " — send failed, %u of %u entries sent, the rest retried",
+                       static_cast<u32>(delivered), changed + deleted);
         Msg("%s[xrRazom][PeerPstor] report(%s): %u keys, %u deleted (%u B, %u held)%s",
-            sent ? "" : "!", reason, changed, deleted, bytes, static_cast<u32>(next.size()),
-            sent ? "" : " — send failed, baseline kept");
+            sent ? "" : "!", reason, changed, deleted, bytes,
+            static_cast<u32>(world.baseline.size()), failed);
+    }
     if (count_refused != world.count_refused && count_refused)
         Msg("![xrRazom][PeerPstor] %u new key(s) over the %u-key cap at capture — not stored",
             count_refused, XRR_PEER_PSTOR_COUNT_MAX);
     world.count_refused = count_refused;
-
-    // The baseline is what the host holds: a failed report leaves it, so the next
-    // one re-sends the whole diff.
-    if (sent) world.baseline = std::move(next);
 }
 
 void handle_delta(XrrUp& up)
@@ -496,6 +505,17 @@ bool xrr_pstor_send_delta_chunk(XrrPeer& peer, XrrWriter& writer, u16& count, u8
     writer.w_u16(0);
     count = 0;
     return sent;
+}
+
+void xrr_pstor_commit_sent(XrrPstorByteMap& held, const XrrPstorByteMap& next,
+                           const xr_vector<xr_string>& emitted, size_t delivered)
+{
+    for (size_t i = 0; i < delivered; ++i)
+    {
+        const auto it = next.find(emitted[i]);
+        if (it == next.end()) held.erase(emitted[i]);
+        else                  held[emitted[i]] = it->second;
+    }
 }
 
 pcstr xrr_pstor_admit(XrrPstorByteMap& map, u32& total, const XrrPstorCaps& caps,

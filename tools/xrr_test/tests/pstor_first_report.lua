@@ -152,8 +152,14 @@ return {
         local released = first_after(lines, held, HOLD_OFF)
         t.check(restore ~= nil and restore < held, "the rejoin's restore went out before the held CLIENT_READY",
                 string.format("restore=%s held=%s", tostring(restore), tostring(held)))
-        -- The stored line names the PeerDb record, whose key is lowercase.
-        local stored = restore and released and first_after(lines, restore, "[xrRazom][PeerPstor] " .. nick:lower() .. ": stored ")
+        -- The stored line names the PeerDb record, whose nickname case varies between runs.
+        local stored_needle = ("[xrRazom][PeerPstor] " .. nick .. ": stored "):lower()
+        local stored
+        if restore and released then
+            for i = restore + 1, #lines do
+                if lines[i]:lower():find(stored_needle, 1, true) then stored = i break end
+            end
+        end
         t.check(restore and released and not (stored and stored < released),
                 "host: no pstor report stored while the bulk was held",
                 stored and lines[stored] or string.format("restore=%s released=%s", tostring(restore), tostring(released)))
