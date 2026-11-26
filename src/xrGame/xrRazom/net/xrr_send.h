@@ -3,8 +3,9 @@
 #include "../core/xrr_roles.h"
 
 // The sends. The role picks the direction: a peer sends up to the host, the host
-// fans out to the row's reach column. Every reliable send returns false when any
-// recipient's send failed; the peer overload also when there is no link.
+// fans out to the row's reach column. A reliable send to one recipient returns whether
+// it took the message, the peer overload false also with no link; a fan-out returns true
+// with no recipient or when any recipient took it.
 
 bool xrr_send(XrrPeer& peer, XrrMsgType type, const xr_vector<u8>& payload);
 void xrr_send_unreliable(XrrPeer& peer, XrrMsgType type, const xr_vector<u8>& payload);

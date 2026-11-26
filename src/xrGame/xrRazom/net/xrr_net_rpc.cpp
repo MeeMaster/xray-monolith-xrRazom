@@ -360,9 +360,13 @@ void xrr_test_hold_dispatch_cmd(pcstr args)
     Msg("[xrRazom][test] dispatch hold on: until frame %u", s_test_hold_until_frame);
 }
 
-// xrr_test_fail_send: the type whose reliable sends fail, and how many are left to fail.
-static XrrMsgType s_test_fail_type = XrrMsgType::HELLO;
-static u32        s_test_fail_left = 0;
+// xrr_test_fail_send: the type whose reliable sends fail, how many are left to fail, how many
+// still pass before the first failure, and the one peer they are limited to (Invalid: any).
+static XrrMsgType          s_test_fail_type = XrrMsgType::HELLO;
+static u32                 s_test_fail_left = 0;
+static u32                 s_test_fail_skip = 0;
+static HSteamNetConnection s_test_fail_conn = k_HSteamNetConnection_Invalid;
+static u64                 s_test_fail_peer = 0;
 
 #define XRR_MSG(name, jf, dir, reach, scope, short_name) #name,
 static constexpr const char* k_all_names[] = {
@@ -372,11 +376,11 @@ static constexpr const char* k_all_names[] = {
 
 void xrr_test_fail_send_cmd(pcstr args)
 {
-    string64 name = "";
-    int count = 1;
-    if (!args || sscanf(args, "%63s %d", name, &count) < 1 || count < 1)
+    string64 name = "", peer_text = "";
+    int count = 1, skip = 0;
+    if (!args || sscanf(args, "%63s %d %d %63s", name, &count, &skip, peer_text) < 1 || count < 1 || skip < 0)
     {
-        Msg("![xrRazom][test] xrr_test_fail_send <TYPE> [count] | off: needs a type and a positive count");
+        Msg("![xrRazom][test] xrr_test_fail_send <TYPE> [count] [skip] [peer netid] | off: needs a type, a positive count and no negative skip");
         return;
     }
     if (_stricmp(name, "off") == 0)
@@ -385,13 +389,34 @@ void xrr_test_fail_send_cmd(pcstr args)
         Msg("[xrRazom][test] send failure off");
         return;
     }
+    HSteamNetConnection conn = k_HSteamNetConnection_Invalid;
+    u64 peer_netid = 0;
+    if (peer_text[0])
+    {
+        XrrHost* const host = xrr_host();
+        if (peer_text[strspn(peer_text, "0123456789")] == '\0')
+            peer_netid = _strtoui64(peer_text, nullptr, 10);
+        if (host && peer_netid)
+            conn = host->net.get_player_manager()->conn_by_netid(peer_netid);
+        if (conn == k_HSteamNetConnection_Invalid)
+        {
+            Msg("![xrRazom][test] xrr_test_fail_send: '%s' is no connected peer of a hosted session", peer_text);
+            return;
+        }
+    }
     // Row order is the type byte, so a row index is the type.
     for (size_t i = 0; i < k_msg_row_count; ++i)
     {
         if (_stricmp(name, k_all_names[i]) != 0 && _stricmp(name, k_all_shorts[i]) != 0) continue;
         s_test_fail_type = static_cast<XrrMsgType>(i);
         s_test_fail_left = u32(count);
-        Msg("[xrRazom][test] send failure on: next %u reliable send(s) of %s", s_test_fail_left, k_all_shorts[i]);
+        s_test_fail_skip = u32(skip);
+        s_test_fail_conn = conn;
+        s_test_fail_peer = peer_netid;
+        string64 target = "";
+        if (peer_netid) xr_sprintf(target, ", to peer %llu", peer_netid);
+        Msg("[xrRazom][test] send failure on: next %u reliable send(s) of %s, %u passed first%s",
+            s_test_fail_left, k_all_shorts[i], s_test_fail_skip, target);
         return;
     }
     Msg("![xrRazom][test] xrr_test_fail_send: no message type '%s'", name);
@@ -568,11 +593,17 @@ bool XrrRpcDispatcher::send_reliable_pkt(HSteamNetConnection conn,
 {
     if (conn == k_HSteamNetConnection_Invalid) return false;
     if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, payload_bytes, 1, true);
-    if (s_test_fail_left && type == s_test_fail_type)
+    const bool test_hit = s_test_fail_left && type == s_test_fail_type
+        && (s_test_fail_conn == k_HSteamNetConnection_Invalid || conn == s_test_fail_conn);
+    if (test_hit && s_test_fail_skip)
+        --s_test_fail_skip;
+    else if (test_hit)
     {
         --s_test_fail_left;
-        Msg("[xrRazom][test] send of %s failed by test (%u left)",
-            xrr_msg_type_name(static_cast<u8>(type)), s_test_fail_left);
+        string64 target = "";
+        if (s_test_fail_peer) xr_sprintf(target, " to peer %llu", s_test_fail_peer);
+        Msg("[xrRazom][test] send of %s failed by test (%u left)%s",
+            xrr_msg_type_name(static_cast<u8>(type)), s_test_fail_left, target);
         return false;
     }
     const EResult res = SteamNetworkingSockets()->SendMessageToConnection(
@@ -616,12 +647,12 @@ bool XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& 
     // SendMessageToConnection copies synchronously, so one packet serves the fan-out.
     const auto pkt = make_packet(type, payload);
     const u32  payload_bytes = (u32)payload.size();
-    bool all_ok = true;
+    bool any_ok = false;
     for (auto conn : peers)
-        if (!send_reliable_pkt(conn, type, pkt, payload_bytes))
-            all_ok = false;
+        if (send_reliable_pkt(conn, type, pkt, payload_bytes))
+            any_ok = true;
     if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
-    return all_ok;
+    return any_ok;
 }
 
 void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,

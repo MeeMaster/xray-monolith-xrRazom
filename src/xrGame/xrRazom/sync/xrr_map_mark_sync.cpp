@@ -462,16 +462,14 @@ static bool changed_focus(Focus& mine)
     return true;
 }
 
-// A failed fan-out may still have reached some peers, so after one no baseline holds and
-// the next poll sends whatever is current.
 static void settle_focus(const Focus& mine, bool sent)
 {
-    MapFocusLevelState& level = *s_level;
-    level.sent_valid = sent;
     if (!sent)
         return;
+    MapFocusLevelState& level = *s_level;
     remember_seen_inputs();
     level.sent = mine;
+    level.sent_valid = true;
 }
 
 void xrr_map_focus_host_update(XrrHost& host)

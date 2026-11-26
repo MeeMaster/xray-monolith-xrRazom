@@ -154,8 +154,8 @@ shooter (`xrr_is_remote_authored_or_corpse`), because the damage is dealt where 
 returns in `PLAYER_STATE`. `apply_player_state` keeps streamed health above zero, so only
 `PLAYER_DIED` kills an avatar (`apply_death`). The host zeroes the peer's PeerDb health on that edge
 (`handle_player_died`), because the sampled stream stops before the killing blow arrives. An edge whose
-send failed is retried on each dead-actor tick until it goes (`on_local_death`); a duplicate (a host
-fan-out that reached some peers) leaves an avatar already dead as it is (`apply_death`) †. The `NPC_HIT_PEER` send and receive gates: [npc_mirror_sync.md](npc_mirror_sync.md#the-hosts-hits-on-a-peer).
+send failed is retried on each dead-actor tick until it goes (`on_local_death`); a host fan-out counts
+as gone once any peer took it, so a peer whose copy failed, a closing one, gets no retry †. The `NPC_HIT_PEER` send and receive gates: [npc_mirror_sync.md](npc_mirror_sync.md#the-hosts-hits-on-a-peer).
 
 **`PEER_PUSH` moves an idle player.**
 1. **Pusher:** after 150 ms of contact with an avatar, it sends `PEER_PUSH` to that avatar's owner.

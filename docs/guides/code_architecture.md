@@ -450,9 +450,16 @@ returns a main-thread scratch buffer that the next call overwrites, so never hol
 | `xrr_send_any(…, originator)` | for a writer both roles call: hosting, the row's reach except the originator; as a peer, up; with neither role, nothing |
 | `xrr_relay(host, exclude, raw)`, `xrr_relay_unreliable(host, exclude, raw)` | forward an already-framed packet through `XrrLink::send_raw`, which bypasses the RPC-out stats because the packet was counted on its way in. The reach is the row of the packet's type byte (below). With a `World` row, a failed reliable relay closes a not-ready peer, as `xrr_send_world_to_conn` does |
 
-**Every reliable send returns `bool`**: false when any recipient's send failed, when a peer has no link,
-or when the row declares no reach. A fan-out that finds no recipient returns true. The unreliable sends
-and the relays return nothing. True means the transport queued the message, not that it arrived.
+**Every reliable send returns `bool`**: a send to one recipient is false when its send failed or a peer
+has no link; a fan-out is false when the row declares no reach or when every recipient's send failed,
+and true with no recipient (`XrrRpcDispatcher::broadcast_reliable`, `fan_out` in `net/xrr_send.cpp`) †.
+A reliable send to a listed peer fails in practice only while that peer's connection is closing, before
+`drain_pending_disconnects` marks it departing (a live connection whose send buffer fills is the open
+exception, [the network design's §8](../designs/architecture/xrr_network_architecture.md#8-open-questions)),
+so a fan-out that one peer accepted counts as sent. The
+accepted residue: a peer whose copy failed while another accepted misses that report until the next
+change, and that peer is closing. The unreliable sends and the relays return nothing. True means the
+transport queued the message, not that it arrived.
 
 **A poller that diffs against a baseline moves the baseline only when its reliable report was sent**,
 so a failed send is retried by the next poll. `push_if_changed` (`sync/xrr_world_mdata.cpp`) is the
@@ -981,7 +988,8 @@ with a second world entry, because a slip in reset code stays silent until re-en
 - **Pollers that still move their baseline or consume their queue regardless of the send** †:
   - reliable: `diff_and_broadcast` (`sync/xrr_squad_sync.cpp`, `SQUAD_REGISTRY`), `XrrMcmSync::flush`
     (`sync/xrr_mcm_sync.cpp`), the edge baselines in `XrrAiBroadcast::extract_and_dispatch_global`
-    (`ai/xrr_ai_broadcast.cpp`), `drain_ready_parts_resync` and `condition_changed_enough`
+    and the `NPC_SHOTS` queue cleared by `flush_npc_shots` (`ai/xrr_ai_broadcast.cpp`),
+    `drain_ready_parts_resync` and `condition_changed_enough`
     (`net/xrr_item_intent_send.cpp`), the `VF_EDGE` `VEHICLE_STATE`'s `sent_flags` (`stream`,
     `sync/xrr_vehicle_sync.cpp`), and every Lua-side poller, whose bindings return nothing
     (`xrr_patch_disguise.script`, `xrr_patch_radio_fm.script`, `xrr_patch_weather.script`,
@@ -989,9 +997,9 @@ with a second world entry, because a slip in reset code stays silent until re-en
   - unreliable change-only streams with no keepalive: `DISGUISE_SUSPICION` (`disg_push_suspicion`,
     `sync/xrr_disguise_sync.cpp`) and the settled `CORPSE_POSE` frame (`sync/xrr_corpse_sync.cpp`).
 
-  The reverse cost: a poller whose send keeps failing on a live connection retries every poll (some
-  every frame), re-delivering to the healthy peers of a fan-out and logging `RELIABLE SEND FAILED`
-  each time †.
+  The reverse cost: a poller whose send to its one recipient keeps failing on a live connection, or
+  whose fan-out fails for every recipient, retries every poll (some every frame) and logs
+  `RELIABLE SEND FAILED` each time †.
 
 **Peer-side world logic is muted by enumeration.** Stalker planners never run on a peer, but binder-driven
 Lua that authors world state still does. `xrr_patch_client.script` mutes it row by row, so a mod's new

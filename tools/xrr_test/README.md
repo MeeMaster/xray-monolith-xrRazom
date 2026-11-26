@@ -52,9 +52,9 @@ The regression passes are suite files too, one command each:
 Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_session`,
 `join_refused_in_world`),
 the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
-`devtools_profile`, `gamma_coop_profile`), the three-player `reach_unification_3p`
-(`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
-`stash_spot_survives_transition`, `peer_save_gate_identity` and `pstor_first_report`, the host + peer `row_flags_join` (it sets state in solo, before the peer
+`devtools_profile`, `gamma_coop_profile`), the three-player `reach_unification_3p` and
+`fanout_one_peer_fails_3p` (not run †) (`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
+`stash_spot_survives_transition`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `row_flags_join` (it sets state in solo, before the peer
 joins, so it runs alone or first in a suite),
 or `repl`; run those with `-Test`.
 

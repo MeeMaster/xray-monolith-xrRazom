@@ -228,17 +228,25 @@ on the wire: NAME:count … | kept <m>: NAME:count …`, the kept part only when
 message survived; names are short names. `scope_survives_transition.lua` uses it.
 
 **Send-failure hook** (registered only under the test switches).
-`t.cmd("xrr_test_fail_send <TYPE> [count]")` (H or P) fails the next `count` (default 1) reliable
-sends of `<TYPE>` on that machine, as a GNS refusal would: `XrrRpcDispatcher::send_reliable_pkt`
-returns false without sending, after `[RPC-out]` has counted the send. `<TYPE>` is the row name or
+`t.cmd("xrr_test_fail_send <TYPE> [count] [skip] [peer]")` (H or P) lets the next `skip` (default 0)
+reliable sends of `<TYPE>` on that machine through, then fails the next `count` (default 1), as a
+GNS refusal would: `XrrRpcDispatcher::send_reliable_pkt` returns false without sending, after
+`[RPC-out]` has counted the send. `skip` reaches a later chunk of a multi-chunk report (`1` fails
+its second). A send let through logs nothing. `<TYPE>` is the row name or
 its short name (`PEER_PROGRESS` or `PEER_PROG`). Each fan-out connection is one send, so `1` on a
-host with two peers fails only the first peer's copy. Each failure logs `[xrRazom][test] send of
-<NAME> failed by test (<n> left)`, `<NAME>` the short name. Arming logs `send failure on: next <n>
-reliable send(s) of <NAME>`; `xrr_test_fail_send off` (`send failure off`) and a session flush clear
+host with two peers fails only the first peer's copy. `[peer]` (H only, so `count` and `skip` must
+be given before it) is a peer's netid as a decimal string, `XrrPlayers():GetPeerNetidAt(i)`: it is
+resolved to that peer's connection when armed, and only sends to that connection count toward
+`skip` and fail. An unknown netid, or one given on a peer, arms nothing and logs
+`![xrRazom][test] xrr_test_fail_send: '<peer>' is no connected peer of a hosted session`. Each
+failure logs `[xrRazom][test] send of <NAME> failed by test (<n> left)`, `<NAME>` the short name,
+followed by ` to peer <netid>` when armed for one. Arming logs `send failure on: next <n>
+reliable send(s) of <NAME>, <skip> passed first`, followed by `, to peer <netid>` when armed for
+one; every arm replaces the previous one, peer included. `xrr_test_fail_send off` (`send failure off`) and a session flush clear
 it (the flush runs at a session's reset). Unreliable sends and relays (`xrr_relay`, `send_raw`) are never failed. **Never arm it on a
 `WORLD`-reach type on the host:** a failed world send to a peer that is not ready yet closes that
-peer's connection (`xrr_send_world_to_conn`). Put `off` in `t.defer`. `poller_send_failure.lua`
-uses it.
+peer's connection (`xrr_send_world_to_conn`). Put `off` in `t.defer`. `poller_send_failure.lua`,
+`pstor_partial_report.lua` (`skip`, not run) and `fanout_one_peer_fails_3p.lua` (`peer`, not run) use it.
 
 **CLIENT_READY hold hook** (run, released by `0`; the frame cap not run; registered only under the test switches).
 `t.cmd("xrr_test_hold_client_ready <frames>")` (H) defers every inbound `CLIENT_READY` through the

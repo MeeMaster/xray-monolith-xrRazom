@@ -261,7 +261,7 @@ void xrr::squadrows::host_flush(XrrHost& host)
         const bool online = squad->m_bOnline;
         {
             // Recorded before the send, whether or not a peer is ready or it lands: a superset
-            // is harmless, and a failed fan-out may still have reached some peers.
+            // is harmless.
             std::lock_guard<std::mutex> lk(s_lock);
             if (online)
                 s_sent_online.insert(id);

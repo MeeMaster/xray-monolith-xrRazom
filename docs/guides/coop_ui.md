@@ -317,8 +317,8 @@ followed object, or else their active task. Everyone else sees it on the map in 
    join is complete. It reads `g_active_task_id`, `MapMarks().selected()` and `selected_object()`
    directly, and sends `MAP_MARK` `FOCUS` when the result (`my_focus()`) changes. A FOCUS is
    `u64 owner, u8 kind` (0 none, 1 task, 2 mark, 3 object) and the target id as text. A sender writes owner 0 for its own focus; the host's
-   relays and join set carry the owner's netid. A failed send (on the host, any copy of the fan-out)
-   invalidates the last-sent focus, so the next poll sends the current one (`settle_focus`) †.
+   relays and join set carry the owner's netid. A failed send (on the host, a fan-out no peer took)
+   keeps the last-sent focus, so the next poll sends the current one if it still differs (`settle_focus`) †.
 2. **Host:** `host_relay_focus` stamps the owner from the connection, stores it and relays it to everyone
    else. A peer stores every owner but itself.
 3. **Every machine:** `update_markers` draws one `eFocus` point spot of type `xrr_focus_location` per
@@ -580,12 +580,12 @@ These are the project owner's decisions. Do not reverse them unprompted.
 - **Lua object spots:** `map_remove_all_object_spots` has no hook, unlike `map_add_object_spot` and
   `map_remove_object_spot` (`level_script.cpp`), so a host removal through it never reaches peers.
 - **Stash marks:** a host save load rebuilds the peer's world (`handle_load_level`, `net/xrr_rpc_join.cpp`),
-  so no stash spot survives one. A removal reaching a peer in a level transition is not run †:
-  `tools/xrr_test/tests/stash_spot_survives_transition.lua` is its gate, and at `READY` reach it showed
-  the spot surviving the level change and the removal skipping the peer. A removal answering this
-  peer's own pack-up returns the backpack at the first live frame, which can be before the host has
-  handled its `CLIENT_READY`, so the backpack meets the known gap "an `ADD` recorded before
-  `CLIENT_READY` is recorded without a promote" †.
+  so no stash spot survives one. A removal sent during a peer's level change reaches it at `WORLD`
+  reach; `tools/xrr_test/tests/stash_spot_survives_transition.lua` passed at that reach with the host
+  and one peer. Three players are not run †. A removal answering this peer's own pack-up returns the
+  backpack at the first live frame, which can be before the host has handled its `CLIENT_READY`, so
+  the backpack meets the known gap "an `ADD` recorded before `CLIENT_READY` is recorded without a
+  promote" †.
 - **Connection health:** no host broadcast of "player X is lagging" to the others.
 - **Map marks:** a mark's alpha byte is ignored (the spot keeps its own alpha). A peer's add that the
   host refuses (board full, unknown icon, no level, invalid position) is dropped silently, and the

@@ -440,8 +440,8 @@ squad once per member, for example during a host load's unregister pass. `xrr::s
 - A squad that is online, or was sent online and is offline now, goes to every ready peer as a
   `XRR_ONLINE_SQUAD` (2) entry on `ALIFE_ENTITY_ONLINE`: one row entry (no se blob), then the host
   squad's `m_bOnline`. A squad never sent online and offline now sends nothing. A squad is recorded as sent
-  before the send, whether or not a peer is ready or it lands: a superset is harmless, and a failed
-  fan-out may still have reached some peers. A failed send re-arms the squad as dirty, and an offline
+  before the send, whether or not a peer is ready or it lands: a superset is harmless. A failed send
+  (no ready peer took it) re-arms the squad as dirty, and an offline
   row clears its online record only once sent †.
 - The join bulk adds every online squad after the creature rows, so a squad links members that are
   already registered. `EmitJoinSync` ends `; N squads)`.

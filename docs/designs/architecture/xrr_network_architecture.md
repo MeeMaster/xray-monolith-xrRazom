@@ -1027,7 +1027,10 @@ outlive a level change reconciles there. Domain by domain:
   again, and a `WORLD`-scoped `MAP_SPOT_DELTA` that survives the drop is dispatched after `end_world`,
   so it parks against the new world †. In the
   refused-ChangeLevel branch of `handle_load_level` (`net/xrr_rpc_join.cpp`) `end_world` has run while
-  the peer stays in its world and gets no bulk, so an add parked there is lost †.
+  the peer stays in its world and gets no bulk, so an add parked there is lost. The refused peer is
+  already stranded off the host's level and never ready again
+  ([session_lifecycle.md](../../guides/session_lifecycle.md#load_level-and-its-three-branches), refused ChangeLevel), so
+  no playable world loses it †.
 - **Role and sterrain spots: no change on the map side.** `apply_add_local`
   (`sync/xrr_pda_role.cpp`, `sync/xrr_pda_sterrain.cpp`) is add-only, but these spot types are
   never saved with the map (base Anomaly's `map_spots.xml` gives none of them `store=`), so a stale
@@ -1040,7 +1043,9 @@ outlive a level change reconciles there. Domain by domain:
   (traders, barmen), whose mirrors may place their own spot from the logic's `level_spot`. In the
   refused-ChangeLevel branch of `handle_load_level` `end_world` has run while the peer keeps its
   world and its spots, so a later role remove for a mark tracked before finds nothing tracked and
-  leaves the spot †.
+  leaves the spot. The refused peer is already stranded off the host's level and never ready again
+  ([session_lifecycle.md](../../guides/session_lifecycle.md#load_level-and-its-three-branches), refused ChangeLevel), so
+  no playable world loses it †.
 - **Info portions and encyclopedia** stay monotone: a give cascade and an unlock converge by
   nature, and `INFO_PORTION_DISABLE` is the removal path. A stale info the host no longer holds
   lasts until the peer's next rebuild (C4).
@@ -2125,14 +2130,18 @@ the record fields (track D) and the order of the steps (§6). What is left:
 9. **Left by track G's pollers, read in the code, not fixed** †: the pollers that still move their
    baseline or consume their queue on a failed send, and the two unreliable change-only streams with
    no keepalive ([code_architecture.md](../../guides/code_architecture.md#known-gaps)); the cost of a
-   send that keeps failing on a live connection, retried every poll (some every frame), re-delivered
-   to the healthy peers of a fan-out and logged each time; a multi-chunk pstor or m_data report that
-   fails after an earlier chunk landed, retried as a recomputed diff
-   ([session_lifecycle.md](../../guides/session_lifecycle.md#known-gaps)).
+   send that keeps failing on a live connection, retried every poll (some every frame) and logged
+   each time. A host fan-out counts as sent once any peer took it (`broadcast_reliable`, `fan_out`),
+   so a peer whose copy failed while another accepted misses that report until the next change;
+   such a peer is closing †.
 10. **Gear ids taken at a held `CLIENT_READY`, cause not determined.** Under
     `xrr_test_hold_client_ready`, the release of the held `CLIENT_READY` logged eight host lines
     `[possess] gear id N (bolt/bolt_bullet) already taken at CLIENT_READY — occupant reserved, NO entity`
     (`retake_recorded_gear_ids`, `sync/xrr_possession.cpp`, which logs at most eight).
+11. **A live connection whose GNS send buffer fills — open, read in the code, not run** †. Once its queued bytes pass
+    `XRR_NET_SEND_BUFFER_BYTES` (`net/xrr_net_sockets.h`), every reliable send to it is refused with
+    `k_EResultLimitExceeded` and lost with no repair, while the connection stays open and listed.
+    Open: whether the host closes such a peer.
 
 **Claims a decision rests on, and the cheapest check.** Each was read, not run, unless its row
 says run.
