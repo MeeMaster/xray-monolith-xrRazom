@@ -111,6 +111,7 @@ enum EGameActions
 
 	kCAM_AUTOAIM,
 	kEDITOR,
+	kWPN_LIGHT_TOGGLE, // 5d: the light and laser parts of the active gun
 
 	kXRR_TAG,		// xrRazom: place/remove co-op ping tag at crosshair
 	kXRR_CHAT,		// xrRazom: open/close the co-op text chat input box
