@@ -254,6 +254,9 @@ public:
 	virtual void instance_runtime_capture(SInstanceRuntime& rt) const;
 	virtual void instance_runtime_apply(const SInstanceRuntime& rt);
 	virtual bool instance_runtime_is_default(const SInstanceRuntime& rt) const;
+	virtual void LoadSignature(xr_string& out) const;
+	virtual void runtime_snapshot(SWeaponRuntimeSnapshot& s) const;
+	virtual void runtime_restore(const SWeaponRuntimeSnapshot& s, SWeaponRestoreReport& r);
 
 	// xrRazom: peer-avatar reload puppet — the raw SetState path skips
 	// switch2_Reload (and with it PlayReloadSound), so the observer's side
