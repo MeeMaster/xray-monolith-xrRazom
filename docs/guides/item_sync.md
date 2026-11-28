@@ -409,8 +409,9 @@ field, `INV_F_ATTACHED`, sent host → peer only. It is never persisted (vanilla
 
 - **Host:** `CScriptGameObject::enable_attachable_item` (`script_game_object_inventory_owner.cpp`)
   calls `xrr_on_npc_item_attach` (`sync/xrr_alife_send.cpp`) for a stalker owner, which broadcasts
-  `ITEM_STATE(ATTACHED)`. Every caller lands there: `state_mgr` props, `sr_light`'s head torch,
-  `xr_effects` detectors. `g_xrr_trace_prop_sync` traces it.
+  `ITEM_STATE(ATTACHED)`, for a call that flips `enabled()` only: `CAttachableItem::enable`
+  attaches or detaches only then, so a repeated call sends nothing †. The callers are `state_mgr`
+  props, `sr_light`'s head torch and `xr_effects` detectors. `g_xrr_trace_prop_sync` traces it.
 - **Snapshot:** filled from the owner's attached list (`XrrItemSnapshot::from_item`). A join carries
   it as the `XRR_ROW_ATTACHED` flag of the item's creature row in the join bulk; at the creature's
   online edge that flag is 0 ([world_sync_creatures.md](world_sync_creatures.md#known-gaps)).

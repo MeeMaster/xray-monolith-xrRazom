@@ -212,8 +212,8 @@ void xrr_send_npc_script_anim_clear(u16 npc_id)
     xrr_send(*host, XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, writer.buf);
 }
 
-// Every enable_attachable_item caller lands here: state_mgr props, sr_light's head
-// torch, xr_effects detectors.
+// Every enable_attachable_item call that flips the flag lands here: state_mgr props,
+// sr_light's head torch, xr_effects detectors.
 void xrr_on_npc_item_attach(u16 owner_id, u16 item_id)
 {
     if (!xrr_host()) return;

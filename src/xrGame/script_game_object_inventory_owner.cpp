@@ -1390,11 +1390,14 @@ void CScriptGameObject::enable_attachable_item(bool value)
 		                                make_string("CAttachableItem [%s]: cannot access class member enable_attachable_item!", object().cNameSect().c_str()).c_str());
 		return;
 	}
+	const bool was_enabled = attachable_item->enabled();
 	attachable_item->enable(value);
 
-	// xrRazom: peers' mirrors take the attach state from the host.
-	if (CObject* parent = object().H_Parent())
-		xrr_on_npc_item_attach(static_cast<u16>(parent->ID()), static_cast<u16>(object().ID()));
+	// xrRazom: peers' mirrors take the attach state from the host. enable() attaches or
+	// detaches only when the flag flips, so a repeated call has nothing to relay.
+	if (attachable_item->enabled() != was_enabled)
+		if (CObject* parent = object().H_Parent())
+			xrr_on_npc_item_attach(static_cast<u16>(parent->ID()), static_cast<u16>(object().ID()));
 }
 
 bool CScriptGameObject::attachable_item_enabled() const

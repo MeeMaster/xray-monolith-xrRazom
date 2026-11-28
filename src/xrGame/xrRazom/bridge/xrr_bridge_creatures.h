@@ -167,7 +167,7 @@ void xrr_tele_on_deactivate(u16 monster_id);
 // overrides rely on: call only when no ability override is active.
 void xrr_force_clear_override_animation(CBaseMonster* bm);
 
-// After CAttachableItem::enable: the item's attach state as it now stands.
+// After a CAttachableItem::enable that flipped enabled(): the attach state as it now stands.
 void xrr_on_npc_item_attach(u16 owner_id, u16 item_id);
 
 // flags: 0x01 = add-to-queue (vs play_cycle), 0x02 = hand_usage/mix_in,
