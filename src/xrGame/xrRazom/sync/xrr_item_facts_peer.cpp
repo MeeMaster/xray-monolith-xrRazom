@@ -21,6 +21,8 @@
 #include "../../xrphysics/PhysicsShell.h"
 #include "ai_object_location.h"
 #include "ai_space.h"
+#include "game_graph.h"
+#include "level_graph.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Items.h"
@@ -636,6 +638,14 @@ static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement&
     return true;
 }
 
+// A ground move survives a cross-level LOAD_LEVEL, so it can name a level this peer left.
+static bool placement_on_this_level(const XrrItemPlacement& pl)
+{
+    const CGameGraph* game_graph = ai().get_game_graph();
+    if (!game_graph || !ai().get_level_graph() || !game_graph->valid_vertex_id(pl.gvid)) return true;
+    return game_graph->vertex(pl.gvid)->level_id() == ai().level_graph().level_id();
+}
+
 // No `dest == ID_Parent` shortcut: DEST_SELF resolves inside the verb, which owns
 // the no-op verdict.
 static XrrMoveResult apply_item_move(const PendingMove& pending)
@@ -667,6 +677,16 @@ static XrrMoveResult apply_item_move(const PendingMove& pending)
     const u16  from     = cur->ID_Parent;
     const bool to_world = (dest == u16(-1));
 
+    // The host grounded it on that level: this level's copy goes, as a RETIRE would.
+    CObject* me = Level().CurrentEntity();
+    if (to_world && me && from == me->ID() && !placement_on_this_level(pending.pl))
+    {
+        Msg("[xrRazom][possess] ItemMove %u -> ground of a level this peer left — own copy retired",
+            pending.id);
+        xrr_release_entity(pending.id);
+        return XrrMoveResult::Applied;
+    }
+
     const XrrMoveResult res = to_world
         ? xrr_move_item(pending.id, 0xFFFFu, &pending.pl.pos, pending.pl.lvid, pending.pl.gvid, /*host_stated=*/true)
         : xrr_move_item(pending.id, dest, nullptr, u32(-1), u16(-1), /*host_stated=*/true);
@@ -683,8 +703,9 @@ static XrrMoveResult apply_item_move(const PendingMove& pending)
     if (res == XrrMoveResult::Applied) refresh_if_container(from);
     if (to_world)
     {
-        // A no-op poses too: a local eject beat the fact and the copy sits wherever it fell.
-        apply_placement_to_copy(pending.id, pending.pl);
+        // A no-op is a copy this peer grounded itself (a reject the drop route lets through,
+        // an activating artefact in flight): its own pose stands.
+        if (res == XrrMoveResult::Applied) apply_placement_to_copy(pending.id, pending.pl);
         return res;
     }
     if (res != XrrMoveResult::Applied) return res;

@@ -309,17 +309,17 @@ void xrr_send_unrowed_children_to(u64 netid, u16 holder_id)
 static XrrItemPlacement item_placement(u16 item_id)
 {
     XrrItemPlacement pl;
-    if (const CALifeSimulator* alife = ai().get_alife())
-        if (CSE_Abstract* se = alife->objects().object(item_id, true))
+    // Not the registry alone: an unsaved item would ride with a zero pose and level.
+    if (CSE_Abstract* se = xrr_server_entity(item_id))
+    {
+        pl.angle = se->o_Angle;
+        if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
         {
-            pl.angle = se->o_Angle;
-            if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
-            {
-                pl.pos  = dyn->o_Position;
-                pl.lvid = dyn->m_tNodeID;
-                pl.gvid = dyn->m_tGraphID;
-            }
+            pl.pos  = dyn->o_Position;
+            pl.lvid = dyn->m_tNodeID;
+            pl.gvid = dyn->m_tGraphID;
         }
+    }
     pl.fixed = xrr_item_is_fixed(item_id);
     return pl;
 }
@@ -385,7 +385,11 @@ void xrr_forget_sender_item_row(u32 sender_conn, u16 item_id)
 bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam)
 {
     XrrHost* host = level_host();
-    if (!host || !sender_conn) return false;
+    if (!host || !sender_conn)
+    {
+        Msg("![xrRazom][possess] %s: id %u not restated — no level or sender", seam, item_id);
+        return false;
+    }
     const HSteamNetConnection conn = static_cast<HSteamNetConnection>(sender_conn);
 
     CSE_Abstract* se = xrr_server_entity(item_id);
@@ -410,6 +414,18 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
         seam, item_id, wire_section ? wire_section : "?",
         se ? se->s_name.c_str() : "absent");
     return false;
+}
+
+void xrr_answer_drop_to_sender(u16 item_id, u32 sender_conn)
+{
+    if (!level_host() || !sender_conn)
+    {
+        Msg("![xrRazom][possess] drop: id %u grounded with no level or sender — unanswered", item_id);
+        return;
+    }
+    xrr_send_to_conn(static_cast<HSteamNetConnection>(sender_conn), XrrMsgType::ITEM_MOVE,
+                     item_move_payload(item_id, u16(-1), item_placement(item_id)));
+    Msg("[xrRazom][possess] drop: id %u grounded — answered to the sender", item_id);
 }
 
 void xrr_put_back_item_to_sender(const XrrItemSnapshot& snap, u32 sender_conn, pcstr seam)

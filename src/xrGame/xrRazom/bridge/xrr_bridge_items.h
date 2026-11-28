@@ -40,6 +40,13 @@ void xrr_on_actor_item_spent(u16 item_id);
 // Call right after the eUseObject callback, for the local actor only.
 void xrr_on_actor_item_use(pcstr section);
 
+// A peer's GE_OWNERSHIP_REJECT of its own item: true = swallowed and queued as a DROP
+// intent, the host's answer moves it.
+bool xrr_route_actor_item_drop(u16 parent_id, u16 item_id);
+
+// An item whose drop awaits the host is not the actor's to use.
+bool xrr_actor_item_use_refused(u16 item_id);
+
 // Anomaly never raises GE_ADDON_CHANGE in SP; the real attach path is
 // xrr_on_weapon_addon_attached.
 void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state);

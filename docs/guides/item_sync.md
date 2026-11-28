@@ -611,10 +611,10 @@ A peer acts on items in two directions:
   (`script_game_object_inventory_owner.cpp`) and `game_cl_GameState::SendPickUpEvent`
   (`game_cl_base.cpp`). Every Tronex inventory move ends in `TransferItem`, so one seam covers the UI
   and the base scripts.
-- **Moves out of the peer's own inventory are done first, then reported.** `DROP`, `PUT` and `SELL`
-  move the peer's own item, which it owns. The host then moves the avatar's copy and leaves the sender
-  out of the resulting fact (`xrr_suppress_world_item` for a drop, `fact_exclude_conn` for put and
-  sell). A put and a sell send no `REMOVE` behind the intent, and every refusal arm of
+- **A drop is routed**: the peer moves nothing until the host answers ([Drops](#drops)).
+- **A put and a sell are done first, then reported.** They move the peer's own item, which it owns.
+  The host then moves the avatar's copy and leaves the sender out of the resulting fact
+  (`fact_exclude_conn`). A put and a sell send no `REMOVE` behind the intent, and every refusal arm of
   `xrr_apply_container_put` and `xrr_host_process_sell` answers the sender with
   `xrr_put_back_item_to_sender` (`sync/xrr_item_facts_host.cpp`). While the avatar still holds the
   item, that is an `ITEM_SPAWN` into `XRR_PARENT_OWN_ACTOR` carrying the intent's own snapshot, sent to
@@ -625,10 +625,7 @@ A peer acts on items in two directions:
   host's transfer clears the sender's PeerDb row itself (`host_transfer_item`,
   `sync/xrr_possession.cpp`); a promotion, or a put-back that lands anywhere but the sender's avatar,
   clears it with `xrr_forget_sender_item_row` †. `xrr_host_process_buy` restates on its refusal arms
-  too; the buyer moved nothing, so that only clears its in-flight mark. The network design also routes the drop as a gift is, with the
-  host's fact as the answer
-  ([xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#32-rules),
-  rule A2); that is not built.
+  too; the buyer moved nothing, so that only clears its in-flight mark.
 - **Detach, unload and disassemble are requests.** Nothing changes locally; the answer comes back as
   facts (`ITEM_STATE`, or `ITEM_REMOVE` + `ITEM_SPAWN` when a scope detach swaps the weapon's section).
 - **A gift moves nothing on the giver** until the host's `ITEM_MOVE` returns.
@@ -669,6 +666,18 @@ a corpse. `GIVE` also travels host → recipient on the same slot.
   refused take gets no answer; a refused `BUY` is restated where the item is, which clears the mark). The inventory UI vetoes the cell move meanwhile
   (`XrrWorld():IsItemIntentPending`, read by `on_item_before_move` in `xrr_callbacks.script`). A world
   teardown clears every mark.
+- **A drop's mark has no time-out**: one per-level map holds each id's start time, whether it is a
+  drop, and whether its `DROP` is still queued (`xrr_intent_queue_drop`, `xrr_intent_mark_drop_sent`). The host answers
+  every drop, so the mark ends at that answer, at the drain dropping the request, at a failed send
+  †, or with the level. The item stays busy past 5 s under lag, and repeated drops send one `DROP`
+  (`drop_routed.lua`). Meanwhile `on_item_before_move` refuses the window move of the item exactly
+  as for a take, with no exemption for drops (not scriptable †); equip is not refused, and the
+  engine's slot move still works (`drop_routed.lua`). `CInventory::Eat` refuses using it on every
+  path: the UI path and a bare `db.actor:eat` both leave it uneaten (`xrr_actor_item_use_refused`,
+  `drop_routed.lua`); `CInventory__eat` still returns its script verdict. Once the `DROP` is sent,
+  `xrr_peer_release_blocked_se` refuses a script release or `destroy_object` of it; a queued one is
+  released freely, and the drain then drops the request (the picked-up wallet,
+  `drop_routed.lua`).
 - **Resolve by id only** (`xrr_held_item_by_id`, `sync/xrr_container_intent.cpp`), never by section. A
   section mismatch is a collision; another parent is contention and gets no answer, because the
   winner's `ITEM_MOVE` converges the loser; no entity is divergence and gets the truth back
@@ -744,24 +753,64 @@ The handler API is in [modding_guide.md](modding_guide.md) §4.6.
 
 ### Drops
 
-1. **Peer:** `xrr_on_actor_item_drop` (`net/xrr_item_intent_send.cpp`) sends `DROP` with the position,
-   the shared id and a full snapshot, then `REMOVE` with reason `TRANSFERRED`. The drop seam reports
-   `REMOVE TRANSFERRED` instead of a drop for a move it did not make as a drop (a gift, a host-stated
-   move), and `REMOVE DEPLETED` when a drop callback already released the item. A put or a sell
-   (`xrr_is_container_transfer`, `xrr_is_trade_transfer`) sends nothing: its intent moves the host's
-   copy †. The seam runs from the client event queue, after the in-process server has handled both
-   `GE_TRADE_SELL` and `GE_TRADE_BUY`, so a put's or sell's server entity already sits with its new
-   owner there. Only when a marked item's server entity is on the ground — a script dropped it right
-   after a take marked it — does the seam still send `REMOVE TRANSFERRED`.
-2. **Host** (`xrr_handle_player_item_drop`, `net/xrr_rpc_player_sync.cpp`), in this order:
-   - the avatar holds the id: transfer it to the ground, at the same id;
-   - the host has some other entity at the id: tell the peer the truth
-     (`xrr_restate_item_to_sender`);
-   - otherwise `xrr_promote_leased_id` spawns it baked, at that id: a leased id, or a free id that is
-     in no lease.
-3. **Host Lua:** after the transfer, with the item on the ground, `xrr_host_on_peer_item_drop`
+A peer's drop is routed, as a take is. Run by script on base Anomaly, host + one peer unless noted:
+`drop_routed.lua` (the item held until the host's answer, then on the ground at the same id on both;
+a refused drop retiring the peer's copy; the wallet; an emptied ammo box, an eaten last-use item, a
+script release and a thrown grenade as before; a bolt first heard of at the drop promoted and
+ending as one copy on each side), `drop_refused_by_host.lua` (the "neither leased nor reported"
+arm), `drop_on_death.lua`, `drop_routed_3p.lua` (host + two peers: the drop reaches the other peer
+at the same id, and two peers dropping at once each resolve) and
+`drop_answer_across_transition.lua`. Not run †: an all.spawn explosive, a drop still queued at a
+level change, the artefact activation, a script give to a live NPC, GAMMA, and anything by eye.
+
+1. **Peer, the request.** Every drop of the actor's own item reaches the in-process server as a
+   `GE_OWNERSHIP_REJECT`, and `xrServer::Process_event` (`xrServer_process_event.cpp`) asks
+   `xrr_route_actor_item_drop` (`sync/xrr_container_intent.cpp`) first. It swallows a reject whose
+   parent is the local actor and whose item's client parent is the actor, marks the id queued and
+   moves nothing. It lets through, to vanilla: a host-stated move being applied
+   (`xrr_verb_applying()`), a release in flight (`xrr_destroy_client_object` marks it before its
+   bare reject), an untracked section, an emptied eatable or ammo box, an artefact whose activation
+   started (`CArtefact::ActivationStarted`), and a failed take's rollback (its item never got the
+   client parent). A second drop while the first is in flight is swallowed. `CActor::Die`'s
+   active-slot drop and a flare's drop are routed like any other.
+2. **Peer, the send.** `xrr_tick_intent_drops` (`net/xrr_item_intent_send.cpp`, from
+   `XrrNetManager::run_peer_frame_polls`) sends `DROP` with the actor's position, the shared id and
+   a full snapshot, unless the actor no longer holds the item there; then the request is dropped
+   and the mark cleared. Not sending inside the reject is what lets a script drop and release in
+   one call (`item_money.actor_on_item_take` for a picked-up wallet): the release lands first.
+3. **Host** (`xrr_handle_player_item_drop`, `net/xrr_rpc_player_sync.cpp`) answers the dropper on
+   every arm, at once and to it alone:
+   - the avatar holds the id: transfer it to the ground at the same id, then the ground
+     `ITEM_MOVE` (`xrr_answer_drop_to_sender`, `sync/xrr_item_facts_host.cpp`); a refused transfer
+     (no live client object on the host) is restated as still the dropper's;
+   - the host has some other entity at the id: the restate (`xrr_restate_item_to_sender`), a move to
+     where it is or a `RETIRE`;
+   - an id the dropper neither leases nor reported (a host destroy raced the drop), or a refused
+     promotion: the restate, which retires the dropper's copy;
+   - otherwise `xrr_promote_leased_id` spawns it baked at that id, and the ground `ITEM_MOVE`
+     answers.
+   The other peers get the ground `ITEM_SPAWN` a frame later, as before. The dropper stays out of it
+   (`xrr_suppress_world_item`, pushed after a granted drop, for an item that rides the world
+   channel): that capture's se blob would clear the item's `m_data` entries on the dropper's copy.
+4. **Peer, the answer.** `xrr_handle_item_move` clears the mark and `apply_item_move`
+   (`sync/xrr_item_facts_peer.cpp`) runs the real drop through `xrr_move_item`, whose reject the hook
+   lets through, so `actor_on_item_drop` fires once, on landing. The seam then sends
+   `REMOVE TRANSFERRED` (the `xrr_verb_is_moving_own_item` arm of `xrr_on_actor_item_drop`), which
+   finds nothing in the avatar and erases a promoted item's PeerDb row. An answer that applies after
+   a level change names the old level's game vertex; the peer then releases its own copy as a
+   `RETIRE` would, instead of grounding it here, and the host keeps the item on the old level's
+   ground (`drop_answer_across_transition.lua`, Zaton → Jupiter; the PeerDb row it leaves for a
+   while is under [Known gaps](#known-gaps)).
+5. **Host Lua:** after the transfer, with the item on the ground, `xrr_host_on_peer_item_drop`
    (`xrr_net_server.script`) fires `xrr_on_peer_item_drop`. `xrr_patch_release_item_manager` uses it to
    age the peer's litter like the host's own.
+
+`xrr_on_actor_item_drop` still reports what the hook lets through: `REMOVE TRANSFERRED` for a move it
+did not make as a drop (a gift, a host-stated move), `REMOVE DEPLETED` when a drop callback already
+released the item, nothing for a put or a sell (`xrr_is_container_transfer`,
+`xrr_is_trade_transfer`) unless a marked item's server entity is on the ground, and a local-first
+`DROP` plus `REMOVE` for a reject the engine grounds itself (an artefact's activation; its answer is
+a no-op that keeps the artefact's own pose †).
 
 A sale to a host trader takes the same three arms (`xrr_host_process_sell`), and like a put it
 restates the item to the seller on every refusal: the NPC gone, the transfer refused, the promotion
@@ -1109,8 +1158,9 @@ sites, not the loot window. Script looters skip it the same way (`xrr_patch_auto
 
 This is deliberate: looting a dead peer was enabled once and moved most items onto the ground under
 new ids, so it was hidden rather than fixed. That was measured before drops and puts became
-identity-or-nothing; today's behaviour is unmeasured. A peer drops nothing on death, so nothing else reaches
-those items. The settlement code ([Death settlement](#death-settlement)) and `CONTAINER_MUTATE`'s
+identity-or-nothing; today's behaviour is unmeasured. A dying peer drops only its active-slot item
+(`CActor::Die`), through the routed drop, and it ends on the host's ground at its id
+(`drop_on_death.lua`); nothing else reaches the rest of its items. The settlement code ([Death settlement](#death-settlement)) and `CONTAINER_MUTATE`'s
 acceptance of a dead avatar stay in the tree.
 
 ## Rules
@@ -1248,8 +1298,12 @@ Host:
   `trade-sell: … the sender's copy retired`: a refused put or sell put back, restated where the host
   holds it, or retired with no host entity †.
 - `pickup: id … names nothing here — refused`, `id collision, ignored`: a ground pickup refused.
-- `drop: … names key …, not a shared id — refused`: a drop the host cannot tie to an entity, the
-  dropper's copy left untracked †.
+- `drop: … names key …, not a shared id — refused, unanswered`: a drop the host cannot tie to an
+  entity; the dropper's item stays busy until the level ends †.
+- `[xrRazom][route] DROP queued: …`, `DROP sent: …`, `DROP of … dropped before sending`: the peer's
+  routed drop; `drop: DROP of … from …` and `drop: id … grounded — answered to the sender`: the
+  host receiving and granting it; `use of … refused: its drop awaits the host`: a use refused
+  meanwhile.
 - `take: xrr_host_on_peer_item_take missing`: the item moved with no take callback.
 - `![xrRazom] container_mutate: refused item=… cont=… mask=…`: a container write with a wrong field,
   holder or parent.
@@ -1287,9 +1341,9 @@ props timer, the parks with no deadline) are in
 
 Ids:
 - **A `DROP` for an id the host has already destroyed re-creates the item only at a leased id.**
-  `xrr_handle_player_item_drop` refuses an id the dropper neither leases nor reports, so a turn-in
-  racing the peer's drop is not re-created. An item at an id still leased to the dropper is promoted
-  again (`xrr_promote_leased_id`) †.
+  `xrr_handle_player_item_drop` refuses an id the dropper neither leases nor reports and retires the
+  dropper's copy, so a turn-in racing the peer's drop is not re-created. An item at an id still
+  leased to the dropper is promoted again (`xrr_promote_leased_id`) †.
 - **A gear record can sit on a saved entity**: the after-load re-take logs it as taken and skips it each
   load (up to 8 lines), and nothing removes the record.
 - **The census samples only at session start**, so the id budget during a long session is not logged.
@@ -1320,10 +1374,26 @@ Possession:
   move back. The host's `SLOT`/`PLACE` skip absorbs part of it.
 - **A promotion the host refuses retires the sender's copy** (`RETIRE`) †, where it used to stay in
   the peer's container.
-- **A drop the host cannot promote leaves the dropper with a ground copy the host does not track** †.
-  The "transfer failed" branch
-  `xrr_handle_player_item_drop` logs is not reachable: `xrr_avatar_holds_item` already guarantees
-  every precondition the transfer tests.
+- **An item whose drop is in flight can still be consumed in place** †: a reload from such an ammo
+  box, unloading or detaching from such a weapon, and attaching such an addon (or to such a weapon)
+  change or destroy the peer's copy while the host grounds the avatar's. The follow-up `REMOVE` or
+  `MUTATE` finds nothing in the avatar, so the host's ground copy keeps the old state, or a consumed
+  box or addon survives there. Open by decision; eating and a script release are refused.
+- **A drop still unanswered at a level change is re-reported on the new level**: the actor's respawn
+  there sends an `ADD` for every held item (`xrr_on_actor_item_take`), the in-flight one included,
+  because the drop's mark ended with the old level. The host's PeerDb then lists an item its own
+  transfer grounded; `host_materialize_avatar_inventory` skips the id, held by the old level's
+  ground copy, and keeps the row until the retire's `REMOVE` and the next inventory report erase
+  it (`drop_answer_across_transition.lua`). A save in that window would carry the row, and loading
+  it would hand the item back beside the ground copy †.
+- **A drop the host could not read or answer stays busy until the level ends** †: a `DROP` the host
+  cannot parse, one that arrives with no a-life or no level, and one naming no shared id get no
+  answer (each logs one line on the host), so the peer's mark has no answer to end it.
+- **A script give of an own item to a live NPC with no transfer mark** still reaches the local-first
+  tail of `xrr_on_actor_item_drop`: the host grounds the avatar's copy and the granted answer then
+  moves the peer's copy out of the NPC onto the ground †.
+- **The dropper's exclusion from the ground spawn pops on the first fact for the id** within 2 s
+  (`xrr_suppress_world_item`): a fact other than that spawn in the window skips the dropper †.
 - **A `REMOVE` with no PeerDb row for the id checks no section**: it names none, so it acts on
   whatever the avatar holds at the id. `ADD`, and a `REMOVE` with a row, check the section the peer
   named (`xrr_avatar_holds_item`).

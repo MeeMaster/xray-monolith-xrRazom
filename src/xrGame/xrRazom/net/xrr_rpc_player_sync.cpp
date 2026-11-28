@@ -517,8 +517,18 @@ static void raise_peer_item_drop(u16 avatar_id, u16 item_id)
             "item %u dropped with no drop callback", item_id);
 }
 
-// ITEM_INTENT DROP: a possession change, not a spawn. The dropper already holds
-// the entity, so each arm suppresses its spawn echo.
+// The dropper is kept out of the ground spawn: that capture's se blob would clear the
+// item's m_data entries on the dropper's copy. A drop callback may already have
+// released the item, and an all.spawn explosive gets no ground spawn to pop the entry.
+static void answer_granted_drop(u16 avatar_id, u16 item_id, u32 sender_conn)
+{
+    xrr_answer_drop_to_sender(item_id, sender_conn);
+    raise_peer_item_drop(avatar_id, item_id);
+    if (xrr_item_rides_world_channel(xrr_server_entity(item_id)))
+        xrr_suppress_world_item(item_id, sender_conn);
+}
+
+// ITEM_INTENT DROP: the dropper moved nothing, so every arm answers it.
 void xrr_handle_player_item_drop(XrrUp& up)
 {
     XrrReader& rd   = up.rd;
@@ -526,45 +536,42 @@ void xrr_handle_player_item_drop(XrrUp& up)
     u32   lvid      = rd.r_u32();
     u16   gvid      = rd.r_u16();
     u32   shared_id = rd.r_u32();
-    if (!rd.good()) return;
-
     XrrItemSnapshot snap;
-    if (!snap.read(rd) || snap.section.empty()) return;
-
-    if (!ai().get_alife()) return;
+    if (!rd.good() || !snap.read(rd) || snap.section.empty() || !ai().get_alife())
+    {
+        Msg("![xrRazom][possess] drop: DROP from %llu unreadable or without a-life — "
+            "unanswered, the dropper's item stays busy", up.sender);
+        return;
+    }
     XrrNetManager& net = up.host.net;
 
     const u16 item_id = (shared_id <= 0xFFFFu) ? static_cast<u16>(shared_id) : u16(-1);
 
-    const u64 netid     = up.sender;
-    const u16 avatar_id = net.dummies().avatar_id(netid);
+    const u64 netid       = up.sender;
+    const u16 avatar_id   = net.dummies().avatar_id(netid);
+    const u32 sender_conn = static_cast<u32>(up.conn);
+    Msg("[xrRazom][possess] drop: DROP of %s(%u) from %llu", snap.section.c_str(), item_id, netid);
 
     if (item_id != u16(-1) && avatar_id != u16(-1)
         && xrr_avatar_holds_item(avatar_id, item_id, snap.section.c_str()))
     {
-        xrr_suppress_world_item(item_id, static_cast<u32>(up.conn));
         if (xrr_transfer_item(item_id, u16(-1), &pos, &snap, lvid, gvid))
-        {
-            raise_peer_item_drop(avatar_id, item_id);
-            return;
-        }
-        Msg("![xrRazom][possess] drop: %s(%u) is held by avatar %u but the transfer failed — "
-            "the paired REMOVE will destroy it and the dropper keeps an untracked copy",
-            snap.section.c_str(), item_id, avatar_id);
+            answer_granted_drop(avatar_id, item_id, sender_conn);
+        else
+            xrr_restate_item_to_sender(item_id, snap.section.c_str(), sender_conn, "drop");
         return;
     }
 
-    // Identity or nothing: a refused promotion leaves the dropper's copy untracked
-    // rather than minting a second entity under a number it cannot reach.
+    // No id to answer by; a peer's own object id never reads 0xFFFF.
     if (item_id == u16(-1))
     {
-        Msg("![xrRazom][possess] drop: %s from %llu names key %u, not a shared id — refused",
-            snap.section.c_str(), netid, shared_id);
+        Msg("![xrRazom][possess] drop: %s from %llu names key %u, not a shared id — refused, "
+            "unanswered", snap.section.c_str(), netid, shared_id);
         return;
     }
     if (xrr_server_entity(item_id))
     {
-        xrr_restate_item_to_sender(item_id, snap.section.c_str(), static_cast<u32>(up.conn), "drop");
+        xrr_restate_item_to_sender(item_id, snap.section.c_str(), sender_conn, "drop");
         return;
     }
     // A host destroy (turn-in consume) drops the PeerDb row and frees the id
@@ -576,16 +583,20 @@ void xrr_handle_player_item_drop(XrrUp& up)
     {
         Msg("![xrRazom][possess] drop: %s(%u) is neither leased to nor reported by the dropper — "
             "not re-created", snap.section.c_str(), item_id);
+        xrr_restate_item_to_sender(item_id, snap.section.c_str(), sender_conn, "drop");
         return;
     }
+    // Identity or nothing: never a second entity under a number the dropper cannot reach.
     CSE_Abstract* se = xrr_promote_leased_id(item_id, snap, pos, lvid, gvid);
-    if (!se) return;
+    if (!se)
+    {
+        xrr_restate_item_to_sender(item_id, snap.section.c_str(), sender_conn, "drop");
+        return;
+    }
 
     // Client-only fields (remaining_uses, GL round) and the se_object blob.
     xrr_defer_item_props(se->ID, snap);
-
-    xrr_suppress_world_item(static_cast<u16>(se->ID), static_cast<u32>(up.conn));
-    raise_peer_item_drop(avatar_id, static_cast<u16>(se->ID));
+    answer_granted_drop(avatar_id, static_cast<u16>(se->ID), sender_conn);
 }
 
 // Mods veto pickups from Lua state only the host holds (decoy display tables);

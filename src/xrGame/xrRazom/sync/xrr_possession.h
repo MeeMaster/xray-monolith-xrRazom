@@ -49,8 +49,14 @@ bool xrr_verb_is_moving_own_item(u16 item_id);
 bool xrr_verb_applying();
 
 // Peer: an id is in flight from a routed intent's send until an ITEM_MOVE /
-// ITEM_REMOVE fact clears it, or 5 s pass (a refused intent gets no answer).
+// ITEM_REMOVE fact clears it, or 5 s pass (a refused take gets no answer). A drop is
+// in flight from its queueing to the host's answer, with no time-out.
 void xrr_intent_mark_inflight(u16 item_id);
+void xrr_intent_queue_drop(u16 item_id);
+bool xrr_intent_drop_pending(u16 item_id);
+xr_vector<u16> xrr_intent_queued_drops();
+void xrr_intent_mark_drop_sent(u16 item_id);
+bool xrr_intent_drop_sent(u16 item_id);
 bool xrr_intent_inflight(u16 item_id);
 void xrr_intent_clear_inflight(u16 item_id);
 

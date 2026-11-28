@@ -9,6 +9,7 @@
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 void xrServer::Process_event(NET_Packet& P, ClientID sender)
 {
@@ -102,8 +103,17 @@ void xrServer::Process_event(NET_Packet& P, ClientID sender)
 #endif
 		}
 		break;
-	case GE_TRADE_SELL:
 	case GE_OWNERSHIP_REJECT:
+		{
+			const u16 id_entity = P.r_u16();
+			if (xrr_route_actor_item_drop(destination, id_entity)) break;  // xrRazom
+			Process_event_reject(P, sender, timestamp, destination, id_entity);
+#ifdef DEBUG
+			VERIFY(verify_entities());
+#endif
+		}
+		break;
+	case GE_TRADE_SELL:
 	case GE_LAUNCH_ROCKET:
 		{
 			Process_event_reject(P, sender, timestamp, destination, P.r_u16());

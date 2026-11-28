@@ -34,7 +34,7 @@
 #include "WeaponAmmo.h"
 #include "WeaponMagazinedWGrenade.h"
 
-static void send_item_drop(XrrPeer& peer, const XrrItemSnapshot& snap, float x, float y,
+static bool send_item_drop(XrrPeer& peer, const XrrItemSnapshot& snap, float x, float y,
                            float z, u32 lvid, u16 gvid, u32 shared_id)
 {
     XrrWriter writer;
@@ -45,7 +45,47 @@ static void send_item_drop(XrrPeer& peer, const XrrItemSnapshot& snap, float x, 
     writer.w_u32(shared_id);
     // Variable length, so last.
     snap.write(writer);
-    xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
+    return xrr_send(peer, XrrMsgType::ITEM_INTENT, writer.buf);
+}
+
+static bool send_actor_drop(XrrPeer& peer, CObject* actor, CInventoryItem* item)
+{
+    const Fvector& pos = actor->Position();
+    CGameObject* go = smart_cast<CGameObject*>(actor);
+    const u32 lvid = go ? go->ai_location().level_vertex_id() : 0;
+    const u16 gvid = go ? go->ai_location().game_vertex_id() : 0;
+    return send_item_drop(peer, XrrItemSnapshot::from_item(item), pos.x, pos.y, pos.z,
+                          lvid, gvid, static_cast<u32>(item->object().ID()));
+}
+
+void xrr_tick_intent_drops(XrrPeer& peer)
+{
+    const xr_vector<u16> queued = xrr_intent_queued_drops();
+    if (queued.empty()) return;
+    CObject* actor = Level().CurrentEntity();
+    for (const u16 item_id : queued)
+    {
+        // xrr_live_object also refuses an id whose object and server entity disagree on section.
+        CObject* obj = xrr_live_object(item_id);
+        CInventoryItem* item = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+        const CSE_Abstract* se = xrr_server_entity(item_id);
+        if (!actor || !item || !se || se->ID_Parent != actor->ID() || obj->H_Parent() != actor)
+        {
+            xrr_intent_clear_inflight(item_id);
+            Msg("[xrRazom][route] DROP of %u dropped before sending: the actor no longer holds it",
+                item_id);
+            continue;
+        }
+        if (!send_actor_drop(peer, actor, item))
+        {
+            xrr_intent_clear_inflight(item_id);
+            Msg("![xrRazom][route] DROP of %s(%u) not sent: the send failed — the item stays held",
+                obj->cNameSect().c_str(), item_id);
+            continue;
+        }
+        xrr_intent_mark_drop_sent(item_id);
+        Msg("[xrRazom][route] DROP sent: %s(%u)", obj->cNameSect().c_str(), item_id);
+    }
 }
 
 void xrr_item_intent_pickup(XrrPeer& peer, pcstr section, float x, float y, float z,
@@ -248,16 +288,10 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
         return;
     }
 
-    const Fvector& pos = actor->Position();
-    CGameObject* go = smart_cast<CGameObject*>(actor);
-    u32 lvid = go ? go->ai_location().level_vertex_id() : 0;
-    u16 gvid = go ? go->ai_location().game_vertex_id() : 0;
-
-    send_item_drop(*peer, XrrItemSnapshot::from_item(item), pos.x, pos.y, pos.z,
-                              lvid, gvid, peer_item_id);
-
-    // DROP precedes this on the same reliable lane, so the host has already
-    // re-parented the entity to the world and the REMOVE destroys nothing.
+    // A reject xrr_route_actor_item_drop lets through yet the engine grounds (an
+    // artefact's activation) is still applied first. The REMOVE follows the DROP on
+    // the same reliable lane, so the host has already grounded the entity.
+    send_actor_drop(*peer, actor, item);
     send_inv_item_remove(*peer, peer_item_id, XRR_INV_RM_TRANSFERRED);
 }
 

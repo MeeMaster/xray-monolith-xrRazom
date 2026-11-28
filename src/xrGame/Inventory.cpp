@@ -1130,6 +1130,8 @@ bool CInventory::Eat(PIItem pIItem)
 	if (pInventory != IO->m_inventory) return false;
 	if (pItemToEat->object().H_Parent()->ID() != entity_alive->ID()) return false;
 
+	if (xrr_actor_item_use_refused(pItemToEat->object().ID())) return false;  // xrRazom
+
 	if (!pItemToEat->UseBy(entity_alive))
 		return false;
 

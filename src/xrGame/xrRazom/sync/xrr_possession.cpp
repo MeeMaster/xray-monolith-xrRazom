@@ -276,23 +276,65 @@ bool xrr_verb_applying()
     return s_verb_applying;
 }
 
+// A drop never expires: every arm of the host's drop handler answers, and the level's
+// end clears what is left. queued: the drop is not on the wire yet.
+struct IntentInflight
+{
+    u32  since;
+    bool drop;
+    bool queued;
+};
+
 struct PeerPossessionLevelState
 {
-    xr_map<u16, u32> intent_inflight;   // item id → send tick
+    xr_map<u16, IntentInflight> intent_inflight;
 };
 static XrrPerLevel<PeerPossessionLevelState> s_peer_level;
 
 void xrr_intent_mark_inflight(u16 item_id)
 {
-    s_peer_level->intent_inflight[item_id] = Device.dwTimeGlobal;
+    s_peer_level->intent_inflight[item_id] = { Device.dwTimeGlobal, false, false };
+}
+
+void xrr_intent_queue_drop(u16 item_id)
+{
+    s_peer_level->intent_inflight[item_id] = { Device.dwTimeGlobal, true, true };
+}
+
+bool xrr_intent_drop_pending(u16 item_id)
+{
+    const auto& inflight = s_peer_level->intent_inflight;
+    auto it = inflight.find(item_id);
+    return it != inflight.end() && it->second.drop;
+}
+
+xr_vector<u16> xrr_intent_queued_drops()
+{
+    xr_vector<u16> queued;
+    for (const auto& entry : s_peer_level->intent_inflight)
+        if (entry.second.queued) queued.push_back(entry.first);
+    return queued;
+}
+
+void xrr_intent_mark_drop_sent(u16 item_id)
+{
+    auto it = s_peer_level->intent_inflight.find(item_id);
+    if (it != s_peer_level->intent_inflight.end()) it->second.queued = false;
+}
+
+bool xrr_intent_drop_sent(u16 item_id)
+{
+    const auto& inflight = s_peer_level->intent_inflight;
+    auto it = inflight.find(item_id);
+    return it != inflight.end() && it->second.drop && !it->second.queued;
 }
 
 bool xrr_intent_inflight(u16 item_id)
 {
-    xr_map<u16, u32>& inflight = s_peer_level->intent_inflight;
+    xr_map<u16, IntentInflight>& inflight = s_peer_level->intent_inflight;
     auto it = inflight.find(item_id);
     if (it == inflight.end()) return false;
-    if (Device.dwTimeGlobal - it->second >= XRR_INTENT_INFLIGHT_TTL_MS)
+    if (!it->second.drop && Device.dwTimeGlobal - it->second.since >= XRR_INTENT_INFLIGHT_TTL_MS)
     {
         inflight.erase(it);
         return false;

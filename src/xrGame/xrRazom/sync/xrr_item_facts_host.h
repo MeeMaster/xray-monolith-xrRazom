@@ -56,6 +56,10 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
 // its avatar.
 void xrr_forget_sender_item_row(u32 sender_conn, u16 item_id);
 
+// A granted drop: the sender alone gets the MOVE to the ground at once; the ground
+// spawn that follows is for the others.
+void xrr_answer_drop_to_sender(u16 item_id, u32 sender_conn);
+
 // A refused put or sell, which the sender applied first. An item still in the sender's
 // avatar goes back as a spawn, so it lands with or without a copy there; any other is
 // restated and its row goes.

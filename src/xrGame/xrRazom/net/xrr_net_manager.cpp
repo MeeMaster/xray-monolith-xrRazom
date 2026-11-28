@@ -915,6 +915,7 @@ void XrrNetManager::run_peer_frame_polls(XrrPeer& peer, lua_State* L)
     xrr_tick_container_suppression();
     xrr_tick_container_refresh();
     xrr_tick_intent_takes(peer);
+    xrr_tick_intent_drops(peer);
     xrr_tick_window_creates(peer);
     xrr_tick_pending_item_props();
     xrr_item_facts_peer_tick();

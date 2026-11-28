@@ -24,6 +24,9 @@
 #include "InventoryOwner.h"
 #include "ai_object_location.h"
 #include "xrServer_Objects_ALife_Items.h"
+#include "eatable_item.h"
+#include "WeaponAmmo.h"
+#include "Artefact.h"
 
 // Suppression map
 // The 2 s window also covers a follow-up auto-destruction (item_money → balance).
@@ -321,6 +324,46 @@ bool xrr_route_ground_pickup(u16 who_id, u16 what_id)
                                 static_cast<u32>(what_id));
     xrr_intent_mark_inflight(what_id);
     Msg("[xrRazom][route] TAKE_GROUND intent: %s(%u)", se->s_name.c_str(), what_id);
+    return true;
+}
+
+// Queued, not sent: a script that drops and then releases in one call (the wallet)
+// must find the release done before anything reaches the host.
+bool xrr_route_actor_item_drop(u16 parent_id, u16 item_id)
+{
+    if (!xrr_peer()) return false;
+    if (xrr_verb_applying()) return false;   // a host-stated move's own reject
+    if (!g_pGameLevel) return false;
+
+    CObject* me = Level().CurrentEntity();
+    if (!me || parent_id != me->ID()) return false;
+
+    // A failed take never set the client parent: the engine's own rollback.
+    CObject* item_obj = Level().Objects.net_Find(item_id);
+    CInventoryItem* itm = item_obj ? smart_cast<CInventoryItem*>(item_obj) : nullptr;
+    if (!itm || item_obj->getDestroy() || item_obj->H_Parent() != me) return false;
+
+    if (xrr_release_in_flight(item_id)) return false;
+    if (xrr_section_is_untracked(item_obj->cNameSect().c_str())) return false;
+    if (CEatableItem* eat = itm->cast_eatable_item())
+        if (eat->Empty()) return false;
+    if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(item_obj))
+        if (ammo->m_boxCurr == 0) return false;
+    if (CArtefact* artefact = smart_cast<CArtefact*>(item_obj))
+        if (artefact->ActivationStarted()) return false;
+
+    if (xrr_intent_drop_pending(item_id)) return true;
+    xrr_intent_queue_drop(item_id);
+    Msg("[xrRazom][route] DROP queued: %s(%u)", item_obj->cNameSect().c_str(), item_id);
+    return true;
+}
+
+bool xrr_actor_item_use_refused(u16 item_id)
+{
+    if (!xrr_peer() || !xrr_intent_drop_pending(item_id)) return false;
+    static u32 s_refused_lines = 0;
+    if (xrr_log_budget(s_refused_lines))
+        Msg("[xrRazom][route] use of %u refused: its drop awaits the host", item_id);
     return true;
 }
 
