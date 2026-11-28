@@ -1100,6 +1100,10 @@ path exists but has not been seen in-game.
   this peer's own actor and items, host creatures and avatars; it evicts a world static or an item parented
   to a mirror or avatar with the same `id collision, releasing the local squatter` line as a genuine
   peer-local mint.
+- † **A peer between the cut and READY can keep a parked NPC bolt fact past its holder's release.**
+  `ITEM_SPAWN` has world reach, but `ENTITY_RELEASED`, which runs `xrr_release_bolts_of`, has ready reach.
+  If the bolt's id is then reused, the parked fact evicts the new occupant when its holder lands (the
+  holder's row still in the cut bulk, or another creature at the holder's id).
 
 **Debris, helis and zones**
 - **A joiner sees no debris and no hull** from a break or a car explosion since the host's last save (a

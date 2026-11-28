@@ -943,6 +943,12 @@ in its `m_data`. So a peer's bolts need their own rules.
   (`xrr_on_world_item_destroy`, `sync/xrr_item_facts_host.cpp`), looked up as a server entity so an
   unregistered item counts: for the host's thrown bolt or dropped gore debris it is the only thing
   that ends the peers' copies. A thrown grenade detonating is not sent: every machine runs its own fuse.
+- **Destroyed in its holder.** A held destroy is looked up the same way, so an unregistered item
+  destroyed in a holder sends its `ITEM_REMOVE` too †: an NPC's bolt, a corpse's gore debris, an item
+  spawned into a monster, the host actor's or an avatar's bolts. For an NPC's bolt that remove also
+  drops a peer's parked spawn of it (`xrr_handle_item_remove`), which would otherwise claim the id
+  after the host reused it. The holder's offline switch never reaches this hook (`Perform_destroy`);
+  `ENTITY_OFFLINE` drops the peer's bolt instead (`xrr_release_bolts_of`).
 - **Leaving a holder.** A bolt-class item with no registry row that is rejected by a holder (a
   corpse's gore debris, an avatar's promoted bolt) goes out as a ground `ITEM_SPAWN` like any other
   reject (`xrr_on_world_item_reject` falls back to the server entity). A throw is not such a reject: the

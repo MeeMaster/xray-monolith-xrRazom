@@ -658,8 +658,7 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
     host->net.phys_broadcast().on_object_destroyed(item_id);
     s_host_level->announced_ground.erase(item_id);
 
-    const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return;
+    if (!ai().get_alife()) return;
 
     if (parent_at_destroy == u16(-1))
     {
@@ -671,7 +670,9 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
         return;
     }
 
-    CSE_Abstract* se = alife->objects().object(item_id, true);
+    // Not the registry either: an NPC's bolt is held with no row, and the reject queued
+    // ahead of this destroy drains after the entity is gone.
+    CSE_Abstract* se = xrr_server_entity(item_id);
     if (se && smart_cast<CSE_ALifeItem*>(se)
              && holder_takes_item_facts(xrr_classify_holder(parent_at_destroy)))
         state_held_item_removal(*host, item_id, parent_at_destroy);
