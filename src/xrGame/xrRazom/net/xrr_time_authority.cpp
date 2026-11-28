@@ -171,11 +171,14 @@ void xrr_on_engine_time_factor_changed(float prev)
 
 bool xrr_device_time_factor_blocked(float requested)
 {
-    if (!xrr_session_active())
+    if (!xrr_session_active() || fsimilar(requested, 1.f))
         return false;
-    if (fsimilar(requested, 1.f))
-        return false;
-    Msg("[xrRazom][time] engine slow-mo (time_factor %.3f) disabled in co-op", requested);
+    // One line per slow-mo episode: death cams and bullet-time mods re-request every frame.
+    static u32 s_last_refusal_ms = 0;
+    const u32 now = Device.dwTimeContinual;
+    if (!s_last_refusal_ms || now - s_last_refusal_ms > 5000)
+        Msg("[xrRazom][time] engine slow-mo (time_factor %.3f) disabled in co-op", requested);
+    s_last_refusal_ms = now;
     return true;
 }
 

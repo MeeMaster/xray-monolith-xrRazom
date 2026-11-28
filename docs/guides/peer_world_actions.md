@@ -381,7 +381,8 @@ chokepoint:
 from the host (`xrr_on_engine_time_factor_changed`). In vanilla only the emission and psi-storm
 managers call it. Engine slow-motion (the `time_factor` and `freeze_time` console commands, which some
 GAMMA mods drive) is refused while a session is active, on the host too
-(`xrr_device_time_factor_blocked`, `console_commands.cpp`).
+(`xrr_device_time_factor_blocked`, `console_commands.cpp`). A mod ramping slow-mo per frame (a death
+camera) logs one refusal per episode, an episode ending after 5 s without a refused request †.
 
 **A peer's own time cost goes through the host.** A patch arms the next jump with
 `XrrWorld():ArmTimeForward(reason)`; the armed jump is sent as `TIME_ADVANCE_REQUEST` instead of being
