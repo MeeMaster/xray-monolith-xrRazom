@@ -35,6 +35,9 @@ corpse_gates
 creature_mirror_fixes
 item_sync_gaps
 put_sell_put_back
+# After put_sell_put_back: each routed drop spends one budgeted InvRemove no-op line it compares.
+drop_refused_by_host
+drop_routed
 mirror_lifecycle
 npc_state_edges
 heli_mirror

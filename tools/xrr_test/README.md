@@ -54,10 +54,14 @@ Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_sessio
 the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
 `devtools_profile`, `gamma_coop_profile`), the three-player `reach_unification_3p`,
 `fanout_one_peer_fails_3p` (not run †), `forced_task_mixed_ready_3p`, `stash_remove_two_peers_3p`,
-`companion_flag_split_3p` and `pstor_hold_two_peers_3p` (`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
-`stash_spot_survives_transition`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `row_flags_join` (it sets state in solo, before the peer
-joins, so it runs alone or first in a suite), the four tests of the `player_singletons` suite
-(`-Suite player_singletons -Peer`), or `repl`; run the others with `-Test`.
+`companion_flag_split_3p`, `pstor_hold_two_peers_3p` and `drop_routed_3p` (`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
+`stash_spot_survives_transition`, `drop_answer_across_transition` (it ends on Jupiter), `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `row_flags_join` (it sets state in solo, before the peer
+joins, so it runs alone or first in a suite), the host + peer `drop_on_death` (the peer dies and quits
+itself, so it ends the launch), the four tests of the `player_singletons` suite
+(`-Suite player_singletons -Peer`),
+or `repl`; run the others with `-Test`. `base_pass` runs `drop_refused_by_host` and `drop_routed` after
+`put_sell_put_back`: each routed drop logs one `InvRemove no-op` line, capped at 40 per process, and
+that test compares their counts.
 
 A suite file holds a `save <name>` line (`-Save` overrides it), then test names in
 run order; `#` starts a comment. A `---` line starts another world, which may have
