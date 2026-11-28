@@ -603,7 +603,8 @@ bakes condition, ammo, addons and scope, and the pose into the copy (not upgrade
 magazine). A parented copy is first re-parented to the ground by the move verb; a refusal leaves it
 untouched and spawns nothing. A different section at the id is left to the spawn's claim, which evicts
 it. `apply_item_move` writes the placement after every ground move, the angle included
-(`apply_placement_to_copy`). Applying host moves is
+(`apply_placement_to_copy`), except a move out of a live actor, which the engine's drop throws and
+the physics stream settles ([item_sync.md](item_sync.md#drops)) †. Applying host moves is
 [item_sync.md](item_sync.md#how-a-peer-applies-host-moves).
 
 **Correcting a peer.** When a peer acts on an item the host does not hold where the peer thinks it does,
@@ -637,11 +638,15 @@ streamed. Two channels do it; cars have a third ([vehicle_sync.md](vehicle_sync.
 **What is a prop** (`is_physics_prop`, `sync/xrr_physics_sync.cpp`): a game object with an active
 physics shell and a sync item, not a creature, not a door. An artefact counts only parentless, and on
 the host only without a patrol path (`GetPatrolVertexId() == u16(-1)`); a peer takes any host entry for
-a parentless artefact, because the host alone decides the split.
+a parentless artefact, because the host alone decides the split, except one whose activation started
+there (`ActivationStarted`), which its own activation grounds †.
 
 **The prop channel.** The host discovers a prop once it sits 10 cm from its CSE position, or 30 cm from
 where it last settled, within 50 m of a player; an impulse, an explosion or a telekinesis grab marks it
-at once. While tracked, its sender rule is the shared motion gate (`XrrMotionGate`,
+at once. So does an item a peer may throw its copy of: any actor's drop (`xrr_on_actor_item_drop`), a
+promoted drop, a restate to the ground and a ground `ITEM_SPAWN` ([item_sync.md](item_sync.md#drops)).
+Those marks retire once settled like loose loot (`PhysSyncEntry::loose_item`), explosives and grenades
+included, and wait out the 3 s motion window for a client spawn still queued †. While tracked, its sender rule is the shared motion gate (`XrrMotionGate`,
 `sync/xrr_physics_sync.h`), the same one cars use:
 - at 10 Hz the gate checks whether the pose moved more than the peer's re-apply epsilon (2 mm, ~0.7°);
   the prop is *active* while that happened within the last 3 s;

@@ -49,6 +49,7 @@ struct PhysSyncEntry
     class CObject*             obj { nullptr };
     class CPhysicsShellHolder* psh { nullptr };
     bool                       generic { false };  // is_generic_world_item verdict, cached with obj
+    bool                       loose_item { false };  // marked as a ground item: retires once settled
 };
 
 struct KinSnap
@@ -93,7 +94,8 @@ public:
 
     void on_host_tick(XrrHost& host, u32 dt_ms);
     void on_peer_tick(u32 dt_ms);
-    void mark_interesting(u16 object_id);
+    // A mark waits out the motion window for an object whose client spawn is queued.
+    void mark_interesting(u16 object_id, bool loose_item = false);
     void mark_explosion_area(const Fvector& center, float radius);
     void on_object_destroyed(u16 id);
     bool is_body_disabled(u16 id) const { return m_body_disabled.count(id) != 0; }

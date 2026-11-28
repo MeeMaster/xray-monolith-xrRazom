@@ -835,7 +835,7 @@ static void host_give_item(XrrUp& up)
                                  snap.section.c_str()))
     {
         // Refresh on every transfer OUT of an avatar.
-        moved = xrr_transfer_item(snap.item_id, dst, nullptr, &snap);
+        moved = xrr_transfer_item(snap.item_id, dst, &snap);
     }
     if (!moved)
     {

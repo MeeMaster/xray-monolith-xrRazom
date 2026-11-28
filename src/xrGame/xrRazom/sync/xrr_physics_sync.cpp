@@ -97,6 +97,8 @@ static bool is_physics_prop(CObject* obj, bool on_host)
     {
         if (af->H_Parent()) return false;
         if (on_host && af->GetPatrolVertexId() != u16(-1)) return false;
+        // The peer's own activation grounds it and spawns the zone where its copy lies.
+        if (!on_host && af->ActivationStarted()) return false;
     }
     CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
     if (!psh || !psh->PPhysicsShell()) return false;
@@ -240,13 +242,19 @@ static bool read_phys_entry(XrrReader& rd, u16& out_id, SPHNetState& st,
     return rd.good();
 }
 
-void XrrPhysBroadcast::mark_interesting(u16 object_id)
+void XrrPhysBroadcast::mark_interesting(u16 object_id, bool loose_item)
 {
     m_settled.erase(object_id);
 
-    if (m_tracked.count(object_id)) return;
+    auto tracked = m_tracked.find(object_id);
+    if (tracked != m_tracked.end())
+    {
+        if (loose_item) tracked->second.loose_item = tracked->second.generic = true;
+        return;
+    }
 
     PhysSyncEntry entry{};
+    entry.loose_item = loose_item;
     entry.last_sent_frame  = 0;
     entry.last_sent_ms     = 0;
     entry.motion.last_moved_ms = Device.dwTimeGlobal;
@@ -612,14 +620,18 @@ void XrrPhysBroadcast::on_host_tick(XrrHost& host, u32 dt_ms)
         PhysSyncEntry& entry = kv.second;
 
         CObject* obj = Level().Objects.net_Find(id);
-        if (!obj) { to_erase.push_back(id); continue; }
+        if (!obj)
+        {
+            if (entry.obj || !entry.motion.active(now)) to_erase.push_back(id);
+            continue;
+        }
 
         if (obj != entry.obj)
         {
             if (!is_physics_prop(obj, true)) { to_erase.push_back(id); continue; }
             entry.obj = obj;
             entry.psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
-            entry.generic = is_generic_world_item(obj);
+            entry.generic = entry.loose_item || is_generic_world_item(obj);
         }
         CPhysicsShellHolder* psh = entry.psh;
         CPhysicsShell* shell_chk = psh ? psh->PPhysicsShell() : nullptr;

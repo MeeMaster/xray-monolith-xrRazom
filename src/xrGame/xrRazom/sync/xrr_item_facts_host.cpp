@@ -257,8 +257,13 @@ static void broadcast_item_spawn_to(XrrHost& host, CSE_Abstract* se, u16 parent,
 {
     // The REMOVE arm stays unguarded: a peer already carrying one must still drop it.
     if (xrr_item_withheld_from_peers(se->s_name.c_str(), parent)) return;
+    // A peer holding the id in an actor throws its copy; the stream brings it to rest here.
     if (parent == u16(-1))
+    {
         s_host_level->announced_ground.insert(static_cast<u16>(se->ID));
+        if (!xrr_item_is_fixed(static_cast<u16>(se->ID)))
+            host.net.phys_broadcast().mark_interesting(static_cast<u16>(se->ID), /*loose_item=*/true);
+    }
 
     XrrWriter writer;
     // 0 is a RELATIVE id ("this machine's actor"); readers reject a raw 0.
@@ -401,6 +406,9 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
                        : parent;
         xrr_send_to_conn(conn, XrrMsgType::ITEM_MOVE,
                          item_move_payload(item_id, dest, item_placement(item_id)));
+        // A copy the sender's actor drops for this is thrown; the stream brings it to rest here.
+        if (parent == u16(-1))
+            host->net.phys_broadcast().mark_interesting(item_id, /*loose_item=*/true);
         Msg("![xrRazom][possess] %s: id %u (%s) is at parent %d on the host — restated to the sender",
             seam, item_id, wire_section, int(parent));
         return dest == XRR_ITEM_DEST_SELF;

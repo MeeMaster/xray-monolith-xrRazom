@@ -169,8 +169,9 @@ leased or free, never at a new one, and returns nothing when the id is taken.
 - A refresh snapshot, when given, is applied to the server entity and the live object before the move
   becomes visible (`xrr_apply_item_refresh`).
 - It owns `flCanSave`: off into an avatar, on anywhere else.
-- Into the world, it places the server entity itself (position, level vertex, game vertex), because
-  `GE_CHANGE_POS` moves only the shell.
+- Into the world it sends only the reject: the holder's engine drop throws the shell, as in single
+  player. The server entity takes the live holder's position, level vertex and game vertex, because nothing
+  refreshes the vertices of the avatar entity vanilla's detach copies from †.
 - Between owners (`GE_TRADE_SELL` then `GE_TRADE_BUY`) the item is briefly free-standing; a peer that
   already made the move locally is spared the echo (`xrr_suppress_world_item`).
 - It updates PeerDb for both avatars at the moment of the move.
@@ -761,7 +762,8 @@ ending as one copy on each side), `drop_refused_by_host.lua` (the "neither lease
 arm), `drop_on_death.lua`, `drop_routed_3p.lua` (host + two peers: the drop reaches the other peer
 at the same id, and two peers dropping at once each resolve) and
 `drop_answer_across_transition.lua`. Not run †: an all.spawn explosive, a drop still queued at a
-level change, the artefact activation, a script give to a live NPC, GAMMA, and anything by eye.
+level change, the artefact activation, a script give to a live NPC, GAMMA, the thrown landing and
+its convergence (*Where the item lands*, below), and anything by eye.
 
 1. **Peer, the request.** Every drop of the actor's own item reaches the in-process server as a
    `GE_OWNERSHIP_REJECT`, and `xrServer::Process_event` (`xrServer_process_event.cpp`) asks
@@ -775,26 +777,29 @@ level change, the artefact activation, a script give to a live NPC, GAMMA, and a
    active-slot drop and a flare's drop are routed like any other.
 2. **Peer, the send.** `xrr_tick_intent_drops` (`net/xrr_item_intent_send.cpp`, from
    `XrrNetManager::run_peer_frame_polls`) sends `DROP` with the actor's position, the shared id and
-   a full snapshot, unless the actor no longer holds the item there; then the request is dropped
+   a full snapshot (the position is read only by the promote arm below), unless the actor no longer
+   holds the item there; then the request is dropped
    and the mark cleared. Not sending inside the reject is what lets a script drop and release in
    one call (`item_money.actor_on_item_take` for a picked-up wallet): the release lands first.
 3. **Host** (`xrr_handle_player_item_drop`, `net/xrr_rpc_player_sync.cpp`) answers the dropper on
    every arm, at once and to it alone:
-   - the avatar holds the id: transfer it to the ground at the same id, then the ground
-     `ITEM_MOVE` (`xrr_answer_drop_to_sender`, `sync/xrr_item_facts_host.cpp`); a refused transfer
-     (no live client object on the host) is restated as still the dropper's;
+   - the avatar holds the id: transfer it to the ground at the same id, which the avatar's own
+     engine drop throws, then the ground `ITEM_MOVE` (`xrr_answer_drop_to_sender`,
+     `sync/xrr_item_facts_host.cpp`); a refused transfer (no live client object on the host) is
+     restated as still the dropper's;
    - the host has some other entity at the id: the restate (`xrr_restate_item_to_sender`), a move to
      where it is or a `RETIRE`;
    - an id the dropper neither leases nor reported (a host destroy raced the drop), or a refused
      promotion: the restate, which retires the dropper's copy;
-   - otherwise `xrr_promote_leased_id` spawns it baked at that id, and the ground `ITEM_MOVE`
-     answers.
+   - otherwise `xrr_promote_leased_id` spawns it baked at that id where the dropper stands (the
+     promote arm: there is no held copy to throw), and the ground `ITEM_MOVE` answers.
    The other peers get the ground `ITEM_SPAWN` a frame later, as before. The dropper stays out of it
    (`xrr_suppress_world_item`, pushed after a granted drop, for an item that rides the world
    channel): that capture's se blob would clear the item's `m_data` entries on the dropper's copy.
 4. **Peer, the answer.** `xrr_handle_item_move` clears the mark and `apply_item_move`
    (`sync/xrr_item_facts_peer.cpp`) runs the real drop through `xrr_move_item`, whose reject the hook
-   lets through, so `actor_on_item_drop` fires once, on landing. The seam then sends
+   lets through, so `actor_on_item_drop` fires once, on landing, and the engine throws the item from
+   the actor's own camera. The seam then sends
    `REMOVE TRANSFERRED` (the `xrr_verb_is_moving_own_item` arm of `xrr_on_actor_item_drop`), which
    finds nothing in the avatar and erases a promoted item's PeerDb row. An answer that applies after
    a level change names the old level's game vertex; the peer then releases its own copy as a
@@ -805,12 +810,32 @@ level change, the artefact activation, a script give to a live NPC, GAMMA, and a
    (`xrr_net_server.script`) fires `xrr_on_peer_item_drop`. `xrr_patch_release_item_manager` uses it to
    age the peer's litter like the host's own.
 
+**Where the item lands** †. A drop states no resting pose, as vanilla multiplayer does: every machine
+runs the same engine drop off its own copy of that actor (`CInventoryItem::activate_physic_shell`:
+hand height, 0.3 m ahead along the camera heading, 4 m/s forward), and the host's shell is the
+physics authority. An avatar's camera follows the sender's streamed aim (`apply_player_state`), so
+its heading is the player's. On the host, `xrr_on_actor_item_drop` marks every actor's dropped item
+for the physics stream (`XrrPhysBroadcast::mark_interesting`, [world_sync_objects.md](world_sync_objects.md#loose-bodies-in-motion-props-and-artefacts)),
+just before `CInventory::DropItem` activates the shell. Each peer replays the host's flight on its
+copy and rests it where the host's rests. The same holds for the host player's own drops, an
+avatar's death drop and a script drop on an avatar: on a peer, a ground move out of a live actor
+(`xrr_engine_throws_drop`) sends no `GE_CHANGE_POS` and queues no fixup. Wherever a peer may throw a
+copy the host's item did not fly, the host marks the item too, so its resting pose is streamed: the
+promote arm's spawn (`xrr_handle_player_item_drop`), a restate to the ground
+(`xrr_restate_item_to_sender`) and every ground `ITEM_SPAWN` but a pinned one
+(`broadcast_item_spawn_to`). These marks retire once settled, explosives and grenades included,
+and a mark on an id whose client spawn is still queued waits for it. The throw itself is in
+[physics.md](../engine/physics.md#physics); vanilla multiplayer's item interpolation is not reused,
+because its gates hold in every xrRazom process
+([networking.md](../engine/networking.md)).
+
 `xrr_on_actor_item_drop` still reports what the hook lets through: `REMOVE TRANSFERRED` for a move it
 did not make as a drop (a gift, a host-stated move), `REMOVE DEPLETED` when a drop callback already
 released the item, nothing for a put or a sell (`xrr_is_container_transfer`,
 `xrr_is_trade_transfer`) unless a marked item's server entity is on the ground, and a local-first
 `DROP` plus `REMOVE` for a reject the engine grounds itself (an artefact's activation; its answer is
-a no-op that keeps the artefact's own pose †).
+a no-op that keeps the artefact's own pose: a peer never replays the host's stream onto an artefact
+whose activation started, `is_physics_prop` in `sync/xrr_physics_sync.cpp` †).
 
 A sale to a host trader takes the same three arms (`xrr_host_process_sell`), and like a put it
 restates the item to the seller on every refusal: the NPC gone, the transfer refused, the promotion
@@ -946,6 +971,10 @@ a-life graph.
 
 - A host-stated move out of the local actor is marked (`xrr_verb_is_moving_own_item`, 3 frames †), so the drop
   seam reports `REMOVE TRANSFERRED` rather than a drop.
+- **A ground move out of a live actor is thrown, not placed** (`xrr_engine_throws_drop`): the
+  local actor or an avatar mirror runs the engine's drop, the placement writes only the server
+  entity, and neither `GE_CHANGE_POS` nor the 0.15 m fixup touches the shell; the host's physics
+  stream settles it ([Drops](#drops)) †. Any other holder's ground move is placed as stated.
 - **An applied move leaves the item saved** (`flCanSave` on): it carries the host's id, so every
   re-sync links it instead of duplicating it.
 - `ITEM_MOVE` and `ITEM_SPAWN` never name an actor with id 0, and a raw 0 parent is dropped. The host's
@@ -1392,6 +1421,20 @@ Possession:
 - **A script give of an own item to a live NPC with no transfer mark** still reaches the local-first
   tail of `xrr_on_actor_item_drop`: the host grounds the avatar's copy and the granted answer then
   moves the peer's copy out of the NPC onto the ground †.
+- **A thrown drop converges only through the unreliable physics stream** †. A peer whose ground
+  move was still deferred until after the host's item retired from the stream (its flight, about
+  3 s of 100 ms entries at rest, then three settled poses), or that lost every entry, keeps the
+  copy where its own throw put it. A peer holding the item under an offline avatar mirror gets the
+  host's record, the holder's spot at the drop, not where the host's shell came to rest.
+- **The promote arm is not thrown on the host** †: an item the avatar did not hold (a bolt, whose
+  `ADD` never promotes, among them) is spawned at rest where the dropper stood, so the dropper sees
+  its own throw pulled back there by the stream.
+- **A moving dropper sees its item step** †: it throws from where it stands when the answer
+  arrives, then the replay moves the copy onto the host's flight, which starts from the avatar's
+  interpolated position, so at a run the copy jumps about half a metre to a metre.
+- **A peer's `drop_item_and_teleport` loses its point** †: the routed reject leaves the item held
+  when the `GE_CHANGE_POS` arrives, and the answer throws it from the actor (vanilla's
+  `xr_effects.drop_object_item_on_point` is the one base caller).
 - **The dropper's exclusion from the ground spawn pops on the first fact for the id** within 2 s
   (`xrr_suppress_world_item`): a fact other than that spawn in the window skips the dropper †.
 - **A `REMOVE` with no PeerDb row for the id checks no section**: it names none, so it acts on

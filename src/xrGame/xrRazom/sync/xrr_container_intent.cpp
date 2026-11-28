@@ -501,8 +501,7 @@ void xrr_apply_container_put(XrrHost&, u16 cont_id,
     if (can_move && xrr_avatar_holds_item(taker_avatar_id, snap.item_id, snap.section.c_str()))
     {
         s_session->suppressed_items[snap.item_id] = Device.dwTimeGlobal;
-        if (xrr_transfer_item(snap.item_id, cont_id, nullptr, &snap,
-                              u32(-1), u16(-1), sender_conn))
+        if (xrr_transfer_item(snap.item_id, cont_id, &snap, sender_conn))
             return;
         Msg("![xrRazom][possess] container-put: %s(%u) avatar %u -> container %u FAILED "
             "— nothing moved anywhere", snap.section.c_str(), snap.item_id,

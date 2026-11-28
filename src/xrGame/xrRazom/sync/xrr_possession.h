@@ -16,11 +16,14 @@ struct XrrWriter;
 struct XrrHost;
 
 // Owns flCanSave: FALSE into an avatar, TRUE anywhere else. `fact_exclude_conn`
-// is a sender that already predicted the move; 0 tells everyone.
-bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
-                       const XrrItemSnapshot* refresh,
-                       u32 world_lvid = u32(-1), u16 world_gvid = u16(-1),
+// is a sender that already predicted the move; 0 tells everyone. new_parent 0xFFFF
+// is the engine's own drop from the holder.
+bool xrr_transfer_item(u16 item_id, u16 new_parent, const XrrItemSnapshot* refresh,
                        u32 fact_exclude_conn = 0);
+
+// Peer: a live actor holder (an avatar mirror, or our own actor) throws the item with
+// the engine's own drop, so a ground move out of it states no shell pose.
+bool xrr_engine_throws_drop(u16 holder_id);
 
 // Runs host Lua xrr_on_peer_item_take first; every refusal check is the caller's.
 bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn = 0);
@@ -36,6 +39,7 @@ enum class XrrMoveResult : u8
     Refused,   // logged its own reason
 };
 // `host_stated`: a host-authored fact, the only kind allowed out of our own actor.
+// `world_pos` places the server entity, and the shell unless the engine throws it.
 XrrMoveResult xrr_move_item(u32 item32, u32 dest32,
                             const Fvector* world_pos,
                             u32 world_lvid = u32(-1), u16 world_gvid = u16(-1),

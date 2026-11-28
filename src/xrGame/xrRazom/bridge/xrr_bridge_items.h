@@ -31,6 +31,7 @@ void xrr_on_detector_beep();
 void xrr_on_actor_item_take(CInventoryItem* item);
 
 // Physical drops only, not pre-destroy removals (consumed items, quest removals).
+// Any CActor's, avatars included, before CInventory::DropItem activates the shell.
 void xrr_on_actor_item_drop(CInventoryItem* item);
 
 // A held item the engine destroys while still parented (a thrown grenade): the

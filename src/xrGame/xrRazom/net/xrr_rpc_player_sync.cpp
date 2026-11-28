@@ -532,10 +532,11 @@ static void answer_granted_drop(u16 avatar_id, u16 item_id, u32 sender_conn)
 void xrr_handle_player_item_drop(XrrUp& up)
 {
     XrrReader& rd   = up.rd;
-    Fvector pos     = rd.r_vec3();   // non-const: xrr_transfer_item takes its address
-    u32   lvid      = rd.r_u32();
-    u16   gvid      = rd.r_u16();
-    u32   shared_id = rd.r_u32();
+    // Where the dropper stands: only the promote arm, with no held copy to throw, reads it.
+    const Fvector pos       = rd.r_vec3();
+    const u32     lvid      = rd.r_u32();
+    const u16     gvid      = rd.r_u16();
+    const u32     shared_id = rd.r_u32();
     XrrItemSnapshot snap;
     if (!rd.good() || !snap.read(rd) || snap.section.empty() || !ai().get_alife())
     {
@@ -555,7 +556,7 @@ void xrr_handle_player_item_drop(XrrUp& up)
     if (item_id != u16(-1) && avatar_id != u16(-1)
         && xrr_avatar_holds_item(avatar_id, item_id, snap.section.c_str()))
     {
-        if (xrr_transfer_item(item_id, u16(-1), &pos, &snap, lvid, gvid))
+        if (xrr_transfer_item(item_id, u16(-1), &snap))
             answer_granted_drop(avatar_id, item_id, sender_conn);
         else
             xrr_restate_item_to_sender(item_id, snap.section.c_str(), sender_conn, "drop");
@@ -596,6 +597,8 @@ void xrr_handle_player_item_drop(XrrUp& up)
 
     // Client-only fields (remaining_uses, GL round) and the se_object blob.
     xrr_defer_item_props(se->ID, snap);
+    // Spawned at rest, while the dropper's copy is thrown: the stream brings it here.
+    net.phys_broadcast().mark_interesting(static_cast<u16>(se->ID), /*loose_item=*/true);
     answer_granted_drop(avatar_id, static_cast<u16>(se->ID), sender_conn);
 }
 

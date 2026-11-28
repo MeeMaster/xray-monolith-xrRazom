@@ -216,6 +216,14 @@ static void send_inv_item_mutate_se(XrrPeer& peer, u32 peer_item_id, const xr_ve
 
 void xrr_on_actor_item_drop(CInventoryItem* item)
 {
+    // Every machine throws its own copy; streamed from the throw on, each settles
+    // where the host's does. CInventory::DropItem activates the shell right after.
+    if (XrrHost* host = xrr_host())
+    {
+        host->net.phys_broadcast().mark_interesting(item->object().ID(), /*loose_item=*/true);
+        return;
+    }
+
     XrrPeer* peer = xrr_peer();
     if (!peer) return;
 
@@ -929,7 +937,7 @@ void xrr_host_item_intent_give(XrrHost& host, u64 target_netid, u16 item_id)
     // Only a completed transfer completes the gift, as on the peer-giver path.
     // The ownership seam sends ITEM_MOVE ahead of GIVE on the same lane.
     const u16 avatar_h = host.net.dummies().avatar_id(target_netid);
-    if (avatar_h == u16(-1) || !xrr_transfer_item(item_id, avatar_h, nullptr, &snap))
+    if (avatar_h == u16(-1) || !xrr_transfer_item(item_id, avatar_h, &snap))
     {
         Msg("![xrRazom][send-to] gift %s(%u) -> avatar of %llu could not be transferred "
             "— refused, kept", snap.section.c_str(), item_id, target_netid);

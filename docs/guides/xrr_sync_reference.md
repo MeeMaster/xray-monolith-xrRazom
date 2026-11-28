@@ -15,13 +15,14 @@ parents using the same vanilla events the script layer already uses:
 | --- | --- | --- |
 | ground → owner | `GE_OWNERSHIP_TAKE` | `Game().SendPickUpEvent` |
 | owner → owner | `GE_TRADE_SELL` + `GE_TRADE_BUY` | `transfer_item` |
-| owner → world | `GE_OWNERSHIP_REJECT` + `GE_CHANGE_POS` | `drop_item_and_teleport` |
+| owner → world | `GE_OWNERSHIP_REJECT` | `drop_item` |
 
-`new_parent == 0xffff` means the world, and `world_pos` is then mandatory. The
-default `world_lvid` / `world_gvid` keep whatever the engine's detach left,
-because nothing else in single-player ever corrects it.
+`new_parent == 0xffff` means the world: the holder's engine drop throws the
+shell, and the server entity takes the live holder's position and vertices.
 
-`xrr_move_item` is the peer-side counterpart and shares this vocabulary.
+`xrr_move_item` is the peer-side counterpart and shares this vocabulary. Its
+world arm adds `GE_CHANGE_POS` to the stated `world_pos`, except out of a live
+actor, whose drop throws the item (`xrr_engine_throws_drop`).
 
 ---
 

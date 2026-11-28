@@ -25,6 +25,7 @@
 #include "../../xrEngine/xr_object_list.h"
 #include "GameObject.h"
 #include "entity_alive.h"
+#include "Actor.h"
 #include "Inventory_item.h"
 #include "Missile.h"
 #include "eatable_item.h"
@@ -34,6 +35,8 @@
 #include "game_cl_base.h"
 #include "xrMessages.h"
 #include "ai_space.h"
+#include "level_graph.h"
+#include "game_graph.h"
 #include "script_engine.h"
 #include "../core/xrr_lua_call.h"
 #include "alife_simulator.h"
@@ -70,8 +73,7 @@ void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
 }
 
 static bool host_transfer_item(XrrHost& host, u16 item_id, u16 new_parent,
-                               const Fvector* world_pos, const XrrItemSnapshot* refresh,
-                               u32 world_lvid, u16 world_gvid, u32 fact_exclude_conn)
+                               const XrrItemSnapshot* refresh, u32 fact_exclude_conn)
 {
     if (!g_pGameLevel) return false;
 
@@ -119,11 +121,6 @@ static bool host_transfer_item(XrrHost& host, u16 item_id, u16 new_parent,
 
     if (new_parent == u16(-1))
     {
-        if (!world_pos)
-        {
-            Msg("![xrRazom][possess] transfer %u: world destination needs a position", item_id);
-            return false;
-        }
         if (cur_parent_id == u16(-1))
         {
             Msg("![xrRazom][possess] transfer %u: already a world item — no-op", item_id);
@@ -134,18 +131,17 @@ static bool host_transfer_item(XrrHost& host, u16 item_id, u16 new_parent,
         packet.w_u16(item_id);
         CGameObject::u_EventSend(packet);
 
-        NET_Packet PP;
-        CGameObject::u_EventGen(PP, GE_CHANGE_POS, item_id);
-        PP.w_vec3(*world_pos);
-        CGameObject::u_EventSend(PP);
-
-        // Place the SERVER entity too: GE_CHANGE_POS moves only the live shell, and
-        // net_Export no-ops under IsGameTypeSingle, so nothing reconciles the two.
-        if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se_abs))
+        // The reject's detach copied the holder's entity, whose vertices nothing refreshes
+        // for an avatar: the record takes the live holder's.
+        CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se_abs);
+        CGameObject* holder = smart_cast<CGameObject*>(Level().Objects.net_Find(cur_parent_id));
+        if (dyn && holder)
         {
-            dyn->o_Position = *world_pos;
-            if (world_lvid != u32(-1)) dyn->m_tNodeID  = world_lvid;
-            if (world_gvid != u16(-1)) dyn->m_tGraphID = world_gvid;
+            const u32 lvid = holder->ai_location().level_vertex_id();
+            const u16 gvid = holder->ai_location().game_vertex_id();
+            dyn->o_Position = holder->Position();
+            if (ai().level_graph().valid_vertex_id(lvid)) dyn->m_tNodeID  = lvid;
+            if (ai().game_graph().valid_vertex_id(gvid))  dyn->m_tGraphID = gvid;
         }
     }
     else
@@ -210,15 +206,17 @@ static bool host_transfer_item(XrrHost& host, u16 item_id, u16 new_parent,
     return true;
 }
 
-bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
-                       const XrrItemSnapshot* refresh,
-                       u32 world_lvid, u16 world_gvid,
+bool xrr_transfer_item(u16 item_id, u16 new_parent, const XrrItemSnapshot* refresh,
                        u32 fact_exclude_conn)
 {
     XrrHost* host = xrr_host();
     if (!host) return false;
-    return host_transfer_item(*host, item_id, new_parent, world_pos, refresh,
-                              world_lvid, world_gvid, fact_exclude_conn);
+    return host_transfer_item(*host, item_id, new_parent, refresh, fact_exclude_conn);
+}
+
+bool xrr_engine_throws_drop(u16 holder_id)
+{
+    return holder_id != u16(-1) && smart_cast<CActor*>(xrr_live_object(holder_id)) != nullptr;
 }
 
 bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn)
@@ -246,8 +244,7 @@ bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn)
                 xrr_broadcast_item_state(item_id, baked);
         }
     }
-    return xrr_transfer_item(item_id, avatar_id, nullptr, baked ? &after : nullptr,
-                             u32(-1), u16(-1), fact_exclude_conn);
+    return xrr_transfer_item(item_id, avatar_id, baked ? &after : nullptr, fact_exclude_conn);
 }
 
 // The peer-side move verb: the peer's in-process xrServer runs the same events
@@ -578,6 +575,7 @@ XrrMoveResult xrr_move_item(u32 item32, u32 dest32, const Fvector* world_pos,
     }
 
     const u16 dest_gvid = (world_gvid != u16(-1)) ? world_gvid : dyn->m_tGraphID;
+    const bool thrown   = to_world && copy_online && xrr_engine_throws_drop(cur_parent);
 
     // Unmarked, the drop bridge would ask the host to drop what it just gave away.
     const bool own_source = (cur_parent == my_id);
@@ -619,7 +617,7 @@ XrrMoveResult xrr_move_item(u32 item32, u32 dest32, const Fvector* world_pos,
 
         if (to_world)
         {
-            if (copy_online)
+            if (copy_online && !thrown)
             {
                 NET_Packet packet;
                 CGameObject::u_EventGen(packet, GE_CHANGE_POS, item_id);
@@ -668,7 +666,7 @@ XrrMoveResult xrr_move_item(u32 item32, u32 dest32, const Fvector* world_pos,
 
     Msg("[xrRazom][possess] move %s(%u): parent %u -> %u%s%s%s",
         se_abs->s_name.c_str(), item_id, cur_parent, want_parent,
-        to_world ? " (world)" : "",
+        thrown ? " (world, thrown)" : to_world ? " (world)" : "",
         to_self  ? " (self)"  : "",
         copy_online ? "" : " [from CSE]");
     return XrrMoveResult::Applied;
@@ -1559,7 +1557,7 @@ u16 xrr_gather_party_section(pcstr section, u16 want)
     for (const PartyCand& candidate : cands)
     {
         if (moved >= want) break;
-        if (host_transfer_item(*host, candidate.id, actor_id, nullptr, nullptr, u32(-1), u16(-1), 0))
+        if (host_transfer_item(*host, candidate.id, actor_id, nullptr, 0))
             moved = static_cast<u16>(moved + candidate.units);
     }
 

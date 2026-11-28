@@ -62,6 +62,18 @@ and the arc deflects.
 **xrRazom:** `CMissile::peer_activate_throw` re-launches a peer's throw from the sent origin and
 velocity. It sets the thrower as callback data in the same way.
 
+**Vanilla: an actor's drop is a short throw.** `CInventory::DropItem` (`Inventory.cpp`) calls the
+owner's `OnItemDrop`, then `H_SetParent(nullptr)`, whose `CPhysicItem::OnH_B_Independent` activates
+the shell. `CInventoryItem::activate_physic_shell` (`inventory_item.cpp`) starts it at the hand bone's
+height, at the actor's x/z plus 0.3 m along the active camera's heading, and sets a 4 m/s horizontal
+velocity along the camera direction; a weapon gets an activation-speed override instead (7 m/s,
+45° down). A non-actor holder gets no offset and no push. `GE_CHANGE_POS` (`CInventoryItem::OnEvent`)
+moves the shell and keeps its velocity.
+
+**xrRazom:** every machine runs that drop off its own copy of the actor, an avatar's camera following
+the sender's streamed aim; the host's shell is then streamed
+([item_sync.md](../guides/item_sync.md#drops)) †.
+
 **Vanilla: a live creature's physics collision is its capsule, and only its path step moves it.**
 Rockets and grenade-launcher rounds explode on an ODE contact (`CCustomRocket::ObjectContactCallback`),
 and props and the actor also collide with a live creature's `CPHMovementControl` capsule. Bullets do not:

@@ -332,6 +332,7 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItem
 
     // The verb goes before the bake so a refusal leaves the copy untouched.
     XrrMoveResult result = XrrMoveResult::NoOp;
+    const bool thrown = parented && xrr_engine_throws_drop(existing->ID_Parent);
     if (parented)
     {
         result = xrr_move_item(id, 0xFFFFu, &pl.pos, pl.lvid, pl.gvid, /*host_stated=*/true);
@@ -364,8 +365,9 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItem
         return LinkOutcome::Linked;
     }
 
-    if (result == XrrMoveResult::Applied) apply_placement_to_copy(id, pl);
-    else                             park_world_move(id, pl);
+    // A thrown copy settles by the host's physics stream, not by a stated pose.
+    if (result == XrrMoveResult::Applied) { if (!thrown) apply_placement_to_copy(id, pl); }
+    else                                  park_world_move(id, pl);
     ++s_link_moved;
     return LinkOutcome::Linked;
 }
@@ -687,6 +689,7 @@ static XrrMoveResult apply_item_move(const PendingMove& pending)
         return XrrMoveResult::Applied;
     }
 
+    const bool thrown = to_world && xrr_engine_throws_drop(from);
     const XrrMoveResult res = to_world
         ? xrr_move_item(pending.id, 0xFFFFu, &pending.pl.pos, pending.pl.lvid, pending.pl.gvid, /*host_stated=*/true)
         : xrr_move_item(pending.id, dest, nullptr, u32(-1), u16(-1), /*host_stated=*/true);
@@ -704,8 +707,8 @@ static XrrMoveResult apply_item_move(const PendingMove& pending)
     if (to_world)
     {
         // A no-op is a copy this peer grounded itself (a reject the drop route lets through,
-        // an activating artefact in flight): its own pose stands.
-        if (res == XrrMoveResult::Applied) apply_placement_to_copy(pending.id, pending.pl);
+        // an activating artefact in flight): its own pose stands. So does a thrown one's.
+        if (res == XrrMoveResult::Applied && !thrown) apply_placement_to_copy(pending.id, pending.pl);
         return res;
     }
     if (res != XrrMoveResult::Applied) return res;

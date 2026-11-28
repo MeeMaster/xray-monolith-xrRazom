@@ -197,7 +197,7 @@ void xrr_host_process_buy(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& snap
             xrr_restate_item_to_sender(id, snap.section.c_str(), buyer_conn, "trade-buy");
             return;
         }
-        if (can_move && xrr_transfer_item(id, buyer_avatar_id, nullptr, nullptr))
+        if (can_move && xrr_transfer_item(id, buyer_avatar_id, nullptr))
         {
             companion_item_hook("xrr_companion_item_moved", npc_id, id, false);
             return;
@@ -249,8 +249,7 @@ void xrr_host_process_sell(XrrHost&, u32 npc_host_id, const XrrItemSnapshot& sna
 
     if (can_move && xrr_avatar_holds_item(seller_avatar_id, snap.item_id, snap.section.c_str()))
     {
-        if (xrr_transfer_item(snap.item_id, npc_id, nullptr, &snap,
-                              u32(-1), u16(-1), seller_conn))
+        if (xrr_transfer_item(snap.item_id, npc_id, &snap, seller_conn))
         {
             companion_item_hook("xrr_companion_item_moved", npc_id, snap.item_id, true);
             return;

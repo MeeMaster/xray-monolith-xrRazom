@@ -506,8 +506,17 @@ xrr predicate is conjoined to it:
 
 **xrRazom: what the guards cost, and the workarounds.**
 - `CInventoryItem::net_Export` bails under the guard, so `CSE_ALifeInventoryItem::UPDATE_Read`'s
-  `o_Position` write never runs. `xrr_transfer_item` and `xrr_move_item` (`sync/xrr_possession.cpp`)
-  write `o_Position`, node and graph themselves. Creature CSEs do track.
+  `o_Position` write never runs: a ground item's entity keeps the drop point, which
+  `CSE_ALifeDynamicObject::detach` (`alife_trader_abstract.cpp`) copied from the holder's entity
+  (position, level vertex, game vertex). Creature CSEs track their position through `UPDATE_Read`,
+  but nothing refreshes an avatar entity's vertices, so `xrr_transfer_item`
+  (`sync/xrr_possession.cpp`) writes the live holder's into a dropped item's entity, and
+  `xrr_move_item` writes the host's placement.
+- The client half of vanilla item sync is gated three ways, and each holds in every xrRazom process:
+  `CInventoryItem::UpdateCL` calls `Interpolate` only under `!IsGameTypeSingle()`, `Interpolate`
+  acts only `!OnServer()`, and `net_Import` returns for a `Local()` object. Its `PH_B_CrPr` /
+  `PH_I_CrPr` bodies are commented out; what remains is a lerp between the last two imported
+  states. Loose items ride `XrrPhysBroadcast` instead (`sync/xrr_physics_sync.cpp`) †.
 - There are no MP update-rate knobs: `register_mp_console_commands()` is commented out in
   `console_commands.cpp`, and `psNET_ServerUpdate` is read only past `xrServer::SendUpdatesToAll`'s
   single early return. The avatar rate is xrRazom's own `xrr_player_sync_ms` (`g_xrr_player_sync_ms`,
