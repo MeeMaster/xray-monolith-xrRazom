@@ -74,7 +74,7 @@ correct there.
 | `QUEST_LIST_REQUEST` → `_RESPONSE` | peer → host → that peer | An NPC's available and ongoing tasks, their vars and offer previews | `OnQuestListRequest` / `OnQuestListResponse` |
 | `QUEST_ACCEPT` | peer → host | A task id, or a pseudo-id for a [delegated action](#dialog-actions-the-host-runs), + the NPC + the peer's fetch pick | `OnQuestAccept` |
 | `QUEST_SKIP` | peer → host | "Have anything else?" on an NPC | `OnQuestSkip` |
-| `QUEST_REWARD` | host → all | Money + an items blob of sections and `@effect:args` relayed calls | `OnQuestReward` |
+| `QUEST_REWARD` | host → all, a peer that holds a world but is not Ready yet included (reach `WORLD`) | Money + an items blob of sections and `@effect:args` relayed calls; parked on the peer until its world's progress restore | `OnQuestReward` |
 | `JOIN_ACHIEVEMENTS` / `ACHIEVEMENT_EARNED` | host → joiner / any ↔ any | Achievement names | [achievements](#achievements) |
 | `JOIN_INFO_PORTIONS` / `INFO_PORTION_DISABLE` | any ↔ any | Actor info-portion gives and disables. Live gives reuse `JOIN_INFO_PORTIONS`; there is no separate give message | [info portions](#info-portions) |
 | `JOIN_ACTOR_PSTOR`, `PEER_PSTOR` | host → joiner / both ways | The essentials, the peer's own pstor | [the actor pstor](#the-actor-pstor) |
@@ -568,6 +568,23 @@ smart terrains), the arena payout (`__arena_reward`) and the Yantar psi helmets 
 No reward amount is re-derived from a copied formula: the old `calc_fetch_money` and `eco_rewards`
 copies are gone ([decisions](#decisions-that-stand)).
 
+**A peer applies a reward only after its world's progress restore** †. The peer is the only writer of
+its own money, rank, reputation and statistics; a host credit is a message the peer applies after
+its restore, because the restore at every `CLIENT_READY` SETs them from PeerDb. A reward could not be
+credited by the host anyway: `@reward_random_money` is the peer's own roll, `@reward_money` uses the
+peer's economy factor, and rank and reputation go through the mod-scaled `increment_*`. So while
+`XrrWorldEntry::progress_restored` is unset, `peer_parks_credit` (`net/xrr_net_rpc.cpp`) parks a
+`QUEST_REWARD` or a `STAT_INCREMENT`, and behind one already parked so none overtakes an older one;
+one behind a held `LOAD_LEVEL` is held with it. The `PEER_STATS` restore sets the latch, and
+`XrrNetManager::replay_parked_credits` dispatches the parked ones right after that frame's
+`dispatch_pending`; `handle_load_level` clears the latch and keeps the list. Both rows reach and are
+scoped `WORLD`, so a reward sent while a peer loads reaches it and a copy queued at its cross-level
+`LOAD_LEVEL` survives; both are parked and land once. A first joiner past its rows cut gets a reward
+the party earns during its join. A save load drops the list, so a reward from a discarded timeline
+is not applied; a session end drops it too, and that reward is lost: the one loss the model accepts
+([player_sync.md](player_sync.md#host-credits-and-the-restore)). A same-level reload keeps the list,
+but its queued backlog, rewards included, is dropped with the world it discards.
+
 ## Dialog actions the host runs
 
 A dialog action runs on the machine of whoever is talking, and a peer cannot run one that reads the
@@ -780,6 +797,12 @@ unlock bit; each recipient then replays the reward that belongs to its own actor
    (`apply_earn`). Every handler returns early if the bit is already set †.
 4. **Join:** Phase B sends `JOIN_ACHIEVEMENTS`. `OnAchievementBulk` sets the bits only: a joiner gets
    no retroactive money.
+5. **A peer before its world's progress restore** parks both `ACHIEVEMENT_EARNED` and
+   `JOIN_ACHIEVEMENTS` in wire order ([rewards](#rewards)). `ACHIEVEMENT_EARNED` reaches `WORLD`,
+   so a loading peer gets an earn sent meanwhile. An earn kept across a level change or sent during
+   the load precedes the bulk on the wire, so its replay runs the reward before the bulk sets the bit, and
+   Iron Curtain's money is not overwritten by the restore †. A peer's own earn checks in that short
+   window see the bits unset, as they did before the bulk landed.
 
 Rewards fall into three kinds:
 
@@ -987,17 +1010,13 @@ All under `[xrRazom][quest]` unless stated. Set `_G.XrrDebugTasks = true` on a p
   it. The scanner's `use_place` drops the facing angle: its channel carries no rotation.
 
 **Rewards**
-- A `QUEST_REWARD` reaches only the peers connected when it is sent, and nothing re-sends it on a join.
-  For the ISG psi helmet that blocks progression: psi zones read the local inventory, and Hernandez's
-  dialog is closed by the replicated `hb_hernandez_search_labs_dialog_done`, so a peer who joins later
-  never gets one. Whether Sakharov's offer stays open to a late peer is not checked.
-- A `QUEST_REWARD` still queued on a peer at its cross-level `LOAD_LEVEL` survives it (the row is
-  scoped `WORLD`) and applies at the peer's first live frame: its items and effects arrive, but its
-  money and `@increase_rank` / `@decrease_rep` are overwritten by the restore at the peer's
-  `CLIENT_READY`, because the host does not bank a reward into PeerDb †. A `@give_letter` there reads
-  the unlocked notes before `JOIN_ENCYCLOPEDIA` lands †
-  ([design §2](../designs/architecture/xrr_network_architecture.md#2-the-envelope-f1)). Covered by
-  `tools/xrr_test/tests/scope_survives_transition.lua`.
+- A `QUEST_REWARD` reaches only the peers holding a world when it is sent, and nothing re-sends it on a
+  join. For the ISG psi helmet that blocks progression: psi zones read the local inventory, and
+  Hernandez's dialog is closed by the replicated `hb_hernandez_search_labs_dialog_done`, so a peer who
+  joins later never gets one. Whether Sakharov's offer stays open to a late peer is not checked.
+- A reward parked on a peer whose session ends before its restore is lost: the host never held it
+  ([rewards](#rewards)) †. `tools/xrr_test/tests/scope_survives_transition.lua` covers a reward kept
+  across a transition; its apply after the restore is not run †.
 - The DRX change-factions tasks (`drx_sl_*_cf_task_1`) charge a fee through
   `drx_sl_money_task_payment`, which is in `SUPPRESS_ON_PEER` with no capture, so the host pays it even
   when a peer did the task. The host's `xrr_local_cf_task_owner` record names the requester for the faction

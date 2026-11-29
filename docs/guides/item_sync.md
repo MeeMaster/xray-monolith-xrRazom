@@ -1007,23 +1007,31 @@ recipient's own `ADD` records it. It carries section and condition only, so use 
 
 ### Money
 
-A player's money lives on its own machine, and a transfer is decided by the sender: it clamps to its
-own balance, deducts and sends. The host does not check the sender's balance; its copy of a peer's
-money (`PeerPlayerData::money`, refreshed by `PEER_PROGRESS` and `PLAYER_INVENTORY`) is always a
-little stale.
+A player's money lives on its own machine, and the peer is its only writer: a transfer is a message
+the target applies to its own actor after its world's progress restore
+([player_sync.md](player_sync.md#host-credits-and-the-restore)) †. The sender clamps to its own
+balance and sends. The host does not check the sender's balance; its copy of a peer's money
+(`PeerPlayerData::money`, refreshed by `PEER_PROGRESS` only; `PLAYER_INVENTORY` carries none) only mirrors the
+peer's reports and is always a little stale.
 
 `MONEY_TRANSFER` (`net/xrr_rpc_player_sync.cpp`) has two kinds, `XRR_MONEY_SEND` and
 `XRR_MONEY_REFUND` (`XrrMoneyTransferKind`). The sender is `xrr_player_send_money_transfer`, Lua
 `XrrPlayers():SendMoneyTransfer(netid_str, amount)`; it refuses without a session, an amount or a
-balance, and returns the amount sent.
-- **A peer sender** deducts and sends to the host.
-- **The host as sender** checks that the target is connected *before* deducting, so it never needs a
-  refund, and sends straight to the target.
+balance, and returns the amount sent (0 when nothing was paid).
+- **A peer sender** refuses before its world's progress restore, sends to the host, and deducts only
+  when the send went.
+- **The host as sender** checks that the target is connected, sends straight to it, and deducts only
+  when the send went, so it never needs a refund.
 - **The host receiving** (`handle_money_transfer`): for itself, it credits its actor and fires
-  `OnMoneyReceived(nick, amount)`; for a connected peer, it relays unchanged; for a peer that has left,
-  it sends a `REFUND` back on the sender's connection.
-- **A peer receiving** credits its actor (`credit_local_actor_money`) and fires `OnMoneyReceived`, or
-  `OnMoneyRefunded` for a refund.
+  `OnMoneyReceived(nick, amount)`; for a connected peer, it
+  relays unchanged; when the target has left or the relay fails, it sends a `REFUND` back on the
+  sender's connection, and a refund whose send fails is logged as lost. A transfer from a peer whose
+  reports a host save load discards is dropped. No site touches a PeerDb record.
+- **A peer receiving** has the message parked until its world's progress restore (both kinds; the
+  row is scoped `WORLD`), then credits its actor (`credit_local_actor_money`) and fires
+  `OnMoneyReceived`, or `OnMoneyRefunded` for a refund.
+- **The accepted loss** †: a transfer parked or in flight when the target's session ends is lost, and
+  the sender has paid.
 
 The Lua handlers (`xrr_net_client.script`) refresh the open inventory's money readout and show a tip.
 The send button and dialog are in `xrr_patch_inventory.script`: an envelope beside the money readout,

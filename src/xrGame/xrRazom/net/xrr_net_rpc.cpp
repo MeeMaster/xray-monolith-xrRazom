@@ -1039,6 +1039,42 @@ static bool peer_holds_actor_state(XrrNetManager& net, XrrMsgType type, HSteamNe
     return true;
 }
 
+// This world's restore SETs money, rank and statistics, so a credit applied ahead of it is
+// lost. JOIN_ACHIEVEMENTS rides along: its silent bit set would make a replayed earn skip
+// its reward. Parked behind any already parked, in wire order; tick_peer replays.
+static bool is_credit_msg(XrrMsgType type)
+{
+    switch (type)
+    {
+    case XrrMsgType::QUEST_REWARD:
+    case XrrMsgType::STAT_INCREMENT:
+    case XrrMsgType::MONEY_TRANSFER:
+    case XrrMsgType::ACHIEVEMENT_EARNED:
+    case XrrMsgType::JOIN_ACHIEVEMENTS:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool peer_parks_credit(XrrMsgType type, HSteamNetConnection sender, const xr_vector<u8>& raw)
+{
+    if (!is_credit_msg(type)) return false;
+    XrrWorldEntry& entry = xrr_world_entry();
+    // Behind a held LOAD_LEVEL it belongs to the next world; parked now, a held save load
+    // would drop it on replay.
+    if (entry.has_deferred_load_level())
+    {
+        entry.defer_load_level(sender, raw, s_cur_seq);
+        return true;
+    }
+    if (entry.progress_restored() && entry.parked_credits() == 0) return false;
+    entry.park_credit(sender, raw);
+    Msg("[xrRazom][credit] parked %s until this world's restore (%u parked)",
+        xrr_msg_type_name(static_cast<u8>(type)), entry.parked_credits());
+    return true;
+}
+
 // handle_load_level assumes a settled state, so mid-build it is held until world-ready.
 // WORLD_CREATE runs inline (the boot hold waits for it) unless a LOAD_LEVEL is held ahead.
 // The held boot's world cut goes with it: its BEGIN would reset this boot's.
@@ -1123,7 +1159,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     if (XrrPeer* peer = xrr_peer())
     {
-        if (peer_holds_actor_state(peer->net, type, sender, raw) || peer_defers_boot_msg(type, sender, raw))
+        if (peer_holds_actor_state(peer->net, type, sender, raw) || peer_defers_boot_msg(type, sender, raw)
+            || peer_parks_credit(type, sender, raw))
             return;
         XrrDown down{ *peer, sender, rd, raw, L };
         dispatch_down(type, down);

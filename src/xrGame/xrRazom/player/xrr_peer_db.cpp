@@ -173,8 +173,7 @@ void XrrPeerDb::capture_quickslots(pcstr nickname, const xr_string slots[4])
         pd->quick_slots[i] = slots[i];
 }
 
-void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
-                                const xr_vector<PeerInventoryItem>& items)
+void XrrPeerDb::store_inventory(pcstr nickname, const xr_vector<PeerInventoryItem>& items)
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
@@ -187,10 +186,9 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
         if (xrr_section_is_untracked(it.section.c_str())) continue;
         pd->inventory[it.peer_item_id] = it;
     }
-    pd->money = money;
     pd->bolts_await_report = false;
-    Msg("[xrRazom][PeerDb] store_inventory nick=%s items=%u stored=%u money=%u",
-        nickname, (u32)items.size(), (u32)pd->inventory.size(), money);
+    Msg("[xrRazom][PeerDb] store_inventory nick=%s items=%u stored=%u",
+        nickname, (u32)items.size(), (u32)pd->inventory.size());
 }
 
 void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,

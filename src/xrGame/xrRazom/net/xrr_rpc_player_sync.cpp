@@ -5,6 +5,7 @@
 #include "xrr_rpc_player_sync.h"
 #include "xrr_send.h"
 #include "xrr_rpc_world.h"
+#include "xrr_world_entry.h"
 #include "../core/xrr_buf.h"
 #include "../player/xrr_player_manager.h"
 #include "../mirror/xrr_mirror_helpers.h"
@@ -713,7 +714,6 @@ void xrr_handle_player_item_pickup(XrrUp& up)
 static void handle_player_inventory(XrrUp& up)
 {
     XrrReader& rd  = up.rd;
-    u32 money      = rd.r_u32();
     u16 item_count = rd.r_u16();
     xr_vector<PeerInventoryItem> items;
     items.reserve(item_count);
@@ -732,7 +732,7 @@ static void handle_player_inventory(XrrUp& up)
 
     XrrNetManager& net = up.host.net;
     xr_string nick = net.get_player_manager()->peer_nickname(up.sender);
-    net.peer_db().store_inventory(nick.c_str(), money, items);
+    net.peer_db().store_inventory(nick.c_str(), items);
     net.peer_db().capture_quickslots(nick.c_str(), qslots);
 
     const u64 netid  = up.sender;
@@ -1089,7 +1089,7 @@ struct XrrMoneyWire
     }
 };
 
-// The host's own sends have no refund leg, so the target is checked before deducting.
+// The host's own sends have no refund leg: nothing is deducted unless the send went.
 static u32 host_send_money(XrrHost& host, CActor* actor, u32 have, u64 target_netid, u32 amount)
 {
     if (target_netid == 0 || target_netid == host.net.get_my_snetid())
@@ -1106,8 +1106,6 @@ static u32 host_send_money(XrrHost& host, CActor* actor, u32 have, u64 target_ne
         return 0;
     }
 
-    actor->set_money(have - amount, true);
-
     XrrMoneyWire wire;                 // sender_netid stays 0: the host is sending
     wire.target_netid = target_netid;
     wire.nick         = xrr_str_view(host.net.get_nickname());
@@ -1115,14 +1113,24 @@ static u32 host_send_money(XrrHost& host, CActor* actor, u32 have, u64 target_ne
 
     XrrWriter writer;
     wire.write(writer);
-    xrr_send_to_conn(target->conn, XrrMsgType::MONEY_TRANSFER, writer.buf);
+    if (!xrr_send_to_conn(target->conn, XrrMsgType::MONEY_TRANSFER, writer.buf))
+    {
+        Msg("![xrRazom][money] send of %u to peer %llu failed — nothing deducted", amount, target_netid);
+        return 0;
+    }
+    actor->set_money(have - amount, true);
     Msg("[xrRazom][money] sent %u to peer %llu (host sender)", amount, target_netid);
     return amount;
 }
 
 static u32 peer_send_money(XrrPeer& peer, CActor* actor, u32 have, u64 target_netid, u32 amount)
 {
-    actor->set_money(have - amount, true);
+    // This world's restore would SET the money back, undoing the payment while the target keeps it.
+    if (!xrr_world_entry().progress_restored())
+    {
+        Msg("![xrRazom][money] send of %u refused: this world's progress restore has not landed", amount);
+        return 0;
+    }
 
     XrrMoneyWire wire;
     wire.sender_netid = peer.net.get_my_snetid();
@@ -1132,7 +1140,12 @@ static u32 peer_send_money(XrrPeer& peer, CActor* actor, u32 have, u64 target_ne
 
     XrrWriter writer;
     wire.write(writer);
-    xrr_send(peer, XrrMsgType::MONEY_TRANSFER, writer.buf);
+    if (!xrr_send(peer, XrrMsgType::MONEY_TRANSFER, writer.buf))
+    {
+        Msg("![xrRazom][money] send of %u to %llu failed — nothing deducted", amount, target_netid);
+        return 0;
+    }
+    actor->set_money(have - amount, true);
     Msg("[xrRazom][money] sent %u to %llu (via host)", amount, target_netid);
     return amount;
 }
@@ -1155,21 +1168,24 @@ u32 xrr_player_send_money_transfer(u64 target_netid, u32 amount)
                 : peer_send_money(*peer, actor, have, target_netid, amount);
 }
 
-static void credit_local_actor_money(u32 amount)
+// Actor(), not the current entity, which a vehicle seat can replace. No actor cannot occur
+// while messages dispatch: a peer's latch and a host's live world both need one.
+static bool credit_local_actor_money(u32 amount)
 {
-    CActor* actor = g_pGameLevel ? smart_cast<CActor*>(Level().CurrentEntity()) : nullptr;
+    CActor* actor = g_pGameLevel ? Actor() : nullptr;
     if (!actor)
     {
         Msg("![xrRazom][money] credit: no local actor — %u lost", amount);
-        return;
+        return false;
     }
     const u32 room = u32(-1) - actor->get_money();
     actor->set_money(actor->get_money() + (amount < room ? amount : room), true);
+    return true;
 }
 
 static void receive_money(lua_State* L, const XrrMoneyWire& wire)
 {
-    credit_local_actor_money(wire.amount);
+    if (!credit_local_actor_money(wire.amount)) return;
     if (L)
     {
         lua_pushlstring(L, wire.nick.ptr, wire.nick.len);
@@ -1177,6 +1193,25 @@ static void receive_money(lua_State* L, const XrrMoneyWire& wire)
         xrr_lua_call_safe(L, "OnMoneyReceived", 2);
     }
     Msg("[xrRazom][money] received %u from %llu", wire.amount, wire.sender_netid);
+}
+
+// The sender has paid; the target has not been credited.
+static void refund_money_sender(XrrUp& up, const XrrMoneyWire& wire)
+{
+    XrrMoneyWire back;
+    back.kind         = XRR_MONEY_REFUND;
+    back.target_netid = wire.target_netid;
+    back.amount       = wire.amount;
+
+    XrrWriter writer;
+    back.write(writer);
+    if (!xrr_send_to_conn(up.conn, XrrMsgType::MONEY_TRANSFER, writer.buf))
+    {
+        Msg("![xrRazom][money] refund of %u to %llu failed — the money is lost", wire.amount, up.sender);
+        return;
+    }
+    Msg("![xrRazom][money] target %llu unreachable — refunded %u to %llu",
+        wire.target_netid, wire.amount, up.sender);
 }
 
 static void host_money_send(XrrUp& up, const XrrMoneyWire& wire)
@@ -1193,23 +1228,12 @@ static void host_money_send(XrrUp& up, const XrrMoneyWire& wire)
         if (info.netid != wire.target_netid) continue;
         XrrWriter writer;
         wire.write(writer);
-        xrr_send_to_conn(info.conn, XrrMsgType::MONEY_TRANSFER, writer.buf);
+        if (!xrr_send_to_conn(info.conn, XrrMsgType::MONEY_TRANSFER, writer.buf)) break;
         Msg("[xrRazom][money] relayed %u: %llu -> %llu",
-            wire.amount, wire.sender_netid, wire.target_netid);
+            wire.amount, up.sender, wire.target_netid);
         return;
     }
-
-    // Target left between the sender's confirm and this receipt.
-    XrrMoneyWire back;
-    back.kind         = XRR_MONEY_REFUND;
-    back.target_netid = wire.target_netid;
-    back.amount       = wire.amount;
-
-    XrrWriter writer;
-    back.write(writer);
-    xrr_send_to_conn(up.conn, XrrMsgType::MONEY_TRANSFER, writer.buf);
-    Msg("![xrRazom][money] target %llu not connected — refunded %u to %llu",
-        wire.target_netid, wire.amount, wire.sender_netid);
+    refund_money_sender(up, wire);
 }
 
 static void handle_money_transfer(XrrUp& up)
@@ -1223,9 +1247,17 @@ static void handle_money_transfer(XrrUp& up)
         Msg("![xrRazom][RPC] %s sub %u has no case on the %s — dropped", "MONEY_XFER", u32(wire.kind), "host");
         return;
     }
+    // Paid in the timeline a host save load discarded; the sender's restore takes the payment back.
+    if (up.host.net.get_player_manager()->discards_reports(up.sender))
+    {
+        Msg("![xrRazom][money] transfer of %u from %llu dropped — a discarded timeline",
+            wire.amount, up.sender);
+        return;
+    }
     host_money_send(up, wire);
 }
 
+// Parked by the dispatcher until this world's progress restore, which would SET it away.
 static void handle_money_transfer(XrrDown& down)
 {
     XrrMoneyWire wire;
@@ -1237,7 +1269,7 @@ static void handle_money_transfer(XrrDown& down)
         receive_money(L, wire);
         return;
     }
-    credit_local_actor_money(wire.amount);
+    if (!credit_local_actor_money(wire.amount)) return;
     if (L)
     {
         lua_pushnumber(L, wire.amount);

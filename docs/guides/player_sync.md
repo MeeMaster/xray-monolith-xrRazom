@@ -549,8 +549,11 @@ calls `xrr_peer_reports_final_flush` (`sync/xrr_peer_report.cpp`) before the lin
 the peer's actor exists: the collectors read `db.actor`, and without one they would ship defaults. It
 takes the blobs as the return values of the Lua collectors `xrr_collect_condition_blob` and
 `xrr_collect_stats_blob`, passes them to the same change-gated setters the periodic push uses, and
-flushes `PEER_PROGRESS`. A level change is Lua's own: `xrr_condition_report_flush` and
-`xrr_stats_report_flush` run from `on_level_changing`. A dropped link keeps the host's last periodic
+flushes `PEER_PROGRESS`. At a level change, `xrr_condition_report_flush` and
+`xrr_stats_report_flush` run from `on_level_changing`, and `handle_load_level`
+(`net/xrr_rpc_join.cpp`) flushes `PEER_PROGRESS` (`xrr_peer_progress_flush`) before it tears the
+world down, so the money and rank earned since the last poll reach the host ahead of the
+`CLIENT_READY` whose restore would set the older ones †. A dropped link keeps the host's last periodic
 report.
 
 ### Health and vitals
@@ -572,15 +575,26 @@ boosters are applied once.
 **Rank and reputation are peer-authored, recorded scalars.** The peer earns them from about a dozen
 local `game_statistics` sources the host never sees; they are stored, never recomputed from statistics.
 
-**The report** (`xrr_peer_progress_poll`) runs every 30 calls (frame-counted, about 0.5 s), only while
-armed and no gear restore is pending (`pending_restore().has_pending()`), and sends on any change.
-Money rides here because PeerDb otherwise caught money only on an equipment change, so a host save
-between two changes stored a stale amount.
+**The report** (`xrr_peer_progress_poll`) runs every 30 calls (frame-counted, about 0.5 s), only once
+this world's progress restore has landed (`progress_reportable`: the latch
+`XrrWorldEntry::progress_restored`, not the actor-address `PeerReporter` the stats and condition
+reporters keep), and sends on any change. A pending gear restore does not hold it: the progress
+restore drops the gear bundle's money, so money, rank and reputation are the player's own from the
+latch on †. Money rides here and nowhere else: `PLAYER_INVENTORY` carries none, so a gear-restore
+snapshot cannot set an older amount over the record †.
 
 **On the host,** `xrr_handle_peer_progress` takes the sender's row from the connection. It writes rank,
 reputation and money into PeerDb first, then forwards any drift not yet sent (the forward banks credit
 on top of that write), then sets the avatar's values. The new baseline is those values minus any drift
 whose forward failed, so that drift is still owed (`host_store_peer_progress`) †.
+
+**`CLIENT_READY`'s rank and reputation seed only a new character's record.** `handle_client_ready`
+(`net/xrr_rpc_join.cpp`) takes them, when non-zero, only while `PeerPlayerData::fresh_character` is
+set (from character select until the first `PEER_LIVE` with an avatar) or for a record with no
+character yet; that is how a first join's record gets the chosen character's starting values †.
+Every other `CLIENT_READY` comes from a fresh actor at its defaults (a rejoin, a save load, a menu
+reconnect) or from a ChangeLevel, whose last window the level-change `PEER_PROGRESS` flush already
+carried; taking it would replace a record the avatar drift may have moved.
 
 **On the peer,** the restore sets rank, reputation and money, drops the gear bundle's older money
 (`pending_restore().drop_money()`) and seeds the reporter. Lua `OnPeerProgressRestore` then re-runs
@@ -605,12 +619,70 @@ current rank and reputation minus a per-peer baseline.
 4. **On a disconnect,** `xrr_absorb_proxy_progress_drift` banks the last drift into PeerDb instead,
    a drift whose forward failed included †.
 
+This makes the host a second writer of rank and reputation ([known gaps](#known-gaps)).
+
 Two rules follow:
 - Credit is measured as drift, not counted per event. A death is deferred to the victim's next
   update, and attack reputation comes per hit, so a hook on the hit or on the death misses part of it.
   Drift also credits grenade kills, bleed-outs after the last hit and fight-help reputation.
 - On a peer, `CEntityAlive::Die` skips the KILL cascade for a mirror (`entity_alive.cpp`), because
   the host already ran it and forwards the drift. Credit is therefore given once.
+
+### Host credits and the restore
+
+**The peer is the only writer of its own money, rank, reputation and statistics; a host credit is a
+message the peer applies after its restore** †. The PeerDb record only mirrors the peer's reports
+(`PEER_PROGRESS`, `PEER_STATS`), plus a new character's `CLIENT_READY` rank and reputation and its
+character-select money. At every `CLIENT_READY` the host's
+restore SETs those values from the record, so a credit applied to the peer's actor ahead of it would
+be overwritten. The one exception is the avatar drift above, which the host also moves in the record
+([known gaps](#known-gaps)).
+
+**Credits are parked until this world's restore** †. While `XrrWorldEntry::progress_restored` is unset,
+`peer_parks_credit` (`net/xrr_net_rpc.cpp`) parks `MONEY_TRANSFER`, `QUEST_REWARD`, `STAT_INCREMENT`
+and `ACHIEVEMENT_EARNED`, with `JOIN_ACHIEVEMENTS` in its wire place (its silent bit set would make a
+replayed earn skip its reward). All are `jf=0`, so they reach the parking in wire order, and one
+arriving while others are parked is parked behind them. One behind a held `LOAD_LEVEL` is held with
+it instead, as the actor-state hold does.
+- **Set:** by the `PEER_STATS` restore, the second of the restore's absolute sets.
+- **Replay:** `XrrNetManager::replay_parked_credits` dispatches the parked messages right after that
+  frame's `dispatch_pending`. The peer applies each once to its own actor, and its next report carries
+  the total.
+- **Clear:** `handle_load_level` clears the latch and keeps the list, since a redirect can deliver a
+  second `LOAD_LEVEL` before the restore. A refused ChangeLevel puts the latch back. A save load drops
+  the list, whose credits belong to the discarded timeline; a session end drops it too
+  (`XrrWorldEntry::reset`).
+- **The accepted loss:** a credit sent to a peer whose session ends before it applied it is lost; for
+  a transfer the sender has paid.
+
+`MONEY_TRANSFER`, `QUEST_REWARD` and `STAT_INCREMENT` are scoped `WORLD`, so a copy queued at the
+peer's cross-level `LOAD_LEVEL` survives it and is parked.
+
+**Money transfers** †. The sender pays only on a send that went (`host_send_money`, `peer_send_money`,
+`net/xrr_rpc_player_sync.cpp`), and no site reads or writes a record:
+- **The host as sender** deducts its actor only after the send to the target went.
+- **A peer as sender** refuses before its world's progress restore, which would SET its money back
+  while the target kept the credit, and deducts only after the send went.
+- **The host relaying** (`host_money_send`) forwards to the target. When the target has left or the
+  relay fails, `refund_money_sender` sends the amount back to the sender as a `REFUND`; a refund
+  whose own send fails is logged as lost. A transfer from a peer whose reports a host save load
+  discards is dropped: it was paid in the discarded timeline, and that peer's restore rewinds it.
+- **The host as target** credits its actor.
+- **A peer as target** applies the transfer or refund once it is replayed.
+
+`credit_local_actor_money` reads `Actor()`, not the current entity, which a vehicle seat can replace.
+No actor cannot occur there: a peer dispatches credits only with its latch set and a host only in a
+live world, so that case is one log line (`credit: no local actor — N lost`).
+
+Paths checked by reading, none run †:
+- A transfer to a live target is applied and reported.
+- One queued behind a cross-level `LOAD_LEVEL`, which the join drain dispatches first, survives the
+  drop, is parked, and is applied after the restore. The level-change flush and the restore do not
+  include it.
+- One sent while the target's `CLIENT_READY` is in flight or held, or between a redirect and the
+  second `CLIENT_READY`, is parked and applied after the restore.
+- A refund to a loading sender is parked the same way.
+- A target that disconnects with it parked or in flight loses it: the accepted loss.
 
 ### The PDA ranking
 
@@ -1221,6 +1293,15 @@ Behaviour:
   them. The host relays `PLAYER_EQUIPPED` live and never replays one to a new joiner, and neither
   field reaches it any other way (a head torch's light rides its own CSE state). †
 - **The first launcher shot after a fresh equip can be a dud** (the asynchronous rocket attach).
+- **The avatar drift is a second writer of rank and reputation** †. `forward_progress_delta` moves the
+  record as it sends `PEER_PROGRESS_DELTA`, and `xrr_absorb_proxy_progress_drift` moves it at a
+  release, while the peer's reports write the same fields. A report written before the peer applied
+  a delta sets the record back until the peer's next report. The delta is scoped `LEVEL`, so one in
+  flight at a `LOAD_LEVEL` is dropped on the peer while the record keeps it, and the restore then
+  pays it. An absorbed drift is replaced by the peer's next report, which does not hold it.
+- **A credit is lost with its target's session** †: a transfer, refund, reward or statistic parked or
+  in flight when the target's session ends ([host credits](#host-credits-and-the-restore)). For a
+  transfer the sender has paid.
 - **PeerDb may drift from the peer's real inventory** †. `XrrPeerDb::store_inventory` replaces the
   record, while `on_item_add` / `on_item_remove` patch it in between without a log, and a save bakes in
   whatever drift there is. No item loss is proven. To settle it, log section and id on add and remove,
@@ -1330,6 +1411,19 @@ Code:
 - `[xrRazom][progress] fwd peer=… rank+… rep+…` (host): drift forwarded. `absorb id=…`: drift banked on
   a disconnect. `restore rank=… rep=… money=…` and `delta rank… rep… -> actor …` (peer): a restore or a
   drift applied.
+- `[xrRazom][progress] CLIENT_READY rank=… rep=… taken (new character)` or `… ignored -> record
+  rank=… rep=…` (host): whether `CLIENT_READY` wrote the record.
+- `[xrRazom][money] sent N to peer … (host sender)`, `sent N to … (via host)`, `relayed N: A -> B`,
+  `received N from …`, `refunded N (target … unreachable)`; failures: `send of N … failed — nothing
+  deducted`, `send of N refused: this world's progress restore has not landed` (peer), `target …
+  unreachable — refunded N to …`, `refund of N to … failed — the money is lost`, `transfer of N from
+  … dropped — a discarded timeline` (host), `credit: no local actor — N lost`.
+- `[xrRazom][PeerDb] store_inventory nick=… items=… stored=…` carries no money.
+- `[xrRazom][progress] record peer=<netid> money=… rank=… rep=…` (host): a `PEER_PROGRESS` report
+  changed the record.
+- `[xrRazom][credit] parked <TYPE> until this world's restore (N parked)`, `progress latch set
+  (PEER_STATS restore)` / `cleared (LOAD_LEVEL)`, `replayed N parked credits after the restore`,
+  `! [xrRazom][credit] dropped N parked credits (<reason>)` (peer).
 - `[xrRazom][goodwill] … -> host actor, shared|own`, `shared: N avatar(s), M saved row(s)`: a goodwill
   write and where it went. `PEER_GOODWILL from '<nick>': …` (host): a peer's write and its outcome.
   `… -> avatar …` with a traceback: a stray write aimed at an avatar. `world not live, not forwarded`

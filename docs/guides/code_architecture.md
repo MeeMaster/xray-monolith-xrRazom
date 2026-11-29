@@ -648,12 +648,15 @@ first byte before that check can run, so it stays row 0. The mechanics:
   is `NONE`.
 - `scope` is `LEVEL` or `WORLD`. Only the peer reads it, in `is_dropped_by_watermark`
   (`net/xrr_net_rpc.cpp`): a cross-level `LOAD_LEVEL` drops every queued message that preceded it except
-  the `WORLD` rows ([networking.md](../engine/networking.md)). Eighteen rows are `WORLD`: the item facts,
+  the `WORLD` rows ([networking.md](../engine/networking.md)). Twenty rows are `WORLD`: the item facts,
   the world objects and fixtures, `STATIC_RELEASED`, `DESTROYABLE_DESTROY`, `EXPLOSIVE_EXPLODE`,
   `LOGIC_SECTION`, `VEHICLE_DAMAGE`, `ANOMALY_ZONES_SYNC`, `FORCED_TASK`, `MAP_SPOT_DELTA`,
-  `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `QUEST_REWARD`. The scope is independent of the reach: `INTERACT` reaches
-  `WORLD` and is scoped `LEVEL`, because a replayed press is not idempotent and `JOIN_INTERACTABLES`
-  re-seeds campfires; `QUEST_REWARD` is scoped `WORLD` and still reaches `READY`.
+  `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED`, `QUEST_REWARD`, `STAT_INCREMENT` and `MONEY_TRANSFER`; the
+  last four are parked on the peer until its world's progress restore
+  ([player_sync.md](player_sync.md#host-credits-and-the-restore)). The scope is independent of the
+  reach: `INTERACT` reaches `WORLD` and is scoped `LEVEL`, because a replayed press is not idempotent
+  and `JOIN_INTERACTABLES` re-seeds campfires; `SQUAD_REGISTRY` is scoped `WORLD` and still reaches
+  `READY`.
   `tools/xrr_test/tests/scope_survives_transition.lua` saw `CONTAINER_READY` dropped and
   `FORCED_TASK`, `MAP_SPOT_DELTA`, `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `ITEM_SPAWN` kept and
   applied on the new level; it also covers `QUEST_REWARD`, not yet run †; the other `WORLD` rows are not

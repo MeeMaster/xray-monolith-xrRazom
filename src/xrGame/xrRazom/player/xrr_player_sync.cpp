@@ -975,8 +975,6 @@ static bool send_inventory_snapshot(XrrPeer& peer)
     if (!actor || !actor->g_Alive()) return true;
 
     XrrWriter writer;
-    writer.w_u32(actor->get_money());
-
     size_t count_pos = writer.buf.size();
     writer.w_u16(0);
 

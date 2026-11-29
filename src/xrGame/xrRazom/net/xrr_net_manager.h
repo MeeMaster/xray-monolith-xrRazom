@@ -259,6 +259,8 @@ private:
     template <class Role> void drain_mirror_queues(Role& role);
     void run_host_frame_polls(XrrHost& host, lua_State* L);
     void run_peer_frame_polls(XrrPeer& peer, lua_State* L);
+    // Dispatches the credits parked before this world's restore; m_rpc is private.
+    void replay_parked_credits(lua_State* L);
     void refresh_host_peer_views(XrrHost& host, bool game_live);
     void run_host_broadcasts(XrrHost& host, bool game_live);
     void flush_host_npc_edges(XrrHost& host, bool game_live);

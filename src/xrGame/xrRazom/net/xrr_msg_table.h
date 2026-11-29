@@ -42,7 +42,7 @@ XRR_MSG( JOIN_INTERACTABLES,      0, DOWN, NONE,      LEVEL, "JOIN_INTER"    )  
 XRR_MSG( JOIN_DESTROYED_OBJECTS,  0, DOWN, NONE,      LEVEL, "JOIN_DESTR"    )
 XRR_MSG( JOIN_ARTIFACT_PATHS,     0, DOWN, READY,     LEVEL, "JOIN_ART_P"    )  // path/force data for wild artifacts
 XRR_MSG( JOIN_TORRID_ZONES,       0, DOWN, NONE,      LEVEL, "JOIN_TORRD"    )  // animator time sync
-XRR_MSG( JOIN_ACHIEVEMENTS,       0, DOWN, NONE,      LEVEL, "JOIN_ACHV"     )  // applied silently
+XRR_MSG( JOIN_ACHIEVEMENTS,       0, DOWN, NONE,      LEVEL, "JOIN_ACHV"     )  // applied silently; parked with ACHIEVEMENT_EARNED until the progress restore
 XRR_MSG( JOIN_ROUTES,             0, DOWN, NONE,      LEVEL, "JOIN_ROUTE"    )  // opened_routes flag + discovered pairs
 XRR_MSG( JOIN_DIFFICULTY,         0, DOWN, NONE,      LEVEL, "JOIN_DIFF"     )
 XRR_MSG( JOIN_ENCYCLOPEDIA,       0, DOWN, NONE,      LEVEL, "JOIN_ENCY"     )  // applied silently
@@ -77,7 +77,7 @@ XRR_MSG( QUEST_LIST_REQUEST,      0, UP,   NONE,      LEVEL, "Q_LIST_REQ"    )  
 XRR_MSG( QUEST_LIST_RESPONSE,     0, DOWN, NONE,      LEVEL, "Q_LIST_RSP"    )  // available + ongoing task ids + pstor blob
 XRR_MSG( QUEST_ACCEPT,            0, UP,   NONE,      LEVEL, "Q_ACCEPT"      )  // task id + chosen fetch section/count
 XRR_MSG( QUEST_SKIP,              0, UP,   NONE,      LEVEL, "Q_SKIP"        )
-XRR_MSG( QUEST_REWARD,            0, DOWN, READY,     WORLD, "Q_REWARD"      )  // items and @effects survive; a late money/rank credit is overwritten by the restore
+XRR_MSG( QUEST_REWARD,            0, DOWN, WORLD,     WORLD, "Q_REWARD"      )  // the peer parks it until this world's progress restore, then applies it
 XRR_MSG( TASK_ENEMY_SPOT,         0, DOWN, READY,     LEVEL, "TASK_ENEMY_SP" )  // the assault "Unknown enemy" spot, 5 s keepalive
 
 // Player sync
@@ -96,7 +96,7 @@ XRR_MSG( PLAYER_QUICKSLOTS,       0, UP,   NONE,      LEVEL, "PL_QSLOTS"     )  
 // Reports state the peer's own inventory (ADD, REMOVE, MUTATE); verbs ask the
 // host to act (DROP, TAKE, BUY, GIVE, ...).
 XRR_MSG( ITEM_INTENT,             0, ANY,  NONE,      LEVEL, "ITEM_INTENT"   )  // peer → host (GIVE also host → recipient), per item: u8 op, then that op's own body
-XRR_MSG( MONEY_TRANSFER,          0, ANY,  NONE,      LEVEL, "MONEY_XFER"    )  // the sender deducts before sending; host relays or refunds
+XRR_MSG( MONEY_TRANSFER,          0, ANY,  NONE,      WORLD, "MONEY_XFER"    )  // the sender pays on a sent message; the target parks it until its world's progress restore
 XRR_MSG( PEER_ANIM,               0, ANY,  READY,     LEVEL, "PEER_ANIM"     )  // item-use / instruments
 XRR_MSG( PEER_PUSH,               0, ANY,  NONE,      LEVEL, "PEER_PUSH"     )  // push an AFK avatar; walls block
 XRR_MSG( PEER_TELEPORT_REQUEST,   0, UP,   NONE,      LEVEL, "TP_REQ"        )  // peer reached a teleport effect
@@ -163,7 +163,7 @@ XRR_MSG( MAP_MARK,                0, ANY,  READY,     LEVEL, "MAP_MARK"      )  
 XRR_MSG( GAME_NEWS,               0, DOWN, READY,     LEVEL, "GAME_NEWS"     )  // rebuilt in the peer's locale
 XRR_MSG( PEER_SCREEN_MSG,         0, DOWN, NONE,      LEVEL, "SCREEN_MSG"    )  // kind + arg; the peer composes the text
 XRR_MSG( SCRIPT_EVENT,            0, ANY,  READY,     LEVEL, "SCRIPT_EVT"    )  // any↔any: a named mod event; the host stamps the sender
-XRR_MSG( STAT_INCREMENT,          0, DOWN, READY,     LEVEL, "STAT_INC"      )
+XRR_MSG( STAT_INCREMENT,          0, DOWN, WORLD,     WORLD, "STAT_INC"      )  // parked like QUEST_REWARD
 XRR_MSG( RANKING_REQUEST,         0, UP,   NONE,      LEVEL, "RANK_REQ"      )
 XRR_MSG( RANKING_RESPONSE,        0, DOWN, NONE,      LEVEL, "RANK_RESP"     )  // opaque Lua blob
 XRR_MSG( PDA_STASH_REVEAL,        0, UP,   NONE,      LEVEL, "PDA_STASH_RV"  )  // from a looted NPC PDA
@@ -224,6 +224,6 @@ XRR_MSG( VEHICLE_DAMAGE,          0, DOWN, WORLD,     WORLD, "VEH_DMG"       )  
 // Cross-cutting deltas
 // jf=1: drains into the actor-state hold in wire order with the gives it interleaves with.
 XRR_MSG( INFO_PORTION_DISABLE,    1, ANY,  CONNECTED, LEVEL, "INFOP_DIS"     )  // any↔any; re-broadcast to the others
-XRR_MSG( ACHIEVEMENT_EARNED,      0, ANY,  READY,     WORLD, "ACHV_EARN"     )  // every machine runs its own reward path; the join bulk only sets the bit
+XRR_MSG( ACHIEVEMENT_EARNED,      0, ANY,  WORLD,     WORLD, "ACHV_EARN"     )  // every machine runs its own reward path, a peer after its progress restore; the join bulk only sets the bit
 XRR_MSG( ROUTE_OPENED,            0, ANY,  READY,     LEVEL, "ROUTE_OPEN"    )
 XRR_MSG( ENCYCLOPEDIA_UNLOCKED,   0, ANY,  READY,     LEVEL, "ENCY_UNLCK"    )  // notes notify on arrival, articles apply silently

@@ -22,6 +22,7 @@
 #include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_peer_mdata.h"
+#include "../sync/xrr_peer_report.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_destroyable_sync.h"
@@ -83,6 +84,8 @@ void XrrWorldEntry::reset()
     // m_host_auto_attempted (no re-host after a disconnect) and m_shroud_on.
     m_deferred_load_level.clear();
     m_held_actor_state.clear();
+    m_progress_restored = false;
+    drop_parked_credits("session end");
 }
 
 void XrrWorldEntry::enter(XrrEntryPhase next, pcstr why)
@@ -145,6 +148,22 @@ void XrrWorldEntry::drop_held_actor_state(pcstr reason)
     Msg("[xrRazom] actor-state hold: dropped %u held messages (%s)",
         (u32)m_held_actor_state.size(), reason ? reason : "");
     m_held_actor_state.clear();
+}
+
+void XrrWorldEntry::set_progress_restored(bool value, pcstr why)
+{
+    if (value == m_progress_restored) return;
+    m_progress_restored = value;
+    Msg("[xrRazom][credit] progress latch %s (%s), %u parked", value ? "set" : "cleared",
+        why ? why : "", (u32)m_parked_credits.size());
+}
+
+void XrrWorldEntry::drop_parked_credits(pcstr reason)
+{
+    if (m_parked_credits.empty()) return;
+    Msg("! [xrRazom][credit] dropped %u parked credits (%s)", (u32)m_parked_credits.size(),
+        reason ? reason : "");
+    m_parked_credits.clear();
 }
 
 bool xrr_applying_remote_info_portion() { return s_applying_remote_info_portion; }
@@ -628,6 +647,11 @@ static void handle_load_level(XrrDown& down)
         Msg("! [xrRazom] LOAD_LEVEL | the gear restore is still pending — "
             "money and slots will not survive it");
 
+    // The money and rank this world earned since the last poll; the restore at the
+    // next CLIENT_READY, which this report precedes on the wire, would set the older ones.
+    if (mgr->is_game_loaded())
+        xrr_peer_progress_flush(down.peer);
+
     // Every boot that expects a bundle starts here, so an id-space latch or a
     // world cut left by a boot that failed before its world step dies here too.
     mgr->end_world("level transition", "LOAD_LEVEL");
@@ -638,6 +662,8 @@ static void handle_load_level(XrrDown& down)
     // Held messages describe the world this one replaces, which the snapshot
     // behind it covers; a union snapshot could not undo a held give.
     xrr_world_entry().drop_held_actor_state("LOAD_LEVEL");
+    const bool was_restored = xrr_world_entry().progress_restored();
+    xrr_world_entry().set_progress_restored(false, "LOAD_LEVEL");
 
     // Every LOAD_LEVEL has a WORLD_CREATE and an actor-state group behind it;
     // the one branch that builds no world disarms this below.
@@ -675,6 +701,9 @@ static void handle_load_level(XrrDown& down)
         xrr::worldrows::peer_arm_expected();
         // The queued backlog describes the world this message discards.
         xrr_msg_queue_drop_preceding(false);
+        // A save load's credits belong to the timeline it discards.
+        if (is_save_load)
+            xrr_world_entry().drop_parked_credits("save load");
 
         xrr_world_entry().enter(XrrEntryPhase::Booting, same_level ? "LOAD_LEVEL: same-level reload"
                                                                    : "LOAD_LEVEL: save load");
@@ -727,6 +756,8 @@ static void handle_load_level(XrrDown& down)
             // Its WORLD_CREATE is discarded with no boot in flight, so this
             // re-arms the m_data sweep the level-change flush disarmed.
             xrr_peer_mdata_apply(L, xr_vector<u8>(), 0);
+            // The world the peer stays in keeps the restore it already had.
+            xrr_world_entry().set_progress_restored(was_restored, "ChangeLevel not issued");
             Msg("! [xrRazom] LOAD_LEVEL | ChangeLevel not issued — "
                 "transition gates rolled back (peer stays on %s)",
                 g_pGameLevel ? Level().name().c_str() : "<no level>");
@@ -1122,8 +1153,17 @@ static void handle_client_ready(XrrUp& up)
         pd->visual         = visual_sec;
         pd->weapon_section = weapon_sec;
         pd->active_slot    = slot;
-        if (reputation != 0) pd->reputation = reputation;
-        if (rank != 0)       pd->rank       = rank;
+        // Only a character created since its last world entry has no rank in its record yet;
+        // a returning one's last window rides the level-change PEER_PROGRESS flush.
+        const bool new_character = pd->fresh_character || !is_returning;
+        if (new_character)
+        {
+            if (reputation != 0) pd->reputation = reputation;
+            if (rank != 0)       pd->rank       = rank;
+        }
+        Msg("[xrRazom][progress] CLIENT_READY rank=%d rep=%d %s -> record rank=%d rep=%d",
+            rank, reputation, new_character ? "taken (new character)" : "ignored",
+            pd->rank, pd->reputation);
         if (g_pGameLevel)
             pd->last_level = Level().name().c_str();
     }

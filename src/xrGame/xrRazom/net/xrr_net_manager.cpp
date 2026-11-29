@@ -652,6 +652,7 @@ void XrrNetManager::tick_peer(XrrPeer& peer, lua_State* L, bool live)
         send_peer_live_if_settled();
         xrr_probe_zone_begin(XPZ_DISPATCH);
         m_rpc.dispatch_pending(L);
+        replay_parked_credits(L);
         xrr_probe_zone_end(XPZ_DISPATCH);
         drain_mirror_queues(peer);
         xrr_vehicle_peer_tick(peer);
@@ -901,6 +902,19 @@ void XrrNetManager::run_host_frame_polls(XrrHost& host, lua_State* L)
     xrr_map_focus_host_update(host);
     xrr_world_mdata_tick(host, L);
     xrr_probe_zone_end(XPZ_POLLS);
+}
+
+// Outside dispatch_pending, as the actor-state replay is: dispatch_one overwrites the
+// sequence of the message being dispatched.
+void XrrNetManager::replay_parked_credits(lua_State* L)
+{
+    XrrWorldEntry& entry = xrr_world_entry();
+    if (!entry.progress_restored() || entry.parked_credits() == 0) return;
+    xr_vector<XrrRawMessage> parked;
+    entry.take_parked_credits(parked);
+    for (const XrrRawMessage& msg : parked)
+        m_rpc.dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
+    Msg("[xrRazom][credit] replayed %u parked credits after the restore", (u32)parked.size());
 }
 
 void XrrNetManager::run_peer_frame_polls(XrrPeer& peer, lua_State* L)

@@ -236,24 +236,27 @@ The form, as built (`net/xrr_send.h`,
   - `ACHIEVEMENT_EARNED`: `JOIN_ACHIEVEMENTS` re-seeds only the unlocked bit, so a dropped copy
     loses the reward path: the faction unlocks three rewards write to `axr_main.config`, the
     `actor_on_achievement_earned` listeners, the news line. `already_unlocked` guards the late
-    apply; Iron Curtain's money is overwritten by the restore, as below.
-  - `QUEST_REWARD`: nothing re-sends a reward, so a dropped copy lost its items and `@effect`s for
-    good. The host sends the restore (`restore_peer_session_state`, `player/xrr_peer_proxy.cpp`)
-    when it handles the `CLIENT_READY` the peer sends at its actor spawn, so the restore queues
-    behind the survivor. The survivor applies first, at the first live frame (`set_game_loaded(true)`
-    from `actor_on_first_update`, so `db.actor` exists), with ids from the lease `WORLD_CREATE`
-    carried. Its items, and the effects that spawn items or letters, arrive once. The relayed effects
-    of `REWARD_CAPTURE` (`xrr_patch_quest_story_effects.script`) and `xrr_give_psi_helmet` act on
-    `db.actor` and none reads the level. Its money, and `@increase_rank` / `@decrease_rep`, are then
-    overwritten †: the host's record never held them, and a new actor's reporter stays disarmed
-    until the restore seeds it (`PeerReporter`, `sync/xrr_peer_report.cpp`). That is the loss the
-    drop already caused. Nothing doubles: the restore is absolute, and the host banks no part of a
-    reward. The item's `ADD` follows the `CLIENT_READY` on the wire, so it finds the avatar
-    registered; while the host holds that `CLIENT_READY` (the m_data prime) it meets the known gap
-    "an `ADD` recorded before `CLIENT_READY` is recorded without a promote", and an avatar not yet
-    online leaves the row to `host_materialize_avatar_inventory`'s lease branch †. A `@give_letter`
-    reads the unlocked notes before `JOIN_ENCYCLOPEDIA` lands, so it can give a letter the peer
-    already read †.
+    apply. A survivor is parked with `JOIN_ACHIEVEMENTS`, as below, so its reward runs before the
+    bulk sets the bit and Iron Curtain's money is not overwritten by the restore †.
+  - `QUEST_REWARD`, `STAT_INCREMENT` and `MONEY_TRANSFER`: the peer parks each until this world's
+    progress restore. The host sends the restore (`restore_peer_session_state`, `player/xrr_peer_proxy.cpp`)
+    when it handles the `CLIENT_READY` the peer sends at its actor spawn, and it SETs money, rank,
+    reputation and statistics, so a credit applied ahead of it would be overwritten. While the
+    per-world latch `XrrWorldEntry::progress_restored` is unset, `peer_parks_credit`
+    (`net/xrr_net_rpc.cpp`) parks the raw message, and behind any already parked; one behind a held
+    `LOAD_LEVEL` is held with it instead, as the actor-state hold does. The `PEER_STATS` restore, the
+    second of the restore's absolute sets, sets the latch, and
+    `XrrNetManager::replay_parked_credits` dispatches the parked ones right after that frame's
+    `dispatch_pending`. `handle_load_level` clears the latch and keeps the list, since a redirect can
+    deliver a second `LOAD_LEVEL` before the restore, and puts the latch back when the ChangeLevel is
+    refused; a save load drops the list with the queued backlog, and a session end drops it
+    (`XrrWorldEntry::reset`) †. A replayed reward's items and
+    effects arrive once; the relayed effects of `REWARD_CAPTURE`
+    (`xrr_patch_quest_story_effects.script`) and `xrr_give_psi_helmet` act on `db.actor` and none
+    reads the level. The item's `ADD` follows the restore, so it finds the avatar spawned; an avatar
+    not yet online leaves the row to `host_materialize_avatar_inventory`'s lease branch †. A
+    `@give_letter` reads the unlocked notes after `JOIN_ENCYCLOPEDIA`, which is sent before the
+    restore †. None of the rows carries an object id.
   - `INTERACT` reaches `WORLD` and is scoped `LEVEL`: a replayed press is not idempotent, and
     `JOIN_INTERACTABLES` re-seeds campfires.
   - `LEVEL`, because a late apply is unsafe: `HOST_FACTION_SET` (a late apply changes the peer's true faction
@@ -267,16 +270,13 @@ The form, as built (`net/xrr_send.h`,
     `flCanSave` cleared, `mirror/xrr_mirror_spawn.cpp`, so the
     peer's ChangeLevel loses them anyway, and a late teardown would act on whatever registers at
     the id on the new level).
-  - `LEVEL` until the host banks the credit: `STAT_INCREMENT` and `MONEY_TRANSFER`. They carry
-    only counts, rank and reputation deltas, and money, which the restore sets absolutely from
-    PeerDb. A survivor would apply ahead of the restore, as `QUEST_REWARD`'s does, and be
-    overwritten, so keeping it gains nothing ([§8](#8-open-questions) item 2). `GAME_NEWS` and
-    `PLAYER_CHAT` are `LEVEL` too: each is a line about the level left.
+  - `GAME_NEWS` and `PLAYER_CHAT` are `LEVEL` too: each is a line about the level left.
 
-  The mark closes the drop window only and changes no reach. The five new `WORLD` rows reach
-  `READY`, so a copy the host sends from a peer's `clear_ready` to its `CLIENT_READY` still skips
-  that peer; only `SQUAD_REGISTRY` repairs that window, through its catch-up
-  ([§8](#8-open-questions) item 2).
+  The mark closes the drop window only and changes no reach. `SQUAD_REGISTRY` reaches `READY`,
+  so a copy the host sends from a peer's `clear_ready` to its
+  `CLIENT_READY` still skips that peer, and its catch-up repairs that window. `QUEST_REWARD`,
+  `STAT_INCREMENT` and `ACHIEVEMENT_EARNED` reach `WORLD`; they and `MONEY_TRANSFER` are parked
+  until the restore ([§8](#8-open-questions) item 2) †.
 - **Reliability stays in the function name** (`xrr_send` / `xrr_send_unreliable`, `xrr_relay` /
   `xrr_relay_unreliable`), so the standing "don't merge a pair into one with a bool"
   ([code_architecture.md](../../guides/code_architecture.md#decisions-that-stand)) holds.
@@ -1031,10 +1031,9 @@ outlive a level change reconciles there. Domain by domain:
   (`tools/xrr_test/tests/forced_task_during_load.lua`, Zaton → Jupiter, the peer's `CLIENT_READY`
   held on the host by `xrr_test_hold_client_ready`): the host ended a task both held, the verdict
   went out while the hold stood, and the peer applied it after its `set_game_loaded(true)` and
-  dropped the task. `QUEST_REWARD` still reaches `READY`; whether it joins depends on the host
-  banking its credit ([§8](#8-open-questions) item 2). A surviving reward's items and effects apply; its money, rank and
-  reputation are overwritten by the restore until the host banks its credit
-  ([§2](#2-the-envelope-f1), [§8](#8-open-questions) item 2). World reach also
+  dropped the task. `QUEST_REWARD` reaches `WORLD` too, and the peer parks it until its world's
+  progress restore, which would otherwise overwrite its money, rank and reputation
+  ([§2](#2-the-envelope-f1), [§8](#8-open-questions) item 2) †. World reach also
   covers a first joiner and a same-level reloader from the cut on (`subscribe_world` in
   `xrr_level_send_world_create`), not run for the verdict †; a reward item created before that peer's `CLIENT_READY` takes
   the known gap "an `ADD` recorded before `CLIENT_READY` is recorded without a promote" †.
@@ -1480,7 +1479,7 @@ regular, so the relay and attribution steps and the "3p" gates are not rare-case
 A and the first half of B are built, so every remaining track can start; D never depended on
 either. E, G and D are built in part (steps 1, 2 and 3). The sends' `bool` return is built, and
 G's pollers are built on it †; F's task step needed the level-or-world mark, which is built, and the
-world reach of its two types (C2), built for `FORCED_TASK`; `QUEST_REWARD`'s waits on the credit banking.
+world reach of its two types (C2), built for `FORCED_TASK` and, with the credit parking, for `QUEST_REWARD` †.
 The stash step needed the world reach of `MAP_SPOT_DELTA`, which is built.
 
 ```mermaid
@@ -1715,7 +1714,7 @@ their own requester.
    mirrors; no dependency. Tasks: `FORCED_TASK` and `QUEST_REWARD` are scoped `WORLD`, so a verdict
    or reward queued ahead of the peer's `LOAD_LEVEL` survives the drop †; `FORCED_TASK`'s row
    reaches `WORLD` (built), so a verdict sent during the peer's load reaches it and is applied after
-   it. `QUEST_REWARD` stays `READY` until that is decided. A reward's money waits for the host banking its credit ([§8](#8-open-questions) item 2). Role and sterrain spots are out: no stale one survives a world rebuild (C2). A stash spot
+   it. `QUEST_REWARD` reaches `WORLD` and is parked on the peer until its world's progress restore ([§8](#8-open-questions) item 2) †. Role and sterrain spots are out: no stale one survives a world rebuild (C2). A stash spot
    survives the peer's own level change (run), so `MAP_SPOT_DELTA`'s row reaches `WORLD` (built):
    a remove sent during the peer's load reaches it instead of a reconcile at the transition. Two lifetimes are corrected here, each its own commit and each only once its defect is
    reproduced: the role spots' `tracked` set and the stash's parked adds end with the world, not
@@ -2084,20 +2083,28 @@ the record fields (track D) and the order of the steps (§6). What is left:
 
    `ITEM_STATE` keeps its per-object narrowing at its one site. Every row carries its mark, the
    `scope` column ([§2](#2-the-envelope-f1)). Left open by it, not built:
-   - **Host banking of a credit.** `QUEST_REWARD`'s money and `@effect` rank and reputation, a
-     `MONEY_TRANSFER` credit, `STAT_INCREMENT`'s counts and deltas, and an achievement's reward
-     money are overwritten when they land between a peer's actor spawn and its
-     `restore_peer_session_state`, which sets money, rank, reputation and stats absolutely from
-     PeerDb. A survivor of the drop lands exactly there. `QUEST_REWARD` and `ACHIEVEMENT_EARNED`
-     are `WORLD` anyway, for the items, effects and reward path the restore does not carry;
-     `MONEY_TRANSFER` and `STAT_INCREMENT` carry nothing else and stay `LEVEL`. The existing
-     model is `forward_progress_delta`'s bank-on-send: the host adds the credit to the peer's
-     PeerDb record once its send went, so the restore re-seeds it †. Once a type banks, its credit
-     survives the transition too.
-   - **The reach window of the new `WORLD` rows.** `ACHIEVEMENT_EARNED` and `QUEST_REWARD` reach
-     `READY`, so what the host sends from a peer's `clear_ready` to its `CLIENT_READY` still skips
-     it; `SQUAD_REGISTRY`'s catch-up repairs it. `FORCED_TASK` and `MAP_SPOT_DELTA` reach `WORLD`
-     (C2).
+   - **Credits across the restore — built, not run †.** `restore_peer_session_state` SETs money,
+     rank, reputation and statistics from PeerDb at every `CLIENT_READY`, so a credit landing
+     between a peer's `LOAD_LEVEL` and that restore would be overwritten. The model: **the peer is
+     the only writer of its own money, rank, reputation and statistics; a host credit is a message
+     the peer applies after its restore.** The record only mirrors the peer's reports
+     (`PEER_PROGRESS` alone for money; `PLAYER_INVENTORY` carries none), and `CLIENT_READY`'s
+     rank and reputation seed only a new character's record; the host banks nothing. `MONEY_TRANSFER` (both kinds), `QUEST_REWARD`, `STAT_INCREMENT` and
+     `ACHIEVEMENT_EARNED`, with `JOIN_ACHIEVEMENTS` in its wire place, are parked until the latch
+     the `PEER_STATS` restore sets ([§2](#2-the-envelope-f1)) and replayed once. A transfer's
+     sender pays only on a send that went, and a relay that cannot deliver refunds it. The
+     mechanism is in
+     [player_sync.md](../../guides/player_sync.md#host-credits-and-the-restore).
+
+     The one loss accepted: a credit sent to a peer whose session ends before it applied it is
+     lost, and for a transfer the sender has paid. Still open: the avatar drift
+     (`forward_progress_delta`, `xrr_absorb_proxy_progress_drift`) is a second writer of rank and
+     reputation ([player_sync.md](../../guides/player_sync.md#known-gaps)).
+   - **The reach window of the credit rows.** `FORCED_TASK`, `MAP_SPOT_DELTA`, `QUEST_REWARD`,
+     `STAT_INCREMENT` and `ACHIEVEMENT_EARNED` reach `WORLD`, so a loading peer, and a first joiner
+     past its rows cut, receives a reward or an earn the party gets meanwhile †. An earn sent then
+     precedes the `JOIN_ACHIEVEMENTS` its `CLIENT_READY` brings, and both are parked in wire order,
+     so its reward runs before the bulk sets the bit.
    - **`HOST_FACTION_SET`** is lost in both windows: a late apply would need the peer to report
      the change after `DISGUISE_RESTORE` arms its reporter, not seed it as the joined faction.
    - **A transfer gift (`ITEM_INTENT` `GIVE`) in flight at a level change** is lost: the host
