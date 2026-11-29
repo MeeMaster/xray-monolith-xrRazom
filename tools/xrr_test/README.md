@@ -235,6 +235,9 @@ those tests send the players to, which is the default.
 Every line is flushed immediately, so a crashed run still shows how far it got.
 Saves are per-machine; a test's `save` must exist in the host install.
 
+Test-only console commands exist only under `-xrr_test` / `-xrr_suite` ([COMMANDS.md](COMMANDS.md)), among them:
+- `xrr_test_state` — host: optionally sets an item's ammo/launcher/addons on its record or live object, then broadcasts its `ITEM_STATE` through the normal path.
+
 A test that reads its own log mid-run (`pstor_caps.lua`, `save_load_cut.lua`) must:
 - name the file `xray_<os.getenv("USERNAME")>.log`: `user_name()` can read `player` on a
   peer, while the file keeps the Windows user's name it was opened with;
