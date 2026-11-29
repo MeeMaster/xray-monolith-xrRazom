@@ -27,6 +27,8 @@
 #include "xrServer_Objects_ALife.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "WeaponMagazinedWGrenade.h"
+#include "xrr_entity_release.h"
 #include "xrCore/rt_compressor.h"
 #include <steam/isteamnetworkingsockets.h>
 #include <steam/isteamnetworkingutils.h>
@@ -246,6 +248,21 @@ namespace
         return corrected;
     }
 
+    // The engine's own export into the record, as Process_update applies it each frame:
+    // the row's fresh blob needs the magazines in the live mode's layout, and
+    // XRR_ROW_MODES reads the modes from it. A row can go out before the next export.
+    void export_live_weapon_into_record(CSE_ALifeDynamicObject* se)
+    {
+        if (!se->cast_item_weapon()) return;
+        CGameObject* go = smart_cast<CGameObject*>(xrr_live_object(u16(se->ID)));
+        if (!go || !go->net_Relevant()) return;
+        NET_Packet pkt;
+        pkt.write_start();
+        go->net_Export(pkt);
+        pkt.read_start();
+        se->UPDATE_Read(pkt);
+    }
+
     // CALifeObjectRegistry::save's row, children skipped by its rule. False: no row.
     bool write_subtree(const CALifeSimulator* alife, CSE_ALifeDynamicObject* se, u32 level, RowsBuild& build)
     {
@@ -260,6 +277,7 @@ namespace
             ++build.refresh_unsaved[se->s_name];
             return false;
         }
+        export_live_weapon_into_record(se);   // first: its condition is q8
         if (bake_item_condition(se)) ++build.conditions_rebaked;
         NET_Packet pkt;
         se->Spawn_Write(pkt, TRUE);
@@ -303,6 +321,7 @@ namespace
     {
         xr_vector<u8> kept_data;
         if (strip_client_data) kept_data.swap(se->client_data);
+        export_live_weapon_into_record(se);
         bake_item_condition(se);
         NET_Packet pkt;
         se->Spawn_Write(pkt, TRUE);

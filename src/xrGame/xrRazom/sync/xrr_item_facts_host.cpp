@@ -28,6 +28,7 @@
 #include "xrr_world_rows.h"
 #include "attachment_owner.h"
 #include "ai/stalker/ai_stalker.h"
+#include "WeaponMagazinedWGrenade.h"
 
 // The g_pGameLevel test is the level-unload guard: facts for the departing
 // level's ids would land on peers after their new-level spawn.
@@ -201,17 +202,30 @@ bool xrr_item_is_fixed(u16 id)
     return true;
 }
 
+// The object's default is the last mode, the record's 0, so only a live weapon states one:
+// a copy of an item never online here keeps the default, as this machine's own does.
+static bool weapon_off_default_modes(CObject* obj)
+{
+    CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(obj);
+    if (!mag) return false;
+    if (mag->HasFireModes() && u32(mag->GetFireModeIndex()) + 1 != mag->GetFireModesCount())
+        return true;
+    const CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(obj);
+    return glw && glw->GetGrenadeLauncherMode();
+}
+
 u8 xrr_creation_row_flags(u16 id)
 {
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(id) : nullptr;
     if (!obj) return 0;
     CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
     if (!itm) return 0;
+    const u8 modes = weapon_off_default_modes(obj) ? XRR_ROW_MODES : 0;
     CObject* parent = obj->H_Parent();
     if (!parent)
-        return xrr_item_is_fixed(id) ? XRR_ROW_FIXED : 0;
+        return u8(modes | (xrr_item_is_fixed(id) ? XRR_ROW_FIXED : 0));
     const CAttachmentOwner* owner = smart_cast<const CAttachmentOwner*>(parent);
-    return (owner && smart_cast<CAI_Stalker*>(parent) && owner->attached(itm)) ? XRR_ROW_ATTACHED : 0;
+    return u8(modes | ((owner && smart_cast<CAI_Stalker*>(parent) && owner->attached(itm)) ? XRR_ROW_ATTACHED : 0));
 }
 
 // Wire writers
@@ -543,6 +557,56 @@ void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn)
     XrrHost* host = xrr_host();
     if (!host) return;
     host_broadcast_item_state(*host, item_id, field_mask, exclude_conn);
+}
+
+void xrr_test_state_cmd(pcstr args)
+{
+    static const struct { pcstr name; u16 bit; } fields[] = {
+        { "condition", INV_F_CONDITION }, { "count", INV_F_COUNT }, { "ammo", INV_F_AMMO_ELAPSED },
+        { "ammo_type", INV_F_AMMO_TYPE }, { "addons", INV_F_ADDON_STATE }, { "uses", INV_F_REMAINING_USES },
+        { "upgrades", INV_F_UPGRADES }, { "gl", INV_F_GL_GRENADES },
+    };
+    string512 text = "";
+    if (args) xr_strcpy(text, args);
+    char* token = strtok(text, " ");
+    CSE_Abstract* se = token ? xrr_server_entity(u16(atoi(token))) : nullptr;
+    if (!xrr_host() || !se || !se->cast_inventory_item())
+    {
+        Msg("![xrRazom][test] xrr_test_state <item id> [field ...] [set_ammo=N] [set_gl=N] [set_gl_type=N] "
+            "[set_addons=N]: needs a hosted session and an item");
+        return;
+    }
+    const u16 id = u16(se->ID);
+    CObject* obj = Level().Objects.net_Find(id);
+    CInventoryItem* itm = (obj && !obj->getDestroy()) ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    XrrItemSnapshot snap = xrr_item_snapshot_of_se(se, /*with_se_data=*/false);
+    u16 mask = 0;
+    snap.stated_mask = 0;
+    int gl_count = snap.gl_grenades & 0x3F, gl_type = snap.gl_grenades >> 6, value = 0;
+    while ((token = strtok(nullptr, " ")) != nullptr)
+    {
+        if (sscanf(token, "set_ammo=%d", &value) == 1)
+        { snap.ammo_elapsed = u16(value); snap.stated_mask |= INV_F_AMMO_ELAPSED; }
+        else if (sscanf(token, "set_gl=%d", &value) == 1)      { gl_count = value; snap.stated_mask |= INV_F_GL_GRENADES; }
+        else if (sscanf(token, "set_gl_type=%d", &value) == 1) { gl_type = value; snap.stated_mask |= INV_F_GL_GRENADES; }
+        else if (sscanf(token, "set_addons=%d", &value) == 1)
+        { snap.addon_state = u8(value); snap.stated_mask |= INV_F_ADDON_STATE; }
+        else
+            for (const auto& field : fields)
+                if (!xr_strcmp(token, field.name)) mask |= field.bit;
+    }
+    if (!mask)
+        for (const auto& field : fields) mask |= field.bit;
+    // The real record write and live apply, so a test exercises the encode.
+    const bool set = snap.stated_mask != 0;
+    if (set)
+    {
+        snap.gl_grenades = gl_type >= 0 && gl_type < 4 ? u8((gl_type << 6) | (gl_count & 0x3F)) : u8(0);
+        xrr_apply_item_refresh(se, itm, snap);
+    }
+    Msg("[xrRazom][test] state id=%u sec=%s mask=0x%04X%s%s", u32(id), se->s_name.c_str(), u32(mask),
+        itm ? " live" : " record", set ? " (set)" : "");
+    xrr_broadcast_item_state(id, mask);
 }
 
 void xrr_forward_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& src,

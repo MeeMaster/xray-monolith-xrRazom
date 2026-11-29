@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_item_snapshot.h"
 #include "xrr_item_se_data.h"
+#include "xrr_world_rows.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Inventory_item.h"
@@ -140,7 +141,8 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm, bool with_se_dat
         glw->GetCanonicalMagazines(prim_count, prim_type, gl_count, gl_type);
         snapshot.ammo_elapsed = prim_count;
         snapshot.ammo_type    = prim_type;
-        snapshot.gl_grenades  = static_cast<u8>(((gl_type & 0x3) << 6) | (gl_count & 0x3F));
+        // As the engine records it: a type past the packed byte's 2 bits reads as empty.
+        snapshot.gl_grenades  = gl_type < 4 ? static_cast<u8>((gl_type << 6) | std::min<u8>(gl_count, 0x3F)) : u8(0);
         snapshot.gl_mode      = glw->GetGrenadeLauncherMode() ? 1 : 0;
     }
 
@@ -189,6 +191,9 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
     // for them and is set back last. Only when something changes: each switch fires
     // the zoom-type callback.
     CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(&go);
+    // With a launcher on the snapshot, its count states the magazine, 0 included.
+    const bool states_gl = glw && (glw->get_GrenadeLauncherStatus() == ALife::eAddonPermanent
+                                   || (addon_state & CSE_ALifeItemWeapon::eWeaponAddonGrenadeLauncher));
     const bool was_gl = glw && glw->GetGrenadeLauncherMode();
     if (was_gl)
     {
@@ -196,7 +201,7 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
         glw->GetCanonicalMagazines(prim_count, prim_type, gl_count, gl_type);
         const u8 want_gl_count = gl_grenades & 0x3F;
         if (prim_count != ammo_elapsed || prim_type != ammo_type
-            || (want_gl_count > 0 && gl_count != want_gl_count)
+            || ((states_gl || want_gl_count > 0) && gl_count != want_gl_count)
             || glw->GetAddonsState() != addon_state)
             glw->SetGrenadeLauncherMode(false);
     }
@@ -220,13 +225,13 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
             mag->SetAmmoElapsed(static_cast<int>(ammo_elapsed));
     }
 
-    // net_Spawn's single-player branch sets iAmmoElapsed2 without filling m_magazine2,
-    // so the GL can't fire; gate on the vector, not the count.
+    // The launcher fires and is captured from m_magazine2, not iAmmoElapsed2, so
+    // gate on the vector, not the count.
     if (glw && fill)
     {
         const u8 gl_count = gl_grenades & 0x3F;
         const u8 gl_type  = gl_grenades >> 6;
-        if (gl_count > 0
+        if ((states_gl || gl_count > 0)
             && gl_type < glw->m_ammoTypes2.size()
             && static_cast<u8>(glw->m_magazine2.size()) != gl_count)
         {
@@ -391,6 +396,70 @@ bool PeerInventoryItem::read_entry(XrrReader& rd)
     return rd.good();
 }
 
+XrrWeaponRecord xrr_read_weapon_record(CSE_Abstract* se)
+{
+    XrrWeaponRecord record;
+    CSE_ALifeItemWeapon* wpn = se ? se->cast_item_weapon() : nullptr;
+    if (!wpn) return record;
+    if (const auto* magazined = smart_cast<CSE_ALifeItemWeaponMagazined*>(se))
+        record.fire_mode = magazined->m_u8CurFireMode;
+    const auto* wgl = smart_cast<CSE_ALifeItemWeaponMagazinedWGL*>(se);
+    record.gl_mode = wgl && wgl->m_bGrenadeMode;
+    if (record.gl_mode)
+    {
+        record.primary_known = false;
+        const u8 count = u8(std::min<u16>(wpn->a_elapsed, 0x3F));
+        record.gl_grenades = wpn->ammo_type < 4 ? u8((wpn->ammo_type << 6) | count) : u8(0);
+        return record;
+    }
+    record.primary_count = wpn->a_elapsed;
+    record.primary_type  = wpn->ammo_type;
+    record.gl_grenades   = wpn->a_elapsed_grenades.pack_to_byte();
+    return record;
+}
+
+void xrr_write_weapon_record_normal_layout(CSE_Abstract* se, u16 primary_count, u8 primary_type, u8 gl_grenades)
+{
+    CSE_ALifeItemWeapon* wpn = se ? se->cast_item_weapon() : nullptr;
+    if (!wpn) return;
+    const XrrWeaponRecord held = xrr_read_weapon_record(se);
+    if (!held.gl_mode && held.primary_count == primary_count && held.primary_type == primary_type
+        && held.gl_grenades == gl_grenades)
+        return;
+    auto* wgl = smart_cast<CSE_ALifeItemWeaponMagazinedWGL*>(se);
+    // An offline copy's blob would restore its older magazines at online (load() only
+    // adds rounds and switches mode); every fact it carried has a home of its own.
+    const auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
+    if (wgl && dyn && !dyn->m_bOnline && !se->client_data.empty())
+    {
+        xrr_world_rows_drop_kept_data(u16(se->ID));
+        se->client_data.clear();
+        Msg("[xrRazom] weapon record id=%u sec=%s: client_data dropped for a newer ammo fact%s",
+            u32(se->ID), se->s_name.c_str(), held.gl_mode ? " (grenade mode, primary unknown)" : "");
+    }
+    wpn->a_elapsed = primary_count;
+    wpn->ammo_type = primary_type;
+    wpn->a_elapsed_grenades.unpack_from_byte(gl_grenades);
+    if (wgl) wgl->m_bGrenadeMode = false;
+}
+
+// An unknown primary (a grenade-mode record) is rewritten only by a fact on the
+// magazines; a launcher fact or removal still wins, since the blob kept would restore a
+// spent grenade or the grenade mode.
+void XrrItemSnapshot::write_weapon_record(CSE_Abstract* se) const
+{
+    CSE_ALifeItemWeapon* wpn = se ? se->cast_item_weapon() : nullptr;
+    if (!wpn) return;
+    const u8 launcher_bit = CSE_ALifeItemWeapon::eWeaponAddonGrenadeLauncher;
+    const bool removes_launcher = (stated_mask & INV_F_ADDON_STATE)
+                               && (wpn->m_addon_flags.get() & launcher_bit) && !(addon_state & launcher_bit);
+    const bool primary_known = xrr_read_weapon_record(se).primary_known;
+    const bool states_magazines = (stated_mask & (INV_F_AMMO_ELAPSED | INV_F_GL_GRENADES))
+                               || (primary_known && (stated_mask & INV_F_AMMO_TYPE)) || removes_launcher;
+    if (states_magazines)
+        xrr_write_weapon_record_normal_layout(se, ammo_elapsed, ammo_type, removes_launcher ? u8(0) : gl_grenades);
+}
+
 void XrrItemSnapshot::bake_into_cse(CSE_Abstract* se) const
 {
     if (!se) return;
@@ -409,12 +478,9 @@ void XrrItemSnapshot::bake_into_cse(CSE_Abstract* se) const
         ammo->a_elapsed = static_cast<u16>(ammo_count);
     else if (CSE_ALifeItemWeapon* wpn = se->cast_item_weapon())
     {
-        wpn->a_elapsed = static_cast<u16>(ammo_elapsed);
-        wpn->ammo_type = ammo_type;
+        write_weapon_record(se);
         wpn->m_addon_flags.assign(addon_state);
         wpn->m_cur_scope = scope_index;
-        // gl_grenades is not baked: net_Spawn sets iAmmoElapsed2 but never fills
-        // m_magazine2, which the capture reads. The deferred apply_to sets it.
     }
 }
 

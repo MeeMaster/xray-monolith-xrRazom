@@ -972,7 +972,7 @@ serialize the same thing, they call one function.
 
 | Kind | Today | Under C1 |
 |---|---|---|
-| Non-creature rows | Every row entry (`write_row_entry`, `sync/xrr_world_rows.cpp`; read by `xrr_host_row_read`) ends in one `u8` of client-only flags (`xrr_creation_row_flags`: `XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`). The cut's rows are the engine's save rows (`CALifeObjectRegistry::get_object` reads them), so `build_cut` appends their nonzero flags as a third section after the se blobs, and `xrr_peer_build_rows` queues those of the ids it kept. `xrr_queue_row_flags` replaces (`xrr_queue_client_flags` is set-and-clear). The peer's flag queue (`client_flags`, `sync/xrr_item_facts_peer.cpp`) keeps its level lifetime (below). A live mirror's binder does not tick on a peer (`CCustomMonster::shedule_Update`), so its own `sr_light` cannot re-make an attach, and `AI_TORCH` in every stalker entry only switches the light (`apply_npc_torch`, `mirror/xrr_mirror_torch.cpp`): the child rows' flags are what restate it | built |
+| Non-creature rows | Every row entry (`write_row_entry`, `sync/xrr_world_rows.cpp`; read by `xrr_host_row_read`) ends in one `u8` of client-only flags (`xrr_creation_row_flags`: `XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`, `XRR_ROW_MODES`; the last's values are the row's record fields, copied into the peer's queue when the row is read). The cut's rows are the engine's save rows (`CALifeObjectRegistry::get_object` reads them), so `build_cut` appends their nonzero flags as a third section after the se blobs, and `xrr_peer_build_rows` queues those of the ids it kept. `xrr_queue_row_flags` replaces (`xrr_queue_client_flags` is set-and-clear). The peer's flag queue (`client_flags`, `sync/xrr_item_facts_peer.cpp`) keeps its level lifetime (below). A live mirror's binder does not tick on a peer (`CCustomMonster::shedule_Update`), so its own `sr_light` cannot re-make an attach, and `AI_TORCH` in every stalker entry only switches the light (`apply_npc_torch`, `mirror/xrr_mirror_torch.cpp`): the child rows' flags are what restate it | built |
 | Creatures | one entry builder for the join bulk and the online edge (`xrr_write_creature_online_entry`, `sync/xrr_online_bulk.cpp`): the creature's rows, then the live-state tail (`PendingMirrorSpawn::write_tail`). A child's row carries its flags in the join bulk (`write_creature_children` with refresh); at the online edge the byte is 0, since the writer runs on the a-life thread before the children have client objects. The root's and squad rows carry 0 | built |
 | Players | the `PLAYER_STATE` join seed and the heartbeat share the full mask | unchanged |
 | Snapshot domains (tasks, stash spots, role and sterrain spots, map marks, companion infos, relations, encyclopedia, info portions, essential pstor) | each has a join writer, sent at one of four points, and separate delta writers. Phase A of `sync_join_all`: tasks, world m_data, role and sterrain spots, then `JOIN_PRE_COMPLETE`. Phase B: stash spots, map marks, achievements, routes, encyclopedia, among the level-state emitters. The actor snapshot sent with `WORLD_CREATE` (`xrr_send_actor_snapshot`, `net/xrr_net_send_level.cpp`): info portions, companion infos, essential pstor. The avatar's spawn (`restore_peer_session_state`): relations | the join's four points stay: they are ordering constraints (Phase A rides join-flow rows ahead of the peer's gate, the actor snapshot lands before the peer's first update and ends with the boot-hold terminator, relations need a live avatar, and `sync_join_all` refuses a peer that is already ready). Deltas stay deltas, with the rule that a delta's apply function is the snapshot entry's apply function, so a rebuild cannot land differently from the live stream |
@@ -1653,6 +1653,28 @@ No dependency. Three steps; creatures already come online from their rows.
    peer: it is empty for almost every offline copy and its format is the whole `save()` chain
    plus a mod-defined binder tail. Gate per kind:
    a fact applied to an offline copy is identical after the copy's online.
+   Built, not run in-game †, with the blob still kept: GL rounds reach the record
+   (`bake_into_cse`, `xrr_apply_item_refresh` and the link bake write `a_elapsed_grenades`); the
+   engine half is its own commit. Remaining uses, and a plain item's condition, go into the
+   `bind_item` / `item_device` tables for a copy with no client object (`xrr_item_saved_set`,
+   one call per fact; uses as a single-key store, condition only over an existing entry), and the
+   uses rider states a live item's uses too; a launcher count is a statement, 0 included, for a
+   snapshot with a launcher. A non-modular weapon's scope index is in the record (attach and
+   detach write it), and an engine fix makes `CWeapon::net_Spawn` read it for every weapon. Fire mode and launcher mode ride rows as the client-only
+   flag `XRR_ROW_MODES`, set by the host only for a live weapon off its defaults, with the values in
+   the row's record fields (baked from the live object at row write, copied into the peer's queue at
+   row read, applied after online); a mode delta on a host-live weapon is not carried. A launcher weapon's record has two layouts, picked by its
+   grenade-mode flag; every co-op read and write goes through one decode and one encode
+   (`xrr_read_weapon_record`, `xrr_write_weapon_record_normal_layout`; a live weapon's row instead
+   takes the engine's own export, `export_live_weapon_into_record`), which writes the normal-mode layout and
+   clears the flag; a newer launcher fact on an offline copy drops that copy's blob.
+   Test-only console hook, registered only under `-xrr_test` / `-xrr_suite`: `xrr_test_state <id>
+   [field ...] [set_ammo=N] [set_gl=N] [set_gl_type=N] [set_addons=N]` on the host
+   (`xrr_test_state_cmd`, `sync/xrr_item_facts_host.cpp`) writes the named values through
+   `xrr_apply_item_refresh` (the record's encode, and the live object if there is one), then sends
+   the item's `ITEM_STATE` through `xrr_broadcast_item_state`; fields `condition`, `count`, `ammo`,
+   `ammo_type`, `addons`, `uses`, `upgrades`, `gl`, none named = all of them. The primary's rounds of a weapon
+   offline in grenade mode have no record home.
 
 **E — Requests. Step 1 built, except the trade money; not run in-game †.** Needs B's built half.
 The item ops are settled (A2): a take, a gift and a drop

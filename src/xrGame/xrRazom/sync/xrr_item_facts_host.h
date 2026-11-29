@@ -46,6 +46,10 @@ void xrr_on_container_item_arrived(u16 container_id, u16 item_id);
 
 void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn = 0);
 
+// Test-only console hook (xrr_test_state): optionally sets an item's magazines here,
+// then broadcasts its ITEM_STATE through the normal path.
+void xrr_test_state_cmd(pcstr args);
+
 // An intent named an item the host does not hold where the sender thinks: the sender
 // alone gets the item's truth, a MOVE to where it is or a RETIRE of its copy. True
 // when that MOVE puts the item back in the sender's own inventory.

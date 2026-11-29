@@ -233,6 +233,24 @@ function xrr_item_saved_condition(id)
     return binder_entry(state, "device_condition", item_device.dev_condition, id)
 end
 
+-- A condition entry exists only once a binder ran here, and it would undo the record.
+local function overwrite_entry(list, id, value)
+    if list and list[id] ~= nil then list[id] = value end
+end
+
+-- One fact for a copy with no client object; nil = not in the fact. Uses have no
+-- record home, so their entry is written, as the rider's apply would.
+function xrr_item_saved_set(id, uses, condition)
+    local state = alife_storage_manager.get_state()
+    if uses then store(state, by_key("item_remaining_uses"), id, uses) end
+    if condition then
+        overwrite_entry(state.item_condition, id, condition)
+        overwrite_entry(bind_item.item_condition, id, condition)
+        overwrite_entry(state.device_condition, id, condition)
+        overwrite_entry(item_device.dev_condition, id, condition)
+    end
+end
+
 -- Ids recycle and the mods prune their tables here directly, bypassing every
 -- setter: a stale signature would silently suppress the next voice.
 function server_entity_on_unregister(se_obj)
@@ -249,10 +267,14 @@ local function reset()
     warned = {}
 end
 
--- Offline only: a live item's uses belong to the engine channel, and the table lags it.
-local function offline_remaining_uses(id, stored)
-    if level.present() and level.object_by_id(id) then return nil end
-    return stored
+-- Read off a live item, which the table lags. The actor's own items are left to
+-- INV_F_REMAINING_USES: stated here, every bite would also voice an SE_DATA mutate.
+local function remaining_uses_of(id, stored)
+    local obj = level.present() and level.object_by_id(id)
+    if not obj then return stored end
+    local parent = obj:parent()
+    if (parent and parent:id() == AC_ID) or not IsItem("multiuse", nil, obj) then return nil end
+    return obj:get_remaining_uses()
 end
 
 -- A cut's riders land after the binder's first update, which then never restores them.
@@ -267,7 +289,7 @@ end
 -- Gated because a key declared for an absent mod taxes every item blob.
 local function declare_builtins()
     -- Vanilla bind_item: remaining uses have no CSE home, and the row blob is lost offline.
-    declare("item_remaining_uses", { apply = apply_remaining_uses, get = offline_remaining_uses })
+    declare("item_remaining_uses", { apply = apply_remaining_uses, get = remaining_uses_of })
     if item_exo_device then declare("exo_devices") end                -- Powered Exos: power + PSU
     if z_mark_switch   then declare("mark_switch_current_marks") end  -- Mark Switch / 3DSS: reticle
     -- 3DSS 5.x: an installed canted sight exists only as this entry.
@@ -296,3 +318,4 @@ _G.xrr_item_mdata_apply         = xrr_item_mdata_apply
 _G.xrr_item_mdata_ready         = xrr_item_mdata_ready
 _G.xrr_item_mdata_ensure_tables = xrr_item_mdata_ensure_tables
 _G.xrr_item_saved_condition     = xrr_item_saved_condition
+_G.xrr_item_saved_set           = xrr_item_saved_set

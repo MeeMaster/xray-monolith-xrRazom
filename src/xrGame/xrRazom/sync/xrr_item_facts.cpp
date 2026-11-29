@@ -88,6 +88,16 @@ void XrrItemPlacement::read(XrrReader& rd)
     gvid    = rd.r_u16();
 }
 
+// Weapons, outfits and helmets refresh the CSE through their UPDATE packet. bind_item
+// keeps uses, not condition, for a multi-use item.
+static bool condition_kept_by_binder(CSE_Abstract* se)
+{
+    return !se->cast_item_weapon() && !smart_cast<CSE_ALifeItemCustomOutfit*>(se)
+        && !smart_cast<CSE_ALifeItemHelmet*>(se)
+        && READ_IF_EXISTS(pSettings, r_bool, se->s_name, "use_condition", FALSE)
+        && READ_IF_EXISTS(pSettings, r_u8, se->s_name, "max_uses", 1) < 2;
+}
+
 float xrr_item_condition_of_se(CSE_Abstract* se, bool* from_table)
 {
     if (from_table) *from_table = false;
@@ -96,14 +106,8 @@ float xrr_item_condition_of_se(CSE_Abstract* se, bool* from_table)
     if (CInventoryItem* itm = smart_cast<CInventoryItem*>(xrr_live_object(se->ID)))
         return itm->GetCondition();
 
-    // Weapons, outfits and helmets refresh the CSE through their UPDATE packet. A
-    // peer's CSE is host-fed; its own table is a local cache. bind_item keeps uses,
-    // not condition, for a multi-use item.
-    if (xrr_is_peer_session()
-        || se->cast_item_weapon() || smart_cast<CSE_ALifeItemCustomOutfit*>(se)
-        || smart_cast<CSE_ALifeItemHelmet*>(se)
-        || !READ_IF_EXISTS(pSettings, r_bool, se->s_name, "use_condition", FALSE)
-        || READ_IF_EXISTS(pSettings, r_u8, se->s_name, "max_uses", 1) >= 2)
+    // A peer's CSE is host-fed; its own table is a local cache.
+    if (xrr_is_peer_session() || !condition_kept_by_binder(se))
         return ii->m_fCondition;
 
     lua_State* L = ai().script_engine().lua();
@@ -116,6 +120,19 @@ float xrr_item_condition_of_se(CSE_Abstract* se, bool* from_table)
     lua_pop(L, 1);
     if (from_table) *from_table = found;
     return condition;
+}
+
+void xrr_item_write_binder_tables(CSE_Abstract* se, u16 field_mask, const XrrItemSnapshot& snap)
+{
+    const bool uses      = (field_mask & INV_F_REMAINING_USES) && snap.remaining_uses > 0;
+    const bool condition = (field_mask & INV_F_CONDITION) && condition_kept_by_binder(se);
+    if (!uses && !condition) return;
+
+    lua_State* L = ai().script_engine().lua();
+    lua_pushnumber(L, se->ID);
+    if (uses) lua_pushnumber(L, snap.remaining_uses); else lua_pushnil(L);
+    if (condition) lua_pushnumber(L, snap.condition); else lua_pushnil(L);
+    xrr_lua_call_safe(L, "xrr_item_saved_set", 3);
 }
 
 XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data)
@@ -137,11 +154,16 @@ XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data)
     }
     if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(se))
     {
-        snapshot.ammo_elapsed = wpn->a_elapsed;
-        snapshot.ammo_type    = wpn->ammo_type;
+        // An unknown primary is stated as empty: the snapshot has no "unknown" count.
+        const XrrWeaponRecord record = xrr_read_weapon_record(se);
+        snapshot.ammo_elapsed = record.primary_count;
+        snapshot.ammo_type    = record.primary_type;
         snapshot.addon_state  = static_cast<u8>(wpn->m_addon_flags.get());
         snapshot.scope_index  = wpn->m_cur_scope;
-        snapshot.gl_grenades  = wpn->a_elapsed_grenades.pack_to_byte();
+        snapshot.gl_grenades  = record.gl_grenades;
+        // Online, the engine keeps grenade mode only through a blob.
+        if (record.gl_mode)
+            snapshot.gl_mode = se->client_data.empty() ? 0 : 1;
     }
     else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))
     {

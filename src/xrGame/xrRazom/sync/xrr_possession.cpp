@@ -62,8 +62,7 @@ void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
         ammo->a_elapsed = static_cast<u16>(snap.ammo_count);
     else if (CSE_ALifeItemWeapon* wpn = se->cast_item_weapon())
     {
-        wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
-        wpn->ammo_type = snap.ammo_type;
+        snap.write_weapon_record(se);
         wpn->m_addon_flags.assign(snap.addon_state);
         wpn->m_cur_scope = snap.scope_index;
     }
@@ -1802,7 +1801,9 @@ bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& 
     XrrItemSnapshot snap = itm ? XrrItemSnapshot::from_item(itm, /*with_se_data=*/false)
                                : xrr_item_snapshot_of_se(se, /*with_se_data=*/false);
     xrr_merge_inv_fields(field_mask, diff, snap);
+    snap.stated_mask = field_mask;
     xrr_apply_item_refresh(se, itm, snap);
+    if (!itm) xrr_item_write_binder_tables(se, field_mask, snap);
     // A queued props entry drains later and would undo this state; the CSE holds no
     // client-only field (attached among them).
     xrr_merge_pending_item_props(item_id, field_mask, diff);

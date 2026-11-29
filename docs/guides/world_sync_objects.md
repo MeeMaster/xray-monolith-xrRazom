@@ -80,7 +80,7 @@ u32 n_flag, n_flag × (u16 id, u8 flags)                                      �
 
 The rows are vanilla's save rows (read by `CALifeObjectRegistry::get_object`), which have no room for
 client-only state, so a row's flags (`XRR_ROW_*`, [wire](#wire)) ride the third section. Creature
-subtrees are filtered out of the cut, so in practice it carries `XRR_ROW_FIXED` only.
+subtrees are filtered out of the cut, so in practice it carries `XRR_ROW_FIXED` and `XRR_ROW_MODES`.
 
 The sidecar is `m_data.se_object[id]` for every written row that has one (all.spawn statics included),
 plus an item's declared m_data riders (`xrr_capture_item_se_blob`).
@@ -249,7 +249,9 @@ twice.
 the rows. A row (`xrr_host_row_read`, the same entry as creature and squad rows) is `u16 id`, the two packets,
 the se blob field and one `u8` of client-only flags:
 - `XRR_ROW_FIXED`: a ground item with every physics element `Fix()`-ed (a mod pin);
-- `XRR_ROW_ATTACHED`: a stalker's bone-attached prop (a head torch).
+- `XRR_ROW_ATTACHED`: a stalker's bone-attached prop (a head torch);
+- `XRR_ROW_MODES`: a live weapon off its default fire mode or in grenade mode; the modes themselves
+  are the row's record fields ([item_sync.md](item_sync.md#fire-mode-and-launcher-mode)).
 
 ### Peer
 
@@ -613,10 +615,12 @@ another section, it sends `ITEM_REMOVE RETIRE`. If the host has the same section
 `ITEM_MOVE` to where the host has it. A contended take stays silent: the winner's broadcast move already
 converges the loser.
 
-**Client-only flags.** `fixed` and `attached` cannot live in a CSE. They go to one per-id queue on the
+**Client-only flags.** `fixed` and `attached` cannot live in a CSE, and a weapon's modes live in
+record fields `net_Spawn` never reads. They go to one per-id queue on the
 peer (`xrr_queue_client_flags`), fed by the cut's flags section (`xrr_peer_build_rows`, for the ids it
-kept), by creation rows, by a creature's child rows, and by `ITEM_STATE`, which applies them once the
-copy is online; each applied attach logs `client flags: id=… sec=… attach to … -> attached=0|1`. The queue is section-fingerprinted, and its deadline is 600 online frames
+kept), by creation rows, by a creature's child rows, and by `ITEM_STATE` (attach only), which applies them once the
+copy is online; each applied attach logs `client flags: id=… sec=… attach to … -> attached=0|1`, and
+modes that changed the object log `client flags: id=… sec=… modes fire=… gl=… -> fire=… gl=…`. The queue is section-fingerprinted, and its deadline is 600 online frames
 (`CLIENT_FLAGS_WAIT_FRAMES`). The pin is a host fact: `cphysics_shell_scripted::freeze` / `unfreeze`
 (`physics_shell_scripted.cpp`) call `xrr_on_item_shell_frozen`, which sends `ITEM_STATE` `FIXED` for a
 ground item on the world channel. The peer pins on the first tick with a shell, an offline copy takes

@@ -9,6 +9,7 @@
 #include "../net/xrr_phase.h"
 #include "../net/xrr_transport.h"
 #include "../player/xrr_player_sync.h"
+#include "../sync/xrr_item_facts_host.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_world_objects.h"
@@ -131,6 +132,14 @@ public:
     virtual void Save(IWriter*) {}
 };
 
+class CCC_XrrTestState : public IConsole_Command
+{
+public:
+    CCC_XrrTestState(LPCSTR name) : IConsole_Command(name) {};
+    virtual void Execute(LPCSTR args) { xrr_test_state_cmd(args); }
+    virtual void Save(IWriter*) {}
+};
+
 class CCC_XrrPlayerName : public CCC_String
 {
 public:
@@ -217,5 +226,6 @@ void xrr_register_console_commands()
         CMD1(CCC_XrrTestHoldDispatch, "xrr_test_hold_dispatch");
         CMD1(CCC_XrrTestFailSend, "xrr_test_fail_send");
         CMD1(CCC_XrrTestHoldClientReady, "xrr_test_hold_client_ready");
+        CMD1(CCC_XrrTestState, "xrr_test_state");
     }
 }

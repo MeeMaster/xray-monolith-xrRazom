@@ -861,6 +861,7 @@ static bool host_bake_item(u16 item_id, u16 field, float condition, u16 ammo_cou
     XrrItemSnapshot snap = xrr_item_snapshot_of_se(se, /*with_se_data=*/false);
     if (field == INV_F_CONDITION) snap.condition  = condition;
     else                          snap.ammo_count = ammo_count;
+    snap.stated_mask = field;
     xrr_apply_item_refresh(se, itm, snap);
     if (itm)
         xrr_broadcast_item_state(item_id, field);

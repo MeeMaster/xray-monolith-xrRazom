@@ -1,7 +1,8 @@
 # Items: what still travels outside the engine's row
 
-Status: proposed. Nothing built. Everything below is from reading code; **†** marks a claim that
-needs a run.
+Status: decisions 1–3 stand; the D3 record writes are built, not run in-game (see
+[The two record fields D3 needs](#the-two-record-fields-d3-needs)). Everything below is from reading
+code; **†** marks a claim that needs a run.
 
 Fits under [xrr_network_architecture.md](../architecture/xrr_network_architecture.md), rule C3 and
 migration step D3 ("each fact kind writes its record, `ITEM_STATE` first, with remaining uses and GL
@@ -90,8 +91,8 @@ record field is fixed by writing an existing field (below), not by adding one.
 
 | Field | State today | Fix |
 |---|---|---|
-| Loaded GL grenades | `CSE_ALifeItemWeapon::a_elapsed_grenades` exists and is saved, but only multiplayer code writes it. The live count rides `client_data` | The live weapon writes it into its server entity on launcher fire and reload, as `CWeapon::sync_cur_scope_to_server` does for the scope index. One unguarded edit in `WeaponMagazinedWGrenade.cpp`; needs the relaxed engine rule |
-| Eatable remaining uses | No server-entity field. Only `client_data` holds it | Open, see below |
+| Loaded GL grenades | `CSE_ALifeItemWeapon::a_elapsed_grenades` exists and is saved; single player never wrote it, and the live count rode `client_data` | Engine: `CWeaponMagazinedWGrenade::net_Export` writes the canonical launcher magazine, `net_Spawn` refills `m_magazine2` from it (an engine fix of its own). xrRazom: `bake_into_cse`, `xrr_apply_item_refresh` and the link bake write the snapshot's `gl_grenades` into it, so a fact reaches an offline copy's record. Built, not run † |
+| Eatable remaining uses | No server-entity field. `client_data` and vanilla's Lua table `bind_item.item_uses` (m_data `item_remaining_uses`) hold it | Vanilla's own home, the table, see below. Built, not run † |
 
 **Remaining uses has no record field, and decision 3 rules out adding one.** Two ways to give D3 its
 "fact applied to an offline copy" behaviour:
@@ -106,9 +107,23 @@ record field is fixed by writing an existing field (below), not by adding one.
 
 Recommendation: the rider. One field does not justify parsing `client_data` by offset.
 
+Built that way, with no park †: the table is vanilla's record for uses, since `bind_item` restores
+it at every first update over `client_data`. A fact for a copy with no client object writes that one
+entry (`xrr_item_write_binder_tables` → `xrr_item_saved_set`), and the rider's `get` states a live
+item's uses off the object, so rows carry them for an item live on the host too (an item in the
+local actor's inventory is left to `INV_F_REMAINING_USES`). The same setter keeps an existing stale
+`bind_item.item_condition` / `item_device.dev_condition` entry in step with a condition fact, which
+would otherwise undo the record write ([item_sync.md](../../guides/item_sync.md#the-snapshot)).
+Zero uses still cannot be stated.
+
 A related defect, same source: with a weapon in grenade mode the per-frame export puts the
-launcher's count into `a_elapsed`, and `xrr_item_snapshot_of_se` reads that as the primary magazine
-when the item has no live object. †
+launcher's rounds into `a_elapsed`, so the record has two layouts selected by its grenade-mode flag.
+Built †: one decode (`xrr_read_weapon_record`) and one encode (`xrr_write_weapon_record_normal_layout`) serve
+every co-op reader and writer except a live weapon's row, which takes the engine's own export so it
+matches the row's fresh blob; the encode writes the normal-mode layout and clears the flag, and a
+newer launcher fact on an offline copy drops its blob, whose older magazines and mode would
+otherwise come back at online. The mode is applied on the live object after online ([item_sync.md](../../guides/item_sync.md#ammo-and-the-grenade-launcher)). The
+primary of a weapon offline in grenade mode stays unrecorded (Known gaps there).
 
 ## What is still a second format
 
@@ -147,7 +162,9 @@ zero).
 Fire mode and GL mode are per-item facts with no carrier except `PLAYER_EQUIPPED` and the weapon
 edge. With decision 1 standing, they become two `ITEM_STATE` fields. The snapshot already holds
 both; only the mask bits and the codec lines are new. No engine hook exists for either; the equip
-sample already notices a change on the weapon in hand and is the trigger.
+sample already notices a change on the weapon in hand and is the trigger. Not built. Rows carry both
+already, as the client-only row flag `XRR_ROW_MODES` with the values in the row's record fields
+([item_sync.md](../../guides/item_sync.md#fire-mode-and-launcher-mode)) †.
 
 ## Checks
 
