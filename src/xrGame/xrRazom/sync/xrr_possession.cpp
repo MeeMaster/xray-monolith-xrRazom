@@ -750,16 +750,17 @@ namespace
 void xrr_describe_id_occupant(u16 id, char* out, size_t cap)
 {
     const CALifeSimulator* alife = ai().get_alife();
-    CSE_Abstract* occ = alife ? alife->objects().object(id, true) : nullptr;
+    const bool registered = alife && alife->objects().object(id, true);
+    CSE_Abstract* occ = xrr_server_entity(id);
     if (!occ)
     {
         xr_strcpy(out, cap, "reserved, NO entity (runtime mint or lease pool)");
         return;
     }
-    xr_sprintf(out, cap, "%s spawn_id=%d parent=%u",
+    xr_sprintf(out, cap, "%s spawn_id=%d parent=%u%s",
                occ->s_name.c_str(),
                occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
-               occ->ID_Parent);
+               occ->ID_Parent, registered ? "" : " (unregistered)");
 }
 
 void xrr_note_possession_contended(const char* channel, u16 item_id, pcstr section,

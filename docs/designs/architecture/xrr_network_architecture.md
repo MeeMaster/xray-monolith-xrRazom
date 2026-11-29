@@ -2212,7 +2212,9 @@ the record fields (track D) and the order of the steps (§6). What is left:
 10. **Gear ids taken at a held `CLIENT_READY`, cause not determined.** Under
     `xrr_test_hold_client_ready`, the release of the held `CLIENT_READY` logged eight host lines
     `[possess] gear id N (bolt/bolt_bullet) already taken at CLIENT_READY — occupant reserved, NO entity`
-    (`retake_recorded_gear_ids`, `sync/xrr_possession.cpp`, which logs at most eight).
+    (`retake_recorded_gear_ids`, `sync/xrr_possession.cpp`, which logs at most eight). "NO entity"
+    came from a lookup in the a-life registry alone; `xrr_describe_id_occupant` falls back to the
+    server's entity list, so an unregistered occupant (a bolt) is named and marked `(unregistered)` †.
 11. **A live connection whose GNS send buffer fills — open, read in the code, not run** †. Once its queued bytes pass
     `XRR_NET_SEND_BUFFER_BYTES` (`net/xrr_net_sockets.h`), every reliable send to it is refused with
     `k_EResultLimitExceeded` and lost with no repair, while the connection stays open and listed.
