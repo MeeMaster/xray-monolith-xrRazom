@@ -1,7 +1,7 @@
 # Engine bridge cleanup: `core/xrr_engine_bridge.h`
 
-**Status: in progress †; [Decisions](#decisions) says what is built and what is deferred.** A table-first
-audit of the one header engine files include (one row per bridge function: kind, engine call sites, what
+**Status: built and confirmed in-game; [Decisions](#decisions) says what was built and the one decision
+left open.** A table-first audit of the one header engine files include (one row per bridge function: kind, engine call sites, what
 gates it, what shares its site, whether it runs in a solo game), and the units that follow from it.
 Tracked as issue 119.
 
@@ -855,7 +855,7 @@ These override the sections above where they differ.
   be equal to the bridge's line. The headers that do this are listed in
   [the engine boundary](../../guides/code_architecture.md#the-engine-boundary).
 
-**Built †** (type-checked with `check-cpp.ps1`; not linked, not run): A0, M1-M11, D1, O1, I1, and the
-console unit, the cut. **Open:** a `-Force` build with a `base_pass` run; by eye, the HUD overlays and
-nameplates, the Bar arena walk-in with a peer, `xrr_*` console commands and settings surviving a
-restart, and an actor info portion given on the host reaching a peer.
+**Built:** A0, M1-M11, D1, O1, I1, the console unit and the cut. One `-Force` build and a `base_pass` run
+showed no failure from this work. Confirmed by eye: the HUD overlays and nameplates, the Bar arena
+walk-in with a peer, `xrr_*` console commands and settings surviving a restart, and an actor info
+portion given on the host reaching a peer. **Open:** only the lift decision (T4 above).
