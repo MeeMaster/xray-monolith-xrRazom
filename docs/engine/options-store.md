@@ -51,7 +51,8 @@ So:
 - `options_builder.check` (`gamedata/scripts/options_builder.script`) sets `def = args.def or false`,
   so every checkbox it builds carries a `def`. Write such a row by hand:
   `{ id = …, type = "check", val = 1, cmd = …, curr = { get_console_cmd, 1, cmd } }`.
-- `options_builder.input` and `track` add no `def`, but no builder adds a `curr` either: pass one, or
+- `options_builder.list` (so `list_bool` and `list_enum`) adds a `curr` and no `def`: a ready single-store
+  row. `input` and `track` add no `def`, but no `curr` either: pass one, or
   the row also lands in `axr_options.ltx` on Apply. `track` reads its range from the console variable
   (`get_variable_bounds`), so the range is declared once, in C++.
 - With no `def` the Default button cannot restore anything on that row. It only drops a pending edit
@@ -74,10 +75,13 @@ name; numeric settings are plain `CCC_Integer`. The page is `modxml_xrr_options.
 check rows by hand, as above.
 
 **Vanilla: `user.ltx` is replayed once, in `Startup()`.** `execUserScript()` (`x_ray.cpp`) runs the
-saved console commands before any game singleton exists. Two consequences:
+saved console commands before any game singleton exists, with one exception: on a Steam `+connect` cold
+start `xrr_steam_init` (`net/xrr_steam.cpp`, from `InitEngine`) constructs `XrrNetManager` first, with
+compiled defaults. Two consequences:
 1. If C++ keeps a copy of a setting in its own variable, that copy holds its compile-time value until
-   the owning subsystem reads the console variable. Do that in the subsystem's constructor; on a fresh
-   install there is no `user.ltx` line to replay at all.
+   the owning subsystem reads the console variable. Do that in the subsystem's constructor (on a fresh
+   install there is no `user.ltx` line to replay at all) and in the variable's change hook, which covers
+   the cold start.
 2. `cfg_save` writes every registered variable. Run before the replay, it writes compiled defaults
    over the player's settings. Never save before it.
 
@@ -102,17 +106,19 @@ rows). Locking a panel whose values the host owns takes three steps inside a `Re
 Only `_Track` and the captured `_Check` hold anything: nothing fills `_List`, `_Input` or `_Radio`, so a
 locked panel's lists, inputs and radios stay enabled.
 
-**Vanilla: `axr_main.config` is `gamedata\configs\axr_options.ltx`, behind a per-instance cache.**
-`ini_file_ex` (`_g.script`) caches every `r_value` / `w_value` per instance (`self.cache[s.."&"..k]`).
-A wrap of the instance's methods sits above that cache. `ui_mcm.get` asserts while dxml gathers and
-writes a missing key's default back to the store; `ui_options.get` does neither.
+**Vanilla (modded exes): `axr_main.config` is `gamedata\configs\axr_options.ltx`, read uncached.** Base
+1.5.3's `ini_file_ex` (`_g.script`) caches every `r_value` / `w_value` per instance; the companion
+`_g_patches.script` replaces both methods with uncached ones and `_G.ini_file_ex` with a class that has no
+cache. Both `ui_mcm.get` and `ui_options.get` write a missing key's default back to the store (`ui_options.get`
+only for a row with no `cmd`); only `ui_mcm.get` asserts while dxml gathers.
 
-**Vanilla: `init_opt_coder` cannot be re-run, so a page is appended without it.** It addresses vanilla
+**Vanilla: `init_opt_coder` is not safe to re-run, so a page is appended without it.** It addresses vanilla
 subtrees by hard-coded index (`options[5].gr[3]…`, `options[2].gr[3]`) and appends another
 `playlist_name_*` set on each run. A page is therefore added with `table.insert(ui_options.options, …)`
-inside an `init_opt_base` wrap (`modxml_xrr_options.script` `on_xml_read`). `ui_options.get` cannot
-read such a page's rows, since its missing-key fallback needs `init_opt_coder`'s index: read the
-console variable instead.
+inside an `init_opt_base` wrap (`modxml_xrr_options.script` `on_xml_read`). Modded Exes re-runs it anyway
+after inserting its monitor or weather row (`ui_options_modded_exes.script`). It loads after the `modxml_*`
+scripts (`dxml_core.script`), so our page's rows are indexed and `ui_options.get` can read them †; the
+radio page should then show two `playlist_name_*` sets †. Read the console variable, which depends on none of this.
 
 **Vanilla: an option's text keys come from its path.** The caption is `ui_mm_<path, / → _>` and the
 description `…_desc`; `hint` overrides the caption key only, because `UIOptions:Update` builds the

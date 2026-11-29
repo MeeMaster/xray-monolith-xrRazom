@@ -173,8 +173,8 @@ void xrr_on_level_objects_removed()
 
 XrrNetManager::XrrNetManager()
 {
-    // execUserScript has already restored g_xrr_player_name from user.ltx.
-    // Never the Steam persona.
+    // Never the Steam persona. A Steam +connect cold start constructs this before
+    // the user.ltx replay, whose change hooks then push the saved values.
     set_nickname(g_xrr_player_name);
     Msg("[xrRazom] self_id=%llu nickname=%s mode=%d",
         m_link.lan_id(), m_nickname.c_str(), (int)xrr::transport::mode());

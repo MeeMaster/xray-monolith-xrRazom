@@ -26,7 +26,7 @@ namespace {
 
 void apply_map_spots()
 {
-    // No manager during the user.ltx replay; its constructor seeds m_show_marks.
+    // Without a manager yet, its constructor seeds m_show_marks.
     if (XrrNetManager* mgr = XrrNetManager::get())
         mgr->set_draw_player_marks(xrr_setting(XRR_SET_SHOW_MARKS));
 }

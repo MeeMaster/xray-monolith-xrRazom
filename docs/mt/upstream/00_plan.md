@@ -107,7 +107,7 @@ then carries upstream's changelog for the release doc.
    camera was this kind.
 8. **Frame-core placement**, when the release touches `device.cpp`, `EngineThreading.cpp`,
    `xr_object_list.cpp` or `CustomMonster.cpp`. Check that `xrr_tick` is still called only from
-   `CActor::UpdateCL`, and that `dispatch_pending` is still unreachable from
+   `CActor::UpdateCL` and `CXrrPeerAvatar::UpdateCL`, and that `dispatch_pending` is still unreachable from
    `Sheduler.UpdateDeferred`. Check that nothing of ours runs on a worker beyond the table in
    [threads-timing.md](../../engine/threads-timing.md#xrrazom-code-on-worker-threads).
 9. **Changed virtual signatures:** grep `src/xrGame/xrRazom/` for overrides. A stale override

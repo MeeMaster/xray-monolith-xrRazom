@@ -28,10 +28,11 @@ Where files live: `xrDebug_macros.h`, `net_utils.h` and `blackbox/` are in `src/
 `s_hold_was_valid` in `sync/xrr_wounded.cpp`, to `false`. It kept the one `= true` store. A plain
 `cl /O2` of the same file keeps every read, so the fold happens at link time; the reason was not
 found. The readers vanished from the exe: the engine input gates, the teardown, and helpers only
-reachable through them (`view_stop`, `hold_target_in_reach`). The flag is now `volatile`, and the
-next exe, a forced full rebuild, has every read back. Which of the two fixed it is not known: an
+reachable through them (`xrr_wounded_view_stop`, `hold_target_in_reach`). Making the flag `volatile` and
+forcing a full rebuild brought every read back. Which of the two fixed it is not known: an
 incremental link that kept stale code is as likely as a real fold, so force a full rebuild before
-blaming the optimizer.
+blaming the optimizer. The flag is a plain `bool` again; whether the current exe keeps the reads is not
+checked.
 
 When the log contradicts every path in the code, read the shipped code before reasoning further.
 The build's PDB is beside the exe in `_build\_game\bin_dbg`:

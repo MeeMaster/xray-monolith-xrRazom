@@ -85,6 +85,11 @@ and disables, and every other machine applies them. It is not host-authoritative
 An `InfoPortionApplyScope` is open while a remote name is applied. Inside it the engine hook from
 step 1 sends nothing, so an applied name never echoes back.
 
+**Known gap †:** `alife():give_info` / `disable_info` (`alife_simulator_script.cpp`) edit the registry directly
+and reach neither `TransferInfo` nor a peer. `AlifeRemoveInfo` also erases the match and every info after it
+(`erase(find_if(…), end())`). `xr_logic.pick_section_from_condlist` calls both for actor id 0 while `db.actor` is
+nil; whether a real condlist runs then is not checked.
+
 `JOIN_INFO_PORTIONS` carries both the join bulk and single gives; `INFO_PORTION_DISABLE` carries
 disables. Every give or disable this machine originates is logged as `[xrRazom] InfoP send +name` (or
 `-name`), rate-limited per name, and only while peers are connected (`xrr_infoportion_diag_event`).

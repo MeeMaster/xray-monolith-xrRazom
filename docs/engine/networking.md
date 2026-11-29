@@ -255,11 +255,14 @@ gated until they are actually gone. That path also covers `Game:QuickLoad`.
 deferred.** In a `/single` game, `CLevel::Send` (`Level_network.cpp`) calls `Server->OnMessage`
 directly, with no lock ([threads-timing.md](threads-timing.md#threads-and-what-runs-where)). So
 `M_CHANGE_LEVEL` runs `CALifeUpdateManager::change_level`, and `xrr_intercept_level_change` with it,
-inside the caller. The reload comes later: the broadcast reaches `CLevel::OnMessage`, whose
-`MakeReconnect` hands `KERNEL:disconnect` and `KERNEL:start` to the event pump. Both in-tree callers
-are main-thread: a level changer's `feel_touch_new` (inside `UpdateCL`) and `jump_to_level`. A caller on
-a worker would run the host's transition bookkeeping there, racing the registries. Nothing asserts
-against it.
+inside the caller. The reload comes later: `CLevel::OnMessage` only queues the broadcast in `net_Queue`,
+and `CLevel::ClientReceive`, on the main thread at the next drain, calls `MakeReconnect`, which hands
+`KERNEL:disconnect` and `KERNEL:start` to the event pump. Three callers send it:
+- `CChangeLevelWnd::OnOk` (`UIGameSP.cpp`), the confirm window, and `jump_to_level`, on the main thread;
+- a level changer in silent mode, straight from `feel_touch_new`. That runs from
+  `CLevelChanger::shedule_Update` (`level_changer.cpp`), so on `GameThread`, where the host's transition
+  bookkeeping races the registries. Nothing asserts against it. Whether a shipped level changer is silent
+  is not checked ([code_architecture.md](../guides/code_architecture.md), "Threads").
 
 ## Sending
 

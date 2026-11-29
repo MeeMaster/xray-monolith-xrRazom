@@ -365,7 +365,9 @@ round. On a peer that sends a `GL_GRENADES` mutate; on the host it broadcasts `I
 **The launcher is never baked.** The single-player branch of `CWeaponMagazinedWGrenade::net_Spawn`
 sets the round count but never fills `m_magazine2`, so a baked count gives a launcher that reads
 loaded and cannot fire. `apply_to` instead refills `m_magazine2` with `SetAmmoType2` +
-`SetAmmoElapsed2` after the weapon is online, when its size differs from the snapshot's count.
+`SetAmmoElapsed2` after the weapon is online, when its size differs from a snapshot count above zero. An
+empty launcher, or a change of round type at the same count, never reaches a live weapon
+([known gaps](#known-gaps)).
 
 **An emptied stack is a removal.** When a peer drops an empty ammo box or an empty eatable,
 `xrr_on_actor_item_drop` reports a `REMOVE` (`DEPLETED` or `CONSUMED`) instead of a drop, so the host
@@ -1333,13 +1335,14 @@ Possession:
 
 Item data:
 - **Only `CWeaponMagazined::ReloadMagazine` reports a peer's reload.** `CWeaponSSRS::ReloadMagazine` (no
-  `inherited` call) and every `AddCartridge` override (`CWeaponShotgun`, `CWeaponAutomaticShotgun`,
-  `CWeaponRG6`, `CWeaponSSRS`, `CWeaponStatMgun`) bypass `xrr_on_weapon_reload`, so a shotgun's or
+  `inherited` call) and every item weapon's `AddCartridge` (`CWeaponShotgun`, `CWeaponAutomaticShotgun`,
+  `CWeaponRG6`, `CWeaponSSRS`) bypass `xrr_on_weapon_reload`, so a shotgun's or
   launcher's reload reaches the host only with a later report; whether `store_inventory` corrects the count
   is unverified.
 - **A gifted or looted weapon may record an empty launcher.** The recipient's `ADD` captures the
   launcher before `apply_to` refills it, so its PeerDb record can say 0 rounds.
-- **`remaining_uses == 0` cannot be stated** in a snapshot: `apply_to` treats zero as "not set".
+- **`remaining_uses == 0` cannot be stated** in a snapshot: `apply_to` treats zero as "not set". An empty
+  launcher is the same case: `apply_to` requires a launcher count above zero, so only PeerDb takes it.
 - **A plain degradable item read in its first update after spawn gives the stale CSE condition.**
   `xrr_item_condition_of_se` trusts the live object before its binder has restored it. A cut built
   inside a save load has no live objects, so it is not affected.

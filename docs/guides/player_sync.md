@@ -221,7 +221,8 @@ The avatar reads three bits of the `AI_FLAGS` byte; the others have no reader on
 - **`FLAG_SAFE`:** writes `m_bSafemode` directly. `set_safemode` would reach `g_player_hud` and Lua
   callbacks, which are the observer's own.
 - **`FLAG_AIM`:** `CWeapon::xrr_set_zoom_state`. `OnZoomIn` would touch screen DOF, night vision and
-  HUD globals. It drives both the rifle aim pose and the detector's `aim_0`.
+  HUD globals; the flag still opens `OnZoomOut` and `UpdateZoomParams` to them
+  ([known gap](../engine/actor-and-avatar.md#local-view-landmines-in-cactor-code)). It drives both the rifle aim pose and the detector's `aim_0`.
 
 **A slung weapon stays the active item.** The sender reports `NO_ACTIVE_SLOT`, and
 `apply_player_state` skips its slot activation while `FLAG_STRAPPED` is set. The flag
@@ -1049,7 +1050,7 @@ their sections in `configs/mod_system_xrr_rescue.ltx`. The HUD models' motion re
 model; a missing ref is fatal at `script_anim_play`, so a re-export must reference only OMFs the repo
 ships. The prop helper `xrr_attach_prop` (`player/xrr_prop.h`) puts a prop
 in any body's single `script_attachment` slot, offsets in degrees (`xrr_hand_offset_pos/rot`); in first
-person the rescuer's own prop shows only in its shadow
+person the rescuer's own prop, a world-type attachment, shows at most in the body's shadow
 ([visuals and attachments](../engine/rendering.md#visuals-and-attachments)).
 
 ### The session rules

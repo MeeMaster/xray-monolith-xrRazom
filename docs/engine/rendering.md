@@ -20,6 +20,7 @@ profiler; [threads-timing.md](threads-timing.md) covers which thread runs what i
 
 - [Objects spawned during load](#objects-spawned-during-load) — present but never drawn, why a
   no-op move does not heal it, the gates xrRazom uses.
+- [The DX11 distance cut](#the-dx11-distance-cut) — dynamic objects past half the far plane are not drawn.
 - [Visuals and attachments](#visuals-and-attachments) — an outfit replaces the whole body visual,
   attachments ride a bone, a visual change drops bone callbacks, script attachments draw with their
   owner.
@@ -63,6 +64,16 @@ for `> 0` passes too early. A gate there counts frames after precache instead.
 The symptom to recognise: the thing is there (it can be picked up, or an anomaly still damages) but
 it is not drawn. An anomaly zone heals only after an offline/online cycle, for example walking out of
 switch range and back.
+
+## The DX11 distance cut
+
+**Vanilla (MT engine): distant dynamic objects and lights are not drawn on DX11.** `R4FullDetailRejectSpatial`
+(`Layers/xrRender/r__dsgraph_render.cpp`), called from `r_dsgraph_capture_dynamic` and
+`_capture_lights`, skips a spatial farther from the camera than
+`max(100, far_plane × r4_full_detail_distance_scale)` plus its radius. The variable defaults to 0.5 (1 turns
+the cut off) and has no options row. There is no field-of-view term, so a scope does not help; only HUD-mode
+lights are exempt. A weather `far_plane` of 710 cuts at about 355 m. Avatars, mirrors and worn lights past it are not
+drawn †, although the host still runs their bones for scopes ([mirror-npcs.md](mirror-npcs.md#bones-on-the-host)).
 
 ## Visuals and attachments
 
@@ -117,9 +128,12 @@ do change visual: a bloodsucker swaps to and from its predator model (`bloodsuck
 `set_visual_name` reaches `CAI_Stalker::ChangeVisual`. So an install must be idempotent (check
 `callback() == cb` first) and retried from a per-update site, with no cache in front of that check.
 
-**Vanilla: a script attachment draws with its owner.** `CGameObject::RenderAttachments` runs from the
-owner's `renderable_Render`, so on the local actor in first person a script attachment shows only in
-the body's shadow. xrRazom's hand props (`xrr_attach_prop`, `player/xrr_prop.h`) are script
+**Vanilla: a world-type script attachment draws with its owner.** `CGameObject::RenderAttachments` draws
+`eSA_World` (the default type) from the owner's `renderable_Render`. So on the local actor in first person it shows
+only in the body's shadow, or directly with `show_actor_body` 1 or 2, and not even in the shadow when the legs
+model is drawn (`g_legs 1`) or `AllowActorShadow` is false (a lit `CFlashlight`). `eSA_HUD`
+(`attachable_hud_item::render`, `player_hud.cpp`) and `eSA_CamAttached` (`CActor::RenderCamAttached`) are the
+types drawn in first person. xrRazom's hand props (`xrr_attach_prop`, `player/xrr_prop.h`) are script
 attachments, parented to their bone with `script_attachment::SetParentBone`, not a bone callback
 (`player/xrr_avatar_prop.cpp`).
 
@@ -153,15 +167,16 @@ lookup, and clear them yourself when the actor is recreated. The rescue zoom doe
 **Vanilla: `m_FPCam` is First Person Death's camera.** `CActor::initFPCam` creates one
 `CFPCamEffector`, which `CActor::Die` reuses for the death view. Lua's
 `level.set_cam_custom_position_direction` writes the same object, and `remove_cam_custom_position_direction`
-deletes it. It overwrites the camera's position and axes outright instead of adding to them, and it
+deletes it from the live list. Set and removed before the next `UpdateDeffered`, it is still queued, and then
+overrides the camera with no owner until another `eCEUser` effector replaces it †. It overwrites the camera's position and axes outright instead of adding to them, and it
 also gates HUD drawing (`CActor::OnHUDDraw`).
 
 **Vanilla: the HUD pick follows the rendered camera.** `CHUDManager::OnFrame` builds it with
 `PP.CameraPick()` after the effectors ran, so an effector that moves or turns the camera also moves
 what `HUD().GetPick()` (the crosshair target) reports.
 
-**Vanilla: the live HUD FOV is rebuilt every frame.** `CActor::cam_Update` (`ActorCameras.cpp`) sets
-`psHUD_FOV` from the active weapon's and the detector's own `GetHudFov()`. The console `hud_fov`
+**Vanilla: the live HUD FOV is rebuilt every frame, except in a vehicle.** `CActor::cam_Update`
+(`ActorCameras.cpp`) returns first while `m_holder` is set; otherwise it sets `psHUD_FOV` from the active weapon's and the detector's own `GetHudFov()`. The console `hud_fov`
 (`psHUD_FOV_def`) is used only when neither is on the HUD, or as the base of a section with no
 `hud_fov` line. Writing `hud_fov` therefore changes the hands with some weapons only, and changes the
 user's saved option: `destroyConsole` runs `cfg_save` on shutdown.

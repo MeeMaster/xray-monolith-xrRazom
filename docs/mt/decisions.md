@@ -7,7 +7,7 @@ record is [upstream/00_plan.md](upstream/00_plan.md).
 **Co-op runs the MT engine's default threading; no threading switch is clamped in a session.**
 GAMMA and Modded Exes ship with the MT defaults, and a player can change them on the Modded Exes
 options page. A clamp would make co-op the one configuration nobody else plays. The price is that thread affinity is the safety mechanism:
-xrRazom's dispatch pump stays in `CActor::UpdateCL` on the main thread (`xrr_tick`, `Actor.cpp`). No
+xrRazom's dispatch pump stays in `CActor::UpdateCL` and `CXrrPeerAvatar::UpdateCL` on the main thread (`xrr_tick`). No
 xrRazom code may go into worker-reachable code (`GameThread`, `seqParallel`, `seqFrameMT`) until the
 rules in [threads-timing.md](../engine/threads-timing.md#xrrazom-code-on-worker-threads) have been
 checked. To bisect a proven hazard, a shipped build can switch only the registered variables in
@@ -41,7 +41,7 @@ in their own commits, never mixed with mod patches or gap fixes. Recorded: [CONT
 compatibility](../../CONTRIBUTING.md#mod-compatibility) and [Commits](../../CONTRIBUTING.md#commits).
 
 **An engine edit is a co-op hook, a recorded fix or feature, or it is restored to upstream.** Every
-engine-side change either sits behind an `xrr_engine_bridge.h` predicate or has a row in
+engine-side change either sits behind a `bridge/xrr_bridge_core.h` predicate or has a row in
 [../engine/upstream-divergence.md](../engine/upstream-divergence.md). A deviation with neither is
 restored. Never rewrite an engine file from
 a non-MT reference copy; edit it in place. A three-way merge keeps a deletion silently, which is how

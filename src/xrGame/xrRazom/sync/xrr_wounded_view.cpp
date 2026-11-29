@@ -189,7 +189,6 @@ void xrr_wounded_view_stop()
     CActor* actor = g_actor;
     if (actor)
         actor->Cameras().RemoveCamEffector(XRR_RESCUE_SHAKE_EFF);
-    // After the clip stops: allow_activation refuses the device while it runs.
     if (s_hid_detector && actor && actor->g_Alive())
         if (CCustomDevice* dev = detector(actor))
             if (dev->GetState() == CHUDState::eHidden)

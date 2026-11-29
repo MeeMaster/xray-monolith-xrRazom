@@ -53,13 +53,14 @@ scores `10000 + d²/100`, minus:
 - for the last hitter, 5 under 30 m and 100 beyond, or the `set_hit_redirect` bonus when one is set.
 
 `d²/100` is 9 at 30 m and 100 at 100 m, so the two visibility terms decide the pick and distance only
-breaks ties. A wounded stalker target scores `d²` alone. Lua can change the biases
+breaks ties. A wounded stalker target scores `d²` alone, or 0 when the squad assigned it to this stalker. Lua can change the biases
 (`set_visible_enemy_bias`, `set_hit_redirect`); in GAMMA only Xlib's `xcombat.script` wraps them, and
 nothing calls the wrappers.
 
 **Vanilla: switching to a player is immediate, away from one takes 6 s.** `enemy_inertia` uses
 `ai_enemy_inertia_time_to_actor` (0 ms) when the selected enemy is a `CActor`,
-`ai_enemy_inertia_time_from_actor` (6000 ms) when the previous one was, and 3000 ms otherwise.
+`ai_enemy_inertia_time_from_actor` (6000 ms) when only the previous one was, and 3000 ms otherwise. A switch from
+one player to another is therefore immediate too.
 
 **xrRazom: the avatar scores as an actor.** `CXrrPeerAvatar` is a `CActor`, so every `smart_cast<CActor*>`
 in `evaluate` and `enemy_inertia` matches it (the extra `xrr_is_player_dummy` test in `enemy_inertia`
@@ -72,7 +73,7 @@ is redundant). The 900 term therefore reads the avatar's own vision, built on th
 **Vanilla: a stalker re-picks on a fresh hit, but the hit barely counts.** `CEnemyManager::need_update`
 re-runs the pick when a hit from a hostile entity is newer than the last target change. In
 `evaluate` that hitter gains only 5 (under 30 m) or 100 points against the 1000 + 900 of mutual sight,
-and `on_enemy_change` reverts any switch away from a player within `ai_enemy_inertia_time_from_actor`
+and `on_enemy_change` reverts a switch from a player to a non-player within `ai_enemy_inertia_time_from_actor`
 (6 s) of the last change. `process_wounded` drops wounded *stalkers* from the pick while any other
 enemy remains; a downed player is a `CActor`, so it stays a full target.
 
@@ -87,7 +88,7 @@ last known position)`, preferring enemies inside its home. `rel` comes from the 
 the pick is pure distance. A hit only records the hitter (`HitSignal` → `HitMemory`, kept 50 s) and,
 within 1 s and `feel_enemy_who_just_hit_max_distance` (350 m for most species), adds it to enemy
 memory, where it competes on distance like any other. Enemy memory forgets after 20 s unseen
-(`EnemyMemory.init_external(this, 20000)`).
+(`EnemyMemory.init_external(this, 20000)`; 40 s for a bloodsucker, `CAI_Bloodsucker::Load`).
 
 **Vanilla: the "nearest" is to a remembered position, and home comes first.** `danger` measures to the
 enemy's last known position, which only moves while the monster sees, hears or feels it, and

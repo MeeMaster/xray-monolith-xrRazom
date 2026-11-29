@@ -216,7 +216,8 @@ The network threads (the link's poll thread and the transport pump) are in
 ## xrRazom code on worker threads
 
 **xrRazom: the dispatch pump and every handler run on the main thread.** `xrr_tick` is called from
-`CActor::UpdateCL` (`Actor.cpp`), inside `FrameMove`, and drives `XrrNetManager::update`, the inbound
+`CActor::UpdateCL` (`Actor.cpp`) and at the top of `CXrrPeerAvatar::UpdateCL` (`player/xrr_peer_avatar.cpp`;
+only the frame's first call does work), inside `FrameMove`, and drives `XrrNetManager::update`, the inbound
 dispatch and the per-frame ticks. None of it is reachable from `Sheduler.UpdateDeferred` or a `seq*MT`
 callback. Also on the main thread inside `FrameMove`: client spawn and destroy, `UpdateCL` (including
 `AlwaysTheCrow` and `xrr_peer_wants_crow_id`), hits (they arrive as `GE_HIT` events or from
@@ -239,8 +240,9 @@ the `bridge/` headers that a worker can reach.
 | the caller's thread | every luabind-exported hook: the gated `alife()` thunks (`alife_simulator_script.cpp`), map spots and time (`level_script.cpp`), `script_game_object*.cpp` (the invulnerability setter's `xrr_on_npc_invulnerable_set` writes `queue_edge`), `TransferInfo`, `relation_registry.cpp`, `stalker_animation_script.cpp` | NPC binders and the a-life tick's scripted `update()` call them on `GameThread` |
 
 `CLevel::net_Update`, on `seqFrameMT`, reaches no xrRazom hook in Anomaly's single-player game type:
-`SendUpdatesToAll` returns at once, and the local actor's `net_Export` has no xrRazom code. A hook
-added there, or in `CActor::net_Export`, would run beside the Lua GC task.
+`SendUpdatesToAll` returns at once, and no `net_Export` or `UPDATE_Read` has xrRazom code. `CLevel::ClientSend`
+exports every `net_Relevant()` object, mirrors and avatars included, so a hook added there or in any
+object's `net_Export`, `net_Relevant` or `UPDATE_Read` would run beside the Lua GC task.
 
 **xrRazom: Lua is entered from `GameThread` too.** `xrr_on_alife_npc_online` writes the creature's row
 with `Spawn_Write`, whose `STATE_Write` is Lua for script-derived server classes, and bakes each offline
@@ -249,6 +251,12 @@ enemy callback run vanilla Lua that xrRazom wraps: `xr_combat_ignore.is_enemy` i
 `xrr_patch_common.script`, `xr_meet.Cmeet_manager.update` in `xrr_patch_meet.script`. The wrappers call
 `XrrPlayers()` readers. All of this is the window vanilla already uses for scheduler Lua, before the
 Lua GC task starts.
+
+**Vanilla (MT engine): a bullet's update callback runs on `GameThread`.** With `mt_bullets` on (the default)
+`CBulletManager::CommitEvents` (`Level_Bullet_Manager.cpp`) pushes `UpdateWorkload` into `Device.seqParallel`,
+and its trajectory update calls `_G.CBulletOnUpdate` there. `CBulletOnInit` runs on the shooter's thread;
+`CBulletOnImpact` and `CBulletOnRemove` run on the main thread. A handler for `bullet_on_update` is
+therefore under the worker rules.
 
 **Rules for a new hook:**
 - Find its caller in the table first. A hook in `shedule_Update`, `shedule_Scale`, the a-life tick,
@@ -401,7 +409,8 @@ and `_lua_Create` take `creationGuard`, as the generic renderer variant does.
 **Vanilla: stopping the load screen arms the spawn antifreeze.** `CLoadScreenRenderer::stop`
 (`device.cpp`) calls `CApplication::destroy_loading_shaders`, which sets `g_bootComplete`; only
 `CApplication::LoadBegin` clears it. While it is set, `CLevel::ProcessGameEvents` hands every `M_SPAWN`
-with a visual to the prefetch thread and spawns the rest at once, so a zone (no visual) can be
+with a visual to the prefetch thread (except `[spawn_antifreeze_ignore]` sections, which include bolts, and
+the classes `G_RPG7`, `G_FAKE` and `C_HLCP`) and spawns the rest at once, so a zone (no visual) can be
 scheduled before the actor is `CurrentControlEntity`. `CCustomZone::shedule_Update` dereferences that
 entity unchecked. Vanilla stops the load screen only after the load (`update_game_loaded` on the
 prompt's key press, or `CGamePersistent::OnFrame` once no intro is pending), so a load's spawns run in

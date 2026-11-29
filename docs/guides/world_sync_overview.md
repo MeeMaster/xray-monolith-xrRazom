@@ -168,7 +168,16 @@ decides the cut: a join passes `true`, the transition loop `same_level`, the `CL
 
 ## World-wide state
 
-The world clock (`TIME_SYNC`) and weather are in [peer_world_actions.md](peer_world_actions.md#the-world-clock).
+The world clock (`TIME_SYNC`) is in [peer_world_actions.md](peer_world_actions.md#the-world-clock); how the
+engine blends weather is in [networking.md](../engine/networking.md).
+
+**Weather** (`WEATHER_SYNC`, `handle_weather_sync`, `net/xrr_rpc_world.cpp`). A name in `WeatherFXs` starts that FX at
+once (`SetWeatherFX`, which does nothing while an FX already plays). A cycle name goes to Lua
+`OnWeatherChanged`. A join carries a tail: `XrrWeatherJoinTail::Fx` forces the cycle and resumes the running
+FX at its remaining time, `Blend` resumes the cycle's blend. A name that is neither is dropped with a log line. A forced
+`SetWeather` ends a running FX (`Invalidate` clears it). `stop_weather_fx` has no relay and
+`start_weather_fx_from_time` drops its offset. Rain wetness is local to each machine.
+
 The emission schedule is mirrored here: on a peer, vanilla's own fields hold the host's numbers, so every
 reader (vanilla, modded, future) sees them. Code: `xrRazom/gamedata/scripts/xrr_patch_weather.script`.
 
@@ -200,9 +209,9 @@ measured against the host's clock.
   while connected. `start` runs only when forced by the host's `EMISSION`, and `kill_objects_at_pos` is held
   (`hold_npc_sweep`, on `XrrPeering`, so the frames after a host drop hold too, until the world unloads †): NPC deaths are
   the host's.
-- A `WEATHER_SYNC` that arrives while the peer's own surge or psi storm runs is stored (the latest one
+- A cycle `WEATHER_SYNC` that arrives while the peer's own surge or psi storm runs is stored (the latest one
   wins) and applied at that emission's end, from the wraps of `end_surge` and the psi `finish`
-  (`apply_deferred_weather`). The old empty-name branch, which re-selected weather on the peer, is
+  (`apply_deferred_weather`). An FX name and the join's FX tail are applied in C++ and never stored. The old empty-name branch, which re-selected weather on the peer, is
   gone †.
 - `peer_init_emission_managers` (on `on_game_load`) creates and initializes both managers at world entry,
   surge first (psi's `initialize()` reads `surge_manager.SurgeManager.ini`). A peer's m_data holds no

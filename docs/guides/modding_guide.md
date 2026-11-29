@@ -504,7 +504,7 @@ Know them before you debug "my call did nothing":
 
 | On a peer, this call… | …does this instead |
 | --- | --- |
-| `alife():create(...)` / `create_ammo` / `register` unless the local actor is named as the parent; `create(spawn_id)` and `create_on_level` always | returns `nil` — the host spawns world objects |
+| `alife():create(...)` / `create_ammo` / `register` unless the local actor is named as the parent; `create(spawn_id)` and `create_on_level`, which name no parent (all of them pass inside a peer-chain window) | returns `nil` — the host spawns world objects |
 | `xrr_release_entity`, `alife():release`, `obj:destroy_object()` on anything the host owns that is not in your own inventory — an item in a box, corpse, NPC or another player's inventory, a world fixture, a squad, a mirror NPC or an avatar | refused, with a log line |
 | `alife():teleport_object(...)` on a world object (a prop, a car, a stash) | sent to the host, which moves it and tells everyone. On a mirror NPC or a squad: refused |
 | a script health write (`obj.health = …`, `change_health`, `set_health_ex`) on a mirror NPC, a mirror corpse or another player's avatar | ignored — the host streams that health |
@@ -785,6 +785,9 @@ end
 - **Nothing crosses the network.** Every machine raises them for the avatars
   it sees, from state it already has — so play your sound locally and don't
   send anything.
+- **NPCs do not hear this sound.** A `sound_object(path)` has no sound type, so
+  the engine raises no hearing event for it. Pass a type, and an owner to
+  `play_at_pos`, when an NPC must hear it.
 - **The engine has already played the footstep itself.** `avatar_on_footstep`
   is for *your* extra layer; there is no `flags.ret_value` to suppress it, and
   no `hud_view`. But if your mod silences the engine's step by overwriting its
@@ -2022,7 +2025,8 @@ points at a destroyed actor; `xrr_peer_hud.script` does this), and register it
 with `Register_UI` (`_g.script`) so the global UI sweeps see it.
 
 **DLTX** has six forms: `![sec]` override, `@[sec]`
-create-or-override, `!![sec]` delete a section, `!key` delete a key,
+create-or-override, `!![sec]` delete a section, `!key` delete the section's
+own key (an inherited one then reads as the parent's value),
 `>key = a, b` / `<key = a` add to / remove from a list. Parents change with
 `![sec]:new_parent` or `![sec]:!old_parent`; an override restates no parent
 chain. Redefining a section without `!` or `@` is a fatal "Duplicate section".

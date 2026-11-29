@@ -72,8 +72,8 @@ function session_rule(id)
     return local_rule(id, kind)
 end
 
--- ui_options.get can't reach these: their page is appended without re-running
--- init_opt_coder, so they are read from their cvars.
+-- Read from the cvars: ui_options.get reaches an appended page only when
+-- Modded Exes re-runs init_opt_coder.
 local function push_session_rules()
     local mcm = XrrMcm()
     for id, kind in pairs(SESSION_RULES) do

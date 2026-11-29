@@ -33,14 +33,19 @@ was not pinned; the engine fix does not depend on it.
 
 ## Shader swaps from NPC slot changes
 
-Four of GAMMA's 3DSS `actor_on_changed_slot` subscribers swap shaders on the objects the callback
-passes, NPC weapons included (`z_3dss_shader_switcher`, the canted-T12 and DRS reticle shaders,
-`z_3dss_thermal_reflex_passthrough`); the others use the actor's own weapon or filter
+One of GAMMA's 3DSS `actor_on_changed_slot` subscribers swaps shaders on whatever object the callback
+passes, NPC weapons included: `z_3dss_shader_switcher`. The canted-T12 and DRS reticle shaders and
+`z_3dss_thermal_reflex_passthrough` apply only to `db.actor:active_item()` (on another weapon they only restore
+what they changed on it), and the others use the actor's own weapon or filter
 (`magnifier_switch`, `z_3dss_fire_mode_bones`). `z_3dss_shader_switcher` `normalize_marker_shaders`
 reads and sets shaders with the HUD flag, so the engine's `GetShaders` / `SetShaderTexture` call
 `HudItemData()`, which builds a HUD model for an NPC weapon. With `mt_Scheduler` on, an NPC's slot change can reach these
 subscribers from a worker thread during `Render()` (NPC `CInventory::Update` → `_G.CActor_OnChangedSlot`
 → `actor_on_changed_slot`).
+
+`actor_on_weapon_zoom_type_changed` is a second path: `CWeapon::SetZoomType` raises it with no owner test, so
+a teammate's launcher toggle or equip reaches 3DSS on the observer †
+([local-view landmines](../../engine/actor-and-avatar.md#local-view-landmines-in-cactor-code)).
 
 ## Open
 

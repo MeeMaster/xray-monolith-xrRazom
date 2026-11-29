@@ -440,7 +440,7 @@ void begin_hold(XrrNetManager& net, u64 target, pcstr medkit, bool first_person)
     // explicit stop. The clip is longer than the hold and is cut there.
     xrr_player_send_anim_item(&net, XRR_RESCUE_CLIP, float(XRR_RESCUE_HOLD_MS) / 1000.f,
                               XRR_RESCUE_SOUND, XRR_RESCUE_PROP);
-    // Drawn with the body, so in first person only in its shadow.
+    // Drawn with the body, so in first person at most in its shadow.
     if (g_actor)
         xrr_attach_prop(g_actor, XRR_RESCUE_PROP);
     if (first_person)

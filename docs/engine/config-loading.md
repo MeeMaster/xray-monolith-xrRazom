@@ -84,7 +84,8 @@ box keeps vanilla's `message_box_ok`, so mod packs can restyle it.
 
 **Vanilla: a string-table edit is a no-op outside English and Russian.** `COnXmlRead` skips every
 `text\<lang>\` file but `eng` and `rus` ([DXML.md](../DXML.md), Intro). So when the game runs in
-Ukrainian, every `on_xml_read` edit to a string table silently does nothing. If such an edit "doesn't
+Ukrainian, an `on_xml_read` edit to a string table does nothing, except that an edit to an `eng` table still
+shows for an id the Ukrainian files lack (the English fallback, below). If such an edit "doesn't
 apply", check `[string_table] language` first. Example: the "Modded Exes, <date>" tag on the version
 line is `modxml_test.script` appending to `ui_st_game_version`, so it is missing in Ukrainian.
 
@@ -99,8 +100,8 @@ silently wins. With `use_english_text_for_missing_translations` set, `eng` loads
 language's own files override it and an id they lack keeps its English text.
 
 **xrRazom: our string tables are windows-1251, and a new string goes into all three locales.** Every
-file under `xrRazom/gamedata/configs/text/{eng,rus,ukr}/` declares `encoding="windows-1251"`, has no
-BOM and uses CRLF. An editor that saves UTF-8 corrupts every non-ASCII byte already in the file: all the
+file under `xrRazom/gamedata/configs/text/{eng,rus,ukr}/` declares `encoding="windows-1251"` and has no
+BOM. An editor that saves UTF-8 corrupts every non-ASCII byte already in the file: all the
 Cyrillic in rus and ukr, and the `•` bullets in `eng/st_items_money.xml`. Such a file is never edited in
 place. Add a string this way:
 1. Write the new `<string>` block to a UTF-8 scratch file `$scratch`.
@@ -131,8 +132,9 @@ them all. An edit that depends on runtime state must leave `cache` false.
 `CInifile::LTXLoad` (`Xr_ini.cpp`) reads these forms:
 - `![sec]` overrides an existing section; `@[sec]` does the same but creates the section when it is
   absent; `!![sec]` deletes the section.
-- `!key` deletes a key. `>key = items` adds items to a comma-separated list value; `<key = items`
-  removes them.
+- `!key` deletes the section's own key; a key its parent also has then reads as the parent's value
+  (`CInifile::MergeSections`). To remove it for good, delete it in the parent or drop the parent.
+- `>key = items` adds items to a comma-separated list value; `<key = items` removes them.
 - Parents change through the override header: `![sec]:new` adds a parent, `![sec]:!old` removes one
   (`MergeParentSet`).
 
@@ -142,6 +144,18 @@ as an override`), so a mod file must use an override form.
 **Vanilla (Modded Exes): `mod_<root>_*.ltx` files load only beside a root file.** For a root file,
 and only then (`bIsRootFile`), `LTXLoad` lists `mod_<name>_*.ltx` in the same folder and merges them
 in. An `#include "…*.ltx"` with a wildcard includes every matching file in that folder.
+
+**Vanilla (Modded Exes): between mod files, the alphabetically last one wins a key.** `LTXLoad` walks them in
+`strcmp` order of the file name, at depth −200, −400, …, and `SortAndFilterSection` keeps the lowest depth.
+A file's `#include`s get depth + 1, so they lose to the file itself; at equal depth the last line wins.
+`>` / `<` edits do not override each other: they all apply, in load order. A `![sec]` on a section that does
+not exist is dropped without a word unless `print_dltx_warnings 1` is set; use `@[sec]` for a section an
+optional mod may add.
+
+**Vanilla (Modded Exes): a parsed ltx is cached for the process.** With `dltx_use_cache` on (the default)
+the `CInifile` file-name constructor returns the post-DLTX result from `CachedData`, keyed by path. Only
+`CInifile::save_as` (that path), `reload_system_ini` and setting the variable to 0 drop it, so an ltx edited
+on disk, or a new `mod_*` file, is not seen until the game restarts, even across a save load.
 
 ## System ini reloads
 

@@ -21,7 +21,7 @@ not high.
 - [Co-op runtime that also runs in solo](#co-op-runtime-that-also-runs-in-solo) — infrastructure cost
   with no visible effect.
 - [Fixes](#fixes) — defects corrected for everyone.
-- [Owed](#owed) — ungated edits that must be gated or restored (none open).
+- [Owed](#owed) — ungated edits that must be gated or restored (L8).
 - [Open decisions](#open-decisions)
 
 ## Formats
@@ -61,7 +61,7 @@ session exists, and host and peer must run identical sources.
 | R1 | Steam and GNS start at every launch | `InitEngine`, `destroyEngine`, `Startup` (`xrEngine/x_ray.cpp`); `d26df4753`, `f41361e3d` | Steam API init with `+connect` parsing, GNS init with an async relay warm-up, both shut down at exit; `XrrNetManager` exists in solo, so the session predicates (`xrr_is_host_session()`, `xrr_is_peer_session()`) read false there | accepted |
 | R2 | The per-frame tick | `xrr_tick` in `CActor::UpdateCL` (`Actor.cpp`), `xrr_menu_tick` in `CMainMenu::OnFrame`; `cefab0eca` | `XrrNetManager::update` every solo frame and every main-menu frame; each sub-tick returns early off-session. `xrr_apply_join_world` also runs on every load (resets the id-space generation) | accepted |
 | R3 | Mod script rewrites | `CScriptStorage::reinit` / `do_file` (`script_storage.cpp`) → `xrr_rewrite_script_source`; `1819f105b` | Every script load applies the `configs\xrr_rewrites\*.ltx` exact-string rewrites (gamma_ai, nta, silent_kills, trader_autoinject, useful_idiots) and adds a `package.loaders` searcher. The rewritten text keeps solo semantics, but solo runs rewritten mod source with a Lua call per rewritten check | accepted |
-| R4 | Per-event bookkeeping, and two self-gated hooks that do a little work in solo †: `xrr_missile_relay_actor_throw` (`CMissile::Throw`) computes the throw velocity before the send drops it, and `xrr_on_weapon_state_switch` (`CWeapon::SwitchState`) runs a switch and a cast per weapon state switch | `xrr_vehicle_is_kinematic` per `PhDataUpdate` step, car / car-weapon / damage maps (`Car.cpp`), `xrr_on_alife_entity_release`, `xrr_on_object_net_spawn`, missile / heli / artifact sets, `TransferInfo` → `send_info_portion` | A hash lookup or set insert per event; the actor's info portions build a writer addressed to zero peers | accepted |
+| R4 | Per-event bookkeeping, and two self-gated hooks that do a little work in solo †: `xrr_missile_relay_actor_throw` (`CMissile::Throw`) computes the throw velocity before the send drops it, and `xrr_on_weapon_state_switch` (`CWeapon::SwitchState`) runs a switch and a cast per weapon state switch | `xrr_vehicle_is_kinematic` per `PhDataUpdate` step, car / car-weapon / damage maps (`Car.cpp`), `xrr_on_alife_entity_release`, `xrr_on_object_net_spawn`, missile / heli / artifact sets, `TransferInfo` → `send_info_portion`, `CLevelSoundManager::PublishPlaying` (`level_sounds.cpp`) | A hash lookup or set insert per event; the actor's info portions build a writer addressed to zero peers; a lock and a string copy per music track start and end | accepted |
 | R5 | Name-translation map | `TranslateName` (`xrServer_Objects_ALife_Monsters.cpp`) → `xrr_note_name_translation`; `bca999231` | A lock and a map insert per translated name (capped at 8192); names translate at NPC load, often before a session starts, so the map must fill regardless | accepted |
 | R6 | Per-player poltergeist detection, psy-hit target, monster enemy memory | `CPoltergeist::update_detection`, `apply_local_detection_effect` (`poltergeist.cpp`; `3029e05a5`); `CControllerPsyHit` (`controller_psy_hit.cpp`; `e0d83b836`), `CController::net_Relcase` (`17f7d3036`); `CMonsterEnemyMemory::update`, `find_best_enemy` (`monster_enemy_memory.cpp`; `e0d83b836`) | Solo takes vanilla's answer: the only candidate is the actor. Left over: the tint threshold is `factor > 0.001` for vanilla's `level > 0.01`, the same at `detection_success_level = 10` and different only for the black poltergeist (`0.0`) below level 0.01; `death_glide_start` draws the fire particles before hiding the HUD and starts the sound after the weapon block, in one frame; a dead actor no longer feeds sound memory. User decision 2026-11-11. `update_detection` carries 97 added lines in eleven hunks inside an upstream function, a merge cost | accepted |
 | R7 | Config file record for the HELLO diff | `CInifile::record_loaded_file` (`xrCore/Xr_ini.cpp`), `CInifile::s_record_loaded_files` set around `pSettings` construction in `InitSettings` (`xrEngine/x_ray.cpp`) and `reload_system_ini` (`script_ini_file_script.cpp`); `9c5fdf4fe` | Once at boot, a CRC32 (CR bytes skipped) and a map entry per file `pSettings` opens; read only by `xrr_local_config_manifest` (`net/xrr_net_handshake.cpp`). `pSettings` exists before any session, so it records regardless; no other ini records. User decision 2026-11-11 | accepted |
@@ -101,12 +101,18 @@ Correct with no co-op at all; each is portable to upstream as-is.
 | X27 | A dead actor's sight turned a poltergeist into a crow | `CPoltergeist::UpdateCL` (`poltergeist.cpp`); `53c875c4c` (medium confidence) |
 | X28 | An NPC-held flare or flashlight could attach to the player HUD | `CFlare::OnStateSwitch` (`flare.cpp`), `CFlashlight::OnStateSwitch`; `5e2d602e5` (low confidence) |
 | X29 | A dead poltergeist, or one whose actor died, left its last value in the actor's visibility map | `CPoltergeist::update_detection` (`poltergeist.cpp`), `SetActorVisibility(ID(), 0)` on a failed `check_work_condition`; `3029e05a5` (medium confidence) |
+| X30 | A destroyed object cleared the `map_NETID` slot of another object holding its id; no effect on vanilla's own paths | `CObjectList::net_Unregister` (`xr_object_list.cpp`); `6e0503891` |
+| X31 | Null deref when a manually dropped item has no holder | `CInventory::UpdateDropItem` (`Inventory.cpp`); `36c399cc7` |
 
 ## Owed
 
-None open. An ungated edit found later goes here as an `L` row (edit, function and commit, solo or
+An ungated edit found later goes here as an `L` row (edit, function and commit, solo or
 host effect, fix) until it is gated, recorded in a section above, or restored.
+
+| Id | Edit | Function (file), commit | Effect | Fix |
+| --- | --- | --- | --- | --- |
+| L8 | Bloodsucker grab animation registered as required | `CAI_Bloodsucker::Load` (`bloodsucker.cpp`), `eAnimCapturePrepare` / `vampire_`; `17f7d3036` | `CControlAnimationBase::UpdateAnimCount` fails its `R_ASSERT2` on a visual without `vampire_0`, solo included; every base-game set has the clip, so only a mod visual can hit it † | register it as `target_may_not_exist` |
 
 ## Open decisions
 
-None: every row has a status and none has work left.
+L8: make the animation optional, or accept the row.

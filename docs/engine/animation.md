@@ -60,7 +60,8 @@ clip at the walk phase (`pos = 0.5` on a move start) and writes `timeCurrent` on
 
 **Vanilla: script hand anims and the items they displace.** `player_hud::script_anim_play` returns
 the clip's length and stops it itself at the end. While one runs, `player_hud::allow_activation`
-refuses every slot switch and device show; `allow_script_anim()` is false while a HUD item is
+refuses every slot switch (its only caller is `CInventory::Update`; a device show,
+`CCustomDevice::ToggleDevice`, does not ask it); `allow_script_anim()` is false while a HUD item is
 pending (reload, switch) or bored, or another script anim runs. A left-hand anim (hand 1) needs the
 detector hidden first (`CCustomDevice::ForceHide`), as `actor_effects.script` does.
 `script_anim_play` loads the section's `item_visual` on the spot, and `CKinematicsAnimated::Load`

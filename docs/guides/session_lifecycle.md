@@ -652,8 +652,15 @@ crash and keeps the frozen state. The test: in a session, let the host die, then
 
 ## Saves
 
-**The host owns saves.** A peer makes no saves of its own, and never loads the host's
-([Decisions](#decisions-that-stand)).
+**The host owns saves.** A peer makes no saves of its own except a crash save (below), and never loads the
+host's ([Decisions](#decisions-that-stand)).
+
+**Vanilla (Modded Exes): a fatal error writes a crash save, on a peer too.** `xrDebug::backend` (`xrDebugNew.cpp`;
+asserts and Lua fatals) runs `crash_saving::save` first (`crash_save`, on by default). `_save_impl`
+(`Level.cpp`) sends `M_SAVE_GAME` for `fatal_ctd_save_N` on the asserting thread, past the peer gate in
+`CCC_ALifeSave::Execute`; on the host it runs `xrr_on_alife_save` and so writes the PeerDb sidecar †. It is
+armed when the load screen is dismissed (`CGamePersistent`) and disarmed by `CActor::net_Destroy`.
+**Known gap †:** an avatar's destroy disarms it too, so after a peer leaves the host has none until the next load.
 
 **A peer's save is a request, gated twice.** A peer's F5 or save-dialog save first runs the peer's own
 `on_before_save_input` chain (`level_input`, `ui_main_menu`). Its last handler, a
@@ -837,8 +844,8 @@ the write gate. C++ readers coerce across tags (`XrrMcm():OverlayTag/Bool/Number
 `xrr_travel_settings_authority.script` pushes `ui_options` `gameplay/fast_travel/*` and
 `gameplay/backpack_travel/*` as `options/<path>`, which a peer reads through the store wrap, and
 `push_session_rules` pushes every session rule as `options/xrrazom/xrr_session/<id>` from the cvars,
-which a peer reads through `session_rule(id)` (`ui_options.get` cannot
-reach an appended page, see [options-store.md](../engine/options-store.md#the-options-store)). The
+which a peer reads through `session_rule(id)` (`ui_options.get` reaches an
+appended page only because Modded Exes re-runs `init_opt_coder`, see [options-store.md](../engine/options-store.md#the-options-store)). The
 host re-collects on every `on_option_change`, debounced 250 ms; C++ drops unchanged values. Its
 `apply()` runs right after `xrr_mcm_authority.apply()` and locks the travel panels on a peer. So "never
 authored" for `cmd` options holds for the MCM walk only: xrRazom's own cvar-backed rules are pushed
@@ -1229,7 +1236,7 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 - **A received value is never written to the peer's store,** `user.ltx` or `axr_options.ltx`. The peer
   reads the overlay with its own cvar as the fallback.
 - **A page is an authority class and a lock boundary.** Pages are appended, never inserted, and
-  `init_opt_coder` is never re-run. A locked panel is greyed and explained, not hidden.
+  xrRazom never re-runs `init_opt_coder`. A locked panel is greyed and explained, not hidden.
 - **Classify a setting by where it is evaluated before giving it a wire push.** Host-evaluated and
   event-carried settings need at most the lock; only a per-machine read needs the overlay.
 - **An undeclared MCM key stays local.** Locking a local preference by mistake is an active wrong; an

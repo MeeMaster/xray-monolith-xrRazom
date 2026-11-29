@@ -181,8 +181,8 @@ with xrRazom's method defined, they open the direct-IP box.
 Patching at `main_menu_on_init` rather than at dxml gather patches whichever `ui_main_menu.script` won
 the layer chain, and does not force-load it at gather.
 
-**xrRazom: `CUIMMShniaga::SetButtonDisabled` / `IsButtonDisabled` grey a button by name,** and
-`OnBtnClick` swallows a click on a greyed one (exported in `ui/UIWindow_script.cpp`).
+**xrRazom: `CUIMMShniaga::SetButtonDisabled` greys a button by name** (exported in `ui/UIWindow_script.cpp`),
+and `OnBtnClick` swallows a click on a greyed one. Lua cannot query the state.
 
 **xrRazom: in a session with peers, the menu neither pauses the game nor stops its frames.**
 `CMainMenu::Activate` (`MainMenu.cpp`) skips its first `Device.Pause` while `xrr_session_active()`, and
@@ -197,6 +197,8 @@ does not stall it.
 (`SM_FOR_GAMESAVE`) adds `g_pGameLevel` back to `seqFrame` / `seqRender`, which `Activate` removed, so the
 thumbnail renders; `CMainMenu::OnFrame` removes it again after `Render->Screenshot`. `CRegistrator::Add`
 does not dedupe, so the add must be skipped while `Activate` left the level registered.
+**Known gap †:** in a session `Activate` leaves the level in `seqFrame` only, but `Screenshot` skips both adds, so
+by reading, the thumbnail frame has no level render.
 
 ## Map spots
 

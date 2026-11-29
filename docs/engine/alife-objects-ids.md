@@ -453,8 +453,10 @@ Consequences:
 
 **xrRazom: a queued destroy does not unregister a re-issued id.** `CObjectList::net_Unregister`
 (`xrEngine/xr_object_list.cpp`) clears `map_NETID[id]` only while the slot still holds the dying object.
-An id adopted at an explicit value (`PerformIDgen(id)`, the host-id adoption) while the old object's
-destroy is still queued therefore stays visible to `net_Find`. In vanilla the guard changes nothing:
+The guard does not make an id safe to adopt early (`PerformIDgen(id)`, the host-id adoption): `net_Register`
+is called only by `CGameObject::net_Spawn` (`GameObject.cpp`), which refuses the spawn while `net_Find(id)`
+still returns the old object (`Object with ID already exists`), and the CSE is left online with no
+`CObject`. The protection is to wait on `xrr_client_slots_clear`. In vanilla the case does not arise:
 `tfGetID` hands out the least recently freed block first, so a freed id does not come back within the
 destroy window.
 

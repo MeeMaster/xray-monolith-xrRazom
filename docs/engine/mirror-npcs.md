@@ -244,10 +244,13 @@ torch follows its torch slot instead (`reconcile_worn_gear`).
 ### Sounds
 
 **Vanilla: a sound's owner object is AI-hearing attribution.** `CActor::feel_sound_new`
-(`Actor_Feel.cpp`) raises `m_snd_noise`, the HUD noise meter, for sounds the actor owns. So replaying a
-remote NPC's sound anchored to `db.actor` spikes the local noise meter.
+(`Actor_Feel.cpp`) raises `m_snd_noise`, the HUD noise meter, for sounds the actor owns. Only a sound with both
+an owner object and a type reaches AI and the meter: `CSoundRender_Emitter::Event_Propagade`
+(`SoundRender_Emitter.cpp`) drops one with no owner, with type 0, or with a range under 0.1. A script
+`sound_object(path)` is untyped (`SOUND_TYPE_NO_SOUND`), so it is silent to both whatever its owner.
 
-**xrRazom: a replayed NPC sound is never anchored to the local actor.** `xrr_world_play_sound_at`
+**xrRazom: a replayed NPC sound is never anchored to the local actor,** so a typed one could not spike the
+local noise meter. `xrr_world_play_sound_at`
 (`xrRazom/net/xrr_rpc_world.cpp`), the `SOUND` path for a sound no mirror can play (no mirror, or `play_replicated` refused it) and the
 `PEER_ANIM` sound, anchors it to the object, or to nil (an anonymous world sound). It plays through
 `CScriptSound::PlayNoFeedback`, so the `COnBeforePlayScriptSound` hook still sees it.
@@ -255,10 +258,11 @@ remote NPC's sound anchored to `db.actor` spikes the local noise meter.
 ### Anomaly gates for AI stalkers
 
 **Vanilla: two engine flags keep AI stalkers out of anomalies.** With `g_ai_die_in_anomaly` 0:
-1. `CAI_Stalker::feel_touch_contact` drops a zone contact unless `m_enable_anomalies_pathfinding` is
-   set, so the zone never calls `feel_touch_on_contact`.
-2. `CAI_Stalker::feel_touch_on_contact` refuses a zone unless `m_enable_anomalies_damage` is set, so the
-   stalker never enters the zone's `m_ObjectInfoMap`.
+1. Avoidance: `CAI_Stalker::feel_touch_contact` keeps an AI-visible zone out of the stalker's own touch list
+   unless `m_enable_anomalies_pathfinding` is set. On a live mirror it never runs.
+2. Damage: the zone's own list calls `CAI_Stalker::feel_touch_on_contact` (from
+   `CCustomZone::feel_touch_contact`), which refuses unless `m_enable_anomalies_damage` is set, so the
+   stalker never enters the zone's `m_ObjectInfoMap`. Neither flag affects the other's list.
 
 Both flags have script setters (`script_game_object3.cpp`), and xrRazom sets neither: a mirror keeps
 vanilla's behaviour, and on a peer the host owns zone state anyway
@@ -398,7 +402,11 @@ is the local actor only, so a mirror never picks the host's avatar.
 | `CStateMonsterAttack::check_run_away_state` (`states/monster_state_attack_inline.h`) | a despondent monster flees from no player; vanilla's `!= Actor()` exempted the host only |
 | `CStateBloodsuckerPredator::check_start_conditions` (`bloodsucker/bloodsucker_predator_inline.h`) | predator stalking starts only while `xrr_any_player_sees` nothing; before, only the host's sight counted |
 
-All seven are †. Not targeting: `CControlPathBuilder::can_use_distributed_computations` reads only the
+All seven are †. **Known gap †:** an eighth site, `CMonsterEnemyManager::enemy_see_me_now`
+(`monster_enemy_manager.cpp`), asks a different question for an avatar. Vanilla reads whether the actor sees
+the monster; the avatar branch returns `see_enemy_now()`, whether the monster sees the avatar. It feeds the
+burer's shield start, the chimera's stealth, the bloodsucker's encircle branch (never true for an avatar)
+and predator-lite. Not targeting: `CControlPathBuilder::can_use_distributed_computations` reads only the
 host's sight, for path-search scheduling. Per-machine effects, symmetric by construction:
 `monster_aura`, `CPsyDogAura`, the poltergeist's detection (host plus the nearest peer). Not audited: the
 bloodsucker's script-driven alien control, which installs `CControlledActor` on `Actor()` only.
@@ -425,7 +433,8 @@ camera, and none has a field-of-view, zoom or scope term. Which thread runs each
    - in `CObject::renderable_Render`, whenever a render pass submits it, at any distance;
    - in `CObject::shedule_Update`, on every schedule tick, which makes the schedule rate the floor.
 
-   "Rendered" means submitted to the renderer (sector, HOM and frustum tests), not visible on screen,
+   "Rendered" means submitted to the renderer (sector, HOM and frustum tests, and the DX11
+   [distance cut](rendering.md#the-dx11-distance-cut)), not visible on screen,
    so the tests over-include objects behind walls that are not occluders. An NPC that is off-screen and
    beyond 30 m updates at schedule rate. On the host, crowing costs far less than NPC think does.
 2. **`shedule_Scale` → the AI-think and locomotion interval**, the floor for `UpdateCL` when not crowed.

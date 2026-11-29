@@ -486,7 +486,7 @@ void xrr_world_play_sound_at(pcstr file_name, const Fvector& pos, u16 anchor_id)
     if (!file_name || !*file_name || !FS.exist(path, "$game_sounds$", file_name, ".ogg"))
         return;
 
-    // Never the local actor: a sound it owns raises a local AI-hearing event.
+    // Never the local actor: the hook would take the sound for the player's own.
     CGameObject* anchor = g_pGameLevel ? smart_cast<CGameObject*>(Level().Objects.net_Find(anchor_id)) : nullptr;
     if (anchor && anchor == Actor())
         anchor = nullptr;

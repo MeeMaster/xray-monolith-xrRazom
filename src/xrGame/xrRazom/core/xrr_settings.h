@@ -43,7 +43,7 @@ extern string64 g_xrr_player_name;
 inline bool xrr_setting(u32 mask) { return !!g_xrr_flags.test(mask); }
 
 // Called only on an actual change. Both must tolerate a missing XrrNetManager:
-// the user.ltx replay runs before it is constructed.
+// except on a Steam +connect cold start, the user.ltx replay precedes it.
 void xrr_settings_on_flag_changed(u32 mask);
 void xrr_settings_on_player_name_changed();
 

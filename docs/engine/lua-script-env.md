@@ -159,6 +159,13 @@ intercept a `_g.script` global for everyone, assign `_G.<name>` (xrRazom: `captu
 `xrRazom/gamedata/scripts/xrr_patch_quests.script` swaps `_G.CreateTimeEvent` for the length of one
 call and then puts it back).
 
+**Vanilla: `_g.script` is loaded again in a world, as module `_g`.** The ignore list of
+`axr_main.on_game_start` names `_G.script`, but the file list is lower-case, so `_g` is loaded like any
+module. Its globals land in `_g`, but its `USE_INI_MEMOIZE` block writes the shared `ini_file` class again and
+so undoes the `r_string_ex` / `r_bool_ex` / `r_float_ex` / `r_sec_ex` / `r_line_ex` overrides of `_g_patches.script`
+(the second load is in logs, the effect is not probed †). A patch of an engine class table made
+before `on_game_start` can be undone the same way.
+
 **Vanilla: a module's own bare calls go through its environment, so wrapping the module field
 catches them.** Inside `txr_routes.script`, `open_route_and_money_*` call `open_route(...)` by bare
 name, which resolves to `txr_routes.open_route` at call time. Replacing that field therefore
@@ -450,8 +457,8 @@ the same name:
 `already exists!` on a repeat). A `RegisterScriptCallback` for a name not yet added logs
 `callback %s doesn't exist!` and is dropped. File scope is the safe place, since every file scope runs
 before any `on_game_start`. xrRazom adds its own names there: `xrr_callbacks.script` (the
-`avatar_on_*` footstep, jump, land and vehicle callbacks), `xrr_net_server.script`
-(`xrr_on_peer_item_take` / `_drop`, `xrr_on_peer_new_character`), `xrr_patch_weather.script`
+`avatar_on_*` footstep, jump, land, vehicle and weapon-fired callbacks), `xrr_net_server.script`
+(`xrr_on_peer_item_before_pickup`, `xrr_on_peer_item_take` / `_drop`, `xrr_on_peer_new_character`), `xrr_patch_weather.script`
 (`xrr_on_time_advanced`) and `xrr_wounded.script` (`xrr_on_actor_revived`).
 
 **Vanilla (modded exes): handlers run in a fixed order, not hash order.** This is the companion
@@ -514,7 +521,8 @@ handler registered after it. `axr_main`'s registry tables are file-locals, so th
 registration. `xrr_callbacks.script` replaces `axr_main.callback_set` / `callback_unset` at file
 scope: for `actor_on_first_update` it registers a `pcall` wrapper of each function (and maps
 `before` / `after` constraints to those wrappers). Every file scope runs before any
-`on_game_start`, so the wrap is in place before the first registration. Out of a session the
+`on_game_start`, so the wrap covers every `on_game_start` registration. One made at the file scope of a script
+loaded before `xrr_callbacks.script` is not wrapped; none is known for this callback (GAMMA not searched). Out of a session the
 wrapper calls the raw function. A caught error logs `actor_on_first_update callback isolated:`.
 Userdata registrants are not wrapped.
 
@@ -698,7 +706,8 @@ mechanism has three parts:
   way (`lj_err_unwind_win64`, `lj_err.c`).
 - So a fault inside a binder's Lua call lands in the `CScriptBinder` method that made the call
   (`script_binder.cpp`). `reinit`, `reload`, `net_Spawn`, `net_Destroy` and `shedule_Update` all
-  catch it with `clear()`, which deletes the Lua binder object (`m_object`) and logs nothing.
+  catch it with `clear()`, which deletes the Lua binder object (`m_object`) and logs nothing. So do `save`,
+  `load`, `net_SaveRelevant` and `net_Relcase`.
 
 For the actor, that stops `actor_binder:update`, and with it `actor_on_update` and everything it
 drives. The visible symptom is the hidden hands that never come back.
@@ -712,7 +721,7 @@ through `SAFE_WRAP`. A call on a destroyed object runs this sequence:
 2. It then calls `CScriptEngine::lua_error_not_crash` (`script_engine.cpp`), which logs
    `[BusyHandsDebug] Runtime Error` with the Lua stack and calls `_G.COnLuaBindFatalError`
    (`callbacks_gameobject.script`).
-3. That function acts only once per VM. It sends `on_luabind_fatal_error`, runs
+3. That function acts only once per VM, and not without `db.actor` or in the main menu. It sends `on_luabind_fatal_error`, runs
    `save <user> - tempsave` on the spot, still inside the faulting call, and opens a popup whose Yes
    loads that save.
 4. `execute` calls the method anyway. `CScriptGameObject::object()` returns a null-backed reference
@@ -722,7 +731,10 @@ through `SAFE_WRAP`. A call on a destroyed object runs this sequence:
 6. The retry runs steps 1 and 4 again. This time the fault reaches `CScriptBinder`.
 
 So one call logs `Error`, `Runtime Error`, the tempsave lines, `Runtime Error`, `Error` and
-`Runtime Error`. If a binder's update made the call, it never repeats, because its caller is gone.
+`Runtime Error`. Every script-log line here, the Lua stacks and `cannot access class member` included, goes
+through `CScriptStorage::vscript_log` (`script_storage.cpp`), which prints only with `-dbg`, `-dbgdev`,
+`-dbgact` or `-dbgbullet` (`Core.isDebug()`); without one, only the raw `you are trying to use a destroyed
+object` line, the tempsave lines and the popup remain, and the others' absence from a log proves nothing. If a binder's update made the call, it never repeats, because its caller is gone.
 Methods bound without `SAFE_WRAP` (`id`, `position`, …) never fault on a dead object. They read
 `object()`'s dummy, log `cannot access class member` and return a default (`BIND_FUNCTION10`,
 `script_bind_macroses.h`).

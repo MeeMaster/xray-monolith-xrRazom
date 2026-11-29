@@ -45,10 +45,12 @@ shoot players. Where files live:
 
 ### Movement
 
-**Vanilla: `AddControlVel` sets a direction, not a force.** `CPHSimpleCharacter::ApplyAcceleration`
+**Vanilla: `AddControlVel` is mostly a direction.** `CPHSimpleCharacter::ApplyAcceleration`
 normalises the control acceleration and applies `mass × pull_force` along it, so the magnitude passed to
-`AddControlVel` is ignored. `CPHMovementControl::Calculate` also caps the body's speed with
-`SetMaximumVelocity(mAccel / 10)`. A shove from outside therefore needs two things:
+`AddControlVel` does not scale that force (with `b_lose_control` the acceleration is not normalised). The
+magnitude is also applied once as a plain force (`ApplyForce(vExternalImpulse)` in
+`CPHMovementControl::Calculate`, `PHMovementControl.cpp`), small beside the control force. `Calculate` also caps the body's speed
+with `SetMaximumVelocity(mAccel / 10)`. A shove from outside therefore needs two things:
 1. a re-feed every tick, because one call moves the body about one frame of walking;
 2. a large enough magnitude to lift the speed cap above the pusher's own speed.
 
@@ -261,6 +263,15 @@ relative to the observer, grep the `CActor` method for those globals first. Know
   `CWeaponMagazinedWGrenade::LaunchGrenade`, `CWeaponRG6` and `CWeaponRPG7` call `E->g_fireParams`. A
   knife swing, which has no `ACTOR_SHOTS`, uses the avatar's first-eye camera, rebuilt from the synced
   camera angles.
+- Sight state is global: `scope_radius`, `scope_2dtexactive`, `sens_multiple`. `CWeapon::UpdateZoomParams`
+  (while `IsZoomed()`) and `CWeapon::OnZoomOut` (`Weapon.cpp`) write it for any weapon, and `FLAG_AIM` makes
+  an avatar's weapon `IsZoomed()`. **Known gap †:** a teammate's launcher toggle while aiming, or a weapon
+  hidden while still flagged aiming, overwrites the observer's values.
+- `CWeapon::SetZoomType` (`Weapon.cpp`) raises `actor_on_weapon_zoom_type_changed` with no owner test, an avatar's
+  weapon included. **Known gap †:** a mod that takes it for the local player's acts on a teammate's weapon.
+- `CActor::net_Destroy` (`Actor_Network.cpp`) clears `crash_saving::save_impl`, the avatar's destroy too.
+  **Known gap †:** after any avatar is destroyed, no crash save is written until the load screen is next
+  dismissed ([Saves](../guides/session_lifecycle.md#saves)).
 - The wire `vel` of `PLAYER_STATE` is not a speed. The sender fills it from `GetMovementSpeed()`, which
   is `NET_SavedAccel`, the commanded acceleration (about 10× the speed). Never cap or seed from it; use
   the `PLAYER_PHYS` slice's `phys_lin_vel`, kept as `m_xrr_wire_speed`.
@@ -510,6 +521,7 @@ are base-game scripts. "repo-root" means the engine's companion `gamedata/script
 | Site | Kind | Fix shape |
 | --- | --- | --- |
 | `CAI_Stalker::shedule_Update` (`CNPCBeforeLookAtActor`, `NPCsLookAtActorMinDistance`) and `CAI_Stalker::LookAtActor` (`ai/stalker/ai_stalker.cpp`) on the host: as the host sees it, an NPC turns its head only to the host actor | singleton | measure the nearest player |
+| `CStalkerPropertyEvaluatorPlayerOnThePath::evaluate` (`stalker_property_evaluators.cpp`): an NPC does not stop to shoot when a peer blocks its path | singleton | test every player |
 | `anomaly_restrictor_update` (repo-root `aaaa_script_fixes_mp.script`): dynamic anomaly evasion | camera | min with `nearest_player_dist_sqr` in both filters |
 | `script_action_danger_corpse` (`xr_danger.script`): a witness turns hostile to the killer | singleton | `XrrIsPlayerId(killer:id())` for `== AC_ID` |
 | `npc_on_hear_callback` (`xr_danger.script`): scripted danger from hits and shots; `IsStalker(who)` rejects a peer outright | type test, singleton | `IsStalker` swap and `XrrIsPlayerId(who_id)` |
@@ -709,8 +721,9 @@ Body Health System's limb damage never runs.
 2. `xrr_on_mirror_hit` runs only for a hit whose `who` is the local actor. It calls `raise_before_hit`,
    which fires `_G.CAI_Stalker__BeforeHitCallback` or `_G.CBaseMonster__BeforeHitCallback` on the mirror
    with a `CScriptHit` of the hit. That is the hitter's half: impact FX, perks, XP.
-3. The peer then discards the `CScriptHit`. The original hit is what goes on the wire, so every
-   mutation and veto is the host's.
+3. The peer then discards the `CScriptHit`. The original hit goes on the wire, with the damage scales the
+   peer's listeners declared (`HitScales`), which the host applies around its `Hit()`. Every other
+   mutation and every veto is the host's.
 4. The peer sends `PEER_NPC_HIT` to the host.
 5. On the host, `xrr_handle_peer_npc_hit` rebuilds the hit with the peer's avatar as `who` and calls
    `target->Hit()`. The host's before-hit listeners then run under the peer's identity
