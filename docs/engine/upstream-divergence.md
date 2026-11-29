@@ -106,7 +106,7 @@ Correct with no co-op at all; each is portable to upstream as-is.
 | X32 | Any `CActor`'s destroy disarmed crash saving; now only the local actor's. Same in solo, which has one actor | `CActor::net_Destroy` (`Actor_Network.cpp`); `d9534c20f` |
 | X33 | A monster asked only the `Actor()` singleton whether it sees the monster; now any `CActor` enemy. Same in solo, which has one actor | `CMonsterEnemyManager::enemy_see_me_now` (`monster_enemy_manager.cpp`); `4d057dd94` |
 | X34 | A knife attached to any holder, or holstered by any, reset the player's sight globals and DOF; now only a zoomed weapon's zoom-out does, as `CWeaponMagazined` already required | `CWeapon::OnZoomOut` (`Weapon.cpp`); `3f478698a` |
-
+| X35 | An underbarrel grenade was lost on an offline switch, and a non-default grenade type came back as the default one after any load. A weapon offline in grenade mode came back with the launcher's count as primary rounds, at an unchecked ammo-type index; now the launcher keeps them and the primary comes back empty (its rounds have no record). `load`'s error message passed a `u32` to `%zu`. No format change: the record byte was already in `STATE_Write` | `CWeaponMagazinedWGrenade::net_Export` (writes `a_elapsed_grenades` on the weapon's CSE in normal mode), `net_Spawn` (rebuilds `m_magazine2`; grenade-mode spawn with no blob), `load` (`WeaponMagazinedWGrenade.cpp`); `CWeapon::net_Spawn` ammo-type bounds check (`Weapon.cpp`); uncommitted |
 ## Owed
 
 An ungated edit found later goes here as an `L` row (edit, function and commit, solo or

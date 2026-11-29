@@ -801,6 +801,36 @@ and back, a transfer between machines) re-rolled the optic. xrRazom:
 - `net_Spawn` takes the CSE index when it is in `(0, size)` and rolls only otherwise (a save from before the byte, or an
   all.spawn weapon). Solo play keeps the optic across offline too.
 
+**Vanilla: an underbarrel launcher's rounds lived only in the save blob.** `CWeaponMagazinedWGrenade::save`
+writes the mode and `m_magazine2.size()`, nothing else; single player never wrote
+`CSE_ALifeItemWeapon::a_elapsed_grenades` (its vanilla writers are `game_sv_mp.cpp` and `STATE_Read`), and `net_Spawn`'s
+single-player branch never filled `m_magazine2` from it. So an offline switch lost a loaded grenade, and
+`load()` builds its cartridges while `m_ammoType2` is still the constructor's 0, so every load turned a
+non-default grenade into the default one. xrRazom (upstream-divergence X35) †:
+- `net_Export` writes the launcher's count and type onto the weapon's CSE each frame in normal mode. In
+  grenade mode it writes 0: `CWeapon::net_Export` already sends the swapped launcher as `a_elapsed` /
+  `ammo_type`, and a second copy would be counted twice. The record packs the type into 2 bits and the
+  count into 6: a type index above 3 is recorded as empty, as before.
+- `net_Spawn`, outside grenade mode with a launcher attached, rebuilds `m_magazine2` in the record's type
+  when it is shorter than the record or holds another type. It never shrinks it, so a save from before the
+  change (record 0) keeps the blob's rounds. Nothing in base Anomaly presets the byte: the SDK's
+  `CSE_ALifeItemWeapon::FillProps` has no field for it and `utils_stpk` only round-trips it (`xz1`).
+  In grenade mode it does not assign the record to `iAmmoElapsed2` / `m_ammoType2`: the "2" slots hold
+  the primary there. `iAmmoElapsed2` ends as `m_magazine2.size()` in either mode.
+- **Vanilla: grenade mode is not restored across an offline switch.** The weapon spawns in normal mode, and
+  `CWeapon::net_Spawn` used to fill the primary with the launcher's count, in the primary ammo type at the
+  grenade's index (an unchecked index, now bounds-checked). xrRazom: when there is no blob and the spawn's
+  update says grenade mode (`CSE_ALifeItemWeaponMagazinedWGL::m_bGrenadeMode`), the launcher takes those
+  rounds and type, and the primary comes back empty with type 0. The primary's real rounds have no
+  record and are lost. `m_bGrenadeMode` is not in `STATE`, so a weapon that was still offline when a save
+  was made and loaded keeps the vanilla result.
+
+**Vanilla: the launcher save writes 8 bytes and reads 4.** `save_data(m_magazine2.size())` writes a
+`size_t`; `load` reads a `u32`. `CGameObject::net_Load` runs `CScriptBinder::load` on the same reader next,
+so a weapon binder that loads data would start 4 bytes early (the high half, zero). No vanilla weapon
+binder saves anything (`bind_item.item_binder:save` is empty). Reading 8 bytes would overrun a blob from
+a 32-bit build, so both sides stay as they are.
+
 **Vanilla: set the ammo type before the count.** `SetAmmoElapsed` fills the magazine from
 `m_ammoTypes[m_ammoType]` unchecked, and rebuilds the magazine only when its size changes. So set and
 bounds-check the type first, and empty the magazine when only the type changed
