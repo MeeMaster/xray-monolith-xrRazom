@@ -21,8 +21,9 @@ The question was whether `ITEM_STATE`'s field codec should be replaced by the en
 - **What is left on the hand-rolled `XrrItemSnapshot` is the player's own inventory**, because its
   record is PeerDb, and PeerDb stores an item as a field list. That is the remaining second format,
   and it is a decision of its own.
-- **Two record fields are wrong or missing in the engine** and block D3: loaded GL grenades and
-  eatable remaining uses.
+- **Two record fields were wrong or missing in the engine** for D3: loaded GL grenades and
+  eatable remaining uses. Both now have a home; the row's `client_data` stays as the item's
+  starting state ([§7 there](../architecture/xrr_network_architecture.md#7-rejected-alternatives)).
 
 ## What the engine has
 

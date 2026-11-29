@@ -185,7 +185,8 @@ The build keeps two peer-side sets:
   runs right after the build. Without this set, an eatable far from the peer would come up with full
   uses. A row that arrives without `client_data` (an item offline at the host's save) is covered by
   the `item_remaining_uses` rider instead ([item_sync.md](item_sync.md)).
-  The set lasts until the next boot, or until a move of that item.
+  The set lasts until the next boot, a move of that item, or a newer ammo fact for it as a launcher
+  weapon ([item_sync.md](item_sync.md#ammo-and-the-grenade-launcher)).
 
 **Peer Lua creates are gated.** The `alife():create` family in `alife_simulator_script.cpp` asks
 `xrr_client_alife_create_blocked` (`sync/xrr_entity_release.cpp`), which is armed by the peer
@@ -1066,8 +1067,7 @@ path exists but has not been seen in-game.
 **Item facts**
 - **State for a row-born item whose client object is still spawning** writes only the CSE side: an
   `ITEM_STATE` arriving live between `Process_spawn` and the client object's creation reaches the record
-  only. GL grenades and remaining uses have no record field that is written (`bake_into_cse` and
-  `xrr_apply_item_refresh` write neither), so those are lost. The `applied, no client object` diagnostic
+  and the `bind_item` tables only ([item_sync.md](item_sync.md#the-snapshot)). The `applied, no client object` diagnostic
   counts only fields that can be lost.
 - † **After a landing into an online parent, the replay still logs `applied, no client object`** for fields
   that were in fact baked into the spawn.

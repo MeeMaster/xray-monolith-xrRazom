@@ -4,7 +4,7 @@
 [§6](#6-migration), step 5 (the sends by role, the `reach` column and the level-or-world mark) and
 track G's pollers, the task verdict's reach, the stash's world-lifetime parked adds, the role
 spots' world-lifetime tracking and the map-spot delta's reach of step 6, and
-track D step 1 (the row flags), are built.** This is the target model for the
+track D steps 1 (the row flags) and 3 (the record writes), are built.** This is the target model for the
 network and sync layer: the rules every message, every sync domain and every peer-side write
 follow, what enforces each rule, and the order in which the tree gets there. It joins the three
 flaws [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) names (F1 the
@@ -33,7 +33,8 @@ Track G's `ARTIFACT_POS` chunking is built and run by its scripted test. Of trac
 and the role spots' tracking end with the peer's world, each save-load case run by its scripted test
 (C2), and `MAP_SPOT_DELTA`'s `WORLD` reach is built and not run in-game †. Track D step 1, the
 client-only flags in every row and in the cut, is built and its join case run by its scripted test
-(C1). Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+(C1); its step 3, the record writes, is built and not run in-game †, with each row keeping its
+`client_data`. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
 [§8](#8-open-questions) lists what is left: the unread items, the in-game
@@ -1195,10 +1196,9 @@ gift parks in `pending_parented` under the peer's own actor with that queue's 36
   `ZONE_STATE`, `LOGIC_SECTION`, the row flags: each names the record field it writes, and the
   online path reads it, so a fact applied while the copy is offline is exactly as applied as one
   that found the object. Today the record half is partial — for a row-born copy, an `ITEM_STATE`
-  arriving live between `Process_spawn` and the client object's creation reaches the record only,
-  and GL grenades and remaining uses have no record field that is written (`bake_into_cse` and
-  `xrr_apply_item_refresh` write neither) ([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps))
-  — so those two fields are the test case. A state held with a parked row is not in that gap: it
+  arriving live between `Process_spawn` and the client object's creation reaches the record only
+  ([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)); GL grenades and remaining
+  uses, the test case, now have their homes (step D.3). A state held with a parked row is not in that gap: it
   is baked into the entity before an online spawn (above) †. `xrr_apply_item_state` merges into a
   queued props entry for a copy born from an `ITEM_SPAWN`; only a copy born from a row (the cut, a
   creation row) gets no props entry. A fact kind with no record
@@ -1237,9 +1237,8 @@ entry's child dropped for a claim wait; a child the host released while its entr
 registering; a squad row erased from the park by the local release of the occupant it was waiting on
 (`xrr_on_alife_entity_release` now calls `squadrows::peer_forget_links`).
 Still open: "state for a row-born item whose client object is still spawning", narrowed to a live
-`ITEM_STATE` between `Process_spawn` and the object's creation, and the GL grenades and remaining
-uses with no written record field
-([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)), which is D.3's; the new
+`ITEM_STATE` between `Process_spawn` and the object's creation
+([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)); the new
 gaps the parks leave, in [§8](#8-open-questions).
 Already closed: the role icon lost across a stall frame (its entry now needs 30 s and 600 frames
 to expire).
@@ -1584,7 +1583,7 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    Gate: a registered name no longer crosses; no base-level restrictor changes its
    `block_is_shared` class.
 
-**D — Rows and records. Step 1 built and its gate run by script; step 2 built, not run in-game †.**
+**D — Rows and records. Step 1 built and its gate run by script; steps 2 and 3 built, not run in-game †.**
 No dependency. Three steps; creatures already come online from their rows.
 1. The flags byte into every row entry, and a flags section into the cut (C1); the flag queue keeps
    its lifetime. Gate: a `fix()` pin holds after a join; a prop attached before the join is attached
@@ -1643,16 +1642,15 @@ No dependency. Three steps; creatures already come online from their rows.
    condition, ammo, addon state and upgrades already have a record field and are written when
    the copy is offline; GL rounds have a field (`CSE_ALifeItemWeapon::a_elapsed_grenades`) that
    `xrr_apply_item_refresh` does not write; remaining uses have none, and vanilla's home for
-   them is Lua (`bind_item.item_uses`). First commit: an `ITEM_STATE` on a copy that has not been
-   online drops the `client_data` the cut kept (`xrr_world_rows_drop_kept_data`, widened to box
-   children), or the engine's `net_Load` undoes the record write at online. Then GL rounds,
-   with the engine edit and the online refill
-   [xrr_item_rows.md](../ids/xrr_item_rows.md) names; then remaining uses and a plain item's
-   condition written to the peer's `bind_item` tables. No `client_data` is written from the
-   peer: it is empty for almost every offline copy and its format is the whole `save()` chain
-   plus a mod-defined binder tail. Gate per kind:
+   them is Lua (`bind_item.item_uses`). A row keeps the entity's `client_data`, the carrier of
+   the copy's starting state ([§7](#7-rejected-alternatives)); each fact that can change while the
+   copy is offline gets a home of its own, so an older blob cannot undo it. GL rounds, with the
+   engine edit and the online refill [xrr_item_rows.md](../ids/xrr_item_rows.md) names; then
+   remaining uses and a plain item's condition written to the peer's `bind_item` tables. No
+   `client_data` is written from the peer: it is empty for almost every offline copy and its
+   format is the whole `save()` chain plus a mod-defined binder tail. Gate per kind:
    a fact applied to an offline copy is identical after the copy's online.
-   Built, not run in-game †, with the blob still kept: GL rounds reach the record
+   Built, not run in-game †: GL rounds reach the record
    (`bake_into_cse`, `xrr_apply_item_refresh` and the link bake write `a_elapsed_grenades`); the
    engine half is its own commit. Remaining uses, and a plain item's condition, go into the
    `bind_item` / `item_device` tables for a copy with no client object (`xrr_item_saved_set`,
@@ -1666,7 +1664,7 @@ No dependency. Three steps; creatures already come online from their rows.
    grenade-mode flag; every co-op read and write goes through one decode and one encode
    (`xrr_read_weapon_record`, `xrr_write_weapon_record_normal_layout`; a live weapon's row instead
    takes the engine's own export, `export_live_weapon_into_record`), which writes the normal-mode layout and
-   clears the flag; a newer launcher fact on an offline copy drops that copy's blob.
+   clears the flag; a newer ammo fact on an offline launcher weapon drops that copy's blob.
    Test-only console hook, registered only under `-xrr_test` / `-xrr_suite`: `xrr_test_state <id>
    [field ...] [set_ammo=N] [set_gl=N] [set_gl_type=N] [set_addons=N]` on the host
    (`xrr_test_state_cmd`, `sync/xrr_item_facts_host.cpp`) writes the named values through
@@ -1831,7 +1829,7 @@ the entries this design first cited had been closed a week before it was written
 |---|---|---|---|
 | **B** leftovers | — | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none. Built and run (`forged_sender.lua`): the fifteen handlers and the give that acted on a payload-claimed sender, now checked (hardening, E2) |
 | **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); a delegated dialog credits the host; the faction-change fee is charged to the host. Accepted, no gate (§7): a peer's write to the relation matrix, live under `dynamic_relations` (`game_relations.online_npc_on_death`) and bounded by the snapshot at every `CLIENT_READY`; a peer's personal-goodwill write, which the host never learns; NPC infos other than `npcx_` written locally | — | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1). Built and run (`peer_save_gate_identity.lua`): the host's save gate, which tested the host's actor, now tests the requester's avatar (A5's quicksave entry) |
-| **D** | a pin after a same-level reload or a save load, in the cut only if the host re-pinned before it was built †; an attach made before a mirror's later online edge, whose child rows carry 0 † | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed. Built in step 1 and run with host + one peer by its scripted test (`row_flags_join.lua`): no flags in the cut or in creature rows, for a join (a host pin; a stalker's prop attached before it, the torch itself not run †) |
+| **D** | a pin after a same-level reload or a save load, in the cut only if the host re-pinned before it was built †; an attach made before a mirror's later online edge, whose child rows carry 0 † | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, its GL grenades and remaining uses given homes in D.3 (built, not run †); the role icon lost on a stall frame: closed. Built in step 1 and run with host + one peer by its scripted test (`row_flags_join.lua`): no flags in the cut or in creature rows, for a join (a host pin; a stalker's prop attached before it, the torch itself not run †) |
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
 | **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | — | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world. Built and run by its scripted test: a role mark the peer had tracked skipped after a host save load, now applied (the join-bulk route not run †). Built, not run †: a stash remove sent during a peer's level change, which skipped the peer at `READY` reach and left its surviving spot, now reaches it (`MAP_SPOT_DELTA` at `WORLD`). Built, not run †: the pstor baseline gap, whose early-key case the actor-state hold already closes, now has `handle_restore` skip and log a malformed entry and the peer's first pstor report held until the join completes (`reports_open`) |
 | **G** | the poller residue: the reliable pollers that still move their baseline or consume their queue on a failed send (`SQUAD_REGISTRY`, the MCM flush, the NPC edge baselines, the parts resync and item-condition gate, the reliable `VEHICLE_STATE` edge, the Lua-side pollers) and two unreliable change-only streams with no keepalive (`DISGUISE_SUSPICION`, the settled `CORPSE_POSE`) ([code_architecture.md](../../guides/code_architecture.md#known-gaps)) | — | built in step 2, not run in-game †: NPC weapon state and invulnerability lost with one dropped packet; a short control action losing its begin edge; helicopter death on two unordered paths; four unreliable streams with no stale check. Aim: it rides the heartbeat. Built in step 6, not run in-game †: the reliable pollers that moved their baseline on a failed send. Built and run with host + one peer by its scripted test: `ARTIFACT_POS` unchunked, starving the artefacts past the 255th |
@@ -2048,6 +2046,17 @@ save, load or level request.
   more load-bearing, not less.
 - **A per-id generation counter.** Deferred in semantics §4.5; the section crc covers every known
   recycle.
+- **Item rows without `client_data`** (track D step 3's first plan). The blob is the item's
+  starting state on a peer (`refresh_for_row` re-saves it from the live object; `net_Spawn` loads
+  it), including what the record cannot hold: a grenade-mode weapon's primary rounds, the modes at
+  first online, the resting pose, zoom, and whatever a mod's binder `load` needs (Western Goods'
+  lighter runs its `load` only under a blob, else its fuel comes back full). Only items live on the
+  host carry one, roughly 10 to 85 bytes each, about 1% of the world data. Removing it would have the
+  host rewrite and restore a live grenade-mode weapon's record for every row, need a second mode
+  flag and a restate message for primary rounds the host cannot know while the weapon is offline,
+  lose the pose, zoom and physics sleep state, and replace the engine's own carrier with hand-rolled
+  ones for no visible gain. Instead each fact that can change while a copy is offline has its own
+  home (D.3), and a newer ammo fact for an offline launcher weapon drops that copy's blob.
 
 ## 8. Open questions
 
@@ -2060,7 +2069,8 @@ put-back for a put and a sell (A2), the trade money moved at the click and settl
 the local infos registered by name (A1), the NPC-info widening, the goodwill and matrix setter
 gates and the apply-scope template withdrawn (A1, A6, §7), no drift detector, resting on the row parks of track D step 2 (C4), the reconcile at every
 transition and the task verdict delivered to a loading peer (C2), the flag queue's lifetime (C1),
-the record fields (track D) and the order of the steps (§6). What is left:
+the record fields (track D), with each item row keeping its `client_data` (§7), and the order of
+the steps (§6). What is left:
 
 1. **NPC infos (A1): the widening is withdrawn**, with three things unverified †: GAMMA's `.ltx`
    and all.spawn were not searched for another NPC-info family or a document that carries a flag;

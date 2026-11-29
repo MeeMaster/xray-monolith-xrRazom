@@ -435,7 +435,7 @@ a launcher weapon (`CSE_ALifeItemWeaponMagazinedWGL`) that is not online and sti
 `client_data`, it drops that blob, through `xrr_world_rows_drop_kept_data` for a peer's kept ground
 copy (so the switch manager's keep hook no longer protects it) and directly otherwise †. Left in
 place, the blob's `load()` would switch an old mode back on and refill the launcher to its older
-size, which only adds rounds. Every fact the blob carried has its own home by now: the record
+size, which only adds rounds. Every fact the blob carries that can change while the copy is offline has its own home: the record
 (magazines, launcher, scope index), the pending `XRR_ROW_MODES` entry copied at row read (modes),
 the `bind_item` tables (uses, condition). A fact rewrites the magazines only for what it states
 (`XrrItemSnapshot::write_weapon_record`, from the fact's mask in `stated_mask`, set by
@@ -556,8 +556,8 @@ that the export fills and `net_Spawn` never reads, and the record's default (0) 
   object exists, `xrr_item_facts_peer_tick` applies them with `apply_to`'s rules (`apply_row_modes`):
   the index only if below `GetFireModesCount()` (upgrades are installed by then), then
   `SetGrenadeLauncherMode`, which swaps the canonical magazines and so relies on the launcher's
-  rounds being in the record ([above](#ammo-and-the-grenade-launcher)). While rows carry
-  `client_data`, its `load()` has already set both, and the apply is a no-op.
+  rounds being in the record ([above](#ammo-and-the-grenade-launcher)). A copy that comes online
+  with its row's `client_data` has both set by its `load()` already, and the apply is a no-op.
 
 A copy built from a snapshot carries both in `fire_mode` / `gl_mode` and `apply_to` sets them.
 
@@ -1418,6 +1418,10 @@ acceptance of a dead avatar stay in the tree.
   peer improvise host state; a host item without a table is a delivery bug. Host settings are
   authoritative for WPO rolls.
 - **One runtime seam for se data**, the `se_save_var` wrap.
+- **An item row keeps its `client_data`**, the item's starting state on a peer, including what the
+  record cannot hold (a grenade-mode primary, the pose, zoom, a mod binder's `load`). Each fact that
+  can change while the copy is offline has its own home instead
+  ([why](../designs/architecture/xrr_network_architecture.md#7-rejected-alternatives)).
 - **A modular weapon's scope lives on the server entity**, where vanilla keeps the other addon state.
   Rejected: a deterministic roll (loses the attached optic), spare `addon_state` bits (assigned straight
   into `m_addon_flags`), applying after spawn (too late: `net_Spawn` already loaded the wrong scope).
@@ -1612,9 +1616,9 @@ Item data:
 - **A mode baked into an offline holder is lost** †: `xrr_defer_child_props`' offline branch bakes the
   record, which clears grenade mode, and drops the deferred apply that would set it.
 - **A mode change on a weapon live on the host reaches no peer copy that is offline** †: modes travel
-  only in rows (`XRR_ROW_MODES`) and snapshots, never as an `ITEM_STATE` delta, so once rows carry
-  no `client_data`, a peer copy that goes offline and back while the host's stays live returns at
-  the default mode (or the row's, if a row reached it since).
+  only in rows (`XRR_ROW_MODES`) and snapshots, never as an `ITEM_STATE` delta, and a copy's switch
+  offline clears its `client_data`, so a peer copy that goes offline and back while the host's stays
+  live returns at the default mode (or the row's, if a row reached it since).
 - **`remaining_uses == 0` cannot be stated** in a snapshot: `apply_to` treats zero as "not set", and
   `xrr_item_write_binder_tables` writes no table entry for it.
 - **A fact landing between a copy's spawn and its binder's first update is undone** by a stale table
