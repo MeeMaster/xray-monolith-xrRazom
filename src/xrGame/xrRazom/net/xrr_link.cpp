@@ -143,8 +143,12 @@ void XrrLink::poll_loop()
                 xr_strcpy(nick, sizeof(nick), m_nickname_hello);
             }
             xrr_send_hello(static_cast<HSteamNetConnection>(conn), self_id(), nick);
-            Msg("[xrRazom] Connected to host, HELLO sent");
-            m_pending_client_connected = true;
+            // A refused HELLO may already have lost the link.
+            if (m_client.connection() == static_cast<HSteamNetConnection>(conn))
+            {
+                Msg("[xrRazom] Connected to host, HELLO sent");
+                m_pending_client_connected = true;
+            }
         }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -279,11 +283,12 @@ void XrrLink::take_disconnects(xr_vector<u32>& out)
     std::swap(out, m_pending_disconnects);
 }
 
-void XrrLink::close_peer(HSteamNetConnection conn, pcstr reason)
+bool XrrLink::close_peer(HSteamNetConnection conn, pcstr reason)
 {
-    SteamNetworkingSockets()->CloseConnection(conn, 0, reason, false);
+    if (!SteamNetworkingSockets()->CloseConnection(conn, 0, reason, false)) return false;
     std::lock_guard<std::mutex> lk(m_handoff_mutex);
     m_pending_disconnects.push_back(static_cast<u32>(conn));
+    return true;
 }
 
 u64 XrrLink::take_steam_join()
@@ -296,6 +301,20 @@ bool XrrLink::take_client_connected()
     return m_pending_client_connected.exchange(false);
 }
 
+// The link still acks, so a linger delivers what was queued ahead of the refusal; the
+// release is the one-winner hand-off shared with the remote-close callback.
+bool XrrLink::lose_host(pcstr reason)
+{
+    const HSteamNetConnection conn = m_client.connection();
+    if (conn == k_HSteamNetConnection_Invalid || !m_client.release(conn)) return false;
+    xr_strcpy(m_pending_close_reason, sizeof(m_pending_close_reason), reason);
+    m_host_lost_locally.store(true);
+    m_pending_session_lost.store(true);
+    SteamNetworkingSockets()->CloseConnection(conn, k_ESteamNetConnectionEnd_App_Generic,
+                                              "send buffer full", true);
+    return true;
+}
+
 bool XrrLink::take_session_lost(xr_string& out_reason)
 {
     if (!m_pending_session_lost.exchange(false))
@@ -305,13 +324,15 @@ bool XrrLink::take_session_lost(xr_string& out_reason)
     return true;
 }
 
-bool XrrLink::has_parked_lost_conn() const
+bool XrrLink::has_lost_link() const
 {
-    return m_pending_lost_conn.load(std::memory_order_relaxed) != k_HSteamNetConnection_Invalid;
+    return m_host_lost_locally.load()
+        || m_pending_lost_conn.load(std::memory_order_relaxed) != k_HSteamNetConnection_Invalid;
 }
 
 void XrrLink::drain_lost_connection(xr_vector<xr_vector<u8>>& out)
 {
+    m_host_lost_locally.store(false);
     const HSteamNetConnection conn = static_cast<HSteamNetConnection>(
         m_pending_lost_conn.exchange(k_HSteamNetConnection_Invalid));
     if (conn == k_HSteamNetConnection_Invalid)
@@ -343,6 +364,7 @@ void XrrLink::clear_handoff()
         m_pending_disconnects.clear();
         m_pending_accepts.clear();
     }
+    m_host_lost_locally.store(false);
     m_pending_client_connected.store(false);
     m_pending_session_lost.store(false);
     m_pending_close_reason[0] = 0;
@@ -444,7 +466,7 @@ void XrrLink::on_connection_changed(SteamNetConnectionStatusChangedCallback_t* i
         else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
                  newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
         {
-            if (conn != m_client.connection())
+            if (!m_client.release(conn))
             {
                 Msg("[xrRazom] Ignoring stale close event for conn=%u (current=%u)",
                     conn, (u32)m_client.connection());
@@ -454,7 +476,6 @@ void XrrLink::on_connection_changed(SteamNetConnectionStatusChangedCallback_t* i
             xr_strcpy(m_pending_close_reason, sizeof(m_pending_close_reason),
                       info->m_info.m_szEndDebug);
             m_pending_lost_conn.store(static_cast<u32>(conn));
-            m_client.assign_connection(k_HSteamNetConnection_Invalid);
             m_pending_session_lost.store(true);
         }
     }

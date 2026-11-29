@@ -51,6 +51,42 @@ peer every `CCustomMonster` and `CAI_Crow` is the host's, and its AI is cut in C
 gets `SESSION_RESET` or a lost connection, and `OnSessionLost` (`xrr_net_client.script`) returns it to
 the menu. A peer cannot continue alone, because it has no save of its own (see [Saves](#saves)).
 
+**A full send buffer ends the link †.** Once a connection's unsent bytes pass
+`XRR_NET_SEND_BUFFER_BYTES` (`net/xrr_net_sockets.h`), GNS refuses every reliable send to it with
+`k_EResultLimitExceeded` (25) while the connection still stands. The refused message is lost and the
+ordered stream has a hole nothing repairs, so `xrr_reliable_send_refused` (`net/xrr_net_rpc.cpp`),
+called with the result of every reliable send (`XrrRpcDispatcher::send_reliable_pkt`) and relay
+(`xrr_relay`, `net/xrr_send.cpp`), ends the link on 25:
+- the host closes that peer, without linger, with `ui_xrr_connection_lost` through
+  `XrrNetManager::close_peer_conn` → `XrrLink::close_peer`. That queues the connection for
+  `drain_pending_disconnects`, which marks it departing; until that drain, at the next frame's
+  start, fan-outs still list it and each send logs `res=8`. `close_peer` queues only when
+  `CloseConnection` accepted the handle, so a connection is closed and queued once, whichever of
+  this path, the rows path, the world path or the relay gets there first;
+- a peer whose own send to the host is refused ends its session through `XrrLink::lose_host`: a
+  lingering close with end reason 1000 (`k_ESteamNetConnectionEnd_App_Generic`) and the debug text
+  `send buffer full`, so what was queued ahead of the refused message is still delivered, then the
+  main thread's session-lost path with that reason, so the menu shows it. A linger is bounded by the
+  library's own connection timeout †.
+
+Sends run on the main thread, on `GameThread` (scheduler and a-life hooks, see
+[threads-timing.md](../engine/threads-timing.md#xrrazom-code-on-worker-threads)) and, for the peer's
+`HELLO`, on the link's poll thread, so neither branch writes the player table. The peer's loss and a
+remote close both release the link through `XrrClient::release`, so exactly one of them writes the
+close reason. A `HELLO` refused this way never reports the link connected (`XrrLink::poll_loop`).
+
+Only `xrr_reliable_send_refused` keys on the result: it never closes on 3 (`k_EResultNoConnection`,
+a connection already ending, normal around a disconnect) or 8 (`k_EResultInvalidParam`: a bad
+handle, a send after our own close, or an oversized message). The world-subscribed, not-ready
+joiner's paths still close on any failed send: `xrr_send_world_to_conn`, the `World` branch of
+`xrr_relay` and the rows cut's `send_failed` (`sync/xrr_world_rows.cpp`), with
+`ui_xrr_session_lost_during_load`. A refused unreliable send is ignored: its data is replaced by the
+next one, and the next reliable send to that connection closes it. The rows cut keeps its own buffer
+check before it sends (`xrr_world_rows_send`). `xrr_test_fail_send … <peer|any> 25` forces the
+refusal (`tools/xrr_test/COMMANDS.md`).
+Whether the close reason reaches the other side over the Steam relay is unverified †; the library
+delivers it on the direct UDP path.
+
 **Session predicates differ by side.** On `XrrNetManager` (`net/xrr_net_manager.h`):
 - `is_session_active()` is true on a host, and on a peer while it is connected.
 - `has_active_peers()` is true when there is someone to sync with.
@@ -1124,6 +1160,9 @@ left out.
 | `Steam overlay join refused: a world is loaded (…)` / `join_host_lan refused: …` | joiner | A join from a loaded world was refused before any link opened |
 | `HELLO accepted: peer_id=… nick=…` / `HELLO rejected: …` | host | The handshake verdict and which check failed |
 | `HELLO held: conn=… — <reason>` / `HELLO released: conn=… — …` | host | A joiner waited for a live world nothing was replacing, and when it was answered or dropped † |
+| `[net] peer <netid>: <TYPE> refused, send buffer full — closing the connection` | host | A peer's send buffer filled; it was closed once with `ui_xrr_connection_lost` † |
+| `[net] peer <own netid>: <TYPE> to host refused, send buffer full — ending the session` | peer | The peer's own send buffer filled; it left the session †. The host logs `end_reason=1000 end_dbg='send buffer full'` when the lingering close lands, then `Peer disconnected: netid=…` |
+| `session lost — running end_session on main thread (reason: ui_xrr_connection_lost)` | peer | The session ended on a full send buffer, either side's †; a close from the host is preceded by `Disconnected from host: ui_xrr_connection_lost` |
 | `cfg-diff: DIFFERS …` / `cfg-diff vs <side>: N differ, …` | both | The files behind a config mismatch, and the summary |
 | `mcm authority: collected N keys (M skipped key_bind/cmd)` | host | The authored set at each level load |
 | `mcm authority: snapshot N keys → peer …` | host | The overlay went out before `OnPlayerConnected` |

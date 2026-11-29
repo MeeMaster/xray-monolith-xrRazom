@@ -125,8 +125,9 @@ public:
     // menu's join pump (m_rpc is private). See XrrRpcDispatcher::requeue_superseded_boot.
     void requeue_superseded_boot(xr_vector<XrrRawMessage>& front) { m_rpc.requeue_superseded_boot(front); }
 
-    // Host: drops a peer through the ordinary disconnect path (m_link is private).
-    void close_peer_conn(HSteamNetConnection conn, pcstr reason) { m_link.close_peer(conn, reason); }
+    // Host: drops a peer through the ordinary disconnect path (m_link is private). False,
+    // with nothing queued, for a connection already closed.
+    bool close_peer_conn(HSteamNetConnection conn, pcstr reason) { return m_link.close_peer(conn, reason); }
 
     // For the sends in xrr_send.h: the link to the host and the raw relay path.
     XrrLink& link() { return m_link; }

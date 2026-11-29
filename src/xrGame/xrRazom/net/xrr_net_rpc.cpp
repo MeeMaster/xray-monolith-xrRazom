@@ -361,12 +361,14 @@ void xrr_test_hold_dispatch_cmd(pcstr args)
 }
 
 // xrr_test_fail_send: the type whose reliable sends fail, how many are left to fail, how many
-// still pass before the first failure, and the one peer they are limited to (Invalid: any).
+// still pass before the first failure, the one peer they are limited to (Invalid: any), and the
+// result a failure reports (None: none, the send returns false before GNS).
 static XrrMsgType          s_test_fail_type = XrrMsgType::HELLO;
 static u32                 s_test_fail_left = 0;
 static u32                 s_test_fail_skip = 0;
 static HSteamNetConnection s_test_fail_conn = k_HSteamNetConnection_Invalid;
 static u64                 s_test_fail_peer = 0;
+static EResult             s_test_fail_result = k_EResultNone;
 
 #define XRR_MSG(name, jf, dir, reach, scope, short_name) #name,
 static constexpr const char* k_all_names[] = {
@@ -376,11 +378,19 @@ static constexpr const char* k_all_names[] = {
 
 void xrr_test_fail_send_cmd(pcstr args)
 {
-    string64 name = "", peer_text = "";
-    int count = 1, skip = 0;
-    if (!args || sscanf(args, "%63s %d %d %63s", name, &count, &skip, peer_text) < 1 || count < 1 || skip < 0)
+    string64 name = "", peer_text = "", result_text = "";
+    int count = 1, skip = 0, result = k_EResultNone;
+    if (!args || sscanf(args, "%63s %d %d %63s %63s", name, &count, &skip, peer_text, result_text) < 1
+        || count < 1 || skip < 0)
     {
-        Msg("![xrRazom][test] xrr_test_fail_send <TYPE> [count] [skip] [peer netid] | off: needs a type, a positive count and no negative skip");
+        Msg("![xrRazom][test] xrr_test_fail_send <TYPE> [count] [skip] [peer netid|any] [result] | off: needs a type, a positive count and no negative skip");
+        return;
+    }
+    if (result_text[0])
+        result = result_text[strspn(result_text, "0123456789")] == '\0' ? atoi(result_text) : -1;
+    if (result < 0 || result == k_EResultOK)
+    {
+        Msg("![xrRazom][test] xrr_test_fail_send: result '%s' is not a GNS EResult number other than 1 (OK), e.g. 25", result_text);
         return;
     }
     if (_stricmp(name, "off") == 0)
@@ -391,7 +401,7 @@ void xrr_test_fail_send_cmd(pcstr args)
     }
     HSteamNetConnection conn = k_HSteamNetConnection_Invalid;
     u64 peer_netid = 0;
-    if (peer_text[0])
+    if (peer_text[0] && _stricmp(peer_text, "any") != 0)
     {
         XrrHost* const host = xrr_host();
         if (peer_text[strspn(peer_text, "0123456789")] == '\0')
@@ -400,7 +410,7 @@ void xrr_test_fail_send_cmd(pcstr args)
             conn = host->net.get_player_manager()->conn_by_netid(peer_netid);
         if (conn == k_HSteamNetConnection_Invalid)
         {
-            Msg("![xrRazom][test] xrr_test_fail_send: '%s' is no connected peer of a hosted session", peer_text);
+            Msg("![xrRazom][test] xrr_test_fail_send: '%s' is no connected peer of a hosted session (the fourth token is a peer netid or 'any'; the result comes fifth)", peer_text);
             return;
         }
     }
@@ -413,10 +423,12 @@ void xrr_test_fail_send_cmd(pcstr args)
         s_test_fail_skip = u32(skip);
         s_test_fail_conn = conn;
         s_test_fail_peer = peer_netid;
-        string64 target = "";
+        s_test_fail_result = static_cast<EResult>(result);
+        string64 target = "", reported = "";
         if (peer_netid) xr_sprintf(target, ", to peer %llu", peer_netid);
-        Msg("[xrRazom][test] send failure on: next %u reliable send(s) of %s, %u passed first%s",
-            s_test_fail_left, k_all_shorts[i], s_test_fail_skip, target);
+        if (result != k_EResultNone) xr_sprintf(reported, ", reported as res=%d", result);
+        Msg("[xrRazom][test] send failure on: next %u reliable send(s) of %s, %u passed first%s%s",
+            s_test_fail_left, k_all_shorts[i], s_test_fail_skip, target, reported);
         return;
     }
     Msg("![xrRazom][test] xrr_test_fail_send: no message type '%s'", name);
@@ -595,6 +607,7 @@ bool XrrRpcDispatcher::send_reliable_pkt(HSteamNetConnection conn,
     if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, payload_bytes, 1, true);
     const bool test_hit = s_test_fail_left && type == s_test_fail_type
         && (s_test_fail_conn == k_HSteamNetConnection_Invalid || conn == s_test_fail_conn);
+    EResult forced = k_EResultNone;
     if (test_hit && s_test_fail_skip)
         --s_test_fail_skip;
     else if (test_hit)
@@ -604,15 +617,36 @@ bool XrrRpcDispatcher::send_reliable_pkt(HSteamNetConnection conn,
         if (s_test_fail_peer) xr_sprintf(target, " to peer %llu", s_test_fail_peer);
         Msg("[xrRazom][test] send of %s failed by test (%u left)%s",
             xrr_msg_type_name(static_cast<u8>(type)), s_test_fail_left, target);
-        return false;
+        if (s_test_fail_result == k_EResultNone) return false;
+        forced = s_test_fail_result;
     }
-    const EResult res = SteamNetworkingSockets()->SendMessageToConnection(
-        conn, pkt.data(), static_cast<u32>(pkt.size()),
-        k_nSteamNetworkingSend_Reliable, nullptr);
+    const EResult res = forced != k_EResultNone ? forced
+        : SteamNetworkingSockets()->SendMessageToConnection(
+            conn, pkt.data(), static_cast<u32>(pkt.size()),
+            k_nSteamNetworkingSend_Reliable, nullptr);
     if (res != k_EResultOK)
         Msg("![xrRazom][RPC] RELIABLE SEND FAILED %s (%u bytes) res=%d — receiver will desync",
             xrr_msg_type_name(static_cast<u8>(type)), (u32)pkt.size(), (int)res);
+    xrr_reliable_send_refused(conn, static_cast<u8>(type), res);
     return res == k_EResultOK;
+}
+
+// Runs on the poll thread (HELLO) and GameThread (scheduler and a-life sends) too, so it
+// writes no player table: the close rides the disconnect queue, and the drain marks departing.
+void xrr_reliable_send_refused(HSteamNetConnection conn, u8 type_byte, EResult res)
+{
+    XrrNetManager* const mgr = XrrNetManager::get();
+    if (res != k_EResultLimitExceeded || !mgr) return;
+    if (conn == mgr->link().host_conn())
+    {
+        if (mgr->link().lose_host("ui_xrr_connection_lost"))
+            Msg("![xrRazom][net] peer %llu: %s to host refused, send buffer full — ending the session",
+                mgr->link().self_id(), xrr_msg_type_name(type_byte));
+        return;
+    }
+    if (!mgr->is_host() || !mgr->close_peer_conn(conn, "ui_xrr_connection_lost")) return;
+    Msg("![xrRazom][net] peer %llu: %s refused, send buffer full — closing the connection",
+        mgr->get_player_manager()->netid_by_conn(conn), xrr_msg_type_name(type_byte));
 }
 
 bool XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,

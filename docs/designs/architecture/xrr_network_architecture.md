@@ -2230,17 +2230,27 @@ the record fields (track D) and the order of the steps (§6). What is left:
    send that keeps failing on a live connection, retried every poll (some every frame) and logged
    each time. A host fan-out counts as sent once any peer took it (`broadcast_reliable`, `fan_out`),
    so a peer whose copy failed while another accepted misses that report until the next change;
-   such a peer is closing †.
+   such a peer is closing, or is closed by that failure when its send buffer was full (item 11) †.
 10. **Gear ids taken at a held `CLIENT_READY`, cause not determined.** Under
     `xrr_test_hold_client_ready`, the release of the held `CLIENT_READY` logged eight host lines
     `[possess] gear id N (bolt/bolt_bullet) already taken at CLIENT_READY — occupant reserved, NO entity`
     (`retake_recorded_gear_ids`, `sync/xrr_possession.cpp`, which logs at most eight). "NO entity"
     came from a lookup in the a-life registry alone; `xrr_describe_id_occupant` falls back to the
     server's entity list, so an unregistered occupant (a bolt) is named and marked `(unregistered)` †.
-11. **A live connection whose GNS send buffer fills — open, read in the code, not run** †. Once its queued bytes pass
-    `XRR_NET_SEND_BUFFER_BYTES` (`net/xrr_net_sockets.h`), every reliable send to it is refused with
-    `k_EResultLimitExceeded` and lost with no repair, while the connection stays open and listed.
-    Open: whether the host closes such a peer.
+11. **A live connection whose GNS send buffer fills — decided and built, not run** †. Once its queued
+    bytes pass `XRR_NET_SEND_BUFFER_BYTES` (`net/xrr_net_sockets.h`), every reliable send to it is
+    refused with `k_EResultLimitExceeded` (25) and lost with no repair. Decided: this handler ends
+    the link on 25 alone, never on 3 or 8 (the not-ready world joiner's own paths still close on any
+    failure). The host closes such a peer once with `ui_xrr_connection_lost`, through the disconnect
+    queue, since sends also run on `GameThread`; a peer whose send to the host is refused ends its own
+    session with the same reason, with a lingering close that still delivers what was queued; the
+    relay follows the same rule; a refused unreliable send is ignored (`xrr_reliable_send_refused`,
+    `net/xrr_net_rpc.cpp`; [session_lifecycle.md](../../guides/session_lifecycle.md#roles)).
+    Rejected: a larger buffer (delays the loss), a warning alone (the player stays desynced), a
+    per-peer resync (withdrawn). Open: the scripted test through `xrr_test_fail_send … 25`, host + one
+    peer and a three-player fan-out; whether the close reason crosses the Steam relay † (the direct
+    UDP path delivers it); until the next drain the closed peer stays in the fan-outs, and each send
+    to it logs `res=8`.
 
 **Claims a decision rests on, and the cheapest check.** Each was read, not run, unless its row
 says run.

@@ -47,19 +47,26 @@ public:
     void take_disconnects(xr_vector<u32>& out);
 
     // Host: closes a peer's connection and queues it for take_disconnects, since
-    // a local close raises no status callback.
-    void close_peer(HSteamNetConnection conn, pcstr reason);
+    // a local close raises no status callback. False, queuing nothing, for a handle
+    // already closed (by us or the poll thread), so a connection is queued once.
+    bool close_peer(HSteamNetConnection conn, pcstr reason);
 
     // 0 when no "+connect <id>" is pending.
     u64  take_steam_join();
 
     bool take_client_connected();
 
-    // out_reason = GNS's end-debug string.
+    // Peer: ends the host link with a lingering close and hands the loss to the main
+    // thread as a remote close would, with our own reason. False when there is no link
+    // or a remote close won it. Touches only link members: the poll thread's HELLO calls it.
+    bool lose_host(pcstr reason);
+
+    // out_reason = GNS's end-debug string, or the reason given to lose_host.
     bool take_session_lost(xr_string& out_reason);
 
-    // A parked remote-closed connection still counts as an open session.
-    bool has_parked_lost_conn() const;
+    // A lost link not torn down yet (a parked remote close, or lose_host) still counts
+    // as an open session.
+    bool has_lost_link() const;
 
     // The host flushes the mods-diff report right before closing, so it can still
     // sit in the dead connection's queue. Hands out framed packets (type byte at [0]).
@@ -104,6 +111,7 @@ private:
     std::atomic<bool> m_pending_session_lost{ false };
     char              m_pending_close_reason[128]{};    // written before m_pending_session_lost store
     std::atomic<u32>  m_pending_lost_conn{ k_HSteamNetConnection_Invalid };
+    std::atomic<bool> m_host_lost_locally{ false };   // lose_host ran; nothing is parked
     std::atomic<u64>  m_pending_join_steam64{ 0 };
 
     // HELLO goes out from poll_loop, outside the GNS callback.

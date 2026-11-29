@@ -1458,7 +1458,7 @@ void XrrNetManager::end_session()
 {
     // A repeat call would run the peer-only branches with m_is_host already false,
     // wiping the host's authored MCM map, and fire OnSessionEnd twice.
-    if (!is_session_active() && !m_link.has_parked_lost_conn())
+    if (!is_session_active() && !m_link.has_lost_link())
         return;
 
     Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",

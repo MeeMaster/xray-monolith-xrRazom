@@ -48,6 +48,10 @@ u32 xrr_msg_queue_wait_ms();
 // keep_world: a ChangeLevel keeps its world, so the rows scoped WORLD survive.
 void xrr_msg_queue_drop_preceding(bool keep_world);
 
+// A reliable send refused with a full send buffer lost its message for good, so the link ends:
+// the host closes that peer, a peer loses its host. Every other result is the caller's.
+void xrr_reliable_send_refused(HSteamNetConnection conn, u8 type_byte, EResult res);
+
 // -xrr_test only, peer: "<TYPE> [netid]" sends a minimal TYPE to the host naming a sender that
 // is not this peer (default a bogus netid), for the host's xrr_sent_by refusal.
 void xrr_test_forge_sender_cmd(pcstr args);
@@ -56,9 +60,9 @@ void xrr_test_forge_sender_cmd(pcstr args);
 // stays queued until LOAD_LEVEL moves the drop watermark, the frame cap passes, or "0".
 void xrr_test_hold_dispatch_cmd(pcstr args);
 
-// -xrr_test only, either role: "<TYPE> [count] [skip] [peer netid] | off" lets skip reliable sends
-// of TYPE pass, then fails the next count (one per connection of a fan-out) after RPC-out counted
-// them, as a GNS refusal would. A host given a peer counts and fails only that peer's sends.
+// -xrr_test only, either role: "<TYPE> [count] [skip] [peer netid|any] [result] | off" passes skip
+// reliable sends of TYPE, then fails the next count (one per connection of a fan-out) after RPC-out
+// counted them, to the given peer only; reported as `result` (25: buffer full), else just false.
 void xrr_test_fail_send_cmd(pcstr args);
 
 // -xrr_test only, host: "<frames|0>" defers every inbound CLIENT_READY with the m_data-prime
@@ -106,7 +110,7 @@ public:
     static void send_unreliable(HSteamNetConnection conn, XrrMsgType type,
                                 const xr_vector<u8>& payload, bool no_nagle = false);
     // True with no recipient or when any took it: a listed peer's send fails only while its
-    // connection closes, so a retry for it would re-deliver to the rest.
+    // connection closes or when the failure closes it, so a retry would re-deliver to the rest.
     static bool broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
                                    XrrMsgType type, const xr_vector<u8>& payload);
     static void broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,
