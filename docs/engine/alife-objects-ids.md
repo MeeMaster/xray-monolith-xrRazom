@@ -797,9 +797,17 @@ and back, a transfer between machines) re-rolled the optic. xrRazom:
   the byte. It is not in `UPDATE_*`.
 - `CWeapon::sync_cur_scope_to_server` copies the client value onto the weapon's own CSE, from
   `CWeaponMagazined::Attach`, `DetachScope`, `CWeapon::set_cur_scope` (the item-snapshot apply) and the end
-  of `net_Spawn` for every modular weapon.
+  of `net_Spawn` for every weapon.
 - `net_Spawn` takes the CSE index when it is in `(0, size)` and rolls only otherwise (a save from before the byte, or an
   all.spawn weapon). Solo play keeps the optic across offline too.
+- The same holds for a non-modular weapon, whose `scopes_sect` index 0 is a real scope: it lost a non-first
+  scope at an offline switch (no base-Anomaly config lists more than one; mods do). `net_Spawn` now takes a
+  CSE index in `(0, size)` for every weapon, over the blob's; a CSE 0 keeps the blob's index; an
+  out-of-range index clamps to 0. It syncs the result back for every weapon, so an old save's blob index
+  migrates into the CSE (upstream-divergence X36) †. Every engine writer of the index syncs it (`Attach`,
+  `DetachScope`, `set_cur_scope`); `CScriptGameObject::Weapon_SetCurrentScope` does not, but it is not
+  exported to Lua. A non-modular weapon's
+  scope coefficients stay those `Load` read for index 0, offline or not (vanilla).
 
 **Vanilla: an underbarrel launcher's rounds lived only in the save blob.** `CWeaponMagazinedWGrenade::save`
 writes the mode and `m_magazine2.size()`, nothing else; single player never wrote
