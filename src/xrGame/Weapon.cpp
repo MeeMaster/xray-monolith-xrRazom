@@ -2199,6 +2199,10 @@ void CWeapon::OnZoomIn()
 
 void CWeapon::OnZoomOut()
 {
+	// Reached on every attach, when a weapon nobody aims must not reset the player's view
+	if (!IsZoomed())
+		return;
+
 	m_zoom_params.m_bIsZoomModeNow = false;
     if (m_zoom_params.m_bUseDynamicZoom)
     {
