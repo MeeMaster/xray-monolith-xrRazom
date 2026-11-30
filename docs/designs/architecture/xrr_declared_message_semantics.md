@@ -32,7 +32,8 @@ now its source for the diagnosis (§1–§2), the Stage 0 fixes (§3) and the en
   level request. No `RESULT` row, token or pending table is built.
 - **§4.5, epoch and section crc:** re-cut as the architecture doc's track H. The echo is
   withdrawn for a rule on the peer's stage (a peer is live only behind its `CLIENT_READY`), which
-  changes no wire; the crc on seven facts is withdrawn, and what is left of it is not designed.
+  changes no wire; the crc on seven facts is withdrawn, and what is left of it is not planned,
+  since no log shows it.
 - **§4.6, relay frame:** withdrawn for one lag field on the relayed `PLAYER_STATE`.
 - **§5, stages:** replaced by the architecture doc's migration.
 - **§6, F2 and F3:** replaced by its §3–§4. The drift digest of F3 is not built: the two proven

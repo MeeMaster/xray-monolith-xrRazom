@@ -393,9 +393,9 @@ packet sent before a `LOAD_LEVEL` and delivered after it passes. An earlier amen
 closed that too with a `u16` epoch on every message and a `WORLD` / `LEVEL` / `NONE` column; it
 is rejected ([§7](#7-rejected-alternatives)).
 
-**E5: the section crc — re-cut, not designed.** A crc on the seven bare-id facts does not close
-the gap it was adopted for, and two of the seven need nothing; what is left of it is track H
-step 3.
+**E5: the section crc — withdrawn, not planned.** A crc on the seven bare-id facts does not close
+the gap it was adopted for, two of the seven need nothing, and the case that is left has never
+been logged; track H step 3 records it and the log lines that would reopen it.
 
 [xrr_packed_reliable.md](xrr_packed_reliable.md) stays buildable under the four constraints of
 semantics §5.1: nothing here reads `data[0]` before `enqueue`.
@@ -1474,8 +1474,8 @@ refactors that make those steps one-line changes, and each is listed under the s
    `item_sync_gaps.lua` and the `base_pass` suite still passing. Not run †: GAMMA and anything by
    eye. Left open: a reload, an unload, an attach and a detach of an item whose drop is in
    flight, and the PeerDb row a sent drop leaves on the next level ([§8](#8-open-questions)).
-8. Track H, in its own order: the stale-request gate, the live mark, then the two steps that
-   bump the protocol.
+8. Track H, in its own order: the stale-request gate, the live mark, then the avatar's lag
+   field, which bumps the protocol. Its step 3 is not planned.
 
 Step 1 holds the defects a refusal turns into a loss (a refused put or sell destroys the item, a
 refused buy takes the money, a refused level request locks the other players for 15 s), but they
@@ -1819,7 +1819,7 @@ before and after; RPC-out per type and reliability otherwise unchanged.
 **H — World identity.** Needs B's built half only. Re-cut against the tree at protocol 158: the
 sender check, the routed drop and the item facts closed or moved most of what the first cut cited
 ([§6.1](#61-the-gaps-behind-each-track)). Four steps, independent of each other; the first two
-change no wire. Read in the tree, none run †. Already
+change no wire, and the third is recorded but not planned. Read in the tree, none run †. Already
 in the tree, outside these steps †: the host no longer serves a joiner from a world it is replacing.
 A `HELLO` is held while a host transition or a host save load is in flight (the
 `SaveLoading` phase of `XrrHostTransition`) or no level is live, and answered once the world is
@@ -1860,8 +1860,20 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    sent while the m_data prime holds the `CLIENT_READY` does not open it; a join, a transition
    and a save load still release it; the `CLIENT_READY` redirect still works. If a path is found
    that this leaves open, the echoed number comes back counted per peer and per `LOAD_LEVEL`.
-3. **Item facts at a diverged id.** Not designed. The first cut's section crc on seven bare-id
-   facts is withdrawn ([§7](#7-rejected-alternatives)); three cases are left:
+3. **Item facts at a diverged id.** Not built, and not planned: nothing in the logs shows it.
+   Each way a peer comes to hold an item at an id the host's world owns writes a `!` line, and
+   across the kept logs (485 files, 173 with a peer session) the differing-section retire
+   (`is <section> on the host — the sender's copy retired`) never appears, nor does
+   `not promoted; the peer keeps`, a non-zero `starved mints` or `belong to a PREVIOUS world`.
+   `NOT materialised; the peer keeps it` appears in four sessions: three are a `device_pda`
+   against a `device_pda`, which a section check passes, and one is a bolt against a reserved id
+   with no entity, for which the host sends no facts. Those lines are the watch: a
+   differing-section one reopens this step. The recurring PDA collision is a separate defect,
+   not read yet (`host_materialize_avatar_inventory`). A parked move latching onto a recycled id
+   leaves no line, so the logs say nothing about it.
+   The first cut's section crc on seven bare-id
+   facts is withdrawn ([§7](#7-rejected-alternatives)); the three cases it leaves, should the
+   step reopen:
    - A peer's drop at an id the host holds as another section. `xrr_restate_item_to_sender`
      (`sync/xrr_item_facts_host.cpp`) already compares sections and answers with `ITEM_REMOVE`
      `RETIRE`, which releases the dropper's item. The defect is the divergence (the "peer keeps
@@ -1869,8 +1881,7 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
      is a different reply or a re-key, not a crc: a crc that made the peer drop the `RETIRE`
      would leave the drop's in-flight mark set.
    - The host's `ITEM_MOVE`, `ITEM_REMOVE` or `ITEM_STATE` for its own entity landing on the
-     peer's item at the same id. A section on those three, not on `RETIRE`, would refuse it. How
-     often the divergence arises is not established.
+     peer's item at the same id. A section on those three, not on `RETIRE`, would refuse it.
    - A parked move. `PendingMove` takes its section from the peer's own entity at arrival, and an
      empty one latches onto the id's first tenant (`sync/xrr_item_facts_peer.cpp`); a section from
      the wire would fix both.
@@ -1879,7 +1890,7 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    (`teardown_registered` not read). `CORPSE_DRAG` is fixed apart from this step: its wire
    `element` reaches `can_capture` (`src/xrPhysics/PHCaptureInit.cpp`) unchecked, where the bone
    lookup has only a debug bounds check, so `xrr_handle_corpse_drag` checks it against the
-   corpse's bone count. Wire: bump for the section. Gate: to be written with the design.
+   corpse's bone count. Wire: a bump for the section, if the step reopens.
 4. **A relayed avatar's lag.** `apply_player_state` (`net/xrr_rpc_player_sync.cpp`) sizes the
    avatar's physics prediction from `gns_lag_ms` of the connection the packet arrived on, which
    for a third player is the host link alone. The host's relay writes the owner's one-way lag
