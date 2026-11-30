@@ -576,6 +576,16 @@ void xrr_handle_corpse_drag(XrrUp& up)
     CPhysicsShellHolder* cpsh = corpse->cast_physics_shell_holder();
     if (!cpsh || !cpsh->PPhysicsShell() || !cpsh->PPhysicsShell()->isActive()) return;
 
+    // can_capture indexes the bone instances with element and only VERIFYs the bound.
+    IKinematics* kinematics = corpse->Visual() ? corpse->Visual()->dcast_PKinematics() : nullptr;
+    if (!kinematics) return;
+    if (drag.element >= kinematics->LL_BoneCount())
+    {
+        Msg("![xrRazom] CORPSE_DRAG refused: element %u of corpse %u past its %u bones",
+            drag.element, drag.corpse, kinematics->LL_BoneCount());
+        return;
+    }
+
     if (mc->PHCapture())
         mc->PHReleaseObject();
     mc->PHCaptureObject(cpsh, drag.element);
