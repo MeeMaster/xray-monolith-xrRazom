@@ -1,5 +1,5 @@
--- Host only: Groza launchers (loaded, emptied, non-default grenade, loaded in grenade mode)
--- across a save load (modes kept, no grenade added to the primary) and an offline switch,
+-- Host only: Groza launchers (loaded, emptied, non-default grenade, the same in grenade mode)
+-- across a save load (modes kept, the primary's count and type kept) and an offline switch,
 -- where the record (utils_stpk) is the only home: grenade mode comes back as normal mode with
 -- the grenade kept and the primary empty. Then an AEK's detachable launcher: a detach empties
 -- the record and a re-attach stays empty. GetAmmoElapsed2 is read only right after net_Spawn:
@@ -156,7 +156,7 @@ return {
             load_launcher(emptied, 1, 0)
             load_launcher(emptied, 0, 0)
             load_launcher(typed, 1, GRENADE_TYPE)
-            load_launcher(gl_mode, 1, 0)
+            load_launcher(gl_mode, 1, GRENADE_TYPE)
             obj(gl_mode):cast_Weapon():SetAmmoElapsed(PRIMARY)
             launcher(gl_mode):SetGrenadeLauncherMode(true)
             t.check(obj(gl_mode):weapon_in_grenade_mode(), "setup: grenade mode")
@@ -195,6 +195,9 @@ return {
         t.check(gl_wpn:GetAmmoElapsed() == 1, "load: gl_mode has one grenade active", tostring(gl_wpn:GetAmmoElapsed()))
         t.check(launcher(gl_mode):GetAmmoElapsed2() == PRIMARY, "load: gl_mode's primary count, no grenade added",
             tostring(launcher(gl_mode):GetAmmoElapsed2()))
+        t.check(gl_wpn:GetAmmoType() == GRENADE_TYPE and launcher(gl_mode):GetAmmoType2() == 0,
+            "load: gl_mode's grenade type stays the launcher's, not the primary's",
+            "launcher " .. gl_wpn:GetAmmoType() .. ", primary " .. launcher(gl_mode):GetAmmoType2())
         t.wait(1)
         -- In grenade mode the export leaves the grenade byte 0: the launcher is the main count then.
         local want = { [loaded] = packed(1, 0), [emptied] = 0, [typed] = packed(1, GRENADE_TYPE), [gl_mode] = 0 }
@@ -203,7 +206,7 @@ return {
                 t.check(record_grenades(id) == want[id], what .. ": record of " .. id, tostring(record_grenades(id)))
             end
             local main = record_main(gl_mode)
-            t.check(main.ammo_elapsed == 1 and main.ammo_type == 0, what .. ": gl_mode's record holds the launcher as its main count",
+            t.check(main.ammo_elapsed == 1 and main.ammo_type == GRENADE_TYPE, what .. ": gl_mode's record holds the launcher as its main count",
                 main.ammo_elapsed .. " x type " .. main.ammo_type)
         end
         check_records("load")
@@ -213,7 +216,7 @@ return {
         check_launcher(t, "online: emptied still empty", emptied, 0, 0)
         check_launcher(t, "online: typed restored with its type", typed, 1, GRENADE_TYPE)
         t.check(not obj(gl_mode):weapon_in_grenade_mode(), "online: gl_mode is back in normal mode")
-        check_launcher(t, "online: gl_mode's grenade restored", gl_mode, 1, 0)
+        check_launcher(t, "online: gl_mode's grenade restored", gl_mode, 1, GRENADE_TYPE)
         t.check(obj(gl_mode):cast_Weapon():GetAmmoElapsed() == 0, "online: gl_mode's primary is empty (no record holds it)",
             tostring(obj(gl_mode):cast_Weapon():GetAmmoElapsed()))
         alife():set_switch_distance(switch_was)
