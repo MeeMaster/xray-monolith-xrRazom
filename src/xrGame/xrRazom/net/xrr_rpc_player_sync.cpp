@@ -23,6 +23,7 @@
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_peer_report.h"
 #include "../sync/xrr_possession.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_wounded.h"
@@ -1151,6 +1152,8 @@ static u32 peer_send_money(XrrPeer& peer, CActor* actor, u32 have, u64 target_ne
         return 0;
     }
     actor->set_money(have - amount, true);
+    // Right behind the transfer: a link lost before the next poll would restore the paid money.
+    xrr_peer_progress_flush(peer);
     Msg("[xrRazom][money] sent %u to %llu (via host)", amount, target_netid);
     return amount;
 }
@@ -1272,9 +1275,11 @@ static void handle_money_transfer(XrrDown& down)
     if (wire.kind != XRR_MONEY_REFUND)
     {
         receive_money(L, wire);
+        xrr_peer_progress_flush(down.peer);
         return;
     }
     if (!credit_local_actor_money(wire.amount)) return;
+    xrr_peer_progress_flush(down.peer);
     if (L)
     {
         lua_pushnumber(L, wire.amount);

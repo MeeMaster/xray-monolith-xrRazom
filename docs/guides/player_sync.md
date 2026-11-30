@@ -662,7 +662,10 @@ peer's cross-level `LOAD_LEVEL` survives it and is parked.
 `net/xrr_rpc_player_sync.cpp`), and no site reads or writes a record:
 - **The host as sender** deducts its actor only after the send to the target went.
 - **A peer as sender** refuses before its world's progress restore, which would SET its money back
-  while the target kept the credit, and deducts only after the send went.
+  while the target kept the credit, and deducts only after the send went. It reports `PEER_PROGRESS`
+  at once, as a receiving peer does (`xrr_peer_progress_flush`): a link lost before the next poll would
+  restore the paid money to a sender, or lose a target's credit. Between the two messages the window stays.
+  Run by script for a payment and a refund (`money_reported_at_once.lua`), not for a received transfer †.
 - **The host relaying** (`host_money_send`) forwards to the target. When the target has left or the
   relay fails, `refund_money_sender` sends the amount back to the sender as a `REFUND`; a refund
   whose own send fails is logged as lost. A transfer from a peer whose reports a host save load
