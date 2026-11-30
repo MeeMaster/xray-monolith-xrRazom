@@ -590,6 +590,10 @@ malformed if the handler read past its end. `dispatch_typed` skips HELLO, then r
      (`host_client_ready_passes_discard`) drops one from a peer whose reports are being discarded after a
      save load unless it names the loaded level or `fake_start`; the host then defers it while settling or
      before the m_data prime.
+   - Host, `PEER_LIVE` whose sender has a `CLIENT_READY` deferred
+     (`XrrHostTransition::holds_client_ready_from`): held behind it in the same list and replayed after
+     it. This runs before the discard drop below, because the held `CLIENT_READY` may be the one that
+     ends the discard †.
    - Host, every other type: a message from a peer whose reports are being discarded is dropped and
      counted (`XrrPlayerManager::drop_report`), so no handler checks the discard itself
      ([the host's save load](session_lifecycle.md#the-hosts-save-load)) †.

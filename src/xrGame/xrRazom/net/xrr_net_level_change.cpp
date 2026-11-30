@@ -113,6 +113,14 @@ bool XrrHostTransition::take_deferred_client_ready(xr_vector<XrrRawMessage>& out
     return true;
 }
 
+bool XrrHostTransition::holds_client_ready_from(HSteamNetConnection conn) const
+{
+    for (const XrrRawMessage& msg : m_deferred_client_ready)
+        if (msg.sender == conn && !msg.data.empty() && msg.data[0] == static_cast<u8>(XrrMsgType::CLIENT_READY))
+            return true;
+    return false;
+}
+
 void XrrHostTransition::drop_conn(HSteamNetConnection conn)
 {
     m_deferred_client_ready.erase(

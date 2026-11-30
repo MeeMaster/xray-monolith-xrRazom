@@ -282,14 +282,18 @@ the peer stays not Ready, with no avatar on the host, while a world-subscribed o
 `WORLD`-reach messages. Arming logs `[xrRazom][test] CLIENT_READY hold on: <n> frames from the first
 held`; the frames count from the first held message (at most 20000), so it can be armed before a
 transition. Each held message logs `[xrRazom][test] CLIENT_READY from peer <netid> held until frame
-<n>` once. `xrr_test_hold_client_ready 0` lifts it (`CLIENT_READY hold off`), as does the frame cap
-(`CLIENT_READY hold released: frame cap`); the held message then replays on the next live frame
-(`HOST: replaying <n> deferred CLIENT_READY`). A session flush clears it, and a host level change
-drops a message held at the time. A `CLIENT_READY` already deferred for the m_data prime when the
+<n>` once. The sender's `PEER_LIVE` that arrives meanwhile is held behind it (`HOST: PEER_LIVE from
+peer <netid> held behind its CLIENT_READY`), so the peer stays out of the in-flight barrier's count
+too. `xrr_test_hold_client_ready 0` lifts it (`CLIENT_READY hold off`), as does the frame cap
+(`CLIENT_READY hold released: frame cap`); the held messages then replay on the next live frame
+(`HOST: replaying <n> deferred CLIENT_READY / PEER_LIVE`). A session flush clears it, and a host level change
+drops a message held at the time; while a peer with a character is held the in-flight barrier refuses
+the host's transition and save load (`peer_live_held_with_ready.lua`). A `CLIENT_READY` already deferred for the m_data prime when the
 hold is armed waits too, but starts no frame cap: only `0` releases it. While it holds, the runner's wait for the peer's avatar blocks a
 resumed host body, so the window is driven from outside it. Put `0` in `t.defer`.
 `forced_task_during_load.lua`, `stash_spot_survives_transition.lua`, `credits_parked_during_load.lua`
-and `money_relay_3p.lua` (not run) use it.
+and `money_relay_3p.lua`, `peer_live_held_with_ready.lua` and `redirect_keeps_barrier.lua` (not run)
+use it.
 
 **Host ends hosting.**
 - Each peer gets SESSION_RESET(0). It logs `SESSION_RESET received — reason=0`

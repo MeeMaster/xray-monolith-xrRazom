@@ -50,20 +50,16 @@ const XrrPlayerManager::PeerInfo* XrrPlayerManager::find(u64 netid) const
 }
 
 static bool stage_ready(XrrPeerStage stage) { return stage == XrrPeerStage::Ready || stage == XrrPeerStage::Live; }
-static bool stage_live (XrrPeerStage stage) { return stage == XrrPeerStage::LiveUnready || stage == XrrPeerStage::Live; }
 
 void XrrPlayerManager::enter(PeerInfo& info, XrrPeerStage next, pcstr why)
 {
     using Stage = XrrPeerStage;
-    static constexpr pcstr names[] = { "Joining", "Ready", "LiveUnready", "Live" };
+    static constexpr pcstr names[] = { "Joining", "Ready", "Live" };
     static constexpr struct { Stage from, to; } legal_edges[] = {
-        { Stage::Joining,     Stage::Ready       },
-        { Stage::LiveUnready, Stage::Live        },
-        { Stage::Joining,     Stage::LiveUnready },
-        { Stage::Ready,       Stage::Live        },
-        { Stage::Ready,       Stage::Joining     },
-        { Stage::LiveUnready, Stage::Joining     },
-        { Stage::Live,        Stage::Joining     },
+        { Stage::Joining, Stage::Ready   },
+        { Stage::Ready,   Stage::Live    },
+        { Stage::Ready,   Stage::Joining },
+        { Stage::Live,    Stage::Joining },
     };
     bool legal = false;
     for (const auto& entry : legal_edges)
@@ -118,8 +114,7 @@ bool XrrPlayerManager::sync_join_all(XrrHost& host, u64 netid, lua_State* L)
     if (!info) return true;
     if (stage_ready(info->stage)) return false;
 
-    enter(*info, info->stage == XrrPeerStage::LiveUnready ? XrrPeerStage::Live : XrrPeerStage::Ready,
-          "CLIENT_READY");
+    enter(*info, XrrPeerStage::Ready, "CLIENT_READY");
 
     const HSteamNetConnection conn = info->conn;
     if (conn == k_HSteamNetConnection_Invalid) return true;
@@ -220,17 +215,14 @@ bool XrrPlayerManager::is_world_reachable(u64 netid) const
 void XrrPlayerManager::mark_live(u64 netid)
 {
     PeerInfo* info = find(netid);
-    if (!info || stage_live(info->stage)) return;
-    if (info->stage == XrrPeerStage::Ready)
+    if (info && info->stage == XrrPeerStage::Ready)
         enter(*info, XrrPeerStage::Live, "PEER_LIVE");
-    else
-        enter(*info, XrrPeerStage::LiveUnready, "PEER_LIVE before CLIENT_READY");
 }
 
 bool XrrPlayerManager::is_live(u64 netid) const
 {
     const PeerInfo* info = find(netid);
-    return info && stage_live(info->stage);
+    return info && info->stage == XrrPeerStage::Live;
 }
 
 void XrrPlayerManager::begin_report_discard(u64 netid)

@@ -802,14 +802,15 @@ void XrrNetManager::replay_deferred_client_ready(lua_State* L)
 
     xr_vector<XrrRawMessage> ready_backlog;
     xrr_host_transition().take_deferred_client_ready(ready_backlog);
-    Msg("[xrRazom] HOST: replaying %u deferred CLIENT_READY (host ready)",
+    Msg("[xrRazom] HOST: replaying %u deferred CLIENT_READY / PEER_LIVE (host ready)",
         (u32)ready_backlog.size());
     for (auto& msg : ready_backlog)
     {
         // A departed sender would be re-marked ready.
         if (m_players.netid_by_conn(msg.sender) == 0)
         {
-            Msg("[xrRazom] HOST: dropping deferred CLIENT_READY from stale conn=%u",
+            Msg("[xrRazom] HOST: dropping deferred %s from stale conn=%u",
+                msg.data[0] == static_cast<u8>(XrrMsgType::CLIENT_READY) ? "CLIENT_READY" : "PEER_LIVE",
                 (u32)msg.sender);
             continue;
         }

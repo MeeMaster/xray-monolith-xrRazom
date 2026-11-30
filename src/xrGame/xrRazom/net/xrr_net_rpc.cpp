@@ -1152,6 +1152,13 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         }
         if (type == XrrMsgType::CLIENT_READY && host_holds_client_ready(*host, netid, rd, sender, raw))
             return;
+        // Ahead of the discard drop: a held CLIENT_READY may be the one that ends the discard.
+        if (type == XrrMsgType::PEER_LIVE && xrr_host_transition().holds_client_ready_from(sender))
+        {
+            xrr_host_transition().defer_client_ready(sender, raw);
+            Msg("[xrRazom] HOST: PEER_LIVE from peer %llu held behind its CLIENT_READY", netid);
+            return;
+        }
         // Sent from the world a host save load discarded; the CLIENT_READY for the loaded
         // world ends the discard.
         if (type != XrrMsgType::CLIENT_READY && host->net.get_player_manager()->drop_report(netid))

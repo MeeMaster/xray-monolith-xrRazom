@@ -8,8 +8,7 @@ struct XrrHost;
 struct XrrUp;
 class XrrNetManager;
 
-// LiveUnready: PEER_LIVE handled while the peer's CLIENT_READY is held or dropped.
-enum class XrrPeerStage : u8 { Joining, Ready, LiveUnready, Live };
+enum class XrrPeerStage : u8 { Joining, Ready, Live };
 
 // Per-player routing state and the join-time sync (Lua: XrrPlayers()).
 class XrrPlayerManager
@@ -67,10 +66,9 @@ public:
     void clear_world(u64 netid);
     bool is_world_reachable(u64 netid) const;
 
-    // Live = the peer sent PEER_LIVE: its world ticks and its gear restore has
-    // settled. It may still be behind its load screen. A level
-    // transition or save load waits for live, not ready: before it the peer's
-    // actor is not yet the one its autosave would have to carry.
+    // Ready -> Live on PEER_LIVE: its world ticks and its gear restore has settled, maybe
+    // still behind its load screen. A transition or save load waits for live: before it
+    // the peer's actor is not the one its autosave must carry.
     void mark_live(u64 netid);
     bool is_live(u64 netid) const;
 
