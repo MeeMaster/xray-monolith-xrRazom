@@ -825,6 +825,10 @@ non-default grenade into the default one. xrRazom (upstream-divergence X35) †:
   `CSE_ALifeItemWeapon::FillProps` has no field for it and `utils_stpk` only round-trips it (`xz1`).
   In grenade mode it does not assign the record to `iAmmoElapsed2` / `m_ammoType2`: the "2" slots hold
   the primary there. `iAmmoElapsed2` ends as `m_magazine2.size()` in either mode.
+- **A weapon saved in grenade mode does not save its primary's type.** `CWeapon::load` reads the launcher's
+  type, and the switch in `load` then leaves it as the primary's index (vanilla: the primary's cartridges
+  were built in that type, at an unchecked index). xrRazom: `load` sets type 0 (`launcher_record_solo.lua`),
+  so a primary that was not type 0 comes back as type 0 †.
 - **Vanilla: grenade mode is not restored across an offline switch.** The weapon spawns in normal mode, and
   `CWeapon::net_Spawn` used to fill the primary with the launcher's count, in the primary ammo type at the
   grenade's index (an unchecked index, now bounds-checked). xrRazom: when there is no blob and the spawn's

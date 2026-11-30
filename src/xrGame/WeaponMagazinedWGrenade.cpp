@@ -1101,6 +1101,11 @@ void CWeaponMagazinedWGrenade::load(IReader& input_packet)
 		return;
 	}
 
+	// The switch left the launcher's type, an index into the other ammo list, as the primary's; the
+	// primary's own is not saved in grenade mode.
+	if (m_bGrenadeMode)
+		m_ammoType2 = 0;
+
 	u32 sz;
 	load_data(sz, input_packet);
 
