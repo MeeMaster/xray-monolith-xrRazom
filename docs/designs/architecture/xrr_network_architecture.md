@@ -35,9 +35,9 @@ and the role spots' tracking end with the peer's world, each save-load case run 
 (C2), and `MAP_SPOT_DELTA`'s `WORLD` reach is built and not run in-game †. Track D step 1, the
 client-only flags in every row and in the cut, is built and its join case run by its scripted test
 (C1); its step 3, the record writes, is built and not run in-game †, with each row keeping its
-`client_data`. Track H step 1, the one discard check in the dispatcher, is built and not run
-in-game †, and so is its step 2, the live mark: a peer is live only behind its `CLIENT_READY`, which
-closes the in-flight barrier's hole (E5). Its step 4, the upstream lag field on `PLAYER_STATE` that
+`client_data`. Track H step 1, the one discard check in the dispatcher, is built and run by its
+scripted test, and so is its step 2, the live mark: a peer is live only behind its `CLIENT_READY`,
+which closes the in-flight barrier's hole (E5); neither is run by eye †. Its step 4, the upstream lag field on `PLAYER_STATE` that
 the host's relay fills, is built and not run in-game †. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
@@ -365,7 +365,7 @@ consumed before any `LOAD_LEVEL` is sent. A peer has its character before its fi
 (`handle_peer_character_select` sets it ahead of the `LOAD_LEVEL`).
 
 The barrier had one hole, and it was the stage, not the wire. It is closed (track H step 2, built,
-not run in-game †); the rule stays. `XrrPlayerManager::mark_live` moved a `Joining` peer to
+run by its scripted tests); the rule stays. `XrrPlayerManager::mark_live` moved a `Joining` peer to
 `LiveUnready`, which `is_live` counted as live. A `PEER_LIVE` reaches a `Joining` peer in two ways:
 
 - **Behind a redirect.** `handle_client_ready` answers a wrong-level `CLIENT_READY` with
@@ -384,7 +384,7 @@ inside one host world, so a number bumped at each level change and save load pas
 `PEER_LIVE`. The tree has no host world number either; `s_world_gen` (`core/xrr_id_space.cpp`) is
 the peer's own counter. So the rule is on the stage: `LiveUnready` goes, a `PEER_LIVE` for a
 peer whose `CLIENT_READY` is held is held behind it, and a `PEER_LIVE` for any other `Joining`
-peer is dropped. No wire change (track H step 2, built, not run in-game †).
+peer is dropped. No wire change (track H step 2, built, run by its scripted tests).
 
 What stays as it is: the dispatcher watermark (`xrr_msg_queue_drop_preceding`, read through
 `is_dropped_by_watermark`), the host's per-peer report discard (`begin_report_discard`,
@@ -1846,7 +1846,7 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    `CLIENT_READY`, stay. No wire change. Gate: a quest accept a peer sends just before the host
    loads a save gives no task in the loaded world; a report the peer sends behind its
    `CLIENT_READY` for the loaded world is still applied.
-   **Built, not run in-game †**: the check in `dispatch_typed` counts each drop through
+   **Built, run by its scripted test with host + one peer, not by eye †**: the check in `dispatch_typed` counts each drop through
    `XrrPlayerManager::drop_report`, so the count logged when the discard ends now includes the
    unreliable streams (`PLAYER_STATE`); the four checks are gone, and `xrr_peer_data_for` lost
    its `out_netid`, which only the discard set. Every host inbound path reaches the check: the
@@ -1895,7 +1895,7 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    sent while the m_data prime holds the `CLIENT_READY` does not open it; a join, a transition
    and a save load still release it; the `CLIENT_READY` redirect still works. If a path is found
    that this leaves open, the echoed number comes back counted per peer and per `LOAD_LEVEL`.
-   **Built, not run in-game †**: `XrrPeerStage` is `{ Joining, Ready, Live }` and
+   **Built, run by its scripted tests with host + one peer, not by eye †**: `XrrPeerStage` is `{ Joining, Ready, Live }` and
    `XrrPlayerManager::mark_live` moves only `Ready` → `Live`. In `dispatch_typed` a `PEER_LIVE`
    whose sender has a `CLIENT_READY` in `XrrHostTransition`'s deferred list
    (`holds_client_ready_from`) goes into that list behind it, so every existing drop of the list
@@ -1985,7 +1985,7 @@ the entries this design first cited had been closed a week before it was written
 | **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
 | **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | — | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world. Built and run by its scripted test: a role mark the peer had tracked skipped after a host save load, now applied (the join-bulk route not run †). Built, not run †: a stash remove sent during a peer's level change, which skipped the peer at `READY` reach and left its surviving spot, now reaches it (`MAP_SPOT_DELTA` at `WORLD`). Built, not run †: the pstor baseline gap, whose early-key case the actor-state hold already closes, now has `handle_restore` skip and log a malformed entry and the peer's first pstor report held until the join completes (`reports_open`) |
 | **G** | the poller residue: the reliable pollers that still move their baseline or consume their queue on a failed send (`SQUAD_REGISTRY`, the MCM flush, the NPC edge baselines, the parts resync and item-condition gate, the reliable `VEHICLE_STATE` edge, the Lua-side pollers) and two unreliable change-only streams with no keepalive (`DISGUISE_SUSPICION`, the settled `CORPSE_POSE`) ([code_architecture.md](../../guides/code_architecture.md#known-gaps)) | — | built in step 2, not run in-game †: NPC weapon state and invulnerability lost with one dropped packet; a short control action losing its begin edge; helicopter death on two unordered paths; four unreliable streams with no stale check. Aim: it rides the heartbeat. Built in step 6, not run in-game †: the reliable pollers that moved their baseline on a failed send. Built and run with host + one peer by its scripted test: `ARTIFACT_POS` unchunked, starving the artefacts past the 255th |
-| **H** | a drop at a host-held id of another section retires the dropper's item (`xrr_restate_item_to_sender`); a parked move takes its section from the peer's own entity (`PendingMove`) | a host fact for its own entity lands on a peer's item at a diverged id | built in step 4, not run in-game †: a relayed avatar under-predicting for a third player by the owner's one-way lag (`apply_player_state`), now given the owner → host leg in `PLAYER_STATE`'s upstream lag field (`relay_player_state`); built in step 2, not run in-game †: a `PEER_LIVE` behind a redirected or a held `CLIENT_READY` opened the in-flight barrier (`XrrPlayerManager::mark_live`), now held behind a held `CLIENT_READY` or dropped (`dispatch_typed`, `handle_peer_live`); closed with it, since both were reachable only behind that hole: a `PEER_LIVE` in flight re-marking a peer live, and a `CLIENT_READY` from the discarded world passing after a same-level save load; built in step 1, not run in-game †: a request a peer sent before a host save load, applied to the loaded world for every type but the item intents, `PLAYER_INVENTORY`, `MONEY_TRANSFER` and the `xrr_peer_data_for` reports, now dropped in `dispatch_typed`; built, not run †: `CORPSE_DRAG`'s bone index, which reached the physics capture unchecked, now refused at or past the corpse's bone count (`xrr_handle_corpse_drag`); a drop from a discarded timeline reaching the promote arm: closed (`dispatch_typed`); a fact crossing a remove and a respawn in transit: cannot occur on one ordered stream; a relayed origin the host did not check: closed by `xrr_sent_by`, the chat nick accepted (§2); a relayed vehicle's lag: no consumer, playback interpolates (`xrr_bracket_playback`); a peer without a character sending a `CLIENT_READY` across a host world change: cannot occur (`handle_peer_character_select`); a `DROP` re-creating a destroyed item: closed, with two early returns left |
+| **H** | a drop at a host-held id of another section retires the dropper's item (`xrr_restate_item_to_sender`); a parked move takes its section from the peer's own entity (`PendingMove`) | a host fact for its own entity lands on a peer's item at a diverged id | built in step 4, not run in-game †: a relayed avatar under-predicting for a third player by the owner's one-way lag (`apply_player_state`), now given the owner → host leg in `PLAYER_STATE`'s upstream lag field (`relay_player_state`); built in step 2 and run by its scripted tests: a `PEER_LIVE` behind a redirected or a held `CLIENT_READY` opened the in-flight barrier (`XrrPlayerManager::mark_live`), now held behind a held `CLIENT_READY` or dropped (`dispatch_typed`, `handle_peer_live`); closed with it, since both were reachable only behind that hole: a `PEER_LIVE` in flight re-marking a peer live, and a `CLIENT_READY` from the discarded world passing after a same-level save load; built in step 1 and run by its scripted test: a request a peer sent before a host save load, applied to the loaded world for every type but the item intents, `PLAYER_INVENTORY`, `MONEY_TRANSFER` and the `xrr_peer_data_for` reports, now dropped in `dispatch_typed`; built, not run †: `CORPSE_DRAG`'s bone index, which reached the physics capture unchecked, now refused at or past the corpse's bone count (`xrr_handle_corpse_drag`); a drop from a discarded timeline reaching the promote arm: closed (`dispatch_typed`); a fact crossing a remove and a respawn in transit: cannot occur on one ordered stream; a relayed origin the host did not check: closed by `xrr_sent_by`, the chat nick accepted (§2); a relayed vehicle's lag: no consumer, playback interpolates (`xrr_bracket_playback`); a peer without a character sending a `CLIENT_READY` across a host world change: cannot occur (`handle_peer_character_select`); a `DROP` re-creating a destroyed item: closed, with two early returns left |
 
 ### 6.2 How real the refusals are
 
