@@ -668,8 +668,10 @@ peer's cross-level `LOAD_LEVEL` survives it and is parked.
   Run by script for a payment and a refund (`money_reported_at_once.lua`), not for a received transfer †.
 - **The host relaying** (`host_money_send`) forwards to the target. When the target has left or the
   relay fails, `refund_money_sender` sends the amount back to the sender as a `REFUND`; a refund
-  whose own send fails is logged as lost. A transfer from a peer whose reports a host save load
-  discards is dropped: it was paid in the discarded timeline, and that peer's restore rewinds it.
+  whose own send fails is logged as lost. A transfer from a peer that a host save load detached never
+  reaches it: the dispatcher drops every message of that peer until its `CLIENT_READY` for the loaded
+  world ([the host's save load](session_lifecycle.md#the-hosts-save-load)), and that peer's restore
+  rewinds the payment.
 - **The host as target** credits its actor.
 - **A peer as target** applies the transfer or refund once it is replayed.
 
@@ -1419,8 +1421,8 @@ Code:
 - `[xrRazom][money] sent N to peer … (host sender)`, `sent N to … (via host)`, `relayed N: A -> B`,
   `received N from …`, `refunded N (target … unreachable)`; failures: `send of N … failed — nothing
   deducted`, `send of N refused: this world's progress restore has not landed` (peer), `target …
-  unreachable — refunded N to …`, `refund of N to … failed — the money is lost`, `transfer of N from
-  … dropped — a discarded timeline` (host), `credit: no local actor — N lost`.
+  unreachable — refunded N to …`, `refund of N to … failed — the money is lost`, `credit: no local
+  actor — N lost`.
 - `[xrRazom][PeerDb] store_inventory nick=… items=… stored=…` carries no money.
 - `[xrRazom][progress] record peer=<netid> money=… rank=… rep=…` (host): a `PEER_PROGRESS` report
   changed the record.

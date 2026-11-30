@@ -1152,6 +1152,10 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         }
         if (type == XrrMsgType::CLIENT_READY && host_holds_client_ready(*host, netid, rd, sender, raw))
             return;
+        // Sent from the world a host save load discarded; the CLIENT_READY for the loaded
+        // world ends the discard.
+        if (type != XrrMsgType::CLIENT_READY && host->net.get_player_manager()->drop_report(netid))
+            return;
         XrrUp up{ *host, netid, sender, rd, raw, L };
         dispatch_up(type, up);
         return;
@@ -1283,10 +1287,6 @@ static void dispatch_residual_down(XrrMsgType type, XrrDown& down)
 // The op byte is consumed here; each handler parses only its own body.
 static void dispatch_item_intent_up(XrrUp& up)
 {
-    // Of a timeline a host save load discarded: its ids name the loaded world's items. The loaded
-    // world's own intents follow its CLIENT_READY, which ends the discard.
-    if (up.host.net.get_player_manager()->drop_report(up.sender)) return;
-
     const u8 op = up.rd.r_u8();
     if (!up.rd.good()) return;
     switch (op)

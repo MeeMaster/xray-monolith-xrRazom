@@ -269,11 +269,8 @@ void XrrPlayerManager::reset()
     m_peers.clear();
 }
 
-PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender, u64* out_netid)
+PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender)
 {
-    if (out_netid) *out_netid = 0;
-    if (host.net.get_player_manager()->drop_report(sender)) return nullptr;
-    if (out_netid) *out_netid = sender;
     const xr_string nick = host.net.get_player_manager()->peer_nickname(sender);
     return host.net.peer_db().find(nick.c_str());
 }

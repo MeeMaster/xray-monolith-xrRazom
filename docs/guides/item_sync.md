@@ -928,8 +928,8 @@ its convergence (*Where the item lands*, below), and anything by eye.
    - otherwise `xrr_promote_leased_id` spawns it baked at that id where the dropper stands (the
      promote arm: there is no held copy to throw), its PeerDb row is erased
      (`xrr_forget_sender_item_row`, `drop_promoted_row.lua`) and the ground `ITEM_MOVE` answers.
-   An `ITEM_INTENT` from a timeline a save load discarded is dropped before any of this
-   ([session_lifecycle.md](session_lifecycle.md)).
+   An `ITEM_INTENT` from a timeline a save load discarded never reaches this: the dispatcher drops it
+   ([session_lifecycle.md](session_lifecycle.md#the-hosts-save-load)).
    The other peers get the ground `ITEM_SPAWN` a frame later, as before. The dropper stays out of it
    (`xrr_suppress_world_item`, pushed after a granted drop, for an item that rides the world
    channel): that capture's se blob would clear the item's `m_data` entries on the dropper's copy.
@@ -1033,7 +1033,8 @@ balance, and returns the amount sent (0 when nothing was paid).
   `OnMoneyReceived(nick, amount)`; for a connected peer, it
   relays unchanged; when the target has left or the relay fails, it sends a `REFUND` back on the
   sender's connection, and a refund whose send fails is logged as lost. A transfer from a peer whose
-  reports a host save load discards is dropped. No site touches a PeerDb record.
+  reports a host save load discards is dropped by the dispatcher before this handler. No site touches
+  a PeerDb record.
 - **A peer receiving** has the message parked until its world's progress restore (both kinds; the
   row is scoped `WORLD`), then credits its actor (`credit_local_actor_money`) and fires
   `OnMoneyReceived`, or `OnMoneyRefunded` for a refund.

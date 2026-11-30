@@ -650,15 +650,18 @@ every host load:
    A peer not in the sidecar gets `SESSION_RESET`, unless it
    is still on the faction screen, which is kept.
 4. It clears every peer's ready and world flags: each gets a fresh cut once the save is loaded.
-   Each detached peer's reports are discarded until its `CLIENT_READY` for the loaded world: the peer's
-   flush at the `LOAD_LEVEL`, and any periodic report in flight, describe the discarded timeline and
-   would land on the reloaded record. `xrr_peer_data_for` (`player/xrr_player_manager.cpp`) returns null meanwhile, which covers
-   pstor, m_data, progress, stats, condition, PeerVar, faction and disguise. `dispatch_item_intent_up`
-   (`net/xrr_net_rpc.cpp`) drops its `ITEM_INTENT`s too, whose ids name the loaded world's items, and
-   `handle_player_inventory` (`net/xrr_rpc_player_sync.cpp`) its `PLAYER_INVENTORY`, which would
-   replace the loaded record (`save_load_discards_items.lua`). The loaded world's own come after the `CLIENT_READY`, which the peer sends
-   at its actor's `net_Spawn`, ahead of the actor's items. The host's join pump keeps
-   that peer's messages in wire order behind the `CLIENT_READY` (`keeps_wire_order`;
+   Every message a detached peer sends is dropped until its `CLIENT_READY` for the loaded world
+   (`begin_report_discard`): the peer's flush at the `LOAD_LEVEL`, any report in flight and any
+   request it made describe the discarded world, whose ids and record the load replaced. The drop
+   is one check in `dispatch_typed` (`net/xrr_net_rpc.cpp`), behind the `CLIENT_READY` branch, so no
+   host handler runs for that peer meanwhile; `CLIENT_READY` is the only type that passes, and
+   `host_client_ready_passes_discard` ends the discard at the one for the loaded level, logging how
+   many messages were dropped, unreliable streams such as `PLAYER_STATE` included. The one check
+   is not run in-game † (`stale_requests_after_save_load.lua`; `save_load_discards_items.lua`
+   covers the item intents and `PLAYER_INVENTORY`). The loaded
+   world's own messages come after the `CLIENT_READY`, which the peer sends at its actor's
+   `net_Spawn`, ahead of the actor's items and of its `PEER_LIVE`. The host's join pump keeps that
+   peer's join-flow messages in wire order behind the `CLIENT_READY` (`keeps_wire_order`;
    `tools/xrr_test/tests/save_load_cut.lua`).
 5. After the host's own a-life load, `xrr_level_flush_save_load_notify` sends each peer's
    `WORLD_CREATE` and actor snapshot. It waits until then because the bundle's ids must come from the
@@ -1417,11 +1420,6 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   is on the stage, with no payload change
   ([xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#6-migration),
   track H step 2).
-- **A request a peer sent before a host save load is applied to the loaded world** †, for every
-  type except the item intents, `PLAYER_INVENTORY`, `MONEY_TRANSFER` and the reports read through
-  `xrr_peer_data_for`: a kill (`host_npc_killed`), a quest accept, a despawn, a stash or mine
-  placed, a sleep request, and `PLAYER_DIED`, `PLAYER_EQUIPPED` and `PLAYER_QUICKSLOTS` written
-  to the loaded PeerDb record (same design, track H step 1).
 - **A pstor key the host holds but the peer failed to apply is missing from the peer's baseline** †,
   so the peer undercounts and the host can refuse a last key the peer recorded as sent. Only a data
   fault leaves one unapplied (an undecodable value, an own-field overlay over a non-table, a failing

@@ -56,7 +56,7 @@ the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budg
 `fanout_one_peer_fails_3p` and `send_buffer_full_fanout_3p` (not run †), `forced_task_mixed_ready_3p`, `stash_remove_two_peers_3p`,
 `companion_flag_split_3p`, `pstor_hold_two_peers_3p`, `drop_routed_3p` and `money_relay_3p` (not run †) (`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
 `stash_spot_survives_transition`, `drop_answer_across_transition`, `drop_before_ready`, `credits_parked_during_load` and
-`progress_flush_at_level_change` (not run †) (they end on Jupiter), `save_load_discards_items`,
+`progress_flush_at_level_change` (not run †) (they end on Jupiter), `save_load_discards_items`, `stale_requests_after_save_load` (not run †),
 `drop_promoted_row` and `money_reported_at_once`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `send_buffer_full` (not run †;
 its peer is dropped and rejoins twice, `reloads`, so it may sit mid-world as `corpse_join` does), the host + peer `row_flags_join` (it sets state in solo, before the peer
 joins, so it runs alone or first in a suite), the host + peer `drop_on_death` (the peer dies and quits

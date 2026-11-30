@@ -92,9 +92,8 @@ private:
     xr_vector<PeerInfo>  m_peers;
 };
 
-// nullptr, with out_netid 0, for a sender whose reports a host save load discards;
-// nullptr alone for a sender with no PeerDb record.
-PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender, u64* out_netid = nullptr);
+// nullptr for a sender with no PeerDb record.
+PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender);
 
 // A payload netid is only a claim: true when it names the sender's own. An up handler
 // that acts on a sender netid from its payload checks it here before relaying or applying.

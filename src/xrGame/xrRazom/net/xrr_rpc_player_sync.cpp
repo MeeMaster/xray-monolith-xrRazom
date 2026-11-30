@@ -716,9 +716,6 @@ void xrr_handle_player_item_pickup(XrrUp& up)
 
 static void handle_player_inventory(XrrUp& up)
 {
-    // Of a timeline a host save load discarded: it would replace the loaded record.
-    if (up.host.net.get_player_manager()->drop_report(up.sender)) return;
-
     XrrReader& rd  = up.rd;
     u16 item_count = rd.r_u16();
     xr_vector<PeerInventoryItem> items;
@@ -1253,13 +1250,6 @@ static void handle_money_transfer(XrrUp& up)
     if (wire.kind == XRR_MONEY_REFUND)
     {
         Msg("![xrRazom][RPC] %s sub %u has no case on the %s — dropped", "MONEY_XFER", u32(wire.kind), "host");
-        return;
-    }
-    // Paid in the timeline a host save load discarded; the sender's restore takes the payment back.
-    if (up.host.net.get_player_manager()->discards_reports(up.sender))
-    {
-        Msg("![xrRazom][money] transfer of %u from %llu dropped — a discarded timeline",
-            wire.amount, up.sender);
         return;
     }
     host_money_send(up, wire);
