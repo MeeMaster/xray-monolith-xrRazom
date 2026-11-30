@@ -305,7 +305,7 @@ is now that doc's row-owned park (C3).
   applies the identity swap to NPC perception.
 
 **F3: one writer per row, replace-not-merge, digests for drift.**
-- **Row flags.** Built: the row flags (`XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`) are a byte in every
+- **Row flags.** Built: the row flags (`XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`, `XRR_ROW_MODES`) are a byte in every
   row entry and a section of the cut, which closes the `fix()` pin gap and the joiner's attach gap
   for a join ([architecture C1](xrr_network_architecture.md#42-rules)).
 - **Snapshot receivers replace.** Stash spots and the task bulk should replace, as npcx `kClearAll`

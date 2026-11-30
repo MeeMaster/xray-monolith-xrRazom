@@ -25,6 +25,7 @@
 #include "../../xrEngine/xr_object_list.h"
 #include "GameObject.h"
 #include "entity_alive.h"
+#include "Actor.h"
 #include "Inventory_item.h"
 #include "Missile.h"
 #include "eatable_item.h"
@@ -34,6 +35,8 @@
 #include "game_cl_base.h"
 #include "xrMessages.h"
 #include "ai_space.h"
+#include "level_graph.h"
+#include "game_graph.h"
 #include "script_engine.h"
 #include "../core/xrr_lua_call.h"
 #include "alife_simulator.h"
@@ -59,8 +62,7 @@ void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
         ammo->a_elapsed = static_cast<u16>(snap.ammo_count);
     else if (CSE_ALifeItemWeapon* wpn = se->cast_item_weapon())
     {
-        wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
-        wpn->ammo_type = snap.ammo_type;
+        snap.write_weapon_record(se);
         wpn->m_addon_flags.assign(snap.addon_state);
         wpn->m_cur_scope = snap.scope_index;
     }
@@ -70,8 +72,7 @@ void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
 }
 
 static bool host_transfer_item(XrrHost& host, u16 item_id, u16 new_parent,
-                               const Fvector* world_pos, const XrrItemSnapshot* refresh,
-                               u32 world_lvid, u16 world_gvid, u32 fact_exclude_conn)
+                               const XrrItemSnapshot* refresh, u32 fact_exclude_conn)
 {
     if (!g_pGameLevel) return false;
 
@@ -119,11 +120,6 @@ static bool host_transfer_item(XrrHost& host, u16 item_id, u16 new_parent,
 
     if (new_parent == u16(-1))
     {
-        if (!world_pos)
-        {
-            Msg("![xrRazom][possess] transfer %u: world destination needs a position", item_id);
-            return false;
-        }
         if (cur_parent_id == u16(-1))
         {
             Msg("![xrRazom][possess] transfer %u: already a world item — no-op", item_id);
@@ -134,18 +130,17 @@ static bool host_transfer_item(XrrHost& host, u16 item_id, u16 new_parent,
         packet.w_u16(item_id);
         CGameObject::u_EventSend(packet);
 
-        NET_Packet PP;
-        CGameObject::u_EventGen(PP, GE_CHANGE_POS, item_id);
-        PP.w_vec3(*world_pos);
-        CGameObject::u_EventSend(PP);
-
-        // Place the SERVER entity too: GE_CHANGE_POS moves only the live shell, and
-        // net_Export no-ops under IsGameTypeSingle, so nothing reconciles the two.
-        if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se_abs))
+        // The reject's detach copied the holder's entity, whose vertices nothing refreshes
+        // for an avatar: the record takes the live holder's.
+        CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se_abs);
+        CGameObject* holder = smart_cast<CGameObject*>(Level().Objects.net_Find(cur_parent_id));
+        if (dyn && holder)
         {
-            dyn->o_Position = *world_pos;
-            if (world_lvid != u32(-1)) dyn->m_tNodeID  = world_lvid;
-            if (world_gvid != u16(-1)) dyn->m_tGraphID = world_gvid;
+            const u32 lvid = holder->ai_location().level_vertex_id();
+            const u16 gvid = holder->ai_location().game_vertex_id();
+            dyn->o_Position = holder->Position();
+            if (ai().level_graph().valid_vertex_id(lvid)) dyn->m_tNodeID  = lvid;
+            if (ai().game_graph().valid_vertex_id(gvid))  dyn->m_tGraphID = gvid;
         }
     }
     else
@@ -210,15 +205,17 @@ static bool host_transfer_item(XrrHost& host, u16 item_id, u16 new_parent,
     return true;
 }
 
-bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
-                       const XrrItemSnapshot* refresh,
-                       u32 world_lvid, u16 world_gvid,
+bool xrr_transfer_item(u16 item_id, u16 new_parent, const XrrItemSnapshot* refresh,
                        u32 fact_exclude_conn)
 {
     XrrHost* host = xrr_host();
     if (!host) return false;
-    return host_transfer_item(*host, item_id, new_parent, world_pos, refresh,
-                              world_lvid, world_gvid, fact_exclude_conn);
+    return host_transfer_item(*host, item_id, new_parent, refresh, fact_exclude_conn);
+}
+
+bool xrr_engine_throws_drop(u16 holder_id)
+{
+    return holder_id != u16(-1) && smart_cast<CActor*>(xrr_live_object(holder_id)) != nullptr;
 }
 
 bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn)
@@ -246,8 +243,7 @@ bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn)
                 xrr_broadcast_item_state(item_id, baked);
         }
     }
-    return xrr_transfer_item(item_id, avatar_id, nullptr, baked ? &after : nullptr,
-                             u32(-1), u16(-1), fact_exclude_conn);
+    return xrr_transfer_item(item_id, avatar_id, baked ? &after : nullptr, fact_exclude_conn);
 }
 
 // The peer-side move verb: the peer's in-process xrServer runs the same events
@@ -276,23 +272,65 @@ bool xrr_verb_applying()
     return s_verb_applying;
 }
 
+// A drop never expires: every arm of the host's drop handler answers, and the level's
+// end clears what is left. queued: the drop is not on the wire yet.
+struct IntentInflight
+{
+    u32  since;
+    bool drop;
+    bool queued;
+};
+
 struct PeerPossessionLevelState
 {
-    xr_map<u16, u32> intent_inflight;   // item id → send tick
+    xr_map<u16, IntentInflight> intent_inflight;
 };
 static XrrPerLevel<PeerPossessionLevelState> s_peer_level;
 
 void xrr_intent_mark_inflight(u16 item_id)
 {
-    s_peer_level->intent_inflight[item_id] = Device.dwTimeGlobal;
+    s_peer_level->intent_inflight[item_id] = { Device.dwTimeGlobal, false, false };
+}
+
+void xrr_intent_queue_drop(u16 item_id)
+{
+    s_peer_level->intent_inflight[item_id] = { Device.dwTimeGlobal, true, true };
+}
+
+bool xrr_intent_drop_pending(u16 item_id)
+{
+    const auto& inflight = s_peer_level->intent_inflight;
+    auto it = inflight.find(item_id);
+    return it != inflight.end() && it->second.drop;
+}
+
+xr_vector<u16> xrr_intent_queued_drops()
+{
+    xr_vector<u16> queued;
+    for (const auto& entry : s_peer_level->intent_inflight)
+        if (entry.second.queued) queued.push_back(entry.first);
+    return queued;
+}
+
+void xrr_intent_mark_drop_sent(u16 item_id)
+{
+    auto it = s_peer_level->intent_inflight.find(item_id);
+    if (it != s_peer_level->intent_inflight.end()) it->second.queued = false;
+}
+
+bool xrr_intent_drop_sent(u16 item_id)
+{
+    const auto& inflight = s_peer_level->intent_inflight;
+    auto it = inflight.find(item_id);
+    return it != inflight.end() && it->second.drop && !it->second.queued;
 }
 
 bool xrr_intent_inflight(u16 item_id)
 {
-    xr_map<u16, u32>& inflight = s_peer_level->intent_inflight;
+    xr_map<u16, IntentInflight>& inflight = s_peer_level->intent_inflight;
     auto it = inflight.find(item_id);
     if (it == inflight.end()) return false;
-    if (Device.dwTimeGlobal - it->second >= XRR_INTENT_INFLIGHT_TTL_MS)
+    if (!it->second.drop && Device.dwTimeGlobal - it->second.since >= XRR_INTENT_INFLIGHT_TTL_MS)
     {
         inflight.erase(it);
         return false;
@@ -536,6 +574,7 @@ XrrMoveResult xrr_move_item(u32 item32, u32 dest32, const Fvector* world_pos,
     }
 
     const u16 dest_gvid = (world_gvid != u16(-1)) ? world_gvid : dyn->m_tGraphID;
+    const bool thrown   = to_world && copy_online && xrr_engine_throws_drop(cur_parent);
 
     // Unmarked, the drop bridge would ask the host to drop what it just gave away.
     const bool own_source = (cur_parent == my_id);
@@ -577,7 +616,7 @@ XrrMoveResult xrr_move_item(u32 item32, u32 dest32, const Fvector* world_pos,
 
         if (to_world)
         {
-            if (copy_online)
+            if (copy_online && !thrown)
             {
                 NET_Packet packet;
                 CGameObject::u_EventGen(packet, GE_CHANGE_POS, item_id);
@@ -626,7 +665,7 @@ XrrMoveResult xrr_move_item(u32 item32, u32 dest32, const Fvector* world_pos,
 
     Msg("[xrRazom][possess] move %s(%u): parent %u -> %u%s%s%s",
         se_abs->s_name.c_str(), item_id, cur_parent, want_parent,
-        to_world ? " (world)" : "",
+        thrown ? " (world, thrown)" : to_world ? " (world)" : "",
         to_self  ? " (self)"  : "",
         copy_online ? "" : " [from CSE]");
     return XrrMoveResult::Applied;
@@ -710,16 +749,17 @@ namespace
 void xrr_describe_id_occupant(u16 id, char* out, size_t cap)
 {
     const CALifeSimulator* alife = ai().get_alife();
-    CSE_Abstract* occ = alife ? alife->objects().object(id, true) : nullptr;
+    const bool registered = alife && alife->objects().object(id, true);
+    CSE_Abstract* occ = xrr_server_entity(id);
     if (!occ)
     {
         xr_strcpy(out, cap, "reserved, NO entity (runtime mint or lease pool)");
         return;
     }
-    xr_sprintf(out, cap, "%s spawn_id=%d parent=%u",
+    xr_sprintf(out, cap, "%s spawn_id=%d parent=%u%s",
                occ->s_name.c_str(),
                occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
-               occ->ID_Parent);
+               occ->ID_Parent, registered ? "" : " (unregistered)");
 }
 
 void xrr_note_possession_contended(const char* channel, u16 item_id, pcstr section,
@@ -1517,7 +1557,7 @@ u16 xrr_gather_party_section(pcstr section, u16 want)
     for (const PartyCand& candidate : cands)
     {
         if (moved >= want) break;
-        if (host_transfer_item(*host, candidate.id, actor_id, nullptr, nullptr, u32(-1), u16(-1), 0))
+        if (host_transfer_item(*host, candidate.id, actor_id, nullptr, 0))
             moved = static_cast<u16>(moved + candidate.units);
     }
 
@@ -1761,7 +1801,9 @@ bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& 
     XrrItemSnapshot snap = itm ? XrrItemSnapshot::from_item(itm, /*with_se_data=*/false)
                                : xrr_item_snapshot_of_se(se, /*with_se_data=*/false);
     xrr_merge_inv_fields(field_mask, diff, snap);
+    snap.stated_mask = field_mask;
     xrr_apply_item_refresh(se, itm, snap);
+    if (!itm) xrr_item_write_binder_tables(se, field_mask, snap);
     // A queued props entry drains later and would undo this state; the CSE holds no
     // client-only field (attached among them).
     xrr_merge_pending_item_props(item_id, field_mask, diff);

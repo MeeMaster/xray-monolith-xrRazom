@@ -290,9 +290,9 @@ void xrr_creation_rows_host_tick()
 
 // Peer
 
-void xrr_queue_row_flags(u16 id, u8 flags)
+void xrr_queue_row_flags(u16 id, u8 flags, const XrrWeaponRecord* modes)
 {
-    xrr_queue_client_flags(id, flags, u8(~flags));
+    xrr_queue_client_flags(id, flags, u8(~flags), modes);
 }
 
 namespace
@@ -423,8 +423,15 @@ namespace
 
     // Vanilla's spawn into an online parent: one packet, never registered first and
     // onlined later (a parent going offline in between asserts on the unknown child).
+    // Spawn_Write carries no update data, so the client's entity reads the record's ammo
+    // in the normal-mode layout: re-encode it first. A blob's load() switches the mode itself.
     bool spawn_online(CALifeSimulator* alife, CSE_ALifeDynamicObject* row_entity)
     {
+        if (row_entity->client_data.empty())
+        {
+            const XrrWeaponRecord record = xrr_read_weapon_record(row_entity);
+            xrr_write_weapon_record_normal_layout(row_entity, record.primary_count, record.primary_type, record.gl_grenades);
+        }
         NET_Packet packet;
         row_entity->Spawn_Write(packet, FALSE);
         xrr_host_row_discard(row_entity);
@@ -451,6 +458,7 @@ namespace
             if (!rd.good() || !xrr_read_inv_fields(rd, field_mask, diff)) continue;
             XrrItemSnapshot snap = xrr_item_snapshot_of_se(*entity, /*with_se_data=*/false);
             xrr_merge_inv_fields(field_mask, diff, snap);
+            snap.stated_mask = field_mask;
             snap.bake_into_cse(*entity);
         }
     }
@@ -505,6 +513,10 @@ namespace
             skipped.push_back(rows[i].id);
         }
 
+        // Taken before anything re-encodes the records, which clears their grenade mode.
+        xr_vector<XrrWeaponRecord> modes(ents.size());
+        for (size_t i = 0; i < ents.size(); ++i)
+            if (ents[i]) modes[i] = xrr_read_weapon_record(ents[i]);
         bake_held_states(states, ents);
         ents[0] = nullptr;
         if (!spawn_online(alife, root))
@@ -515,7 +527,7 @@ namespace
             return Apply::Ended;
         }
         xrr_host_row_store_blob(id, rows[0].blob);
-        xrr_queue_row_flags(id, rows[0].flags);
+        xrr_queue_row_flags(id, rows[0].flags, &modes[0]);
         u32 children = 0;
         for (size_t i = 1; i < rows.size(); ++i)
         {
@@ -531,7 +543,7 @@ namespace
                 continue;
             }
             xrr_host_row_store_blob(rows[i].id, rows[i].blob);
-            xrr_queue_row_flags(rows[i].id, rows[i].flags);
+            xrr_queue_row_flags(rows[i].id, rows[i].flags, &modes[i]);
             ++children;
         }
         Msg("[xrRazom][creation] created online: id=%u sec=%s into %u, %u children",

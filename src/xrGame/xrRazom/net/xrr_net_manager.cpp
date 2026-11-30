@@ -652,6 +652,7 @@ void XrrNetManager::tick_peer(XrrPeer& peer, lua_State* L, bool live)
         send_peer_live_if_settled();
         xrr_probe_zone_begin(XPZ_DISPATCH);
         m_rpc.dispatch_pending(L);
+        replay_parked_credits(L);
         xrr_probe_zone_end(XPZ_DISPATCH);
         drain_mirror_queues(peer);
         xrr_vehicle_peer_tick(peer);
@@ -903,6 +904,19 @@ void XrrNetManager::run_host_frame_polls(XrrHost& host, lua_State* L)
     xrr_probe_zone_end(XPZ_POLLS);
 }
 
+// Outside dispatch_pending, as the actor-state replay is: dispatch_one overwrites the
+// sequence of the message being dispatched.
+void XrrNetManager::replay_parked_credits(lua_State* L)
+{
+    XrrWorldEntry& entry = xrr_world_entry();
+    if (!entry.progress_restored() || entry.parked_credits() == 0) return;
+    xr_vector<XrrRawMessage> parked;
+    entry.take_parked_credits(parked);
+    for (const XrrRawMessage& msg : parked)
+        m_rpc.dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
+    Msg("[xrRazom][credit] replayed %u parked credits after the restore", (u32)parked.size());
+}
+
 void XrrNetManager::run_peer_frame_polls(XrrPeer& peer, lua_State* L)
 {
     PROF_EVENT("xrr::polls");
@@ -915,6 +929,7 @@ void XrrNetManager::run_peer_frame_polls(XrrPeer& peer, lua_State* L)
     xrr_tick_container_suppression();
     xrr_tick_container_refresh();
     xrr_tick_intent_takes(peer);
+    xrr_tick_intent_drops(peer);
     xrr_tick_window_creates(peer);
     xrr_tick_pending_item_props();
     xrr_item_facts_peer_tick();
@@ -1457,7 +1472,7 @@ void XrrNetManager::end_session()
 {
     // A repeat call would run the peer-only branches with m_is_host already false,
     // wiping the host's authored MCM map, and fire OnSessionEnd twice.
-    if (!is_session_active() && !m_link.has_parked_lost_conn())
+    if (!is_session_active() && !m_link.has_lost_link())
         return;
 
     Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",

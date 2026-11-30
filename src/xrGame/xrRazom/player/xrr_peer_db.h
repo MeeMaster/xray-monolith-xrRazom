@@ -34,9 +34,8 @@ public:
 
     void capture_quickslots(pcstr nickname, const xr_string slots[4]);
 
-    // Replaces the whole stored inventory.
-    void store_inventory(pcstr nickname, u32 money,
-                         const xr_vector<PeerInventoryItem>& items);
+    // Replaces the whole stored inventory. Not money: PEER_PROGRESS is its only writer.
+    void store_inventory(pcstr nickname, const xr_vector<PeerInventoryItem>& items);
 
     void on_item_add   (pcstr nickname, u32 peer_item_id,
                         const PeerInventoryItem& item);

@@ -247,8 +247,8 @@ handle), and `service_session_lifecycle` ends the session at the top of the next
 ### `end_session()`
 
 The header says "Idempotent", and it is: it returns at once unless a session is active or the link holds a
-parked lost connection (`m_link.has_parked_lost_conn()`, which keeps the mods-diff salvage running after
-the session already reads inactive). Then, in teardown order:
+lost link not yet torn down (`m_link.has_lost_link()`: a parked remote close, which keeps the mods-diff
+salvage running after the session already reads inactive, or the peer's own `XrrLink::lose_host`). Then, in teardown order:
 
 1. `send_final_peer_reports`: the last pstor, m_data and report flushes.
 2. `notify_and_close_peer_links`: `SESSION_RESET` to every peer, Lua `OnSessionEnd`, the peer's MCM
@@ -444,19 +444,23 @@ returns a main-thread scratch buffer that the next call overwrites, so never hol
 | `xrr_send(peer, …)`, `xrr_send_unreliable(peer, …)` | up to the host through `XrrLink::send_to_host`, which delegates to the dispatcher's send, so peer → host traffic is in the RPC-out stats |
 | `xrr_send(host, …)`, `xrr_send_except(host, exclude, …)`, `xrr_send_unreliable(host, …)` | the row's reach. A `World` row goes out per connection through `xrr_send_world_to_conn` |
 | `xrr_send_reach(host, reach, …, exclude)` | a reach the call states, only for a site that narrows the row's per call: `send_item_fact` (`sync/xrr_item_facts_host.cpp`), where `ITEM_STATE` goes Ready or World per object (`item_state_reach`) |
-| `xrr_send_world_to_conn(host, conn, …)` | one connection of a World fan-out, for a caller that varies the payload per peer. A failed send to a world-subscribed, not-ready peer closes it (`ui_xrr_session_lost_during_load`) and clears its subscription, because its row-built world has nothing that would repair the lost delta |
+| `xrr_send_world_to_conn(host, conn, …)` | one connection of a World fan-out, for a caller that varies the payload per peer. A failed send to a world-subscribed, not-ready peer closes it (`ui_xrr_session_lost_during_load`) and clears its subscription, because its row-built world has nothing that would repair the lost delta; a connection already closed is not closed or queued again (`XrrLink::close_peer`) |
 | `xrr_send_to(host, netid, …)` | one peer; a netid with no connection is logged and dropped |
 | `xrr_send_to_conn(conn, …)`, `xrr_send_to_conn_unreliable(conn, …, no_nagle)` | one connection, with no role: the join bulk, the rows cut and the replies to one request hold only a connection |
 | `xrr_send_any(…, originator)` | for a writer both roles call: hosting, the row's reach except the originator; as a peer, up; with neither role, nothing |
-| `xrr_relay(host, exclude, raw)`, `xrr_relay_unreliable(host, exclude, raw)` | forward an already-framed packet through `XrrLink::send_raw`, which bypasses the RPC-out stats because the packet was counted on its way in. The reach is the row of the packet's type byte (below). With a `World` row, a failed reliable relay closes a not-ready peer, as `xrr_send_world_to_conn` does |
+| `xrr_relay(host, exclude, raw)`, `xrr_relay_unreliable(host, exclude, raw)` | forward an already-framed packet through `XrrLink::send_raw`, which bypasses the RPC-out stats because the packet was counted on its way in. The reach is the row of the packet's type byte (below). With a `World` row, a failed reliable relay closes a not-ready peer, as `xrr_send_world_to_conn` does; a relay refused with a full send buffer closes any peer, as a send does (below) |
 
 **Every reliable send returns `bool`**: a send to one recipient is false when its send failed or a peer
 has no link; a fan-out is false when the row declares no reach or when every recipient's send failed,
 and true with no recipient (`XrrRpcDispatcher::broadcast_reliable`, `fan_out` in `net/xrr_send.cpp`) †.
 A reliable send to a listed peer fails in practice only while that peer's connection is closing, before
-`drain_pending_disconnects` marks it departing (a live connection whose send buffer fills is the open
-exception, [the network design's §8](../designs/architecture/xrr_network_architecture.md#8-open-questions)),
-so a fan-out that one peer accepted counts as sent. The
+`drain_pending_disconnects` marks it departing, or when its send buffer is full
+(`k_EResultLimitExceeded`), which closes it there: `xrr_reliable_send_refused` (`net/xrr_net_rpc.cpp`)
+closes the peer on the host, or ends a peer's own session, and never on another result
+([session_lifecycle.md](session_lifecycle.md#roles)) †. The close only closes the handle and queues
+it for `drain_pending_disconnects` (`XrrLink::close_peer`, once per handle): it writes no player
+table, calls no `ready_conns` and runs no Lua, so it is safe inside a fan-out and on `GameThread`.
+So a fan-out that one peer accepted counts as sent. The
 accepted residue: a peer whose copy failed while another accepted misses that report until the next
 change, and that peer is closing. The unreliable sends and the relays return nothing. True means the
 transport queued the message, not that it arrived.
@@ -644,12 +648,15 @@ first byte before that check can run, so it stays row 0. The mechanics:
   is `NONE`.
 - `scope` is `LEVEL` or `WORLD`. Only the peer reads it, in `is_dropped_by_watermark`
   (`net/xrr_net_rpc.cpp`): a cross-level `LOAD_LEVEL` drops every queued message that preceded it except
-  the `WORLD` rows ([networking.md](../engine/networking.md)). Eighteen rows are `WORLD`: the item facts,
+  the `WORLD` rows ([networking.md](../engine/networking.md)). Twenty rows are `WORLD`: the item facts,
   the world objects and fixtures, `STATIC_RELEASED`, `DESTROYABLE_DESTROY`, `EXPLOSIVE_EXPLODE`,
   `LOGIC_SECTION`, `VEHICLE_DAMAGE`, `ANOMALY_ZONES_SYNC`, `FORCED_TASK`, `MAP_SPOT_DELTA`,
-  `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `QUEST_REWARD`. The scope is independent of the reach: `INTERACT` reaches
-  `WORLD` and is scoped `LEVEL`, because a replayed press is not idempotent and `JOIN_INTERACTABLES`
-  re-seeds campfires; `QUEST_REWARD` is scoped `WORLD` and still reaches `READY`.
+  `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED`, `QUEST_REWARD`, `STAT_INCREMENT` and `MONEY_TRANSFER`; the
+  last four are parked on the peer until its world's progress restore
+  ([player_sync.md](player_sync.md#host-credits-and-the-restore)). The scope is independent of the
+  reach: `INTERACT` reaches `WORLD` and is scoped `LEVEL`, because a replayed press is not idempotent
+  and `JOIN_INTERACTABLES` re-seeds campfires; `SQUAD_REGISTRY` is scoped `WORLD` and still reaches
+  `READY`.
   `tools/xrr_test/tests/scope_survives_transition.lua` saw `CONTAINER_READY` dropped and
   `FORCED_TASK`, `MAP_SPOT_DELTA`, `SQUAD_REGISTRY`, `ACHIEVEMENT_EARNED` and `ITEM_SPAWN` kept and
   applied on the new level; it also covers `QUEST_REWARD`, not yet run †; the other `WORLD` rows are not
@@ -999,7 +1006,8 @@ with a second world entry, because a slip in reset code stays silent until re-en
 
   The reverse cost: a poller whose send to its one recipient keeps failing on a live connection, or
   whose fan-out fails for every recipient, retries every poll (some every frame) and logs
-  `RELIABLE SEND FAILED` each time †.
+  `RELIABLE SEND FAILED` each time †. A full send buffer is not such a failure: its first refusal
+  ends the link.
 
 **Peer-side world logic is muted by enumeration.** Stalker planners never run on a peer, but binder-driven
 Lua that authors world state still does. `xrr_patch_client.script` mutes it row by row, so a mod's new

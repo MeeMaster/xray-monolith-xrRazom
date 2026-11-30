@@ -24,6 +24,8 @@ void xrr_send_peer_progress_restore(XrrHost& host, u64 peer_netid, s32 rank, s32
 
 // ~0.5 s poll.
 void xrr_peer_progress_poll(XrrPeer& peer);
+// The poll without its cadence: a world's last report.
+void xrr_peer_progress_flush(XrrPeer& peer);
 
 void xrr_handle_peer_progress_delta(XrrReader& rd, lua_State* L);
 

@@ -1,6 +1,7 @@
 #pragma once
 
 struct XrrReader;
+struct XrrWeaponRecord;
 class  CSE_ALifeDynamicObject;
 
 // Per-row client-only state a row's CSE does not hold.
@@ -8,11 +9,14 @@ enum : u8
 {
     XRR_ROW_FIXED    = 0x01,   // a ground item with every physics element Fix()-ed
     XRR_ROW_ATTACHED = 0x02,   // bone-attached by its stalker owner (a head torch)
+    // A live weapon off its default fire mode or in grenade mode; the modes are the
+    // row's record fields, which net_Spawn never reads.
+    XRR_ROW_MODES    = 0x04,
 };
 
 // Peer: a row's flags, applied once its copy is online. Replaces, never merges: a
 // recycled id must not inherit the last tenant's bits.
-void xrr_queue_row_flags(u16 id, u8 flags);
+void xrr_queue_row_flags(u16 id, u8 flags, const XrrWeaponRecord* modes = nullptr);
 
 // Objects the host creates mid-session reach peers as rows, at creation and on any
 // level: the peer holds the host's non-creature registry and onlines it itself.

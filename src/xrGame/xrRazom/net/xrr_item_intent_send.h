@@ -9,6 +9,9 @@ struct XrrPeer;
 void xrr_item_intent_pickup(XrrPeer& peer, pcstr section, float x, float y, float z,
                             u32 shared_id);
 
+// Sends each drop xrr_route_actor_item_drop queued, if the actor still holds the item.
+void xrr_tick_intent_drops(XrrPeer& peer);
+
 void xrr_host_item_intent_give(XrrHost& host, u64 target_netid, u16 item_id);
 void xrr_peer_item_intent_give(XrrPeer& peer, u64 target_netid, u16 item_id);
 

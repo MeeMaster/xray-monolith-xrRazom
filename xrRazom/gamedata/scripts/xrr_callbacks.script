@@ -78,8 +78,8 @@ local function on_actor_menu_mode(mode)
     end
 end
 
--- Routing in-flight veto: a routed take/buy has no answer yet, so the cell stays
--- put until the host's ITEM_MOVE lands or the in-flight TTL expires.
+-- A routed take, buy or drop moves the item only on the host's answer, so the
+-- cell stays put while its intent is in flight.
 local function on_item_before_move(flags, npc_id, obj, mode, bag_from)
     if not obj then return end
     if not XrrIsConnected() then return end

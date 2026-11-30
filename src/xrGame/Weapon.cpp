@@ -1056,13 +1056,19 @@ BOOL CWeapon::net_Spawn(CSE_Abstract* DC)
 	iAmmoElapsed = E->a_elapsed;
 	m_flagsAddOnState = E->m_addon_flags.get();
 	
-	if (m_modular_attachments && m_cur_scope == 0 && (m_flagsAddOnState & CSE_ALifeItemWeapon::eWeaponAddonScope) != 0 && m_scopes.size() > 1)
+	// The save blob load() read m_cur_scope from is cleared at an offline switch; the record is not, and
+	// every index writer syncs it. A record of 0 (a save from before it) keeps the blob's index.
+	const bool record_index = E->m_cur_scope > 0 && E->m_cur_scope < m_scopes.size();
+	if (record_index)
+		m_cur_scope = E->m_cur_scope;
+	else if (m_cur_scope >= m_scopes.size())
+		m_cur_scope = 0;
+
+	if (m_modular_attachments && (record_index || m_cur_scope == 0) && (m_flagsAddOnState & CSE_ALifeItemWeapon::eWeaponAddonScope) != 0 && m_scopes.size() > 1)
 	{
-		// The server entity remembers the optic (0 from a save without the field or an all.spawn weapon);
-		// the roll is only for a weapon that never had one.
-		m_cur_scope = (E->m_cur_scope > 0 && E->m_cur_scope < m_scopes.size())
-			? E->m_cur_scope
-			: u8(::Random.randI(1, m_scopes.size()));
+		// The roll is only for a modular weapon that never had an optic.
+		if (!record_index)
+			m_cur_scope = u8(::Random.randI(1, m_scopes.size()));
 		CWeaponMagazined* wm = smart_cast<CWeaponMagazined*>(this);
 		if (wm)
 		{
@@ -1071,14 +1077,13 @@ BOOL CWeapon::net_Spawn(CSE_Abstract* DC)
 			m_scopeItem->Load(m_scopes[m_cur_scope].c_str());
 		}
 	}
-	if (m_modular_attachments)
-		sync_cur_scope_to_server();
+	sync_cur_scope_to_server();
 
 	m_ammoType = E->ammo_type;
 	SetState(E->wpn_state);
 	SetNextState(E->wpn_state);
 
-    if (!m_ammoTypes[m_ammoType].c_str())
+    if (m_ammoType >= m_ammoTypes.size() || !m_ammoTypes[m_ammoType].c_str())
     {
         Msg("![%s] ERROR: CWeapon::net_Spawn: m_ammoTypes[m_ammoType] is invalid, m_ammoTypes.size %d, m_ammoType %d", Name(), m_ammoTypes.size(), m_ammoType);
         m_ammoType = 0;

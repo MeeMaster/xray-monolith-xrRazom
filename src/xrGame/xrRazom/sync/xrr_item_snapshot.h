@@ -2,6 +2,7 @@
 #include "xrCore/_stl_extensions.h"
 
 #include "../player/xrr_peer_data.h"
+#include "../core/xrr_item_wire.h"
 
 struct XrrWriter;
 struct XrrReader;
@@ -43,6 +44,9 @@ struct XrrItemSnapshot
     // Local-only, never on the wire: spawn at the section defaults instead of
     // baking the zeros above.
     bool                 section_defaults { false };
+    // Local-only: the InvFieldMask bits this snapshot states, for a fact merged onto a
+    // record; the record's magazines change only for what is stated.
+    u16                  stated_mask { u16(-1) };
 
     void write(XrrWriter& writer) const;
 
@@ -63,6 +67,10 @@ struct XrrItemSnapshot
 
     // The engine fields net_Spawn reads; for a CSE that is not online.
     void bake_into_cse(CSE_Abstract* se) const;
+
+    // The magazines and launcher into a weapon record, as far as stated_mask states
+    // them; call before the record's addon flags change.
+    void write_weapon_record(CSE_Abstract* se) const;
 };
 
 // The only snapshot-to-ledger mapping; both ledger writers go through it. By value
@@ -78,6 +86,24 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
                                            const Fvector& pos, u32 lvid, u16 gvid,
                                            u16 parent_id,
                                            u16 xrr_requested_id = u16(-1));
+
+// A weapon record's ammo, decoded. With the record in grenade mode a_elapsed / ammo_type
+// hold the launcher and the primary is recorded nowhere (primary_known false, count 0).
+struct XrrWeaponRecord
+{
+    u16  primary_count { 0 };
+    u8   primary_type  { 0 };
+    bool primary_known { true };
+    u8   gl_grenades   { 0 };      // packed like XrrItemSnapshot::gl_grenades
+    bool gl_mode       { false };
+    u8   fire_mode     { 0 };
+};
+XrrWeaponRecord xrr_read_weapon_record(CSE_Abstract* se);
+
+// The normal-mode layout, grenade mode cleared; a launcher weapon not online drops its
+// blob. No-op when the record already says so. The mode is applied on the live object.
+// Never for a row of a live weapon, whose fresh blob needs the export's layout.
+void xrr_write_weapon_record_normal_layout(CSE_Abstract* se, u16 primary_count, u8 primary_type, u8 gl_grenades);
 
 // Peer: a mirror NPC's client-only prop attach (a head torch). No-op elsewhere.
 void xrr_apply_mirror_item_attached(CInventoryItem* itm, bool attached);

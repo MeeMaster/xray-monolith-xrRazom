@@ -76,6 +76,8 @@ public:
 	IC u8 GetAfRank() const { return m_af_rank; }
 	IC bool CanBeActivated() { return m_bCanSpawnZone; };
 	void ActivateArtefact();
+	// xrRazom: Start sends its reject before it sets m_in_process.
+	bool ActivationStarted() const { return m_activationObj != NULL; }
 	void FollowByPath(LPCSTR path_name, int start_idx, Fvector magic_force);
 	u16  GetPatrolVertexId() const;
 	void SyncPatrolVertex(u16 vertex_id);

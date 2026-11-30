@@ -4,7 +4,7 @@
 [§6](#6-migration), step 5 (the sends by role, the `reach` column and the level-or-world mark) and
 track G's pollers, the task verdict's reach, the stash's world-lifetime parked adds, the role
 spots' world-lifetime tracking and the map-spot delta's reach of step 6, and
-track D step 1 (the row flags), are built.** This is the target model for the
+track D steps 1 (the row flags) and 3 (the record writes), are built.** This is the target model for the
 network and sync layer: the rules every message, every sync domain and every peer-side write
 follow, what enforces each rule, and the order in which the tree gets there. It joins the three
 flaws [xrr_declared_message_semantics.md](xrr_declared_message_semantics.md) names (F1 the
@@ -33,7 +33,8 @@ Track G's `ARTIFACT_POS` chunking is built and run by its scripted test. Of trac
 and the role spots' tracking end with the peer's world, each save-load case run by its scripted test
 (C2), and `MAP_SPOT_DELTA`'s `WORLD` reach is built and not run in-game †. Track D step 1, the
 client-only flags in every row and in the cut, is built and its join case run by its scripted test
-(C1). Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
+(C1); its step 3, the record writes, is built and not run in-game †, with each row keeping its
+`client_data`. Everything else is unbuilt. [§6.1](#61-the-gaps-behind-each-track) lists, per track, which of the gaps this design
 was written against still exist in the code. The decisions this design once left open are
 settled and marked **decided** or **withdrawn** where their rule is stated;
 [§8](#8-open-questions) lists what is left: the unread items, the in-game
@@ -236,24 +237,27 @@ The form, as built (`net/xrr_send.h`,
   - `ACHIEVEMENT_EARNED`: `JOIN_ACHIEVEMENTS` re-seeds only the unlocked bit, so a dropped copy
     loses the reward path: the faction unlocks three rewards write to `axr_main.config`, the
     `actor_on_achievement_earned` listeners, the news line. `already_unlocked` guards the late
-    apply; Iron Curtain's money is overwritten by the restore, as below.
-  - `QUEST_REWARD`: nothing re-sends a reward, so a dropped copy lost its items and `@effect`s for
-    good. The host sends the restore (`restore_peer_session_state`, `player/xrr_peer_proxy.cpp`)
-    when it handles the `CLIENT_READY` the peer sends at its actor spawn, so the restore queues
-    behind the survivor. The survivor applies first, at the first live frame (`set_game_loaded(true)`
-    from `actor_on_first_update`, so `db.actor` exists), with ids from the lease `WORLD_CREATE`
-    carried. Its items, and the effects that spawn items or letters, arrive once. The relayed effects
-    of `REWARD_CAPTURE` (`xrr_patch_quest_story_effects.script`) and `xrr_give_psi_helmet` act on
-    `db.actor` and none reads the level. Its money, and `@increase_rank` / `@decrease_rep`, are then
-    overwritten †: the host's record never held them, and a new actor's reporter stays disarmed
-    until the restore seeds it (`PeerReporter`, `sync/xrr_peer_report.cpp`). That is the loss the
-    drop already caused. Nothing doubles: the restore is absolute, and the host banks no part of a
-    reward. The item's `ADD` follows the `CLIENT_READY` on the wire, so it finds the avatar
-    registered; while the host holds that `CLIENT_READY` (the m_data prime) it meets the known gap
-    "an `ADD` recorded before `CLIENT_READY` is recorded without a promote", and an avatar not yet
-    online leaves the row to `host_materialize_avatar_inventory`'s lease branch †. A `@give_letter`
-    reads the unlocked notes before `JOIN_ENCYCLOPEDIA` lands, so it can give a letter the peer
-    already read †.
+    apply. A survivor is parked with `JOIN_ACHIEVEMENTS`, as below, so its reward runs before the
+    bulk sets the bit and Iron Curtain's money is not overwritten by the restore †.
+  - `QUEST_REWARD`, `STAT_INCREMENT` and `MONEY_TRANSFER`: the peer parks each until this world's
+    progress restore. The host sends the restore (`restore_peer_session_state`, `player/xrr_peer_proxy.cpp`)
+    when it handles the `CLIENT_READY` the peer sends at its actor spawn, and it SETs money, rank,
+    reputation and statistics, so a credit applied ahead of it would be overwritten. While the
+    per-world latch `XrrWorldEntry::progress_restored` is unset, `peer_parks_credit`
+    (`net/xrr_net_rpc.cpp`) parks the raw message, and behind any already parked; one behind a held
+    `LOAD_LEVEL` is held with it instead, as the actor-state hold does. The `PEER_STATS` restore, the
+    second of the restore's absolute sets, sets the latch, and
+    `XrrNetManager::replay_parked_credits` dispatches the parked ones right after that frame's
+    `dispatch_pending`. `handle_load_level` clears the latch and keeps the list, since a redirect can
+    deliver a second `LOAD_LEVEL` before the restore, and puts the latch back when the ChangeLevel is
+    refused; a save load drops the list with the queued backlog, and a session end drops it
+    (`XrrWorldEntry::reset`) †. A replayed reward's items and
+    effects arrive once; the relayed effects of `REWARD_CAPTURE`
+    (`xrr_patch_quest_story_effects.script`) and `xrr_give_psi_helmet` act on `db.actor` and none
+    reads the level. The item's `ADD` follows the restore, so it finds the avatar spawned; an avatar
+    not yet online leaves the row to `host_materialize_avatar_inventory`'s lease branch †. A
+    `@give_letter` reads the unlocked notes after `JOIN_ENCYCLOPEDIA`, which is sent before the
+    restore †. None of the rows carries an object id.
   - `INTERACT` reaches `WORLD` and is scoped `LEVEL`: a replayed press is not idempotent, and
     `JOIN_INTERACTABLES` re-seeds campfires.
   - `LEVEL`, because a late apply is unsafe: `HOST_FACTION_SET` (a late apply changes the peer's true faction
@@ -267,16 +271,13 @@ The form, as built (`net/xrr_send.h`,
     `flCanSave` cleared, `mirror/xrr_mirror_spawn.cpp`, so the
     peer's ChangeLevel loses them anyway, and a late teardown would act on whatever registers at
     the id on the new level).
-  - `LEVEL` until the host banks the credit: `STAT_INCREMENT` and `MONEY_TRANSFER`. They carry
-    only counts, rank and reputation deltas, and money, which the restore sets absolutely from
-    PeerDb. A survivor would apply ahead of the restore, as `QUEST_REWARD`'s does, and be
-    overwritten, so keeping it gains nothing ([§8](#8-open-questions) item 2). `GAME_NEWS` and
-    `PLAYER_CHAT` are `LEVEL` too: each is a line about the level left.
+  - `GAME_NEWS` and `PLAYER_CHAT` are `LEVEL` too: each is a line about the level left.
 
-  The mark closes the drop window only and changes no reach. The five new `WORLD` rows reach
-  `READY`, so a copy the host sends from a peer's `clear_ready` to its `CLIENT_READY` still skips
-  that peer; only `SQUAD_REGISTRY` repairs that window, through its catch-up
-  ([§8](#8-open-questions) item 2).
+  The mark closes the drop window only and changes no reach. `SQUAD_REGISTRY` reaches `READY`,
+  so a copy the host sends from a peer's `clear_ready` to its
+  `CLIENT_READY` still skips that peer, and its catch-up repairs that window. `QUEST_REWARD`,
+  `STAT_INCREMENT` and `ACHIEVEMENT_EARNED` reach `WORLD`; they and `MONEY_TRANSFER` are parked
+  until the restore ([§8](#8-open-questions) item 2) †.
 - **Reliability stays in the function name** (`xrr_send` / `xrr_send_unreliable`, `xrr_relay` /
   `xrr_relay_unreliable`), so the standing "don't merge a pair into one with a bool"
   ([code_architecture.md](../../guides/code_architecture.md#decisions-that-stand)) holds.
@@ -528,14 +529,21 @@ the cancelled state. Two points, both settled:
   and followed a put's and a sell's until track E. **Decided: a drop is routed as a gift is; a put and a sell stay local-first, with a put-back on
   refusal.**
 
-  **The drop.** The peer sends the intent and moves nothing; the host's ground `ITEM_SPAWN` is the
-  move and reaches the sender too, so the sender's exclusion from that fact
-  (`xrr_suppress_world_item`) goes for a drop. The peer's `REMOVE` changes its place. Today it
-  follows the intent and races the host's decision. Routed, it follows the host's move, as it
-  does after a gift (the `xrr_verb_is_moving_own_item` arm of `xrr_on_actor_item_drop`): the
-  avatar no longer holds the item, the host's transfer has already cleared the PeerDb row, and
-  the `REMOVE` destroys nothing. With that goes the untracked ground copy a dropper keeps when
-  the host could not honour the drop. This is vanilla's own model
+  **The drop. Built and run by script on base Anomaly** (`drop_routed.lua`,
+  `drop_refused_by_host.lua`, `drop_on_death.lua`, `drop_answer_across_transition.lua`, host + one
+  peer; `drop_routed_3p.lua`, host + two peers); what they leave unrun is marked † below and in
+  [item_sync.md](../../guides/item_sync.md#drops). The peer sends the intent and moves nothing. The host
+  answers the sender on every arm of its handler, at once and to the sender alone: a granted drop
+  with an `ITEM_MOVE` to the ground, a refusal with the restate (`xrr_restate_item_to_sender`),
+  which says "still yours" or retires the copy. The other peers get the ground `ITEM_SPAWN` as
+  before, and the sender stays excluded from it (`xrr_suppress_world_item`, pushed only after a
+  granted drop and only for an item that rides the world channel): that spawn carries the host's
+  se blob, whose `m_data` half would clear the item's entries on the sender's copy. The peer's
+  `REMOVE` now follows the host's move, as it does after a gift (the
+  `xrr_verb_is_moving_own_item` arm of `xrr_on_actor_item_drop`): the avatar no longer holds the
+  item and the `REMOVE` destroys nothing, but it erases the PeerDb row of a promoted item. With
+  that goes the untracked ground copy a dropper kept when the host could not honour the drop. This
+  is vanilla's own model
   ([alife-objects-ids.md](../../engine/alife-objects-ids.md#ownership-and-events)): a client
   sends `GE_OWNERSHIP_REJECT` or `GE_TRADE_SELL` and moves nothing,
   `xrServer::Process_event_reject` decides and broadcasts to everyone, the sender included, and
@@ -543,9 +551,9 @@ the cancelled state. Two points, both settled:
   local-first today only because its in-process server grants the reject at once. In xrRazom
   the gift is the precedent for a move out of the peer's own inventory: `xrr_move_item`
   (`sync/xrr_possession.cpp`) allows one the host stated. A drop gains one round trip, as a
-  take has. This changes, for the drop, the built behaviour
-  [item_sync.md](../../guides/item_sync.md) describes ("moves out of the peer's own inventory are
-  done first, then reported"), which is not among that guide's standing decisions.
+  take has. For the drop this replaced the local-first behaviour
+  [item_sync.md](../../guides/item_sync.md) described, which was not among that guide's standing
+  decisions.
 
   **A put and a sell.** They stay local-first: the peer moves its copy at once, as today, and
   `fact_exclude_conn` keeps the sender out of the host's fact. The proven loss is closed by a
@@ -586,35 +594,70 @@ the cancelled state. Two points, both settled:
   How each part is built (read in the code, none of it run †):
   - **The drop's seam** is one hook in `xrServer::Process_event` (`xrServer_process_event.cpp`),
     where the `GE_OWNERSHIP_REJECT` case is split from `GE_TRADE_SELL` and `GE_LAUNCH_ROCKET`,
-    ahead of `Process_event_reject`. The event type is known there, and the reject inside a
-    destroy (`Process_event_destroy`), a put, a sell and a rocket never reach it. The hook routes
-    a reject whose parent is the local actor and whose item is in the actor's inventory. It lets
-    through: a host-stated move being applied (`xrr_verb_applying()`), an emptied eatable or
-    ammo box, an untracked section, a release in flight and an artefact being activated. A
-    repeat while the id is in flight is swallowed. The hook swallows the reject but does not
-    send the intent inside that call: it queues it, sends it at the next tick, and drops it if
-    the entity is gone by then — the test `xrr_server_entity_lost` that `xrr_on_actor_item_drop`
-    (`net/xrr_item_intent_send.cpp`) makes today. Vanilla scripts delete an inventory item with
+    ahead of `Process_event_reject`: `xrr_route_actor_item_drop`
+    (`sync/xrr_container_intent.cpp`). The reject inside a destroy (`Process_event_destroy`), a
+    transfer (`Perform_transfer`), a put, a sell and a rocket never reach it. It routes a reject
+    whose parent is the local actor and whose item's client parent is the actor, and lets
+    through: a host-stated move being applied (`xrr_verb_applying()`), a release in flight, an
+    untracked section, an emptied eatable or ammo box, an artefact whose activation started
+    (`CArtefact::ActivationStarted`: `SArtefactActivation::Start` sends its reject before it sets
+    `m_in_process`), and the reject `CActor::OnEvent` sends when a take fails `CanTakeItem`
+    (that item never got its client parent). Every other reject sender is routed as a drop,
+    `CFlare::OnAnimationEnd` and `CActor::Die`'s active slot included. A repeat while the id is
+    in flight is swallowed. The hook does not send inside that call: it marks the id queued, and
+    `xrr_tick_intent_drops` (`net/xrr_item_intent_send.cpp`, from
+    `XrrNetManager::run_peer_frame_polls`) sends the `DROP` at the next poll, or drops the request
+    when the actor no longer holds the item there. Vanilla scripts delete an inventory item with
     `drop_item` followed by `alife_release` (`item_money.actor_on_item_take` for a picked-up
-    wallet; GAMMA's ammo converter `ammo_aggregation`), and the peer's in-process server handles
-    the reject inside the `drop_item` call (`CLevel::Send` → `xrServer::OnMessageSync`), so a
-    hook that sent at once would have the host ground an item the script deletes on its next
-    line †. While a drop is in flight, the in-flight mark (`xrr_intent_inflight`,
-    `sync/xrr_possession.cpp`) also vetoes using, equipping and dropping that item again; today
-    it is read only by the route functions and the inventory move veto (`on_item_before_move`,
-    `xrr_callbacks.script`). Three reject senders have no stated verdict and are unread
-    ([§8](#8-open-questions)): `CFlare::OnAnimationEnd`, the reject `CActor::OnEvent` sends when
-    a take fails `CanTakeItem`, and `CActor::Die` on the active slot. Two fixes come with it.
-    `xrr_destroy_client_object` (`sync/xrr_entity_release.cpp`) sends a bare reject before its
-    destroy and has to mark the release first, or it is routed as a drop. And the peer's
-    `ITEM_SPAWN` link arms (`xrr_handle_item_spawn`) have to clear the in-flight mark, which
-    only `xrr_handle_item_move` and `xrr_handle_item_remove` clear today.
-    `CScriptGameObject::DropItemAndTeleport` loses its target position, as it already does on
-    every other machine.
-  - **The host's answer to a drop** is the ground `ITEM_SPAWN` it already sends a frame after
-    the transfer (`xrr_item_facts_host_tick`), now to the dropper too. The dropper's own copy
-    links to it by id and is moved (`link_existing_copy` → `xrr_move_item`), so a move of the
-    peer's own item to the world needs nothing new.
+    wallet), and the peer's in-process server handles the reject inside the `drop_item` call
+    (`CLevel::Send` → `xrServer::OnMessageSync`), so a hook that sent at once would have the host
+    ground an item the script deletes on its next line. `xrr_destroy_client_object`
+    (`sync/xrr_entity_release.cpp`) marks the release before its bare reject, so that reject
+    passes. `CScriptGameObject::DropItemAndTeleport` loses its target position, as it already
+    does on every other machine; an item dropped through `CInventory::UpdateDropItem` keeps the
+    `DenyTrade` it set until the host's answer lands. Run by script: the routed drop, one `DROP`
+    for repeated drops, the wallet dropped before sending, and the emptied ammo box, eaten
+    last-use item, script release and thrown grenade as before (`drop_routed.lua`); the death
+    drop (`drop_on_death.lua`). Not run †: a flare, an artefact's activation, a send failure at
+    the drain.
+  - **The in-flight mark of a drop** (`sync/xrr_possession.cpp`) has no time-out: one per-level
+    map holds a start time, a drop flag and a queued flag per id; a drop never lapses, and it ends at
+    the host's answer (any `ITEM_MOVE` or `ITEM_REMOVE` for the id), at the drain dropping the
+    request, at a failed send, or with the level. A take, a ground take and a disassemble keep
+    their 5 s. While the mark stands, the inventory window refuses moving the item
+    (`on_item_before_move`), `CInventory::Eat` refuses using it (`xrr_actor_item_use_refused`,
+    every use path including `db.actor:eat`), and, once the `DROP` is sent, the release gate
+    (`xrr_peer_release_blocked_se`) refuses a script release or `destroy_object` of it. A queued
+    drop is released freely, which is what the wallet needs. Equip is not refused. Run by
+    script (`drop_routed.lua`): busy past 5 s under lag, the use refused through the UI path and a
+    bare script eat, the engine's slot move still working. Not run †: the window drag refusal,
+    which is not scriptable.
+  - **The host's answer to a drop** is direct: `xrr_handle_player_item_drop`
+    (`net/xrr_rpc_player_sync.cpp`) answers every arm. A granted drop (the avatar held it, or the
+    promoted first-heard-of item) sends `xrr_answer_drop_to_sender`
+    (`sync/xrr_item_facts_host.cpp`), an `ITEM_MOVE` to the ground at the host's pose. A failed
+    transfer, an entity held elsewhere, an id the dropper neither leases nor reported, and a
+    refused promotion send the restate: "still yours" (`XRR_ITEM_DEST_SELF`), the true holder,
+    or a `RETIRE`. The dropper's copy is moved by `apply_item_move` → `xrr_move_item`, which lets
+    the verb's own reject through, so `actor_on_item_drop` fires once, on landing. The answer
+    closes the all.spawn explosive, which gets no ground `ITEM_SPAWN` at all
+    (`xrr_on_world_item_reject` skips what does not ride the world channel); the other peers'
+    copies of it stay under the dropper's avatar, as before. Run by script: the granted drop on
+    both sides at the same id, a refused drop (the host released the item first) retiring the
+    copy, a bolt first heard of at the drop promoted to one copy on each side (`drop_routed.lua`),
+    the "neither leased nor reported" retire (`drop_refused_by_host.lua`, which fails on the
+    build before the change), and another peer seeing the drop at the same id with two peers
+    dropping at once (`drop_routed_3p.lua`). Not run †: the all.spawn explosive, the
+    unanswerable arms.
+  - **A drop answered after a level change.** `ITEM_MOVE` is a `WORLD` row, so an answer
+    queued behind a cross-level `LOAD_LEVEL` applies on the new level. The host's decision
+    stands: `apply_item_move` (`sync/xrr_item_facts_peer.cpp`) reads the move's game vertex, and a
+    ground move of the peer's own item onto another level releases the peer's copy, as a
+    `RETIRE` would, instead of grounding it at the old level's coordinates. The move's pose is
+    read from the server entity (`item_placement`), not the registry alone, so an unsaved item
+    carries its level too. Run by script (`drop_answer_across_transition.lua`, Zaton → Jupiter):
+    the peer's copy retired, the item kept on the old level's ground; the PeerDb row this leaves
+    for a while is in [§8](#8-open-questions). Not run †: a drop still queued at the level change.
   - **A trade's money moves at the click and is settled per item.** `UIInventory:TMode_Sell`
     and `TMode_Buy` (`ui_inventory.script`) loop the item transfers and then move one lump of
     money on both sides, whatever the host decides, and nothing in xrRazom wraps them. That is
@@ -687,15 +730,17 @@ in-flight mark frees the item after 5 s.
 Closed by not sending the `REMOVE` behind a put or a sell and putting the item back on a
 refusal, built †: the item destroyed after a refused put or sell; the put into a container
 released a moment earlier is no longer destroyed on the host, but its peer loses sight of it
-(above). Closed by routing the drop, unbuilt: the untracked copy a dropper keeps.
+(above). Closed by routing the drop, built and run (`drop_routed.lua`,
+`drop_refused_by_host.lua`): the untracked copy a dropper kept, and the
+"transfer failed" arm of `xrr_handle_player_item_drop`, which a held item with no live client
+object on the host reaches and which now answers "still yours" †.
 Closed by a change of behaviour that this rule frames but an answer alone does not make: the fade
 left on the other players by a refused level request, and the host's notice latch it leaves set
 (built †); the trader money kept after the host refused the trade (unbuilt); the part a refused
 `wpo:replace_part` spends (built †).
 Does not close, by decision: the task a peer gives itself on its own accept, which stays
 optimistic (the cheap repair above is optional).
-Unreachable or rare: the "transfer failed" branch of `xrr_handle_player_item_drop` cannot be
-reached ([item_sync.md](../../guides/item_sync.md#known-gaps)); a refused
+Unreachable or rare: a refused
 map-mark add ([coop_ui.md](../../guides/coop_ui.md#known-gaps)) needs two players adding the last
 free mark together; a refused companion take
 ([npc_mirror_sync.md](../../guides/npc_mirror_sync.md#known-gaps)) needs the peer's view of the
@@ -928,7 +973,7 @@ serialize the same thing, they call one function.
 
 | Kind | Today | Under C1 |
 |---|---|---|
-| Non-creature rows | Every row entry (`write_row_entry`, `sync/xrr_world_rows.cpp`; read by `xrr_host_row_read`) ends in one `u8` of client-only flags (`xrr_creation_row_flags`: `XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`). The cut's rows are the engine's save rows (`CALifeObjectRegistry::get_object` reads them), so `build_cut` appends their nonzero flags as a third section after the se blobs, and `xrr_peer_build_rows` queues those of the ids it kept. `xrr_queue_row_flags` replaces (`xrr_queue_client_flags` is set-and-clear). The peer's flag queue (`client_flags`, `sync/xrr_item_facts_peer.cpp`) keeps its level lifetime (below). A live mirror's binder does not tick on a peer (`CCustomMonster::shedule_Update`), so its own `sr_light` cannot re-make an attach, and `AI_TORCH` in every stalker entry only switches the light (`apply_npc_torch`, `mirror/xrr_mirror_torch.cpp`): the child rows' flags are what restate it | built |
+| Non-creature rows | Every row entry (`write_row_entry`, `sync/xrr_world_rows.cpp`; read by `xrr_host_row_read`) ends in one `u8` of client-only flags (`xrr_creation_row_flags`: `XRR_ROW_FIXED`, `XRR_ROW_ATTACHED`, `XRR_ROW_MODES`; the last's values are the row's record fields, copied into the peer's queue when the row is read). The cut's rows are the engine's save rows (`CALifeObjectRegistry::get_object` reads them), so `build_cut` appends their nonzero flags as a third section after the se blobs, and `xrr_peer_build_rows` queues those of the ids it kept. `xrr_queue_row_flags` replaces (`xrr_queue_client_flags` is set-and-clear). The peer's flag queue (`client_flags`, `sync/xrr_item_facts_peer.cpp`) keeps its level lifetime (below). A live mirror's binder does not tick on a peer (`CCustomMonster::shedule_Update`), so its own `sr_light` cannot re-make an attach, and `AI_TORCH` in every stalker entry only switches the light (`apply_npc_torch`, `mirror/xrr_mirror_torch.cpp`): the child rows' flags are what restate it | built |
 | Creatures | one entry builder for the join bulk and the online edge (`xrr_write_creature_online_entry`, `sync/xrr_online_bulk.cpp`): the creature's rows, then the live-state tail (`PendingMirrorSpawn::write_tail`). A child's row carries its flags in the join bulk (`write_creature_children` with refresh); at the online edge the byte is 0, since the writer runs on the a-life thread before the children have client objects. The root's and squad rows carry 0 | built |
 | Players | the `PLAYER_STATE` join seed and the heartbeat share the full mask | unchanged |
 | Snapshot domains (tasks, stash spots, role and sterrain spots, map marks, companion infos, relations, encyclopedia, info portions, essential pstor) | each has a join writer, sent at one of four points, and separate delta writers. Phase A of `sync_join_all`: tasks, world m_data, role and sterrain spots, then `JOIN_PRE_COMPLETE`. Phase B: stash spots, map marks, achievements, routes, encyclopedia, among the level-state emitters. The actor snapshot sent with `WORLD_CREATE` (`xrr_send_actor_snapshot`, `net/xrr_net_send_level.cpp`): info portions, companion infos, essential pstor. The avatar's spawn (`restore_peer_session_state`): relations | the join's four points stay: they are ordering constraints (Phase A rides join-flow rows ahead of the peer's gate, the actor snapshot lands before the peer's first update and ends with the boot-hold terminator, relations need a live avatar, and `sync_join_all` refuses a peer that is already ready). Deltas stay deltas, with the rule that a delta's apply function is the snapshot entry's apply function, so a rebuild cannot land differently from the live stream |
@@ -987,10 +1032,9 @@ outlive a level change reconciles there. Domain by domain:
   (`tools/xrr_test/tests/forced_task_during_load.lua`, Zaton → Jupiter, the peer's `CLIENT_READY`
   held on the host by `xrr_test_hold_client_ready`): the host ended a task both held, the verdict
   went out while the hold stood, and the peer applied it after its `set_game_loaded(true)` and
-  dropped the task. `QUEST_REWARD` still reaches `READY`; whether it joins depends on the host
-  banking its credit ([§8](#8-open-questions) item 2). A surviving reward's items and effects apply; its money, rank and
-  reputation are overwritten by the restore until the host banks its credit
-  ([§2](#2-the-envelope-f1), [§8](#8-open-questions) item 2). World reach also
+  dropped the task. `QUEST_REWARD` reaches `WORLD` too, and the peer parks it until its world's
+  progress restore, which would otherwise overwrite its money, rank and reputation
+  ([§2](#2-the-envelope-f1), [§8](#8-open-questions) item 2) †. World reach also
   covers a first joiner and a same-level reloader from the cut on (`subscribe_world` in
   `xrr_level_send_world_create`), not run for the verdict †; a reward item created before that peer's `CLIENT_READY` takes
   the known gap "an `ADD` recorded before `CLIENT_READY` is recorded without a promote" †.
@@ -1152,10 +1196,9 @@ gift parks in `pending_parented` under the peer's own actor with that queue's 36
   `ZONE_STATE`, `LOGIC_SECTION`, the row flags: each names the record field it writes, and the
   online path reads it, so a fact applied while the copy is offline is exactly as applied as one
   that found the object. Today the record half is partial — for a row-born copy, an `ITEM_STATE`
-  arriving live between `Process_spawn` and the client object's creation reaches the record only,
-  and GL grenades and remaining uses have no record field that is written (`bake_into_cse` and
-  `xrr_apply_item_refresh` write neither) ([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps))
-  — so those two fields are the test case. A state held with a parked row is not in that gap: it
+  arriving live between `Process_spawn` and the client object's creation reaches the record only
+  ([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)); GL grenades and remaining
+  uses, the test case, now have their homes (step D.3). A state held with a parked row is not in that gap: it
   is baked into the entity before an online spawn (above) †. `xrr_apply_item_state` merges into a
   queued props entry for a copy born from an `ITEM_SPAWN`; only a copy born from a row (the cut, a
   creation row) gets no props entry. A fact kind with no record
@@ -1194,9 +1237,8 @@ entry's child dropped for a claim wait; a child the host released while its entr
 registering; a squad row erased from the park by the local release of the occupant it was waiting on
 (`xrr_on_alife_entity_release` now calls `squadrows::peer_forget_links`).
 Still open: "state for a row-born item whose client object is still spawning", narrowed to a live
-`ITEM_STATE` between `Process_spawn` and the object's creation, and the GL grenades and remaining
-uses with no written record field
-([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)), which is D.3's; the new
+`ITEM_STATE` between `Process_spawn` and the object's creation
+([world_sync_objects.md](../../guides/world_sync_objects.md#known-gaps)); the new
 gaps the parks leave, in [§8](#8-open-questions).
 Already closed: the role icon lost across a stall frame (its entry now needs 30 s and 600 frames
 to expire).
@@ -1311,7 +1353,7 @@ the answer is the host's change to the world, and there is no pending-request ta
 | Wait | Where | Today | Under A2 |
 |---|---|---|---|
 | the use-intent `resolve` poll | `xrr_use_intent.request`, `xrr_use_intent.script` | 0.5 s poll, 12 s timeout | stays: `resolve` is a pure read of replicated state, the peer watching for the world change |
-| the possession in-flight mark | `XRR_INTENT_INFLIGHT_TTL_MS`, `sync/xrr_possession.cpp` | 5 s TTL | stays, and also covers a routed drop, for which it vetoes use, equip and a second drop |
+| the possession in-flight mark | `XRR_INTENT_INFLIGHT_TTL_MS`, `sync/xrr_possession.cpp` | 5 s TTL | stays for a take, a ground take and a disassemble; a routed drop's mark has no time-out and refuses a use, a window move, a second drop and, once sent, a script release (`drop_routed.lua`; the window move not scriptable †) |
 | the NPC lock pending claim | `sync/xrr_npc_lock.cpp` | not read | unchanged |
 | `pending_parts_resync` | `net/xrr_item_intent_send.cpp` | `ready_at_ms` | not read → step E classifies |
 
@@ -1397,7 +1439,13 @@ refactors that make those steps one-line changes, and each is listed under the s
    spots' tracking end with the world, each save-load case run by its scripted test; the map-spot
    delta's `WORLD` reach is built, not run †. Track D step 1, the row flags, is built
    beside them and its join gate run by its scripted test.
-7. The routed drop.
+7. The routed drop. Built, protocol 158, and run by script on base Anomaly: `drop_routed.lua`,
+   `drop_refused_by_host.lua`, `drop_on_death.lua`, `drop_answer_across_transition.lua` (host +
+   one peer), `drop_routed_3p.lua` (host + two peers), with `item_possession.lua`,
+   `gift_right_after_create.lua`, `host_ends.lua`, `host_solo_transition.lua`,
+   `item_sync_gaps.lua` and the `base_pass` suite still passing. Not run †: GAMMA and anything by
+   eye. Left open: a reload, an unload, an attach and a detach of an item whose drop is in
+   flight, and the PeerDb row a sent drop leaves on the next level ([§8](#8-open-questions)).
 8. Track H.
 
 Step 1 holds the defects a refusal turns into a loss (a refused put or sell destroys the item, a
@@ -1430,7 +1478,7 @@ regular, so the relay and attribution steps and the "3p" gates are not rare-case
 A and the first half of B are built, so every remaining track can start; D never depended on
 either. E, G and D are built in part (steps 1, 2 and 3). The sends' `bool` return is built, and
 G's pollers are built on it †; F's task step needed the level-or-world mark, which is built, and the
-world reach of its two types (C2), built for `FORCED_TASK`; `QUEST_REWARD`'s waits on the credit banking.
+world reach of its two types (C2), built for `FORCED_TASK` and, with the credit parking, for `QUEST_REWARD` †.
 The stash step needed the world reach of `MAP_SPOT_DELTA`, which is built.
 
 ```mermaid
@@ -1535,7 +1583,7 @@ Owed: the 3p half of the gate, a peer death seen by a second peer, has not been 
    Gate: a registered name no longer crosses; no base-level restrictor changes its
    `block_is_shared` class.
 
-**D — Rows and records. Step 1 built and its gate run by script; step 2 built, not run in-game †.**
+**D — Rows and records. Step 1 built and its gate run by script; steps 2 and 3 built, not run in-game †.**
 No dependency. Three steps; creatures already come online from their rows.
 1. The flags byte into every row entry, and a flags section into the cut (C1); the flag queue keeps
    its lifetime. Gate: a `fix()` pin holds after a join; a prop attached before the join is attached
@@ -1594,15 +1642,36 @@ No dependency. Three steps; creatures already come online from their rows.
    condition, ammo, addon state and upgrades already have a record field and are written when
    the copy is offline; GL rounds have a field (`CSE_ALifeItemWeapon::a_elapsed_grenades`) that
    `xrr_apply_item_refresh` does not write; remaining uses have none, and vanilla's home for
-   them is Lua (`bind_item.item_uses`). First commit: an `ITEM_STATE` on a copy that has not been
-   online drops the `client_data` the cut kept (`xrr_world_rows_drop_kept_data`, widened to box
-   children), or the engine's `net_Load` undoes the record write at online. Then GL rounds,
-   with the engine edit and the online refill
-   [xrr_item_rows.md](../ids/xrr_item_rows.md) names; then remaining uses and a plain item's
-   condition written to the peer's `bind_item` tables. No `client_data` is written from the
-   peer: it is empty for almost every offline copy and its format is the whole `save()` chain
-   plus a mod-defined binder tail. Gate per kind:
+   them is Lua (`bind_item.item_uses`). A row keeps the entity's `client_data`, the carrier of
+   the copy's starting state ([§7](#7-rejected-alternatives)); each fact that can change while the
+   copy is offline gets a home of its own, so an older blob cannot undo it. GL rounds, with the
+   engine edit and the online refill [xrr_item_rows.md](../ids/xrr_item_rows.md) names; then
+   remaining uses and a plain item's condition written to the peer's `bind_item` tables. No
+   `client_data` is written from the peer: it is empty for almost every offline copy and its
+   format is the whole `save()` chain plus a mod-defined binder tail. Gate per kind:
    a fact applied to an offline copy is identical after the copy's online.
+   Built, not run in-game †: GL rounds reach the record
+   (`bake_into_cse`, `xrr_apply_item_refresh` and the link bake write `a_elapsed_grenades`); the
+   engine half is its own commit. Remaining uses, and a plain item's condition, go into the
+   `bind_item` / `item_device` tables for a copy with no client object (`xrr_item_saved_set`,
+   one call per fact; uses as a single-key store, condition only over an existing entry), and the
+   uses rider states a live item's uses too; a launcher count is a statement, 0 included, for a
+   snapshot with a launcher. A non-modular weapon's scope index is in the record (attach and
+   detach write it), and an engine fix makes `CWeapon::net_Spawn` read it for every weapon. Fire mode and launcher mode ride rows as the client-only
+   flag `XRR_ROW_MODES`, set by the host only for a live weapon off its defaults, with the values in
+   the row's record fields (baked from the live object at row write, copied into the peer's queue at
+   row read, applied after online); a mode delta on a host-live weapon is not carried. A launcher weapon's record has two layouts, picked by its
+   grenade-mode flag; every co-op read and write goes through one decode and one encode
+   (`xrr_read_weapon_record`, `xrr_write_weapon_record_normal_layout`; a live weapon's row instead
+   takes the engine's own export, `export_live_weapon_into_record`), which writes the normal-mode layout and
+   clears the flag; a newer ammo fact on an offline launcher weapon drops that copy's blob.
+   Test-only console hook, registered only under `-xrr_test` / `-xrr_suite`: `xrr_test_state <id>
+   [field ...] [set_ammo=N] [set_gl=N] [set_gl_type=N] [set_addons=N]` on the host
+   (`xrr_test_state_cmd`, `sync/xrr_item_facts_host.cpp`) writes the named values through
+   `xrr_apply_item_refresh` (the record's encode, and the live object if there is one), then sends
+   the item's `ITEM_STATE` through `xrr_broadcast_item_state`; fields `condition`, `count`, `ammo`,
+   `ammo_type`, `addons`, `uses`, `upgrades`, `gl`, none named = all of them. The primary's rounds of a weapon
+   offline in grenade mode have no record home.
 
 **E — Requests. Step 1 built, except the trade money; not run in-game †.** Needs B's built half.
 The item ops are settled (A2): a take, a gift and a drop
@@ -1643,7 +1712,7 @@ their own requester.
    mirrors; no dependency. Tasks: `FORCED_TASK` and `QUEST_REWARD` are scoped `WORLD`, so a verdict
    or reward queued ahead of the peer's `LOAD_LEVEL` survives the drop †; `FORCED_TASK`'s row
    reaches `WORLD` (built), so a verdict sent during the peer's load reaches it and is applied after
-   it. `QUEST_REWARD` stays `READY` until that is decided. A reward's money waits for the host banking its credit ([§8](#8-open-questions) item 2). Role and sterrain spots are out: no stale one survives a world rebuild (C2). A stash spot
+   it. `QUEST_REWARD` reaches `WORLD` and is parked on the peer until its world's progress restore ([§8](#8-open-questions) item 2) †. Role and sterrain spots are out: no stale one survives a world rebuild (C2). A stash spot
    survives the peer's own level change (run), so `MAP_SPOT_DELTA`'s row reaches `WORLD` (built):
    a remove sent during the peer's load reaches it instead of a reconcile at the transition. Two lifetimes are corrected here, each its own commit and each only once its defect is
    reproduced: the role spots' `tracked` set and the stash's parked adds end with the world, not
@@ -1760,8 +1829,8 @@ the entries this design first cited had been closed a week before it was written
 |---|---|---|---|
 | **B** leftovers | — | the join seed's `PLAYER_STATE` is dispatched ahead of earlier reliable messages and is dropped if no avatar is registered yet (`XrrRpcDispatcher::dispatch_pending`) | a goodwill re-share to declare: there is none. Built and run (`forged_sender.lua`): the fifteen handlers and the give that acted on a payload-claimed sender, now checked (hardening, E2) |
 | **C** | a peer's `se_save_var` on a fixture stays local (`xrr_mark_se_object_dirty`); a peer script's `se:switch_online()` / `switch_offline()` on a host record switches it locally (the virtual binds stay ungated); an essential pstor key written on a peer stays local; a key the host deletes is never deleted on a peer, for pstor and for an item's se data (P2 and S3, decided, not built); a delegated dialog credits the host; the faction-change fee is charged to the host. Accepted, no gate (§7): a peer's write to the relation matrix, live under `dynamic_relations` (`game_relations.online_npc_on_death`) and bounded by the snapshot at every `CLIENT_READY`; a peer's personal-goodwill write, which the host never learns; NPC infos other than `npcx_` written locally | — | built in step 1, not run in-game †: the create gate's window on the first world of every session in a process, now closed. Built in step 2, not run in-game †: a peer script's switch-flag write to a host creature, squad or avatar (`set_switch_*`, `se:can_switch_*`), now refused; `kill_entity` on a host creature, now refused, which had no caller; a mirror or avatar killed by a peer's script (`game_object:kill`), which died locally before the host's verdict, and a peer's `cse_alife_monster_abstract:kill` on its record of an offline host creature, which was silent and never reported, both now refused (K1). Built and run (`peer_save_gate_identity.lua`): the host's save gate, which tested the host's actor, now tests the requester's avatar (A5's quicksave entry) |
-| **D** | a pin after a same-level reload or a save load, in the cut only if the host re-pinned before it was built †; an attach made before a mirror's later online edge, whose child rows carry 0 † | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, and GL grenades and remaining uses (D.3); the role icon lost on a stall frame: closed. Built in step 1 and run with host + one peer by its scripted test (`row_flags_join.lua`): no flags in the cut or in creature rows, for a join (a host pin; a stalker's prop attached before it, the torch itself not run †) |
-| **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, the "transfer to the ground failed" branch of a drop, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
+| **D** | a pin after a same-level reload or a save load, in the cut only if the host re-pinned before it was built †; an attach made before a mirror's later online edge, whose child rows carry 0 † | a container arrival skipped while its creation row is queued, then a move for an id the peers never got (`xrr_on_container_item_arrived`) | built in step 3, not run in-game †: item state before its row lands (the host withheld it only until the row was sent; the peer now holds it with the entry, baked into the spawn on an online landing); a ground `ITEM_SPAWN` whose claim must wait, now parked; the creation-row and squad-row parks dropping a row on a deadline; the mirror claim retry keeps its 5 s as the load hold's escape. State for a spawning item: live for row-born copies only, narrowed to a live state between `Process_spawn` and the object's creation, its GL grenades and remaining uses given homes in D.3 (built, not run †); the role icon lost on a stall frame: closed. Built in step 1 and run with host + one peer by its scripted test (`row_flags_join.lua`): no flags in the cut or in creature rows, for a join (a host pin; a stalker's prop attached before it, the torch itself not run †) |
+| **E** | the refusals an unmodified client reaches, in [§6.2](#62-how-real-the-refusals-are): a refused trader buy keeps the peer's money, several use-intent verbs, a gift whose target left, a quest accept that errors on the host; a put whose container the peer's copy already released is lost to that peer (§8). Six refusal encodings. A task given locally before the host accepts | — | built in step 1, not run in-game †: the fade and the notice latch a refused level request left; a load request while another peer is loading, now refused with a message before the cooldown; the silent save and load refusals; a container put or a companion give refused after the peer moved its copy, now put back; `wpo:replace_part` spending the part on a slot another player changed, with two misreads left. Defensive only, not reachable from an unmodified client: a mine plant or a stash deploy that fails to create, a refused time advance, map-mark add (the peer runs the same checks first). The section check on avatar `ADD` / `REMOVE`: closed, except with no PeerDb row |
 | **F** | the companion clear-all leaves the flag on an online mirror; four `esc_trader_*_played` names still cross, each decided after an in-game look | — | a stash mark after an older save: cannot occur; role and sterrain marks never removed: never saved with the map; a task completion missed while away: only for a peer that kept its world. Built and run by its scripted test: a role mark the peer had tracked skipped after a host save load, now applied (the join-bulk route not run †). Built, not run †: a stash remove sent during a peer's level change, which skipped the peer at `READY` reach and left its surviving spot, now reaches it (`MAP_SPOT_DELTA` at `WORLD`). Built, not run †: the pstor baseline gap, whose early-key case the actor-state hold already closes, now has `handle_restore` skip and log a malformed entry and the peer's first pstor report held until the join completes (`reports_open`) |
 | **G** | the poller residue: the reliable pollers that still move their baseline or consume their queue on a failed send (`SQUAD_REGISTRY`, the MCM flush, the NPC edge baselines, the parts resync and item-condition gate, the reliable `VEHICLE_STATE` edge, the Lua-side pollers) and two unreliable change-only streams with no keepalive (`DISGUISE_SUSPICION`, the settled `CORPSE_POSE`) ([code_architecture.md](../../guides/code_architecture.md#known-gaps)) | — | built in step 2, not run in-game †: NPC weapon state and invulnerability lost with one dropped packet; a short control action losing its begin edge; helicopter death on two unordered paths; four unreliable streams with no stale check. Aim: it rides the heartbeat. Built in step 6, not run in-game †: the reliable pollers that moved their baseline on a failed send. Built and run with host + one peer by its scripted test: `ARTIFACT_POS` unchunked, starving the artefacts past the 255th |
 | **H** | `ITEM_MOVE` carries no section (a move at a recycled id; a drop at a host-held id of another section destroys the dropper's item); relayed state under-reports its lag, for the avatar and for a vehicle | a `PEER_LIVE` in flight re-marks a peer live; a `CLIENT_READY` from the discarded world passes after a same-level save load; a request a peer sent before a host save load is applied to the loaded world (`dispatch_typed`) | a `DROP` re-creating a destroyed item: closed, with two early returns left |
@@ -1977,6 +2046,17 @@ save, load or level request.
   more load-bearing, not less.
 - **A per-id generation counter.** Deferred in semantics §4.5; the section crc covers every known
   recycle.
+- **Item rows without `client_data`** (track D step 3's first plan). The blob is the item's
+  starting state on a peer (`refresh_for_row` re-saves it from the live object; `net_Spawn` loads
+  it), including what the record cannot hold: a grenade-mode weapon's primary rounds, the modes at
+  first online, the resting pose, zoom, and whatever a mod's binder `load` needs (Western Goods'
+  lighter runs its `load` only under a blob, else its fuel comes back full). Only items live on the
+  host carry one, roughly 10 to 85 bytes each, about 1% of the world data. Removing it would have the
+  host rewrite and restore a live grenade-mode weapon's record for every row, need a second mode
+  flag and a restate message for primary rounds the host cannot know while the weapon is offline,
+  lose the pose, zoom and physics sleep state, and replace the engine's own carrier with hand-rolled
+  ones for no visible gain. Instead each fact that can change while a copy is offline has its own
+  home (D.3), and a newer ammo fact for an offline launcher weapon drops that copy's blob.
 
 ## 8. Open questions
 
@@ -1989,7 +2069,8 @@ put-back for a put and a sell (A2), the trade money moved at the click and settl
 the local infos registered by name (A1), the NPC-info widening, the goodwill and matrix setter
 gates and the apply-scope template withdrawn (A1, A6, §7), no drift detector, resting on the row parks of track D step 2 (C4), the reconcile at every
 transition and the task verdict delivered to a loading peer (C2), the flag queue's lifetime (C1),
-the record fields (track D) and the order of the steps (§6). What is left:
+the record fields (track D), with each item row keeping its `client_data` (§7), and the order of
+the steps (§6). What is left:
 
 1. **NPC infos (A1): the widening is withdrawn**, with three things unverified †: GAMMA's `.ltx`
    and all.spawn were not searched for another NPC-info family or a document that carries a flag;
@@ -2012,29 +2093,62 @@ the record fields (track D) and the order of the steps (§6). What is left:
 
    `ITEM_STATE` keeps its per-object narrowing at its one site. Every row carries its mark, the
    `scope` column ([§2](#2-the-envelope-f1)). Left open by it, not built:
-   - **Host banking of a credit.** `QUEST_REWARD`'s money and `@effect` rank and reputation, a
-     `MONEY_TRANSFER` credit, `STAT_INCREMENT`'s counts and deltas, and an achievement's reward
-     money are overwritten when they land between a peer's actor spawn and its
-     `restore_peer_session_state`, which sets money, rank, reputation and stats absolutely from
-     PeerDb. A survivor of the drop lands exactly there. `QUEST_REWARD` and `ACHIEVEMENT_EARNED`
-     are `WORLD` anyway, for the items, effects and reward path the restore does not carry;
-     `MONEY_TRANSFER` and `STAT_INCREMENT` carry nothing else and stay `LEVEL`. The existing
-     model is `forward_progress_delta`'s bank-on-send: the host adds the credit to the peer's
-     PeerDb record once its send went, so the restore re-seeds it †. Once a type banks, its credit
-     survives the transition too.
-   - **The reach window of the new `WORLD` rows.** `ACHIEVEMENT_EARNED` and `QUEST_REWARD` reach
-     `READY`, so what the host sends from a peer's `clear_ready` to its `CLIENT_READY` still skips
-     it; `SQUAD_REGISTRY`'s catch-up repairs it. `FORCED_TASK` and `MAP_SPOT_DELTA` reach `WORLD`
-     (C2).
+   - **Credits across the restore — built, not run †.** `restore_peer_session_state` SETs money,
+     rank, reputation and statistics from PeerDb at every `CLIENT_READY`, so a credit landing
+     between a peer's `LOAD_LEVEL` and that restore would be overwritten. The model: **the peer is
+     the only writer of its own money, rank, reputation and statistics; a host credit is a message
+     the peer applies after its restore.** The record only mirrors the peer's reports
+     (`PEER_PROGRESS` alone for money; `PLAYER_INVENTORY` carries none), and `CLIENT_READY`'s
+     rank and reputation seed only a new character's record; the host banks nothing. `MONEY_TRANSFER` (both kinds), `QUEST_REWARD`, `STAT_INCREMENT` and
+     `ACHIEVEMENT_EARNED`, with `JOIN_ACHIEVEMENTS` in its wire place, are parked until the latch
+     the `PEER_STATS` restore sets ([§2](#2-the-envelope-f1)) and replayed once. A transfer's
+     sender pays only on a send that went, and a relay that cannot deliver refunds it. The
+     mechanism is in
+     [player_sync.md](../../guides/player_sync.md#host-credits-and-the-restore).
+
+     The one loss accepted: a credit sent to a peer whose session ends before it applied it is
+     lost, and for a transfer the sender has paid. Still open: the avatar drift
+     (`forward_progress_delta`, `xrr_absorb_proxy_progress_drift`) is a second writer of rank and
+     reputation ([player_sync.md](../../guides/player_sync.md#known-gaps)).
+   - **The reach window of the credit rows.** `FORCED_TASK`, `MAP_SPOT_DELTA`, `QUEST_REWARD`,
+     `STAT_INCREMENT` and `ACHIEVEMENT_EARNED` reach `WORLD`, so a loading peer, and a first joiner
+     past its rows cut, receives a reward or an earn the party gets meanwhile †. An earn sent then
+     precedes the `JOIN_ACHIEVEMENTS` its `CLIENT_READY` brings, and both are parked in wire order,
+     so its reward runs before the bulk sets the bit.
    - **`HOST_FACTION_SET`** is lost in both windows: a late apply would need the peer to report
      the change after `DISGUISE_RESTORE` arms its reporter, not seed it as the joined faction.
    - **A transfer gift (`ITEM_INTENT` `GIVE`) in flight at a level change** is lost: the host
      already moved the item into the recipient's avatar, which its own level change does not save.
 3. **Unread around the item ops and the intents** †:
-   - a routed death drop against the host avatar's own death handling, and the three reject
-     senders the drop's hook has no verdict for: `CFlare::OnAnimationEnd`, the reject
-     `CActor::OnEvent` sends when a take fails `CanTakeItem`, and `CActor::Die` on the active
-     slot;
+   - the reject senders of the drop's hook are decided (A2): `CFlare::OnAnimationEnd` and
+     `CActor::Die`'s active slot are routed as any drop, and the failed `CanTakeItem` take
+     passes, since its item never got a client parent. A dying peer's active-slot item reaches
+     the host's ground at its id through the routed drop (`drop_on_death.lua`, base Anomaly,
+     host + one peer); the host avatar's own `CXrrPeerAvatar::Die` grounds nothing itself. A dead
+     peer's drop answered after its respawn or rejoin is unread;
+   - **a sent drop re-reported on the next level**: the peer's actor respawn there re-takes every
+     held item (`CActor::OnItemTake` → `xrr_on_actor_item_take` sends `ADD`), the in-flight one
+     included, since the drop's mark ended with the old level, so the host's PeerDb lists an item
+     its own transfer grounded. `host_materialize_avatar_inventory` finds the id held by the old
+     level's ground copy and keeps the row ("NOT materialised … kept in PeerDb",
+     `drop_answer_across_transition.lua`); the retire's `REMOVE` and the next inventory report
+     erase it once the held answer applies. A save taken in that window would carry the row, and
+     a load of it would restore the item to the peer beside the ground copy †. Not fixed: the
+     peer cannot tell the item is in flight once the level is gone;
+   - **a busy item consumed in place, open by decision**: a reload from an ammo box whose drop is
+     in flight, unloading or detaching from such a weapon, and attaching such an addon (or to
+     such a weapon) change or destroy the peer's copy while the host grounds the avatar's. The
+     follow-up `REMOVE` or `MUTATE` finds nothing in the avatar (`REMOVE` decides from the
+     parent), so the host's ground copy keeps the old state, or a consumed addon or box survives
+     there. Vanilla's server applies a consume in order to the entity wherever it sits; the
+     closure is either one veto per path or a host rule for a sender's consume after its own drop;
+   - **a drop the host could not read or answer stays busy until the level ends**: an unreadable
+     `DROP`, one arriving with no a-life or no level, and one naming no shared id get no answer
+     (each logs one line), and the drop's mark has no time-out by decision;
+   - **a local-first drop still answered**: a reject the hook lets through reaches the old tail of
+     `xrr_on_actor_item_drop`, and the host's granted answer follows it. A copy already on the
+     ground is a no-op and keeps its own pose (`apply_item_move`); a script give to a live NPC with
+     no transfer mark is pulled out of the NPC onto the ground, as the host grounded it;
    - whether the money sections are untracked, which would let the drop's hook pass them;
    - where a traded item's price comes from and where the trade-money wrap sits (A2);
    - which GAMMA mods listen to the sell, buy and put-in-box callbacks that fire at the click;
@@ -2133,15 +2247,27 @@ the record fields (track D) and the order of the steps (§6). What is left:
    send that keeps failing on a live connection, retried every poll (some every frame) and logged
    each time. A host fan-out counts as sent once any peer took it (`broadcast_reliable`, `fan_out`),
    so a peer whose copy failed while another accepted misses that report until the next change;
-   such a peer is closing †.
+   such a peer is closing, or is closed by that failure when its send buffer was full (item 11) †.
 10. **Gear ids taken at a held `CLIENT_READY`, cause not determined.** Under
     `xrr_test_hold_client_ready`, the release of the held `CLIENT_READY` logged eight host lines
     `[possess] gear id N (bolt/bolt_bullet) already taken at CLIENT_READY — occupant reserved, NO entity`
-    (`retake_recorded_gear_ids`, `sync/xrr_possession.cpp`, which logs at most eight).
-11. **A live connection whose GNS send buffer fills — open, read in the code, not run** †. Once its queued bytes pass
-    `XRR_NET_SEND_BUFFER_BYTES` (`net/xrr_net_sockets.h`), every reliable send to it is refused with
-    `k_EResultLimitExceeded` and lost with no repair, while the connection stays open and listed.
-    Open: whether the host closes such a peer.
+    (`retake_recorded_gear_ids`, `sync/xrr_possession.cpp`, which logs at most eight). "NO entity"
+    came from a lookup in the a-life registry alone; `xrr_describe_id_occupant` falls back to the
+    server's entity list, so an unregistered occupant (a bolt) is named and marked `(unregistered)` †.
+11. **A live connection whose GNS send buffer fills — decided and built, not run** †. Once its queued
+    bytes pass `XRR_NET_SEND_BUFFER_BYTES` (`net/xrr_net_sockets.h`), every reliable send to it is
+    refused with `k_EResultLimitExceeded` (25) and lost with no repair. Decided: this handler ends
+    the link on 25 alone, never on 3 or 8 (the not-ready world joiner's own paths still close on any
+    failure). The host closes such a peer once with `ui_xrr_connection_lost`, through the disconnect
+    queue, since sends also run on `GameThread`; a peer whose send to the host is refused ends its own
+    session with the same reason, with a lingering close that still delivers what was queued; the
+    relay follows the same rule; a refused unreliable send is ignored (`xrr_reliable_send_refused`,
+    `net/xrr_net_rpc.cpp`; [session_lifecycle.md](../../guides/session_lifecycle.md#roles)).
+    Rejected: a larger buffer (delays the loss), a warning alone (the player stays desynced), a
+    per-peer resync (withdrawn). Open: the scripted test through `xrr_test_fail_send … 25`, host + one
+    peer and a three-player fan-out; whether the close reason crosses the Steam relay † (the direct
+    UDP path delivers it); until the next drain the closed peer stays in the fan-outs, and each send
+    to it logs `res=8`.
 
 **Claims a decision rests on, and the cheapest check.** Each was read, not run, unless its row
 says run.

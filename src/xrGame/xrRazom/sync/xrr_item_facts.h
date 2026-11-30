@@ -52,6 +52,11 @@ struct XrrItemPlacement
 // condition, so its CSE keeps the spawn value, and net_Spawn overrides the saved one.
 float xrr_item_condition_of_se(CSE_Abstract* se, bool* from_table = nullptr);
 
+// For a copy with no client object: the remaining uses and a plain item's condition
+// in the mask go into the tables bind_item / item_device restore at its next first
+// update, which would otherwise overrule the record.
+void xrr_item_write_binder_tables(CSE_Abstract* se, u16 field_mask, const XrrItemSnapshot& snap);
+
 // Prefers the live object, which is richer; the CSE fallback serves the online
 // hook, which fires before the object registers in Level().Objects.
 XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data = true);

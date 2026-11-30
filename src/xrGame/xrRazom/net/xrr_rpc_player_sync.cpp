@@ -5,6 +5,7 @@
 #include "xrr_rpc_player_sync.h"
 #include "xrr_send.h"
 #include "xrr_rpc_world.h"
+#include "xrr_world_entry.h"
 #include "../core/xrr_buf.h"
 #include "../player/xrr_player_manager.h"
 #include "../mirror/xrr_mirror_helpers.h"
@@ -22,6 +23,7 @@
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_peer_report.h"
 #include "../sync/xrr_possession.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_wounded.h"
@@ -517,54 +519,62 @@ static void raise_peer_item_drop(u16 avatar_id, u16 item_id)
             "item %u dropped with no drop callback", item_id);
 }
 
-// ITEM_INTENT DROP: a possession change, not a spawn. The dropper already holds
-// the entity, so each arm suppresses its spawn echo.
+// The dropper is kept out of the ground spawn: that capture's se blob would clear the
+// item's m_data entries on the dropper's copy. A drop callback may already have
+// released the item, and an all.spawn explosive gets no ground spawn to pop the entry.
+static void answer_granted_drop(u16 avatar_id, u16 item_id, u32 sender_conn)
+{
+    xrr_answer_drop_to_sender(item_id, sender_conn);
+    raise_peer_item_drop(avatar_id, item_id);
+    if (xrr_item_rides_world_channel(xrr_server_entity(item_id)))
+        xrr_suppress_world_item(item_id, sender_conn);
+}
+
+// ITEM_INTENT DROP: the dropper moved nothing, so every arm answers it.
 void xrr_handle_player_item_drop(XrrUp& up)
 {
     XrrReader& rd   = up.rd;
-    Fvector pos     = rd.r_vec3();   // non-const: xrr_transfer_item takes its address
-    u32   lvid      = rd.r_u32();
-    u16   gvid      = rd.r_u16();
-    u32   shared_id = rd.r_u32();
-    if (!rd.good()) return;
-
+    // Where the dropper stands: only the promote arm, with no held copy to throw, reads it.
+    const Fvector pos       = rd.r_vec3();
+    const u32     lvid      = rd.r_u32();
+    const u16     gvid      = rd.r_u16();
+    const u32     shared_id = rd.r_u32();
     XrrItemSnapshot snap;
-    if (!snap.read(rd) || snap.section.empty()) return;
-
-    if (!ai().get_alife()) return;
+    if (!rd.good() || !snap.read(rd) || snap.section.empty() || !ai().get_alife())
+    {
+        Msg("![xrRazom][possess] drop: DROP from %llu unreadable or without a-life — "
+            "unanswered, the dropper's item stays busy", up.sender);
+        return;
+    }
     XrrNetManager& net = up.host.net;
 
     const u16 item_id = (shared_id <= 0xFFFFu) ? static_cast<u16>(shared_id) : u16(-1);
 
-    const u64 netid     = up.sender;
-    const u16 avatar_id = net.dummies().avatar_id(netid);
+    const u64 netid       = up.sender;
+    const u16 avatar_id   = net.dummies().avatar_id(netid);
+    const u32 sender_conn = static_cast<u32>(up.conn);
+    Msg("[xrRazom][possess] drop: DROP of %s(%u) from %llu", snap.section.c_str(), item_id, netid);
 
     if (item_id != u16(-1) && avatar_id != u16(-1)
         && xrr_avatar_holds_item(avatar_id, item_id, snap.section.c_str()))
     {
-        xrr_suppress_world_item(item_id, static_cast<u32>(up.conn));
-        if (xrr_transfer_item(item_id, u16(-1), &pos, &snap, lvid, gvid))
-        {
-            raise_peer_item_drop(avatar_id, item_id);
-            return;
-        }
-        Msg("![xrRazom][possess] drop: %s(%u) is held by avatar %u but the transfer failed — "
-            "the paired REMOVE will destroy it and the dropper keeps an untracked copy",
-            snap.section.c_str(), item_id, avatar_id);
+        if (xrr_transfer_item(item_id, u16(-1), &snap))
+            answer_granted_drop(avatar_id, item_id, sender_conn);
+        else
+            xrr_restate_item_to_sender(item_id, snap.section.c_str(), sender_conn, "drop");
         return;
     }
 
-    // Identity or nothing: a refused promotion leaves the dropper's copy untracked
-    // rather than minting a second entity under a number it cannot reach.
+    // No id to answer by; a peer's own object id never reads 0xFFFF.
     if (item_id == u16(-1))
     {
-        Msg("![xrRazom][possess] drop: %s from %llu names key %u, not a shared id — refused",
-            snap.section.c_str(), netid, shared_id);
+        Msg("![xrRazom][possess] drop: %s from %llu names key %u, not a shared id — refused, "
+            "unanswered", snap.section.c_str(), netid, shared_id);
         return;
     }
     if (xrr_server_entity(item_id))
     {
-        xrr_restate_item_to_sender(item_id, snap.section.c_str(), static_cast<u32>(up.conn), "drop");
+        xrr_restate_item_to_sender(item_id, snap.section.c_str(), sender_conn, "drop");
         return;
     }
     // A host destroy (turn-in consume) drops the PeerDb row and frees the id
@@ -576,16 +586,24 @@ void xrr_handle_player_item_drop(XrrUp& up)
     {
         Msg("![xrRazom][possess] drop: %s(%u) is neither leased to nor reported by the dropper — "
             "not re-created", snap.section.c_str(), item_id);
+        xrr_restate_item_to_sender(item_id, snap.section.c_str(), sender_conn, "drop");
         return;
     }
+    // Identity or nothing: never a second entity under a number the dropper cannot reach.
     CSE_Abstract* se = xrr_promote_leased_id(item_id, snap, pos, lvid, gvid);
-    if (!se) return;
+    if (!se)
+    {
+        xrr_restate_item_to_sender(item_id, snap.section.c_str(), sender_conn, "drop");
+        return;
+    }
 
+    // Now, not on the peer's REMOVE: a disconnect in between would restore a second copy.
+    xrr_forget_sender_item_row(sender_conn, item_id);
     // Client-only fields (remaining_uses, GL round) and the se_object blob.
     xrr_defer_item_props(se->ID, snap);
-
-    xrr_suppress_world_item(static_cast<u16>(se->ID), static_cast<u32>(up.conn));
-    raise_peer_item_drop(avatar_id, static_cast<u16>(se->ID));
+    // Spawned at rest, while the dropper's copy is thrown: the stream brings it here.
+    net.phys_broadcast().mark_interesting(static_cast<u16>(se->ID), /*loose_item=*/true);
+    answer_granted_drop(avatar_id, static_cast<u16>(se->ID), sender_conn);
 }
 
 // Mods veto pickups from Lua state only the host holds (decoy display tables);
@@ -698,8 +716,10 @@ void xrr_handle_player_item_pickup(XrrUp& up)
 
 static void handle_player_inventory(XrrUp& up)
 {
+    // Of a timeline a host save load discarded: it would replace the loaded record.
+    if (up.host.net.get_player_manager()->drop_report(up.sender)) return;
+
     XrrReader& rd  = up.rd;
-    u32 money      = rd.r_u32();
     u16 item_count = rd.r_u16();
     xr_vector<PeerInventoryItem> items;
     items.reserve(item_count);
@@ -718,7 +738,7 @@ static void handle_player_inventory(XrrUp& up)
 
     XrrNetManager& net = up.host.net;
     xr_string nick = net.get_player_manager()->peer_nickname(up.sender);
-    net.peer_db().store_inventory(nick.c_str(), money, items);
+    net.peer_db().store_inventory(nick.c_str(), items);
     net.peer_db().capture_quickslots(nick.c_str(), qslots);
 
     const u64 netid  = up.sender;
@@ -1075,7 +1095,7 @@ struct XrrMoneyWire
     }
 };
 
-// The host's own sends have no refund leg, so the target is checked before deducting.
+// The host's own sends have no refund leg: nothing is deducted unless the send went.
 static u32 host_send_money(XrrHost& host, CActor* actor, u32 have, u64 target_netid, u32 amount)
 {
     if (target_netid == 0 || target_netid == host.net.get_my_snetid())
@@ -1092,8 +1112,6 @@ static u32 host_send_money(XrrHost& host, CActor* actor, u32 have, u64 target_ne
         return 0;
     }
 
-    actor->set_money(have - amount, true);
-
     XrrMoneyWire wire;                 // sender_netid stays 0: the host is sending
     wire.target_netid = target_netid;
     wire.nick         = xrr_str_view(host.net.get_nickname());
@@ -1101,14 +1119,24 @@ static u32 host_send_money(XrrHost& host, CActor* actor, u32 have, u64 target_ne
 
     XrrWriter writer;
     wire.write(writer);
-    xrr_send_to_conn(target->conn, XrrMsgType::MONEY_TRANSFER, writer.buf);
+    if (!xrr_send_to_conn(target->conn, XrrMsgType::MONEY_TRANSFER, writer.buf))
+    {
+        Msg("![xrRazom][money] send of %u to peer %llu failed — nothing deducted", amount, target_netid);
+        return 0;
+    }
+    actor->set_money(have - amount, true);
     Msg("[xrRazom][money] sent %u to peer %llu (host sender)", amount, target_netid);
     return amount;
 }
 
 static u32 peer_send_money(XrrPeer& peer, CActor* actor, u32 have, u64 target_netid, u32 amount)
 {
-    actor->set_money(have - amount, true);
+    // This world's restore would SET the money back, undoing the payment while the target keeps it.
+    if (!xrr_world_entry().progress_restored())
+    {
+        Msg("![xrRazom][money] send of %u refused: this world's progress restore has not landed", amount);
+        return 0;
+    }
 
     XrrMoneyWire wire;
     wire.sender_netid = peer.net.get_my_snetid();
@@ -1118,7 +1146,14 @@ static u32 peer_send_money(XrrPeer& peer, CActor* actor, u32 have, u64 target_ne
 
     XrrWriter writer;
     wire.write(writer);
-    xrr_send(peer, XrrMsgType::MONEY_TRANSFER, writer.buf);
+    if (!xrr_send(peer, XrrMsgType::MONEY_TRANSFER, writer.buf))
+    {
+        Msg("![xrRazom][money] send of %u to %llu failed — nothing deducted", amount, target_netid);
+        return 0;
+    }
+    actor->set_money(have - amount, true);
+    // Right behind the transfer: a link lost before the next poll would restore the paid money.
+    xrr_peer_progress_flush(peer);
     Msg("[xrRazom][money] sent %u to %llu (via host)", amount, target_netid);
     return amount;
 }
@@ -1141,21 +1176,24 @@ u32 xrr_player_send_money_transfer(u64 target_netid, u32 amount)
                 : peer_send_money(*peer, actor, have, target_netid, amount);
 }
 
-static void credit_local_actor_money(u32 amount)
+// Actor(), not the current entity, which a vehicle seat can replace. No actor cannot occur
+// while messages dispatch: a peer's latch and a host's live world both need one.
+static bool credit_local_actor_money(u32 amount)
 {
-    CActor* actor = g_pGameLevel ? smart_cast<CActor*>(Level().CurrentEntity()) : nullptr;
+    CActor* actor = g_pGameLevel ? Actor() : nullptr;
     if (!actor)
     {
         Msg("![xrRazom][money] credit: no local actor — %u lost", amount);
-        return;
+        return false;
     }
     const u32 room = u32(-1) - actor->get_money();
     actor->set_money(actor->get_money() + (amount < room ? amount : room), true);
+    return true;
 }
 
 static void receive_money(lua_State* L, const XrrMoneyWire& wire)
 {
-    credit_local_actor_money(wire.amount);
+    if (!credit_local_actor_money(wire.amount)) return;
     if (L)
     {
         lua_pushlstring(L, wire.nick.ptr, wire.nick.len);
@@ -1163,6 +1201,25 @@ static void receive_money(lua_State* L, const XrrMoneyWire& wire)
         xrr_lua_call_safe(L, "OnMoneyReceived", 2);
     }
     Msg("[xrRazom][money] received %u from %llu", wire.amount, wire.sender_netid);
+}
+
+// The sender has paid; the target has not been credited.
+static void refund_money_sender(XrrUp& up, const XrrMoneyWire& wire)
+{
+    XrrMoneyWire back;
+    back.kind         = XRR_MONEY_REFUND;
+    back.target_netid = wire.target_netid;
+    back.amount       = wire.amount;
+
+    XrrWriter writer;
+    back.write(writer);
+    if (!xrr_send_to_conn(up.conn, XrrMsgType::MONEY_TRANSFER, writer.buf))
+    {
+        Msg("![xrRazom][money] refund of %u to %llu failed — the money is lost", wire.amount, up.sender);
+        return;
+    }
+    Msg("![xrRazom][money] target %llu unreachable — refunded %u to %llu",
+        wire.target_netid, wire.amount, up.sender);
 }
 
 static void host_money_send(XrrUp& up, const XrrMoneyWire& wire)
@@ -1179,23 +1236,12 @@ static void host_money_send(XrrUp& up, const XrrMoneyWire& wire)
         if (info.netid != wire.target_netid) continue;
         XrrWriter writer;
         wire.write(writer);
-        xrr_send_to_conn(info.conn, XrrMsgType::MONEY_TRANSFER, writer.buf);
+        if (!xrr_send_to_conn(info.conn, XrrMsgType::MONEY_TRANSFER, writer.buf)) break;
         Msg("[xrRazom][money] relayed %u: %llu -> %llu",
-            wire.amount, wire.sender_netid, wire.target_netid);
+            wire.amount, up.sender, wire.target_netid);
         return;
     }
-
-    // Target left between the sender's confirm and this receipt.
-    XrrMoneyWire back;
-    back.kind         = XRR_MONEY_REFUND;
-    back.target_netid = wire.target_netid;
-    back.amount       = wire.amount;
-
-    XrrWriter writer;
-    back.write(writer);
-    xrr_send_to_conn(up.conn, XrrMsgType::MONEY_TRANSFER, writer.buf);
-    Msg("![xrRazom][money] target %llu not connected — refunded %u to %llu",
-        wire.target_netid, wire.amount, wire.sender_netid);
+    refund_money_sender(up, wire);
 }
 
 static void handle_money_transfer(XrrUp& up)
@@ -1209,9 +1255,17 @@ static void handle_money_transfer(XrrUp& up)
         Msg("![xrRazom][RPC] %s sub %u has no case on the %s — dropped", "MONEY_XFER", u32(wire.kind), "host");
         return;
     }
+    // Paid in the timeline a host save load discarded; the sender's restore takes the payment back.
+    if (up.host.net.get_player_manager()->discards_reports(up.sender))
+    {
+        Msg("![xrRazom][money] transfer of %u from %llu dropped — a discarded timeline",
+            wire.amount, up.sender);
+        return;
+    }
     host_money_send(up, wire);
 }
 
+// Parked by the dispatcher until this world's progress restore, which would SET it away.
 static void handle_money_transfer(XrrDown& down)
 {
     XrrMoneyWire wire;
@@ -1221,9 +1275,11 @@ static void handle_money_transfer(XrrDown& down)
     if (wire.kind != XRR_MONEY_REFUND)
     {
         receive_money(L, wire);
+        xrr_peer_progress_flush(down.peer);
         return;
     }
-    credit_local_actor_money(wire.amount);
+    if (!credit_local_actor_money(wire.amount)) return;
+    xrr_peer_progress_flush(down.peer);
     if (L)
     {
         lua_pushnumber(L, wire.amount);

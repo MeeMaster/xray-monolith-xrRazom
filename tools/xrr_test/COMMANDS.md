@@ -228,25 +228,52 @@ on the wire: NAME:count … | kept <m>: NAME:count …`, the kept part only when
 message survived; names are short names. `scope_survives_transition.lua` uses it.
 
 **Send-failure hook** (registered only under the test switches).
-`t.cmd("xrr_test_fail_send <TYPE> [count] [skip] [peer]")` (H or P) lets the next `skip` (default 0)
-reliable sends of `<TYPE>` on that machine through, then fails the next `count` (default 1), as a
-GNS refusal would: `XrrRpcDispatcher::send_reliable_pkt` returns false without sending, after
-`[RPC-out]` has counted the send. `skip` reaches a later chunk of a multi-chunk report (`1` fails
-its second). A send let through logs nothing. `<TYPE>` is the row name or
-its short name (`PEER_PROGRESS` or `PEER_PROG`). Each fan-out connection is one send, so `1` on a
-host with two peers fails only the first peer's copy. `[peer]` (H only, so `count` and `skip` must
-be given before it) is a peer's netid as a decimal string, `XrrPlayers():GetPeerNetidAt(i)`: it is
-resolved to that peer's connection when armed, and only sends to that connection count toward
-`skip` and fail. An unknown netid, or one given on a peer, arms nothing and logs
-`![xrRazom][test] xrr_test_fail_send: '<peer>' is no connected peer of a hosted session`. Each
-failure logs `[xrRazom][test] send of <NAME> failed by test (<n> left)`, `<NAME>` the short name,
-followed by ` to peer <netid>` when armed for one. Arming logs `send failure on: next <n>
+`t.cmd("xrr_test_fail_send <TYPE> [count] [skip] [peer|any] [result]")` (H or P) lets the next `skip`
+(default 0) reliable sends of `<TYPE>` on that machine through, then fails the next `count` (default
+1) in `XrrRpcDispatcher::send_reliable_pkt`, after `[RPC-out]` has counted the send. `skip` reaches a
+later chunk of a multi-chunk report (`1` fails its second). A send let through logs nothing.
+`<TYPE>` is the row name or its short name (`PEER_PROGRESS` or `PEER_PROG`). Each fan-out connection
+is one send, so `1` on a host with two peers fails only the first peer's copy. The arguments are
+positional, so each one needs every one before it.
+- `[peer|any]`: on the host, a peer's netid as a decimal string, `XrrPlayers():GetPeerNetidAt(i)`,
+  resolved to that peer's connection when armed; only sends to that connection count toward `skip`
+  and fail. `any` (either role) fills the slot without a limit. An unknown netid, a netid given on
+  a peer, or a result given in this slot arms nothing and logs `![xrRazom][test] xrr_test_fail_send:
+  '<peer>' is no connected peer of a hosted session (the fourth token is a peer netid or 'any'; the
+  result comes fifth)`.
+- `[result]`: without it (or `0`) a failed send returns false without reaching GNS and nothing else
+  happens. With an `EResult` number other than `1`, GNS is still skipped, but the send reports that
+  result through the real path: `![xrRazom][RPC] RELIABLE SEND FAILED <NAME> (<n> bytes) res=<result>`,
+  then `xrr_reliable_send_refused`. Anything that is not a plain number, or `1`, arms nothing and
+  logs `![xrRazom][test] xrr_test_fail_send: result '<x>' is not a GNS EResult number other than 1
+  (OK), e.g. 25`. `3` and `8` only log the refusal. `25` (send buffer full) ends the link:
+  - host: it closes that peer's connection with `ui_xrr_connection_lost` and queues it for the
+    disconnect drain, once per connection (`[xrRazom][net] peer <netid>: <NAME> refused, send buffer
+    full — closing the connection`). The peer is marked departing only at the drain, so until then
+    fan-outs still list it and each send to it logs `RELIABLE SEND FAILED … res=8`; a further forced
+    `25` to it logs its `res=25` line but no second close. The peer logs `Disconnected from host:
+    ui_xrr_connection_lost`, then `session lost — running end_session on main thread (reason:
+    ui_xrr_connection_lost)`.
+  - peer, on its own send to the host: it closes the link at once with a linger, so what it queued
+    before still reaches the host, and logs `[xrRazom][net] peer <own netid>: <NAME> to host
+    refused, send buffer full — ending the session`, then the same `session lost` line. Later sends
+    find no link and never reach the hook. The host logs `end_reason=1000 end_dbg='send buffer full'`,
+    then `Peer disconnected: netid=<netid>`.
+
+Each failure logs `[xrRazom][test] send of <NAME> failed by test (<n> left)`, `<NAME>` the short
+name, followed by ` to peer <netid>` when armed for one. Arming logs `send failure on: next <n>
 reliable send(s) of <NAME>, <skip> passed first`, followed by `, to peer <netid>` when armed for
-one; every arm replaces the previous one, peer included. `xrr_test_fail_send off` (`send failure off`) and a session flush clear
-it (the flush runs at a session's reset). Unreliable sends and relays (`xrr_relay`, `send_raw`) are never failed. **Never arm it on a
-`WORLD`-reach type on the host:** a failed world send to a peer that is not ready yet closes that
-peer's connection (`xrr_send_world_to_conn`). Put `off` in `t.defer`. `poller_send_failure.lua`,
-`pstor_partial_report.lua` (`skip`, not run) and `fanout_one_peer_fails_3p.lua` (`peer`, not run) use it.
+one and `, reported as res=<result>` when given one; every arm replaces the previous one, peer and
+result included. `xrr_test_fail_send off` (`send failure off`) and a session flush clear it (the
+flush runs at a session's reset, so a peer's own session end clears it). Unreliable sends and relays
+(`xrr_relay`, `send_raw`) never pass through it, so the relay's own refusal check is out of its reach.
+**Never arm it on a `WORLD`-reach type on the host** unless the close is the point: a failed world
+send to a peer that is not ready yet closes that peer with `ui_xrr_session_lost_during_load`
+(`xrr_send_world_to_conn`), and with `25` the refusal has already closed it with
+`ui_xrr_connection_lost`. Put `off` in `t.defer`. `poller_send_failure.lua`,
+`pstor_partial_report.lua` (`skip`, not run), `fanout_one_peer_fails_3p.lua` (`peer`, not run),
+`send_buffer_full.lua` (`any` and results 3, 8, 25 on both sides, not run) and
+`send_buffer_full_fanout_3p.lua` (`peer` with 25, not run) use it.
 
 **CLIENT_READY hold hook** (run, released by `0`; the frame cap not run; registered only under the test switches).
 `t.cmd("xrr_test_hold_client_ready <frames>")` (H) defers every inbound `CLIENT_READY` through the
@@ -261,7 +288,8 @@ transition. Each held message logs `[xrRazom][test] CLIENT_READY from peer <neti
 drops a message held at the time. A `CLIENT_READY` already deferred for the m_data prime when the
 hold is armed waits too, but starts no frame cap: only `0` releases it. While it holds, the runner's wait for the peer's avatar blocks a
 resumed host body, so the window is driven from outside it. Put `0` in `t.defer`.
-`forced_task_during_load.lua` and `stash_spot_survives_transition.lua` use it.
+`forced_task_during_load.lua`, `stash_spot_survives_transition.lua`, `credits_parked_during_load.lua`
+and `money_relay_3p.lua` (not run) use it.
 
 **Host ends hosting.**
 - Each peer gets SESSION_RESET(0). It logs `SESSION_RESET received — reason=0`

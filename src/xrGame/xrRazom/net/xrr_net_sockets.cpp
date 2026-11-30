@@ -117,10 +117,7 @@ bool XrrClient::is_connected() const
 
 void XrrClient::disconnect(bool linger)
 {
-    if (m_connection != k_HSteamNetConnection_Invalid)
-    {
-        HSteamNetConnection conn = m_connection;
-        m_connection = k_HSteamNetConnection_Invalid;
+    const HSteamNetConnection conn = m_connection.exchange(k_HSteamNetConnection_Invalid);
+    if (conn != k_HSteamNetConnection_Invalid)
         SteamNetworkingSockets()->CloseConnection(conn, 0, linger ? "session_end" : nullptr, linger);
-    }
 }

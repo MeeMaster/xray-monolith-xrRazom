@@ -80,7 +80,7 @@ u32 n_flag, n_flag × (u16 id, u8 flags)                                      �
 
 The rows are vanilla's save rows (read by `CALifeObjectRegistry::get_object`), which have no room for
 client-only state, so a row's flags (`XRR_ROW_*`, [wire](#wire)) ride the third section. Creature
-subtrees are filtered out of the cut, so in practice it carries `XRR_ROW_FIXED` only.
+subtrees are filtered out of the cut, so in practice it carries `XRR_ROW_FIXED` and `XRR_ROW_MODES`.
 
 The sidecar is `m_data.se_object[id]` for every written row that has one (all.spawn statics included),
 plus an item's declared m_data riders (`xrr_capture_item_se_blob`).
@@ -185,7 +185,8 @@ The build keeps two peer-side sets:
   runs right after the build. Without this set, an eatable far from the peer would come up with full
   uses. A row that arrives without `client_data` (an item offline at the host's save) is covered by
   the `item_remaining_uses` rider instead ([item_sync.md](item_sync.md)).
-  The set lasts until the next boot, or until a move of that item.
+  The set lasts until the next boot, a move of that item, or a newer ammo fact for it as a launcher
+  weapon ([item_sync.md](item_sync.md#ammo-and-the-grenade-launcher)).
 
 **Peer Lua creates are gated.** The `alife():create` family in `alife_simulator_script.cpp` asks
 `xrr_client_alife_create_blocked` (`sync/xrr_entity_release.cpp`), which is armed by the peer
@@ -249,7 +250,9 @@ twice.
 the rows. A row (`xrr_host_row_read`, the same entry as creature and squad rows) is `u16 id`, the two packets,
 the se blob field and one `u8` of client-only flags:
 - `XRR_ROW_FIXED`: a ground item with every physics element `Fix()`-ed (a mod pin);
-- `XRR_ROW_ATTACHED`: a stalker's bone-attached prop (a head torch).
+- `XRR_ROW_ATTACHED`: a stalker's bone-attached prop (a head torch);
+- `XRR_ROW_MODES`: a live weapon off its default fire mode or in grenade mode; the modes themselves
+  are the row's record fields ([item_sync.md](item_sync.md#fire-mode-and-launcher-mode)).
 
 ### Peer
 
@@ -603,7 +606,8 @@ bakes condition, ammo, addons and scope, and the pose into the copy (not upgrade
 magazine). A parented copy is first re-parented to the ground by the move verb; a refusal leaves it
 untouched and spawns nothing. A different section at the id is left to the spawn's claim, which evicts
 it. `apply_item_move` writes the placement after every ground move, the angle included
-(`apply_placement_to_copy`). Applying host moves is
+(`apply_placement_to_copy`), except a move out of a live actor, which the engine's drop throws and
+the physics stream settles ([item_sync.md](item_sync.md#drops)) †. Applying host moves is
 [item_sync.md](item_sync.md#how-a-peer-applies-host-moves).
 
 **Correcting a peer.** When a peer acts on an item the host does not hold where the peer thinks it does,
@@ -612,10 +616,12 @@ another section, it sends `ITEM_REMOVE RETIRE`. If the host has the same section
 `ITEM_MOVE` to where the host has it. A contended take stays silent: the winner's broadcast move already
 converges the loser.
 
-**Client-only flags.** `fixed` and `attached` cannot live in a CSE. They go to one per-id queue on the
+**Client-only flags.** `fixed` and `attached` cannot live in a CSE, and a weapon's modes live in
+record fields `net_Spawn` never reads. They go to one per-id queue on the
 peer (`xrr_queue_client_flags`), fed by the cut's flags section (`xrr_peer_build_rows`, for the ids it
-kept), by creation rows, by a creature's child rows, and by `ITEM_STATE`, which applies them once the
-copy is online; each applied attach logs `client flags: id=… sec=… attach to … -> attached=0|1`. The queue is section-fingerprinted, and its deadline is 600 online frames
+kept), by creation rows, by a creature's child rows, and by `ITEM_STATE` (attach only), which applies them once the
+copy is online; each applied attach logs `client flags: id=… sec=… attach to … -> attached=0|1`, and
+modes that changed the object log `client flags: id=… sec=… modes fire=… gl=… -> fire=… gl=…`. The queue is section-fingerprinted, and its deadline is 600 online frames
 (`CLIENT_FLAGS_WAIT_FRAMES`). The pin is a host fact: `cphysics_shell_scripted::freeze` / `unfreeze`
 (`physics_shell_scripted.cpp`) call `xrr_on_item_shell_frozen`, which sends `ITEM_STATE` `FIXED` for a
 ground item on the world channel. The peer pins on the first tick with a shell, an offline copy takes
@@ -637,11 +643,15 @@ streamed. Two channels do it; cars have a third ([vehicle_sync.md](vehicle_sync.
 **What is a prop** (`is_physics_prop`, `sync/xrr_physics_sync.cpp`): a game object with an active
 physics shell and a sync item, not a creature, not a door. An artefact counts only parentless, and on
 the host only without a patrol path (`GetPatrolVertexId() == u16(-1)`); a peer takes any host entry for
-a parentless artefact, because the host alone decides the split.
+a parentless artefact, because the host alone decides the split, except one whose activation started
+there (`ActivationStarted`), which its own activation grounds †.
 
 **The prop channel.** The host discovers a prop once it sits 10 cm from its CSE position, or 30 cm from
 where it last settled, within 50 m of a player; an impulse, an explosion or a telekinesis grab marks it
-at once. While tracked, its sender rule is the shared motion gate (`XrrMotionGate`,
+at once. So does an item a peer may throw its copy of: any actor's drop (`xrr_on_actor_item_drop`), a
+promoted drop, a restate to the ground and a ground `ITEM_SPAWN` ([item_sync.md](item_sync.md#drops)).
+Those marks retire once settled like loose loot (`PhysSyncEntry::loose_item`), explosives and grenades
+included, and wait out the 3 s motion window for a client spawn still queued †. While tracked, its sender rule is the shared motion gate (`XrrMotionGate`,
 `sync/xrr_physics_sync.h`), the same one cars use:
 - at 10 Hz the gate checks whether the pose moved more than the peer's re-apply epsilon (2 mm, ~0.7°);
   the prop is *active* while that happened within the last 3 s;
@@ -1057,8 +1067,7 @@ path exists but has not been seen in-game.
 **Item facts**
 - **State for a row-born item whose client object is still spawning** writes only the CSE side: an
   `ITEM_STATE` arriving live between `Process_spawn` and the client object's creation reaches the record
-  only. GL grenades and remaining uses have no record field that is written (`bake_into_cse` and
-  `xrr_apply_item_refresh` write neither), so those are lost. The `applied, no client object` diagnostic
+  and the `bind_item` tables only ([item_sync.md](item_sync.md#the-snapshot)). The `applied, no client object` diagnostic
   counts only fields that can be lost.
 - † **After a landing into an online parent, the replay still logs `applied, no client object`** for fields
   that were in fact baked into the spawn.

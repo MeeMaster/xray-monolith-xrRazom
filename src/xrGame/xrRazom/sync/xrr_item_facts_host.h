@@ -46,6 +46,10 @@ void xrr_on_container_item_arrived(u16 container_id, u16 item_id);
 
 void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn = 0);
 
+// Test-only console hook (xrr_test_state): optionally sets an item's magazines here,
+// then broadcasts its ITEM_STATE through the normal path.
+void xrr_test_state_cmd(pcstr args);
+
 // An intent named an item the host does not hold where the sender thinks: the sender
 // alone gets the item's truth, a MOVE to where it is or a RETIRE of its copy. True
 // when that MOVE puts the item back in the sender's own inventory.
@@ -55,6 +59,10 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
 // The sender's PeerDb row for an item that left its inventory with no transfer out of
 // its avatar.
 void xrr_forget_sender_item_row(u32 sender_conn, u16 item_id);
+
+// A granted drop: the sender alone gets the MOVE to the ground at once; the ground
+// spawn that follows is for the others.
+void xrr_answer_drop_to_sender(u16 item_id, u32 sender_conn);
 
 // A refused put or sell, which the sender applied first. An item still in the sender's
 // avatar goes back as a spawn, so it lands with or without a copy there; any other is

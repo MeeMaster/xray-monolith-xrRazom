@@ -28,6 +28,7 @@
 #include "xrr_world_rows.h"
 #include "attachment_owner.h"
 #include "ai/stalker/ai_stalker.h"
+#include "WeaponMagazinedWGrenade.h"
 
 // The g_pGameLevel test is the level-unload guard: facts for the departing
 // level's ids would land on peers after their new-level spawn.
@@ -201,17 +202,30 @@ bool xrr_item_is_fixed(u16 id)
     return true;
 }
 
+// The object's default is the last mode, the record's 0, so only a live weapon states one:
+// a copy of an item never online here keeps the default, as this machine's own does.
+static bool weapon_off_default_modes(CObject* obj)
+{
+    CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(obj);
+    if (!mag) return false;
+    if (mag->HasFireModes() && u32(mag->GetFireModeIndex()) + 1 != mag->GetFireModesCount())
+        return true;
+    const CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(obj);
+    return glw && glw->GetGrenadeLauncherMode();
+}
+
 u8 xrr_creation_row_flags(u16 id)
 {
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(id) : nullptr;
     if (!obj) return 0;
     CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
     if (!itm) return 0;
+    const u8 modes = weapon_off_default_modes(obj) ? XRR_ROW_MODES : 0;
     CObject* parent = obj->H_Parent();
     if (!parent)
-        return xrr_item_is_fixed(id) ? XRR_ROW_FIXED : 0;
+        return u8(modes | (xrr_item_is_fixed(id) ? XRR_ROW_FIXED : 0));
     const CAttachmentOwner* owner = smart_cast<const CAttachmentOwner*>(parent);
-    return (owner && smart_cast<CAI_Stalker*>(parent) && owner->attached(itm)) ? XRR_ROW_ATTACHED : 0;
+    return u8(modes | ((owner && smart_cast<CAI_Stalker*>(parent) && owner->attached(itm)) ? XRR_ROW_ATTACHED : 0));
 }
 
 // Wire writers
@@ -257,8 +271,13 @@ static void broadcast_item_spawn_to(XrrHost& host, CSE_Abstract* se, u16 parent,
 {
     // The REMOVE arm stays unguarded: a peer already carrying one must still drop it.
     if (xrr_item_withheld_from_peers(se->s_name.c_str(), parent)) return;
+    // A peer holding the id in an actor throws its copy; the stream brings it to rest here.
     if (parent == u16(-1))
+    {
         s_host_level->announced_ground.insert(static_cast<u16>(se->ID));
+        if (!xrr_item_is_fixed(static_cast<u16>(se->ID)))
+            host.net.phys_broadcast().mark_interesting(static_cast<u16>(se->ID), /*loose_item=*/true);
+    }
 
     XrrWriter writer;
     // 0 is a RELATIVE id ("this machine's actor"); readers reject a raw 0.
@@ -309,17 +328,17 @@ void xrr_send_unrowed_children_to(u64 netid, u16 holder_id)
 static XrrItemPlacement item_placement(u16 item_id)
 {
     XrrItemPlacement pl;
-    if (const CALifeSimulator* alife = ai().get_alife())
-        if (CSE_Abstract* se = alife->objects().object(item_id, true))
+    // Not the registry alone: an unsaved item would ride with a zero pose and level.
+    if (CSE_Abstract* se = xrr_server_entity(item_id))
+    {
+        pl.angle = se->o_Angle;
+        if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
         {
-            pl.angle = se->o_Angle;
-            if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
-            {
-                pl.pos  = dyn->o_Position;
-                pl.lvid = dyn->m_tNodeID;
-                pl.gvid = dyn->m_tGraphID;
-            }
+            pl.pos  = dyn->o_Position;
+            pl.lvid = dyn->m_tNodeID;
+            pl.gvid = dyn->m_tGraphID;
         }
+    }
     pl.fixed = xrr_item_is_fixed(item_id);
     return pl;
 }
@@ -380,12 +399,28 @@ void xrr_forget_sender_item_row(u32 sender_conn, u16 item_id)
         host->net.peer_db().on_item_remove(players->peer_nickname(netid).c_str(), item_id);
 }
 
+// The sender's own gear with no entity yet: its avatar is not materialised in this world,
+// and the record's mark holds the id.
+static bool sender_gear_unmaterialised(XrrHost& host, HSteamNetConnection conn, u16 item_id, pcstr section)
+{
+    XrrPlayerManager* players = host.net.get_player_manager();
+    const u64 netid = players->netid_by_conn(conn);
+    const PeerPlayerData* pd = netid ? host.net.peer_db().find(players->peer_nickname(netid).c_str()) : nullptr;
+    if (!pd || !pd->reserved.count(item_id)) return false;
+    const auto row = pd->inventory.find(item_id);
+    return row != pd->inventory.end() && section && xr_strcmp(row->second.section.c_str(), section) == 0;
+}
+
 // A MOVE names no section, so only a same-section copy is moved; any other copy at
 // the id is the sender's phantom.
 bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam)
 {
     XrrHost* host = level_host();
-    if (!host || !sender_conn) return false;
+    if (!host || !sender_conn)
+    {
+        Msg("![xrRazom][possess] %s: id %u not restated — no level or sender", seam, item_id);
+        return false;
+    }
     const HSteamNetConnection conn = static_cast<HSteamNetConnection>(sender_conn);
 
     CSE_Abstract* se = xrr_server_entity(item_id);
@@ -397,9 +432,20 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
                        : parent;
         xrr_send_to_conn(conn, XrrMsgType::ITEM_MOVE,
                          item_move_payload(item_id, dest, item_placement(item_id)));
+        // A copy the sender's actor drops for this is thrown; the stream brings it to rest here.
+        if (parent == u16(-1))
+            host->net.phys_broadcast().mark_interesting(item_id, /*loose_item=*/true);
         Msg("![xrRazom][possess] %s: id %u (%s) is at parent %d on the host — restated to the sender",
             seam, item_id, wire_section, int(parent));
         return dest == XRR_ITEM_DEST_SELF;
+    }
+    if (!se && sender_gear_unmaterialised(*host, conn, item_id, wire_section))
+    {
+        xrr_send_to_conn(conn, XrrMsgType::ITEM_MOVE,
+                         item_move_payload(item_id, XRR_ITEM_DEST_SELF, XrrItemPlacement()));
+        Msg("![xrRazom][possess] %s: id %u (%s) is the sender's gear, not materialised yet — stays the sender's",
+            seam, item_id, wire_section);
+        return true;
     }
 
     XrrWriter writer;
@@ -410,6 +456,18 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
         seam, item_id, wire_section ? wire_section : "?",
         se ? se->s_name.c_str() : "absent");
     return false;
+}
+
+void xrr_answer_drop_to_sender(u16 item_id, u32 sender_conn)
+{
+    if (!level_host() || !sender_conn)
+    {
+        Msg("![xrRazom][possess] drop: id %u grounded with no level or sender — unanswered", item_id);
+        return;
+    }
+    xrr_send_to_conn(static_cast<HSteamNetConnection>(sender_conn), XrrMsgType::ITEM_MOVE,
+                     item_move_payload(item_id, u16(-1), item_placement(item_id)));
+    Msg("[xrRazom][possess] drop: id %u grounded — answered to the sender", item_id);
 }
 
 void xrr_put_back_item_to_sender(const XrrItemSnapshot& snap, u32 sender_conn, pcstr seam)
@@ -519,6 +577,56 @@ void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn)
     XrrHost* host = xrr_host();
     if (!host) return;
     host_broadcast_item_state(*host, item_id, field_mask, exclude_conn);
+}
+
+void xrr_test_state_cmd(pcstr args)
+{
+    static const struct { pcstr name; u16 bit; } fields[] = {
+        { "condition", INV_F_CONDITION }, { "count", INV_F_COUNT }, { "ammo", INV_F_AMMO_ELAPSED },
+        { "ammo_type", INV_F_AMMO_TYPE }, { "addons", INV_F_ADDON_STATE }, { "uses", INV_F_REMAINING_USES },
+        { "upgrades", INV_F_UPGRADES }, { "gl", INV_F_GL_GRENADES },
+    };
+    string512 text = "";
+    if (args) xr_strcpy(text, args);
+    char* token = strtok(text, " ");
+    CSE_Abstract* se = token ? xrr_server_entity(u16(atoi(token))) : nullptr;
+    if (!xrr_host() || !se || !se->cast_inventory_item())
+    {
+        Msg("![xrRazom][test] xrr_test_state <item id> [field ...] [set_ammo=N] [set_gl=N] [set_gl_type=N] "
+            "[set_addons=N]: needs a hosted session and an item");
+        return;
+    }
+    const u16 id = u16(se->ID);
+    CObject* obj = Level().Objects.net_Find(id);
+    CInventoryItem* itm = (obj && !obj->getDestroy()) ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    XrrItemSnapshot snap = xrr_item_snapshot_of_se(se, /*with_se_data=*/false);
+    u16 mask = 0;
+    snap.stated_mask = 0;
+    int gl_count = snap.gl_grenades & 0x3F, gl_type = snap.gl_grenades >> 6, value = 0;
+    while ((token = strtok(nullptr, " ")) != nullptr)
+    {
+        if (sscanf(token, "set_ammo=%d", &value) == 1)
+        { snap.ammo_elapsed = u16(value); snap.stated_mask |= INV_F_AMMO_ELAPSED; }
+        else if (sscanf(token, "set_gl=%d", &value) == 1)      { gl_count = value; snap.stated_mask |= INV_F_GL_GRENADES; }
+        else if (sscanf(token, "set_gl_type=%d", &value) == 1) { gl_type = value; snap.stated_mask |= INV_F_GL_GRENADES; }
+        else if (sscanf(token, "set_addons=%d", &value) == 1)
+        { snap.addon_state = u8(value); snap.stated_mask |= INV_F_ADDON_STATE; }
+        else
+            for (const auto& field : fields)
+                if (!xr_strcmp(token, field.name)) mask |= field.bit;
+    }
+    if (!mask)
+        for (const auto& field : fields) mask |= field.bit;
+    // The real record write and live apply, so a test exercises the encode.
+    const bool set = snap.stated_mask != 0;
+    if (set)
+    {
+        snap.gl_grenades = gl_type >= 0 && gl_type < 4 ? u8((gl_type << 6) | (gl_count & 0x3F)) : u8(0);
+        xrr_apply_item_refresh(se, itm, snap);
+    }
+    Msg("[xrRazom][test] state id=%u sec=%s mask=0x%04X%s%s", u32(id), se->s_name.c_str(), u32(mask),
+        itm ? " live" : " record", set ? " (set)" : "");
+    xrr_broadcast_item_state(id, mask);
 }
 
 void xrr_forward_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& src,

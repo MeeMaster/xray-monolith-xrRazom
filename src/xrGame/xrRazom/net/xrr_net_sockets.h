@@ -48,7 +48,8 @@ public:
     void disconnect(bool linger = false);
 
     HSteamNetConnection connection() const { return m_connection.load(std::memory_order_relaxed); }
-    void assign_connection(HSteamNetConnection conn) { m_connection.store(conn, std::memory_order_relaxed); }
+    // True for the one caller that swaps `conn` out: the loss hand-off's single writer.
+    bool release(HSteamNetConnection conn) { return m_connection.compare_exchange_strong(conn, k_HSteamNetConnection_Invalid); }
 
 private:
     std::atomic<HSteamNetConnection> m_connection{ k_HSteamNetConnection_Invalid };

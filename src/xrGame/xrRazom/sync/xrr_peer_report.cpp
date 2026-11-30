@@ -10,6 +10,7 @@
 #include "../core/xrr_roles.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_peer_data.h"
+#include "../net/xrr_world_entry.h"
 #include "Level.h"
 #include "Actor.h"
 #include "InventoryOwner.h"
@@ -51,7 +52,6 @@ struct PeerReporter
 // address on rejoin, and a zeroed blob shipped before RESTORE clobbers PeerDb.
 struct PeerReportSessionState
 {
-    PeerReporter progress;
     s32          last_sent_rank{ 0 };
     s32          last_sent_rep{ 0 };
     u32          last_sent_money{ 0 };
@@ -112,12 +112,11 @@ void xrr_send_peer_condition_restore(XrrHost& host, u64 peer_netid, pcstr blob)
     xrr_send_to(host, peer_netid, XrrMsgType::PEER_CONDITION, writer.buf);
 }
 
-// Peer-authored: a dozen local game_statistics sources the host never sees.
-static bool progress_reportable(XrrPeer& peer)
+// Peer-authored: a dozen local game_statistics sources the host never sees. Real once this
+// world's progress restore has set them; the restore also drops the gear bundle's money.
+static bool progress_reportable()
 {
-    if (!s_peer_session->progress.armed()) return false;
-    // The gear restore sets the money; before it the actor holds a fresh default.
-    return !peer.net.pending_restore().has_pending();
+    return xrr_world_entry().progress_restored();
 }
 
 static void send_progress_if_changed(XrrPeer& peer)
@@ -142,17 +141,16 @@ static void send_progress_if_changed(XrrPeer& peer)
 
 void xrr_peer_progress_poll(XrrPeer& peer)
 {
-    if (!progress_reportable(peer)) return;
+    if (!progress_reportable()) return;
     u32& progress_ctr = s_peer_session->progress_ctr;
     if (++progress_ctr < 30) return;   // ~0.5 s at 60 fps
     progress_ctr = 0;
     send_progress_if_changed(peer);
 }
 
-// The poll without its cadence: the last report before the link closes.
-static void peer_progress_flush(XrrPeer& peer)
+void xrr_peer_progress_flush(XrrPeer& peer)
 {
-    if (progress_reportable(peer)) send_progress_if_changed(peer);
+    if (progress_reportable()) send_progress_if_changed(peer);
 }
 
 static void xrr_seed_peer_progress_baseline(s32 rank, s32 rep, u32 money)
@@ -161,7 +159,6 @@ static void xrr_seed_peer_progress_baseline(s32 rank, s32 rep, u32 money)
     session.last_sent_rank  = rank;
     session.last_sent_rep   = rep;
     session.last_sent_money = money;
-    session.progress.seed();
 }
 
 static void peer_stats_set(XrrPeer& peer, pcstr blob)
@@ -228,7 +225,7 @@ void xrr_peer_reports_final_flush(lua_State* L)
         peer_condition_set(*peer, blob.c_str());
     if (collect_blob(L, "xrr_collect_stats_blob", blob) && peer)
         peer_stats_set(*peer, blob.c_str());
-    if (peer) peer_progress_flush(*peer);
+    if (peer) xrr_peer_progress_flush(*peer);
 }
 
 // This machine's own peer vars, on either role. The next session re-seeds a
@@ -361,6 +358,8 @@ static void host_store_peer_progress(XrrHost& host, u64 sender,
     PeerPlayerData* pd = xrr_peer_data_for(host, sender, &netid);
     if (pd)
     {
+        if (pd->rank != rank || pd->reputation != rep || pd->money != money)
+            Msg("[xrRazom][progress] record peer=%llu money=%u rank=%d rep=%d", netid, money, rank, rep);
         pd->rank       = rank;
         pd->reputation = rep;
         pd->money      = money;
@@ -458,6 +457,8 @@ void xrr_handle_peer_stats(XrrDown& down)
     lua_pushlstring(down.L, blob.ptr, blob.len);
     xrr_lua_call_safe(down.L, "OnPeerStatsRestore", 1);
     xrr_seed_peer_stats_baseline(blob_str.c_str());
+    // The second of the restore's absolute sets, sent right behind PEER_PROGRESS.
+    xrr_world_entry().set_progress_restored(true, "PEER_STATS restore");
 }
 
 // PEER_CONDITION: peer-authored survival condition, host-persisted

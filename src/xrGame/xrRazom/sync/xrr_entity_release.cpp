@@ -3,6 +3,7 @@
 #include "xrr_entity_release.h"
 #include "xrr_world_seed.h"
 #include "xrr_world_rows.h"
+#include "xrr_possession.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../net/xrr_net_manager.h"
 #include "../mirror/xrr_mirror_registry.h"
@@ -54,6 +55,12 @@ namespace
             s_rel_now.clear();
         }
         s_rel_frame = frame;
+    }
+
+    void mark_release(u16 id)
+    {
+        rel_roll();
+        s_rel_now.insert(id);
     }
 }
 
@@ -263,7 +270,8 @@ bool xrr_script_health_write_refused(u16 id)
 bool xrr_peer_release_blocked_se(CSE_Abstract* se, const char* what)
 {
     if (!xrr_is_peer_session()) return false;
-    if (!host_owns(se))         return false;
+    // A sent drop's item is the host's by now; a still-queued one is never sent.
+    if (!host_owns(se) && !(se && xrr_intent_drop_sent(u16(se->ID)))) return false;
 
     if (s_release_log.name_next())
         Msg("![xrRazom][release] %s blocked on peer: id=%u sec=%s parent=%u",
@@ -334,8 +342,7 @@ void xrr_release_entity(u16 id)
     // Recorded BEFORE anything is sent: on a peer, Level().Send dispatches
     // Process_event_destroy (and its GE_OWNERSHIP_REJECT) inline, so marking the
     // id after would be too late for that very reject to see it.
-    rel_roll();
-    s_rel_now.insert(id);
+    mark_release(id);
 
     if (ai().get_alife())
     {
@@ -413,6 +420,8 @@ void xrr_destroy_client_object(u16 id)
         CObject* parent = obj->H_Parent();
         if (parent)
         {
+            // Unmarked, the drop route would take this reject for the actor's drop.
+            mark_release(id);
             NET_Packet packet;
             packet.w_begin(M_EVENT);
             packet.w_u32(Level().timeServer());

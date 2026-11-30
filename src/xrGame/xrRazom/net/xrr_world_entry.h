@@ -151,6 +151,18 @@ struct XrrWorldEntry
          { out.swap(m_held_actor_state); }
     void drop_held_actor_state(pcstr reason);
 
+    // Set once this world's progress restore has landed; until then the restore's absolute
+    // values would overwrite a credit, so the credit messages are parked. The list outlives
+    // a LOAD_LEVEL: a redirect can deliver a second one before the restore.
+    bool progress_restored() const noexcept { return m_progress_restored; }
+    void set_progress_restored(bool value, pcstr why);
+    void park_credit(HSteamNetConnection conn, const xr_vector<u8>& raw)
+         { m_parked_credits.push_back(XrrRawMessage{ conn, raw }); }
+    u32  parked_credits() const noexcept { return (u32)m_parked_credits.size(); }
+    void take_parked_credits(xr_vector<XrrRawMessage>& out)
+         { out.swap(m_parked_credits); }
+    void drop_parked_credits(pcstr reason);
+
     // The load-screen hold
 
     bool behind_load_screen() const noexcept
@@ -204,6 +216,8 @@ private:
 
     xr_vector<XrrRawMessage> m_deferred_load_level;
     xr_vector<XrrRawMessage> m_held_actor_state;
+    bool m_progress_restored{ false };
+    xr_vector<XrrRawMessage> m_parked_credits;
 };
 
 XrrWorldEntry& xrr_world_entry();

@@ -53,11 +53,18 @@ Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_sessio
 `join_refused_in_world`),
 the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
 `devtools_profile`, `gamma_coop_profile`), the three-player `reach_unification_3p`,
-`fanout_one_peer_fails_3p` (not run †), `forced_task_mixed_ready_3p`, `stash_remove_two_peers_3p`,
-`companion_flag_split_3p` and `pstor_hold_two_peers_3p` (`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
-`stash_spot_survives_transition`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `row_flags_join` (it sets state in solo, before the peer
-joins, so it runs alone or first in a suite), the four tests of the `player_singletons` suite
-(`-Suite player_singletons -Peer`), or `repl`; run the others with `-Test`.
+`fanout_one_peer_fails_3p` and `send_buffer_full_fanout_3p` (not run †), `forced_task_mixed_ready_3p`, `stash_remove_two_peers_3p`,
+`companion_flag_split_3p`, `pstor_hold_two_peers_3p`, `drop_routed_3p` and `money_relay_3p` (not run †) (`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
+`stash_spot_survives_transition`, `drop_answer_across_transition`, `drop_before_ready`, `credits_parked_during_load` and
+`progress_flush_at_level_change` (not run †) (they end on Jupiter), `save_load_discards_items`,
+`drop_promoted_row` and `money_reported_at_once`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `send_buffer_full` (not run †;
+its peer is dropped and rejoins twice, `reloads`, so it may sit mid-world as `corpse_join` does), the host + peer `row_flags_join` (it sets state in solo, before the peer
+joins, so it runs alone or first in a suite), the host + peer `drop_on_death` (the peer dies and quits
+itself, so it ends the launch), the four tests of the `player_singletons` suite
+(`-Suite player_singletons -Peer`),
+or `repl`; run the others with `-Test`. `base_pass` runs `drop_refused_by_host` and `drop_routed` after
+`put_sell_put_back`: each routed drop logs one `InvRemove no-op` line, capped at 40 per process, and
+that test compares their counts.
 
 A suite file holds a `save <name>` line (`-Save` overrides it), then test names in
 run order; `#` starts a comment. A `---` line starts another world, which may have
@@ -230,6 +237,10 @@ those tests send the players to, which is the default.
 
 Every line is flushed immediately, so a crashed run still shows how far it got.
 Saves are per-machine; a test's `save` must exist in the host install.
+
+Test-only console commands exist only under `-xrr_test` / `-xrr_suite` ([COMMANDS.md](COMMANDS.md)), among them:
+- `xrr_test_state` — host: optionally sets an item's ammo/launcher/addons on its record or live object, then broadcasts its `ITEM_STATE` through the normal path.
+- `xrr_test_fail_send <TYPE> [count] [skip] [peer netid|any] [result]` — either role: fails reliable sends of a type, all or to one peer; with a result (`25`: send buffer full, `3`, `8`) the failure goes through the real refusal path, so `25` ends the link. Positional: a result needs a count, a skip and the peer slot (`any`) before it.
 
 A test that reads its own log mid-run (`pstor_caps.lua`, `save_load_cut.lua`) must:
 - name the file `xray_<os.getenv("USERNAME")>.log`: `user_name()` can read `player` on a

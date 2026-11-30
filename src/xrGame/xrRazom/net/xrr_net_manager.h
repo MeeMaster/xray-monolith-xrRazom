@@ -125,8 +125,9 @@ public:
     // menu's join pump (m_rpc is private). See XrrRpcDispatcher::requeue_superseded_boot.
     void requeue_superseded_boot(xr_vector<XrrRawMessage>& front) { m_rpc.requeue_superseded_boot(front); }
 
-    // Host: drops a peer through the ordinary disconnect path (m_link is private).
-    void close_peer_conn(HSteamNetConnection conn, pcstr reason) { m_link.close_peer(conn, reason); }
+    // Host: drops a peer through the ordinary disconnect path (m_link is private). False,
+    // with nothing queued, for a connection already closed.
+    bool close_peer_conn(HSteamNetConnection conn, pcstr reason) { return m_link.close_peer(conn, reason); }
 
     // For the sends in xrr_send.h: the link to the host and the raw relay path.
     XrrLink& link() { return m_link; }
@@ -258,6 +259,8 @@ private:
     template <class Role> void drain_mirror_queues(Role& role);
     void run_host_frame_polls(XrrHost& host, lua_State* L);
     void run_peer_frame_polls(XrrPeer& peer, lua_State* L);
+    // Dispatches the credits parked before this world's restore; m_rpc is private.
+    void replay_parked_credits(lua_State* L);
     void refresh_host_peer_views(XrrHost& host, bool game_live);
     void run_host_broadcasts(XrrHost& host, bool game_live);
     void flush_host_npc_edges(XrrHost& host, bool game_live);

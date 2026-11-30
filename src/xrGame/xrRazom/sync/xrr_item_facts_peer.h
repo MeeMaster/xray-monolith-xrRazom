@@ -21,7 +21,8 @@ void xrr_apply_host_move(u16 item_id, u16 dest, const XrrItemPlacement& pl);
 void xrr_queue_world_item_fixup(u16 id, const Fvector& pos, const Fvector& angle);
 
 // Peer: sets / clears XRR_ROW_* client-only state, applied once the copy is online.
-void xrr_queue_client_flags(u16 id, u8 set, u8 clear);
+// XRR_ROW_MODES takes its modes from `modes`, else from the id's record.
+void xrr_queue_client_flags(u16 id, u8 set, u8 clear, const XrrWeaponRecord* modes = nullptr);
 
 // A spawn into a holder that cannot take it yet: re-asked every frame until it lands
 // or times out. parent_wire is undecoded (the actor sentinels are decoded per try).

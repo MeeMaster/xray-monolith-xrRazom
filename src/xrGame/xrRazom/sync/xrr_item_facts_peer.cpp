@@ -21,11 +21,14 @@
 #include "../../xrphysics/PhysicsShell.h"
 #include "ai_object_location.h"
 #include "ai_space.h"
+#include "game_graph.h"
+#include "level_graph.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrr_creation_rows.h"
 #include "xrr_pda_sync.h"
+#include "WeaponMagazinedWGrenade.h"
 
 // Handler preamble
 
@@ -102,10 +105,16 @@ static void refresh_if_container(u16 id)
 
 // Physics placement
 
-// Client-only state a copy takes once its client object exists: a pin (XRR_ROW_FIXED)
-// and a mirror NPC's prop attach (XRR_ROW_ATTACHED). An offline copy waits as long as
-// it lives; the deadline counts online frames only. Section-fingerprinted: ids recycle.
-struct PendingClientFlags { u16 id; shared_str section; u8 flags; u32 online_frames; };
+// Client-only state (XRR_ROW_*) a copy takes once its client object exists. An offline
+// copy waits as long as it lives; the deadline counts online frames only.
+// Section-fingerprinted: ids recycle.
+struct PendingClientFlags
+{
+    u16 id; shared_str section; u8 flags; u32 online_frames;
+    // Copied off the record when the row is read: once online, this copy's own export
+    // rewrites those fields.
+    u8 fire_mode; bool gl_mode;
+};
 static constexpr u32 CLIENT_FLAGS_WAIT_FRAMES = 600;
 
 // The object comes from a queued spawn packet, so its shell cannot be posed at
@@ -153,19 +162,52 @@ struct PeerItemFactsLevelState
 };
 static XrrPerLevel<PeerItemFactsLevelState> s_peer_level;
 
-void xrr_queue_client_flags(u16 id, u8 set, u8 clear)
+void xrr_queue_client_flags(u16 id, u8 set, u8 clear, const XrrWeaponRecord* modes)
 {
     CSE_Abstract* se = fact_entity(id);
     if (!se) return;
+    u8 fire_mode = 0;
+    bool gl_mode = false;
+    if (set & XRR_ROW_MODES)
+    {
+        if (se->cast_item_weapon())
+        {
+            const XrrWeaponRecord record = modes ? *modes : xrr_read_weapon_record(se);
+            fire_mode = record.fire_mode;
+            gl_mode   = record.gl_mode;
+        }
+        else
+            set &= u8(~XRR_ROW_MODES);
+    }
     for (PendingClientFlags& entry : s_peer_level->client_flags)
     {
         if (entry.id != id) continue;
         entry.flags   = u8((entry.flags & ~clear) | set);
         entry.section = se->s_name;
+        if (set & XRR_ROW_MODES) { entry.fire_mode = fire_mode; entry.gl_mode = gl_mode; }
         return;
     }
     if (set)
-        s_peer_level->client_flags.push_back({ id, se->s_name, set, 0 });
+        s_peer_level->client_flags.push_back({ id, se->s_name, set, 0, fire_mode, gl_mode });
+}
+
+// XrrItemSnapshot::apply_to's rules: the index after any upgrade changed the count,
+// then the launcher mode, which swaps the canonical magazines.
+static void apply_row_modes(CGameObject* go, u8 fire_mode, bool gl_mode)
+{
+    CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(go);
+    if (!mag) return;
+    const int fire_before = mag->HasFireModes() ? mag->GetFireModeIndex() : -1;
+    if (mag->HasFireModes() && fire_mode < mag->GetFireModesCount() && mag->GetFireModeIndex() != fire_mode)
+        mag->SetFireMode(fire_mode);
+    CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(go);
+    const bool gl_before = glw && glw->GetGrenadeLauncherMode();
+    if (glw) glw->SetGrenadeLauncherMode(gl_mode);
+    const int fire_after = mag->HasFireModes() ? mag->GetFireModeIndex() : -1;
+    const bool gl_after = glw && glw->GetGrenadeLauncherMode();
+    if (fire_after != fire_before || gl_after != gl_before)
+        Msg("[xrRazom] client flags: id=%u sec=%s modes fire=%d gl=%d -> fire=%d gl=%d", u32(go->ID()),
+            go->cNameSect().c_str(), fire_before, gl_before ? 1 : 0, fire_after, gl_after ? 1 : 0);
 }
 
 static void note_spawn_fixed(u16 id)  { xrr_queue_client_flags(id, XRR_ROW_FIXED, 0); }
@@ -330,6 +372,7 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItem
 
     // The verb goes before the bake so a refusal leaves the copy untouched.
     XrrMoveResult result = XrrMoveResult::NoOp;
+    const bool thrown = parented && xrr_engine_throws_drop(existing->ID_Parent);
     if (parented)
     {
         result = xrr_move_item(id, 0xFFFFu, &pl.pos, pl.lvid, pl.gvid, /*host_stated=*/true);
@@ -345,16 +388,14 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItem
 
     if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(existing))
     {
-        wpn->set_ammo_elapsed(snap.ammo_elapsed);
-        wpn->ammo_type = snap.ammo_type;
+        xrr_write_weapon_record_normal_layout(existing, snap.ammo_elapsed, snap.ammo_type, snap.gl_grenades);
         wpn->m_addon_flags.assign(snap.addon_state);
         wpn->m_cur_scope = snap.scope_index;
     }
     else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(existing))
         am->a_elapsed = snap.ammo_count;   // a box's stack size lives here
 
-    // remaining_uses, the GL magazine and upgrades have no CSE home; the caller
-    // defers them.
+    // remaining_uses and upgrades have no CSE write here; the caller defers them.
     if (!parented)
     {
         ++s_link_free;
@@ -362,8 +403,9 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItem
         return LinkOutcome::Linked;
     }
 
-    if (result == XrrMoveResult::Applied) apply_placement_to_copy(id, pl);
-    else                             park_world_move(id, pl);
+    // A thrown copy settles by the host's physics stream, not by a stated pose.
+    if (result == XrrMoveResult::Applied) { if (!thrown) apply_placement_to_copy(id, pl); }
+    else                                  park_world_move(id, pl);
     ++s_link_moved;
     return LinkOutcome::Linked;
 }
@@ -636,6 +678,14 @@ static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement&
     return true;
 }
 
+// A ground move survives a cross-level LOAD_LEVEL, so it can name a level this peer left.
+static bool placement_on_this_level(const XrrItemPlacement& pl)
+{
+    const CGameGraph* game_graph = ai().get_game_graph();
+    if (!game_graph || !ai().get_level_graph() || !game_graph->valid_vertex_id(pl.gvid)) return true;
+    return game_graph->vertex(pl.gvid)->level_id() == ai().level_graph().level_id();
+}
+
 // No `dest == ID_Parent` shortcut: DEST_SELF resolves inside the verb, which owns
 // the no-op verdict.
 static XrrMoveResult apply_item_move(const PendingMove& pending)
@@ -667,6 +717,17 @@ static XrrMoveResult apply_item_move(const PendingMove& pending)
     const u16  from     = cur->ID_Parent;
     const bool to_world = (dest == u16(-1));
 
+    // The host grounded it on that level: this level's copy goes, as a RETIRE would.
+    CObject* me = Level().CurrentEntity();
+    if (to_world && me && from == me->ID() && !placement_on_this_level(pending.pl))
+    {
+        Msg("[xrRazom][possess] ItemMove %u -> ground of a level this peer left — own copy retired",
+            pending.id);
+        xrr_release_entity(pending.id);
+        return XrrMoveResult::Applied;
+    }
+
+    const bool thrown = to_world && xrr_engine_throws_drop(from);
     const XrrMoveResult res = to_world
         ? xrr_move_item(pending.id, 0xFFFFu, &pending.pl.pos, pending.pl.lvid, pending.pl.gvid, /*host_stated=*/true)
         : xrr_move_item(pending.id, dest, nullptr, u32(-1), u16(-1), /*host_stated=*/true);
@@ -683,8 +744,9 @@ static XrrMoveResult apply_item_move(const PendingMove& pending)
     if (res == XrrMoveResult::Applied) refresh_if_container(from);
     if (to_world)
     {
-        // A no-op poses too: a local eject beat the fact and the copy sits wherever it fell.
-        apply_placement_to_copy(pending.id, pending.pl);
+        // A no-op is a copy this peer grounded itself (a reject the drop route lets through,
+        // an activating artefact in flight): its own pose stands. So does a thrown one's.
+        if (res == XrrMoveResult::Applied && !thrown) apply_placement_to_copy(pending.id, pending.pl);
         return res;
     }
     if (res != XrrMoveResult::Applied) return res;
@@ -1096,6 +1158,11 @@ void xrr_item_facts_peer_tick()
                         it->section.c_str(), go->H_Parent() ? u32(go->H_Parent()->ID()) : u32(-1),
                         owner && owner->attached(itm) ? 1 : 0);
             }
+        if (go && (it->flags & XRR_ROW_MODES))
+        {
+            apply_row_modes(go, it->fire_mode, it->gl_mode);
+            it->flags &= u8(~XRR_ROW_MODES);
+        }
 
         if (!done && (++it->online_frames <= CLIENT_FLAGS_WAIT_FRAMES || xrr_client_spawn_queued(it->id)))
         { ++it; continue; }

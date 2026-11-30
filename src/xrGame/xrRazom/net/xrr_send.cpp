@@ -81,10 +81,9 @@ bool xrr_send_world_to_conn(XrrHost& host, HSteamNetConnection conn, XrrMsgType 
         || !players.is_world_reachable(netid))
         return false;
 
-    Msg("![xrRazom][world] msg 0x%02X to world-subscribed peer %llu FAILED — closing the connection",
-        (u32)static_cast<u8>(type), netid);
-    host.net.close_peer_conn(conn, "ui_xrr_session_lost_during_load");
-    // The peer stays listed until the disconnect drains; no re-close per later send.
+    if (host.net.close_peer_conn(conn, "ui_xrr_session_lost_during_load"))
+        Msg("![xrRazom][world] msg 0x%02X to world-subscribed peer %llu FAILED — closing the connection",
+            (u32)static_cast<u8>(type), netid);
     players.clear_world(netid);
     return false;
 }
@@ -138,6 +137,7 @@ void xrr_relay(XrrHost& host, HSteamNetConnection exclude, const xr_vector<u8>& 
         if (res == k_EResultOK) continue;
         Msg("![xrRazom][RPC] RELIABLE RELAY FAILED type=0x%02X (%u bytes) res=%d — peer will desync",
             (u32)raw_packet[0], (u32)raw_packet.size(), (int)res);
+        xrr_reliable_send_refused(conn, raw_packet[0], res);
         const u64 netid = players.netid_by_conn(conn);
         if (reach == XrrReach::World && netid && !players.is_ready(netid))
         {

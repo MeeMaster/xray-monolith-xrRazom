@@ -25,7 +25,8 @@ into the spawn first and finished after it comes online.
 - [Possession on the host](#possession-on-the-host) — the transfer, the avatar's real inventory,
   death settlement
 - [What an item carries](#what-an-item-carries) — `XrrItemSnapshot`, which items ride the channels,
-  runtime explosives, bake then apply, ammo, scopes, the attached flag, se data and m_data riders, parts
+  runtime explosives, bake then apply, ammo, scopes, the attached flag, fire and launcher mode, se
+  data and m_data riders, parts
 - [The peer's own inventory](#the-peers-own-inventory) — reports, PeerDb, restore
 - [Peer actions on items](#peer-actions-on-items) — the intent ops, routing, takes, drops, gifts,
   money, container-held writes, how a peer applies host moves
@@ -169,8 +170,9 @@ leased or free, never at a new one, and returns nothing when the id is taken.
 - A refresh snapshot, when given, is applied to the server entity and the live object before the move
   becomes visible (`xrr_apply_item_refresh`).
 - It owns `flCanSave`: off into an avatar, on anywhere else.
-- Into the world, it places the server entity itself (position, level vertex, game vertex), because
-  `GE_CHANGE_POS` moves only the shell.
+- Into the world it sends only the reject: the holder's engine drop throws the shell, as in single
+  player. The server entity takes the live holder's position, level vertex and game vertex, because nothing
+  refreshes the vertices of the avatar entity vanilla's detach copies from †.
 - Between owners (`GE_TRADE_SELL` then `GE_TRADE_BUY`) the item is briefly free-standing; a peer that
   already made the move locally is spared the echo (`xrr_suppress_world_item`).
 - It updates PeerDb for both avatars at the moment of the move.
@@ -257,6 +259,27 @@ own `bind_item` has no entry for a host item and nothing corrects it later. Devi
 same way from `item_device`'s `m_data.device_condition` (`xrr_item_saved_condition`). Multi-use items
 are skipped: `bind_item` keeps their uses, not their condition.
 
+**A fact for a copy with no client object also writes those tables.** The binder restores
+`bind_item.item_uses` / `item_condition` (and `item_device.dev_condition`) at the item's first update
+after every spawn, over whatever the record and `client_data` gave it. So `xrr_apply_item_state`
+(`sync/xrr_possession.cpp`), for a copy with no client object, calls
+`xrr_item_write_binder_tables` (`sync/xrr_item_facts.cpp`), which makes one Lua call,
+`xrr_item_saved_set(id, uses, condition)` (`xrr_item_mdata.script`), per fact and only when the mask
+carries `REMAINING_USES` (nonzero) or `CONDITION` for a plain degradable item (the class filter of
+`xrr_item_condition_of_se`, so a weapon's condition tick never reaches Lua) †:
+- **Uses** are written as the `item_remaining_uses` rider's single-key store would write them (the
+  entry, its apply hook, the poll baseline). Uses have no record home, so this entry is what the
+  copy comes online with. Unlike `xrr_item_mdata_apply`, nothing else is touched: that one applies
+  a complete set and deletes every declared key it omits.
+- **Condition** overwrites only an entry that exists, in m_data's table and in the module's own: an
+  entry exists only once a binder ran here, and a stale one would undo the record write at the next
+  first update. An item that never had a binder here comes online with the record's condition.
+
+The peer's `ITEM_STATE` handler reaches it for an offline copy, and so do held states replayed after
+a parked creation row lands. On the host the container write (`XRR_INTENT_CONTAINER_MUTATE`,
+`net/xrr_rpc_npc_trade.cpp`) to an item offline on the host reaches it for condition; a uses write
+there is still refused (`offline on host — uses write dropped`).
+
 Two constructors matter. `from_item(itm)` captures everything, the Lua blob included.
 `matcher_of(itm)` captures without the blob, for an item this machine does not hold (container detach
 and unload, trade `BUY`). Only the item's holder may send its blob. The blob's m_data part is a
@@ -311,7 +334,8 @@ An item built from a snapshot is finished in two steps (`xrr_spawn_item_with_sna
 `sync/xrr_item_snapshot.cpp`):
 
 1. **Bake.** The engine fields that `net_Spawn` reads go into the server entity before the item comes
-   online (`bake_into_cse`): condition, upgrades, ammo, ammo type, addon flags and scope. With an
+   online (`bake_into_cse`): condition, upgrades, ammo, ammo type, addon flags, scope and the
+   launcher's rounds (`a_elapsed_grenades`, count and type). With an
    offline or absent parent, the item is spawned with `spawn_item` and baked. With an online parent, a
    temporary entity is baked at the requested id, written into one spawn packet and spawned with
    `Process_spawn`, the way vanilla spawns into an online parent. A temporary at a fresh id would leak
@@ -319,7 +343,8 @@ An item built from a snapshot is finished in two steps (`xrr_spawn_item_with_sna
 2. **Apply.** `xrr_defer_item_props` (`sync/xrr_container_sync.cpp`) first writes the Lua blob to the
    server entity, before the item's binder can run. After the item is online it calls `apply_to`,
    which re-applies every field. That is what sets the fields only the client object holds:
-   remaining uses, the launcher's grenades, fire mode and launcher mode. A state fact that arrives
+   remaining uses, fire mode and launcher mode; it also refills a launcher whose magazine does not
+   match the snapshot's count. A state fact that arrives
    while an entry is still queued is merged into it (`xrr_merge_pending_item_props`, from
    `xrr_apply_item_state`), so the queued snapshot cannot undo a later fact.
 
@@ -362,12 +387,81 @@ round. On a peer that sends a `GL_GRENADES` mutate; on the host it broadcasts `I
 **Capture the launcher by mode.** In grenade mode the engine swaps the two magazines.
 `GetCanonicalMagazines` returns them in fixed roles, and every capture uses it.
 
-**The launcher is never baked.** The single-player branch of `CWeaponMagazinedWGrenade::net_Spawn`
-sets the round count but never fills `m_magazine2`, so a baked count gives a launcher that reads
-loaded and cannot fire. `apply_to` instead refills `m_magazine2` with `SetAmmoType2` +
-`SetAmmoElapsed2` after the weapon is online, when its size differs from a snapshot count above zero. An
-empty launcher, or a change of round type at the same count, never reaches a live weapon
-([known gaps](#known-gaps)).
+**The launcher's rounds live in the record.** `CSE_ALifeItemWeapon::a_elapsed_grenades` (packed like
+`gl_grenades`) is the server entity's home for them. The engine writes the canonical launcher
+magazine there at `CWeaponMagazinedWGrenade::net_Export` and refills `m_magazine2` from it at
+`net_Spawn` ([upstream-divergence.md](../engine/upstream-divergence.md)) †. Every xrRazom write of a
+snapshot into a record writes it too: `bake_into_cse`, `xrr_apply_item_refresh` (so an `ITEM_STATE`
+with `GL_GRENADES` for an offline peer copy lands in the record) and the link bake
+(`link_existing_copy`, `sync/xrr_item_facts_peer.cpp`) †. On a live copy `apply_to` refills or
+empties `m_magazine2` with `SetAmmoType2` + `SetAmmoElapsed2` when its size differs from the
+snapshot's count. The count is a statement, 0 included, whenever the snapshot has a launcher (the
+addon bit in `addon_state`, or a permanent launcher); otherwise only a nonzero count is, since a
+weapon with no launcher carries 0 †. Every producer fills it truthfully except a snapshot built from
+a record with no live object (`xrr_item_snapshot_of_se`) of a weapon loaded from a save that predates
+the record write and not online since: its record says 0 while the rounds are in its `client_data`
+(Known gaps).
+
+**A type past two bits is an empty launcher.** The packed byte has two type bits. The engine
+records a launcher whose grenade type index is 4 or more as empty, and `from_item` states it the
+same way, so co-op and the record agree; such a launcher's rounds are lost on every path †.
+
+**A launcher weapon's record has two layouts**, picked by `CSE_ALifeItemWeaponMagazinedWGL::m_bGrenadeMode`
+(set by `UPDATE_Read` from the last export):
+- **Normal mode:** `a_elapsed` / `ammo_type` are the primary magazine, `a_elapsed_grenades` the
+  launcher.
+- **Grenade mode:** `a_elapsed` / `ammo_type` are the launcher's rounds and grenade type (the export
+  writes the active magazine raw), `a_elapsed_grenades` is 0, and the primary's rounds are recorded
+  nowhere but the blob.
+
+At the online edge, with a blob, `load()` switches to grenade mode before `CWeapon::net_Spawn` fills
+the active magazine from `a_elapsed`. With no blob and the record in grenade mode, the engine loads
+`a_elapsed` / `ammo_type` into the launcher, empties the primary and comes up in normal mode †.
+
+**One decode and two writers, one per layout.** `xrr_read_weapon_record` (`sync/xrr_item_snapshot.cpp`)
+returns the canonical magazines, the mode, the fire mode and whether the primary is known (not in a
+grenade-mode record). `xrr_write_weapon_record_normal_layout` writes the normal-mode layout and clears
+`m_bGrenadeMode`, so a primary count can never be read as grenades; it does nothing when the record
+already holds those values in that layout. It is for a copy whose blob is gone or being dropped.
+A row of a weapon live on the host travels with a fresh blob in the live mode, so its record must be
+in the layout the engine itself exports: `export_live_weapon_into_record` (`sync/xrr_world_rows.cpp`,
+in `write_subtree` and `write_row_entry`, before `bake_item_condition`, since the export's condition
+is 8-bit) runs the object's own `net_Export` into the record with `UPDATE_Read`, as `Process_update`
+does every frame, for a live `net_Relevant` weapon only. A weapon not live on the host has no blob
+refresh, and nothing in the row path rewrites its record †.
+
+**A newer launcher fact on an offline copy drops its blob.** When the write changes the record of
+a launcher weapon (`CSE_ALifeItemWeaponMagazinedWGL`) that is not online and still holds
+`client_data`, it drops that blob, through `xrr_world_rows_drop_kept_data` for a peer's kept ground
+copy (so the switch manager's keep hook no longer protects it) and directly otherwise †. Left in
+place, the blob's `load()` would switch an old mode back on and refill the launcher to its older
+size, which only adds rounds. Every fact the blob carries that can change while the copy is offline has its own home: the record
+(magazines, launcher, scope index), the pending `XRR_ROW_MODES` entry copied at row read (modes),
+the `bind_item` tables (uses, condition). A fact rewrites the magazines only for what it states
+(`XrrItemSnapshot::write_weapon_record`, from the fact's mask in `stated_mask`, set by
+`xrr_apply_item_state`, `bake_held_states` and the host's `host_bake_item`) †:
+
+| Fact states | Normal-mode record with a blob | Grenade-mode record with a blob | No blob |
+|---|---|---|---|
+| `AMMO_ELAPSED` (with anything) | written; blob dropped if it changed | written; blob dropped | written |
+| `GL_GRENADES` without `AMMO_ELAPSED` | written; blob dropped if it changed | written with an empty primary; blob dropped (the loss below) | written; an unknown primary becomes empty, as the engine would bring it up |
+| `AMMO_TYPE` alone | written; blob dropped if it changed | nothing (primary unknown); blob kept | written when the primary is known, else nothing |
+| `ADDON_STATE` alone | nothing; blob kept (the record's addon flags win at spawn) | nothing; blob kept | nothing |
+| `ADDON_STATE` removing the launcher | written with the launcher empty; blob dropped | written with the launcher and primary empty; blob dropped | written with the launcher empty |
+| none of these (condition, uses, se data) | nothing | nothing | nothing |
+
+None of them duplicates rounds or grenades: every fact that lowers the primary or the launcher, or
+removes the launcher, drops the blob that would refill or re-enable them. The same rule holds on the
+host's own offline entities. Callers:
+`bake_into_cse`, `xrr_apply_item_refresh`, `link_existing_copy`, `xrr_item_snapshot_of_se`,
+`spawn_online` (a re-encode only for a row with no blob, whose `load()` sets the mode itself) and
+`spawn_entry_online` (`sync/xrr_creation_rows.cpp`) and `xrr_queue_client_flags`. A mode the encode
+clears is not lost where something applies it after online: `apply_to` through the deferred props
+for a snapshot bake and the link bake, and `apply_row_modes` for a row (`spawn_entry_online` reads
+the modes before `bake_held_states` re-encodes the records). The pending entry states the host's
+mode when the row was written, and no later fact carries a mode, so it is applied even after a
+magazine fact rebuilt the record in the normal layout †. `xrr_item_snapshot_of_se` states the mode the copy would
+come online in: grenade mode only under a blob.
 
 **An emptied stack is a removal.** When a peer drops an empty ammo box or an empty eatable,
 `xrr_on_actor_item_drop` reports a `REMOVE` (`DEPLETED` or `CONSUMED`) instead of a drop, so the host
@@ -403,6 +497,14 @@ single-player change: a modular weapon keeps its optic across offline in solo to
   different merged config, and the scope list comes from it.
 - A mirror's weapon needs nothing: the world model toggles one `wpn_scope` bone whatever the index.
 
+**A non-modular weapon's index is in the record too.** Attach and detach write it for every weapon
+(`CWeaponMagazined::Attach` / `Detach` call `sync_cur_scope_to_server`), and `CWeapon::net_Spawn`
+reads the record's `m_cur_scope` for every weapon: the record wins when it is nonzero and inside the
+scope list, otherwise the index `CWeapon::load` read from the blob stands, which keeps a weapon whose
+optic was attached before the record field existed (an engine fix,
+[upstream-divergence.md](../engine/upstream-divergence.md)) †. So a copy built from a row carries the
+index without the blob, and a copy built from a snapshot also gets it from `apply_to`.
+
 ### The attached flag
 
 Whether an item is bone-attached to its NPC owner (a guitar in the hands, a head torch) is an item
@@ -429,6 +531,35 @@ field, `INV_F_ATTACHED`, sent host → peer only. It is never persisted (vanilla
   `xrr_destroy_client_object` (`sync/xrr_entity_release.cpp`) detaches the owner's attached items first.
 
 The avatar's own torch is its real item in the torch slot; see [player_sync.md](player_sync.md).
+
+### Fire mode and launcher mode
+
+A weapon's fire-mode index and launcher mode have record fields
+(`CSE_ALifeItemWeaponMagazined::m_u8CurFireMode`, `CSE_ALifeItemWeaponMagazinedWGL::m_bGrenadeMode`)
+that the export fills and `net_Spawn` never reads, and the record's default (0) is not the object's
+(the last mode, `ModesCount - 1`). A row therefore states them as a client-only fact, the row flag
+`XRR_ROW_MODES` †:
+- **Host** (`xrr_creation_row_flags`, `sync/xrr_item_facts_host.cpp`): the flag is set only for a
+  live weapon whose index is not the last or that is in grenade mode. A weapon offline on the host,
+  or never online there, gets no flag, so its copy keeps the object's default exactly as the host's
+  own copy would. Before each row is written, `export_live_weapon_into_record` (above) puts the live
+  weapon's own export into the record, modes and magazines in one layout, because a row can go out
+  before the next export.
+- **Peer** (`xrr_queue_client_flags`, `sync/xrr_item_facts_peer.cpp`): when the row is read, right
+  after `UPDATE_Read` put the host's values into the record, both are decoded
+  (`xrr_read_weapon_record`) into the pending entry, since the copy's own export, and any re-encode,
+  rewrites the record later. A creation row spawned into an online parent goes through
+  `Process_spawn` with `Spawn_Write`, which carries no update data: `spawn_entry_online`
+  (`sync/xrr_creation_rows.cpp`) decodes the modes before `bake_held_states`, passes them to the
+  queue, and `spawn_online` re-encodes each record so the client's entity reads the normal-mode
+  layout. After the client
+  object exists, `xrr_item_facts_peer_tick` applies them with `apply_to`'s rules (`apply_row_modes`):
+  the index only if below `GetFireModesCount()` (upgrades are installed by then), then
+  `SetGrenadeLauncherMode`, which swaps the canonical magazines and so relies on the launcher's
+  rounds being in the record ([above](#ammo-and-the-grenade-launcher)). A copy that comes online
+  with its row's `client_data` has both set by its `load()` already, and the apply is a no-op.
+
+A copy built from a snapshot carries both in `fire_mode` / `gl_mode` and `apply_to` sets them.
 
 ### Lua item data: se data and m_data riders
 
@@ -457,7 +588,7 @@ item can carry it without any `se_object` entry. Declaring a key, its rules and 
 | `expiration_table` | Meat Spoiling | `declare_builtins` |
 | `pouches`, `speed_loaders` | GAMMA Mags Reloaded | `declare_builtins` |
 | `saved_lasers_id` | BaS / GAMMA Laser Settings | `declare_builtins` |
-| `item_remaining_uses` | vanilla `bind_item`: uses have no CSE home. Its `get` sends only an offline item's (a live one's are `INV_F_REMAINING_USES`'s), its `apply` sets the live object | `declare_builtins` |
+| `item_remaining_uses` | vanilla `bind_item`: uses have no CSE home. Its `get` (`remaining_uses_of`) reads a live multi-use item's uses off the object, which the table lags, and an offline item's from the table; it states nothing for an item in the local actor's inventory, whose uses are `INV_F_REMAINING_USES`'s (stated there, every bite would also voice an `SE_DATA` mutate). Its `apply` sets the live object | `declare_builtins` |
 | `mags_storage`, `xrr_vested` | Mags Redux | `xrr_patch_mags_redux` |
 | `filters`, `tanks`, `tank_cond`, `suit_tanks` | Toxic Air | `xrr_patch_toxic_air` |
 
@@ -611,10 +742,10 @@ A peer acts on items in two directions:
   (`script_game_object_inventory_owner.cpp`) and `game_cl_GameState::SendPickUpEvent`
   (`game_cl_base.cpp`). Every Tronex inventory move ends in `TransferItem`, so one seam covers the UI
   and the base scripts.
-- **Moves out of the peer's own inventory are done first, then reported.** `DROP`, `PUT` and `SELL`
-  move the peer's own item, which it owns. The host then moves the avatar's copy and leaves the sender
-  out of the resulting fact (`xrr_suppress_world_item` for a drop, `fact_exclude_conn` for put and
-  sell). A put and a sell send no `REMOVE` behind the intent, and every refusal arm of
+- **A drop is routed**: the peer moves nothing until the host answers ([Drops](#drops)).
+- **A put and a sell are done first, then reported.** They move the peer's own item, which it owns.
+  The host then moves the avatar's copy and leaves the sender out of the resulting fact
+  (`fact_exclude_conn`). A put and a sell send no `REMOVE` behind the intent, and every refusal arm of
   `xrr_apply_container_put` and `xrr_host_process_sell` answers the sender with
   `xrr_put_back_item_to_sender` (`sync/xrr_item_facts_host.cpp`). While the avatar still holds the
   item, that is an `ITEM_SPAWN` into `XRR_PARENT_OWN_ACTOR` carrying the intent's own snapshot, sent to
@@ -625,10 +756,7 @@ A peer acts on items in two directions:
   host's transfer clears the sender's PeerDb row itself (`host_transfer_item`,
   `sync/xrr_possession.cpp`); a promotion, or a put-back that lands anywhere but the sender's avatar,
   clears it with `xrr_forget_sender_item_row` †. `xrr_host_process_buy` restates on its refusal arms
-  too; the buyer moved nothing, so that only clears its in-flight mark. The network design also routes the drop as a gift is, with the
-  host's fact as the answer
-  ([xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#32-rules),
-  rule A2); that is not built.
+  too; the buyer moved nothing, so that only clears its in-flight mark.
 - **Detach, unload and disassemble are requests.** Nothing changes locally; the answer comes back as
   facts (`ITEM_STATE`, or `ITEM_REMOVE` + `ITEM_SPAWN` when a scope detach swaps the weapon's section).
 - **A gift moves nothing on the giver** until the host's `ITEM_MOVE` returns.
@@ -669,6 +797,18 @@ a corpse. `GIVE` also travels host → recipient on the same slot.
   refused take gets no answer; a refused `BUY` is restated where the item is, which clears the mark). The inventory UI vetoes the cell move meanwhile
   (`XrrWorld():IsItemIntentPending`, read by `on_item_before_move` in `xrr_callbacks.script`). A world
   teardown clears every mark.
+- **A drop's mark has no time-out**: one per-level map holds each id's start time, whether it is a
+  drop, and whether its `DROP` is still queued (`xrr_intent_queue_drop`, `xrr_intent_mark_drop_sent`). The host answers
+  every drop, so the mark ends at that answer, at the drain dropping the request, at a failed send
+  †, or with the level. The item stays busy past 5 s under lag, and repeated drops send one `DROP`
+  (`drop_routed.lua`). Meanwhile `on_item_before_move` refuses the window move of the item exactly
+  as for a take, with no exemption for drops (not scriptable †); equip is not refused, and the
+  engine's slot move still works (`drop_routed.lua`). `CInventory::Eat` refuses using it on every
+  path: the UI path and a bare `db.actor:eat` both leave it uneaten (`xrr_actor_item_use_refused`,
+  `drop_routed.lua`); `CInventory__eat` still returns its script verdict. Once the `DROP` is sent,
+  `xrr_peer_release_blocked_se` refuses a script release or `destroy_object` of it; a queued one is
+  released freely, and the drain then drops the request (the picked-up wallet,
+  `drop_routed.lua`).
 - **Resolve by id only** (`xrr_held_item_by_id`, `sync/xrr_container_intent.cpp`), never by section. A
   section mismatch is a collision; another parent is contention and gets no answer, because the
   winner's `ITEM_MOVE` converges the loser; no entity is divergence and gets the truth back
@@ -744,24 +884,95 @@ The handler API is in [modding_guide.md](modding_guide.md) §4.6.
 
 ### Drops
 
-1. **Peer:** `xrr_on_actor_item_drop` (`net/xrr_item_intent_send.cpp`) sends `DROP` with the position,
-   the shared id and a full snapshot, then `REMOVE` with reason `TRANSFERRED`. The drop seam reports
-   `REMOVE TRANSFERRED` instead of a drop for a move it did not make as a drop (a gift, a host-stated
-   move), and `REMOVE DEPLETED` when a drop callback already released the item. A put or a sell
-   (`xrr_is_container_transfer`, `xrr_is_trade_transfer`) sends nothing: its intent moves the host's
-   copy †. The seam runs from the client event queue, after the in-process server has handled both
-   `GE_TRADE_SELL` and `GE_TRADE_BUY`, so a put's or sell's server entity already sits with its new
-   owner there. Only when a marked item's server entity is on the ground — a script dropped it right
-   after a take marked it — does the seam still send `REMOVE TRANSFERRED`.
-2. **Host** (`xrr_handle_player_item_drop`, `net/xrr_rpc_player_sync.cpp`), in this order:
-   - the avatar holds the id: transfer it to the ground, at the same id;
-   - the host has some other entity at the id: tell the peer the truth
-     (`xrr_restate_item_to_sender`);
-   - otherwise `xrr_promote_leased_id` spawns it baked, at that id: a leased id, or a free id that is
-     in no lease.
-3. **Host Lua:** after the transfer, with the item on the ground, `xrr_host_on_peer_item_drop`
+A peer's drop is routed, as a take is. Run by script on base Anomaly, host + one peer unless noted:
+`drop_routed.lua` (the item held until the host's answer, then on the ground at the same id on both;
+a refused drop retiring the peer's copy; the wallet; an emptied ammo box, an eaten last-use item, a
+script release and a thrown grenade as before; a bolt first heard of at the drop promoted and
+ending as one copy on each side), `drop_refused_by_host.lua` (the "neither leased nor reported"
+arm), `drop_on_death.lua`, `drop_routed_3p.lua` (host + two peers: the drop reaches the other peer
+at the same id, and two peers dropping at once each resolve) and
+`drop_answer_across_transition.lua` and `drop_before_ready.lua` (a drop read before the dropper's
+gear is materialised stays the dropper's). Not run †: an all.spawn explosive, a drop still queued at a
+level change, the artefact activation, a script give to a live NPC, GAMMA, the thrown landing and
+its convergence (*Where the item lands*, below), and anything by eye.
+
+1. **Peer, the request.** Every drop of the actor's own item reaches the in-process server as a
+   `GE_OWNERSHIP_REJECT`, and `xrServer::Process_event` (`xrServer_process_event.cpp`) asks
+   `xrr_route_actor_item_drop` (`sync/xrr_container_intent.cpp`) first. It swallows a reject whose
+   parent is the local actor and whose item's client parent is the actor, marks the id queued and
+   moves nothing. It lets through, to vanilla: a host-stated move being applied
+   (`xrr_verb_applying()`), a release in flight (`xrr_destroy_client_object` marks it before its
+   bare reject), an untracked section, an emptied eatable or ammo box, an artefact whose activation
+   started (`CArtefact::ActivationStarted`), and a failed take's rollback (its item never got the
+   client parent). A second drop while the first is in flight is swallowed. `CActor::Die`'s
+   active-slot drop and a flare's drop are routed like any other.
+2. **Peer, the send.** `xrr_tick_intent_drops` (`net/xrr_item_intent_send.cpp`, from
+   `XrrNetManager::run_peer_frame_polls`) sends `DROP` with the actor's position, the shared id and
+   a full snapshot (the position is read only by the promote arm below), unless the actor no longer
+   holds the item there; then the request is dropped
+   and the mark cleared. Not sending inside the reject is what lets a script drop and release in
+   one call (`item_money.actor_on_item_take` for a picked-up wallet): the release lands first.
+3. **Host** (`xrr_handle_player_item_drop`, `net/xrr_rpc_player_sync.cpp`) answers the dropper on
+   every arm, at once and to it alone:
+   - the avatar holds the id: transfer it to the ground at the same id, which the avatar's own
+     engine drop throws, then the ground `ITEM_MOVE` (`xrr_answer_drop_to_sender`,
+     `sync/xrr_item_facts_host.cpp`); a refused transfer (no live client object on the host) is
+     restated as still the dropper's;
+   - the host has some other entity at the id: the restate (`xrr_restate_item_to_sender`), a move to
+     where it is or a `RETIRE`;
+   - an id the dropper neither leases nor reported (a host destroy raced the drop), or a refused
+     promotion: the restate, which retires the dropper's copy. The dropper's own gear its avatar has
+     not materialised yet (a recorded id whose mark no entity holds: a `DROP` sent before the host's
+     level change and read after it, or one right after a join) is restated as still the dropper's
+     (`drop_before_ready.lua`), for a refused put or sell too †;
+   - otherwise `xrr_promote_leased_id` spawns it baked at that id where the dropper stands (the
+     promote arm: there is no held copy to throw), its PeerDb row is erased
+     (`xrr_forget_sender_item_row`, `drop_promoted_row.lua`) and the ground `ITEM_MOVE` answers.
+   An `ITEM_INTENT` from a timeline a save load discarded is dropped before any of this
+   ([session_lifecycle.md](session_lifecycle.md)).
+   The other peers get the ground `ITEM_SPAWN` a frame later, as before. The dropper stays out of it
+   (`xrr_suppress_world_item`, pushed after a granted drop, for an item that rides the world
+   channel): that capture's se blob would clear the item's `m_data` entries on the dropper's copy.
+4. **Peer, the answer.** `xrr_handle_item_move` clears the mark and `apply_item_move`
+   (`sync/xrr_item_facts_peer.cpp`) runs the real drop through `xrr_move_item`, whose reject the hook
+   lets through, so `actor_on_item_drop` fires once, on landing, and the engine throws the item from
+   the actor's own camera. The seam then sends
+   `REMOVE TRANSFERRED` (the `xrr_verb_is_moving_own_item` arm of `xrr_on_actor_item_drop`), which
+   finds nothing in the avatar or the record. An answer that applies after
+   a level change names the old level's game vertex; the peer then releases its own copy as a
+   `RETIRE` would, instead of grounding it here, and the host keeps the item on the old level's
+   ground (`drop_answer_across_transition.lua`, Zaton → Jupiter; the PeerDb row it leaves for a
+   while is under [Known gaps](#known-gaps)).
+5. **Host Lua:** after the transfer, with the item on the ground, `xrr_host_on_peer_item_drop`
    (`xrr_net_server.script`) fires `xrr_on_peer_item_drop`. `xrr_patch_release_item_manager` uses it to
    age the peer's litter like the host's own.
+
+**Where the item lands** †. A drop states no resting pose, as vanilla multiplayer does: every machine
+runs the same engine drop off its own copy of that actor (`CInventoryItem::activate_physic_shell`:
+hand height, 0.3 m ahead along the camera heading, 4 m/s forward), and the host's shell is the
+physics authority. An avatar's camera follows the sender's streamed aim (`apply_player_state`), so
+its heading is the player's. On the host, `xrr_on_actor_item_drop` marks every actor's dropped item
+for the physics stream (`XrrPhysBroadcast::mark_interesting`, [world_sync_objects.md](world_sync_objects.md#loose-bodies-in-motion-props-and-artefacts)),
+just before `CInventory::DropItem` activates the shell. Each peer replays the host's flight on its
+copy and rests it where the host's rests. The same holds for the host player's own drops, an
+avatar's death drop and a script drop on an avatar: on a peer, a ground move out of a live actor
+(`xrr_engine_throws_drop`) sends no `GE_CHANGE_POS` and queues no fixup. Wherever a peer may throw a
+copy the host's item did not fly, the host marks the item too, so its resting pose is streamed: the
+promote arm's spawn (`xrr_handle_player_item_drop`), a restate to the ground
+(`xrr_restate_item_to_sender`) and every ground `ITEM_SPAWN` but a pinned one
+(`broadcast_item_spawn_to`). These marks retire once settled, explosives and grenades included,
+and a mark on an id whose client spawn is still queued waits for it. The throw itself is in
+[physics.md](../engine/physics.md#physics); vanilla multiplayer's item interpolation is not reused,
+because its gates hold in every xrRazom process
+([networking.md](../engine/networking.md)).
+
+`xrr_on_actor_item_drop` still reports what the hook lets through: `REMOVE TRANSFERRED` for a move it
+did not make as a drop (a gift, a host-stated move), `REMOVE DEPLETED` when a drop callback already
+released the item, nothing for a put or a sell (`xrr_is_container_transfer`,
+`xrr_is_trade_transfer`) unless a marked item's server entity is on the ground, and a local-first
+`DROP` plus `REMOVE` for a reject the engine grounds itself (an artefact's activation; its answer is
+a no-op that keeps the artefact's own pose: a peer never replays the host's stream onto an artefact
+whose activation started, `is_physics_prop` in `sync/xrr_physics_sync.cpp` †).
 
 A sale to a host trader takes the same three arms (`xrr_host_process_sell`), and like a put it
 restates the item to the seller on every refusal: the NPC gone, the transfer refused, the promotion
@@ -803,23 +1014,31 @@ recipient's own `ADD` records it. It carries section and condition only, so use 
 
 ### Money
 
-A player's money lives on its own machine, and a transfer is decided by the sender: it clamps to its
-own balance, deducts and sends. The host does not check the sender's balance; its copy of a peer's
-money (`PeerPlayerData::money`, refreshed by `PEER_PROGRESS` and `PLAYER_INVENTORY`) is always a
-little stale.
+A player's money lives on its own machine, and the peer is its only writer: a transfer is a message
+the target applies to its own actor after its world's progress restore
+([player_sync.md](player_sync.md#host-credits-and-the-restore)) †. The sender clamps to its own
+balance and sends. The host does not check the sender's balance; its copy of a peer's money
+(`PeerPlayerData::money`, refreshed by `PEER_PROGRESS` only; `PLAYER_INVENTORY` carries none) only mirrors the
+peer's reports and is always a little stale.
 
 `MONEY_TRANSFER` (`net/xrr_rpc_player_sync.cpp`) has two kinds, `XRR_MONEY_SEND` and
 `XRR_MONEY_REFUND` (`XrrMoneyTransferKind`). The sender is `xrr_player_send_money_transfer`, Lua
 `XrrPlayers():SendMoneyTransfer(netid_str, amount)`; it refuses without a session, an amount or a
-balance, and returns the amount sent.
-- **A peer sender** deducts and sends to the host.
-- **The host as sender** checks that the target is connected *before* deducting, so it never needs a
-  refund, and sends straight to the target.
+balance, and returns the amount sent (0 when nothing was paid).
+- **A peer sender** refuses before its world's progress restore, sends to the host, and deducts only
+  when the send went.
+- **The host as sender** checks that the target is connected, sends straight to it, and deducts only
+  when the send went, so it never needs a refund.
 - **The host receiving** (`handle_money_transfer`): for itself, it credits its actor and fires
-  `OnMoneyReceived(nick, amount)`; for a connected peer, it relays unchanged; for a peer that has left,
-  it sends a `REFUND` back on the sender's connection.
-- **A peer receiving** credits its actor (`credit_local_actor_money`) and fires `OnMoneyReceived`, or
-  `OnMoneyRefunded` for a refund.
+  `OnMoneyReceived(nick, amount)`; for a connected peer, it
+  relays unchanged; when the target has left or the relay fails, it sends a `REFUND` back on the
+  sender's connection, and a refund whose send fails is logged as lost. A transfer from a peer whose
+  reports a host save load discards is dropped. No site touches a PeerDb record.
+- **A peer receiving** has the message parked until its world's progress restore (both kinds; the
+  row is scoped `WORLD`), then credits its actor (`credit_local_actor_money`) and fires
+  `OnMoneyReceived`, or `OnMoneyRefunded` for a refund.
+- **The accepted loss** †: a transfer parked or in flight when the target's session ends is lost, and
+  the sender has paid.
 
 The Lua handlers (`xrr_net_client.script`) refresh the open inventory's money readout and show a tip.
 The send button and dialog are in `xrr_patch_inventory.script`: an envelope beside the money readout,
@@ -897,6 +1116,10 @@ a-life graph.
 
 - A host-stated move out of the local actor is marked (`xrr_verb_is_moving_own_item`, 3 frames †), so the drop
   seam reports `REMOVE TRANSFERRED` rather than a drop.
+- **A ground move out of a live actor is thrown, not placed** (`xrr_engine_throws_drop`): the
+  local actor or an avatar mirror runs the engine's drop, the placement writes only the server
+  entity, and neither `GE_CHANGE_POS` nor the 0.15 m fixup touches the shell; the host's physics
+  stream settles it ([Drops](#drops)) †. Any other holder's ground move is placed as stated.
 - **An applied move leaves the item saved** (`flCanSave` on): it carries the host's id, so every
   re-sync links it instead of duplicating it.
 - `ITEM_MOVE` and `ITEM_SPAWN` never name an actor with id 0, and a raw 0 parent is dropped. The host's
@@ -1109,8 +1332,9 @@ sites, not the loot window. Script looters skip it the same way (`xrr_patch_auto
 
 This is deliberate: looting a dead peer was enabled once and moved most items onto the ground under
 new ids, so it was hidden rather than fixed. That was measured before drops and puts became
-identity-or-nothing; today's behaviour is unmeasured. A peer drops nothing on death, so nothing else reaches
-those items. The settlement code ([Death settlement](#death-settlement)) and `CONTAINER_MUTATE`'s
+identity-or-nothing; today's behaviour is unmeasured. A dying peer drops only its active-slot item
+(`CActor::Die`), through the routed drop, and it ends on the host's ground at its id
+(`drop_on_death.lua`); nothing else reaches the rest of its items. The settlement code ([Death settlement](#death-settlement)) and `CONTAINER_MUTATE`'s
 acceptance of a dead avatar stay in the tree.
 
 ## Rules
@@ -1201,6 +1425,10 @@ acceptance of a dead avatar stay in the tree.
   peer improvise host state; a host item without a table is a delivery bug. Host settings are
   authoritative for WPO rolls.
 - **One runtime seam for se data**, the `se_save_var` wrap.
+- **An item row keeps its `client_data`**, the item's starting state on a peer, including what the
+  record cannot hold (a grenade-mode primary, the pose, zoom, a mod binder's `load`). Each fact that
+  can change while the copy is offline has its own home instead
+  ([why](../designs/architecture/xrr_network_architecture.md#7-rejected-alternatives)).
 - **A modular weapon's scope lives on the server entity**, where vanilla keeps the other addon state.
   Rejected: a deterministic roll (loses the attached optic), spare `addon_state` bits (assigned straight
   into `m_addon_flags`), applying after spawn (too late: `net_Spawn` already loaded the wrong scope).
@@ -1248,8 +1476,12 @@ Host:
   `trade-sell: … the sender's copy retired`: a refused put or sell put back, restated where the host
   holds it, or retired with no host entity †.
 - `pickup: id … names nothing here — refused`, `id collision, ignored`: a ground pickup refused.
-- `drop: … names key …, not a shared id — refused`: a drop the host cannot tie to an entity, the
-  dropper's copy left untracked †.
+- `drop: … names key …, not a shared id — refused, unanswered`: a drop the host cannot tie to an
+  entity; the dropper's item stays busy until the level ends †.
+- `[xrRazom][route] DROP queued: …`, `DROP sent: …`, `DROP of … dropped before sending`: the peer's
+  routed drop; `drop: DROP of … from …` and `drop: id … grounded — answered to the sender`: the
+  host receiving and granting it; `use of … refused: its drop awaits the host`: a use refused
+  meanwhile.
 - `take: xrr_host_on_peer_item_take missing`: the item moved with no take callback.
 - `![xrRazom] container_mutate: refused item=… cont=… mask=…`: a container write with a wrong field,
   holder or parent.
@@ -1287,9 +1519,9 @@ props timer, the parks with no deadline) are in
 
 Ids:
 - **A `DROP` for an id the host has already destroyed re-creates the item only at a leased id.**
-  `xrr_handle_player_item_drop` refuses an id the dropper neither leases nor reports, so a turn-in
-  racing the peer's drop is not re-created. An item at an id still leased to the dropper is promoted
-  again (`xrr_promote_leased_id`) †.
+  `xrr_handle_player_item_drop` refuses an id the dropper neither leases nor reports and retires the
+  dropper's copy, so a turn-in racing the peer's drop is not re-created. An item at an id still
+  leased to the dropper is promoted again (`xrr_promote_leased_id`) †.
 - **A gear record can sit on a saved entity**: the after-load re-take logs it as taken and skips it each
   load (up to 8 lines), and nothing removes the record.
 - **The census samples only at session start**, so the id budget during a long session is not logged.
@@ -1320,10 +1552,40 @@ Possession:
   move back. The host's `SLOT`/`PLACE` skip absorbs part of it.
 - **A promotion the host refuses retires the sender's copy** (`RETIRE`) †, where it used to stay in
   the peer's container.
-- **A drop the host cannot promote leaves the dropper with a ground copy the host does not track** †.
-  The "transfer failed" branch
-  `xrr_handle_player_item_drop` logs is not reachable: `xrr_avatar_holds_item` already guarantees
-  every precondition the transfer tests.
+- **An item whose drop is in flight can still be consumed in place** †: a reload from such an ammo
+  box, unloading or detaching from such a weapon, and attaching such an addon (or to such a weapon)
+  change or destroy the peer's copy while the host grounds the avatar's. The follow-up `REMOVE` or
+  `MUTATE` finds nothing in the avatar, so the host's ground copy keeps the old state, or a consumed
+  box or addon survives there. Open by decision; eating and a script release are refused.
+- **A drop still unanswered at a level change is re-reported on the new level**: the actor's respawn
+  there sends an `ADD` for every held item (`xrr_on_actor_item_take`), the in-flight one included,
+  because the drop's mark ended with the old level. The host's PeerDb then lists an item its own
+  transfer grounded; `host_materialize_avatar_inventory` skips the id, held by the old level's
+  ground copy, and keeps the row until the retire's `REMOVE` and the next inventory report erase
+  it (`drop_answer_across_transition.lua`). A save in that window would carry the row, and loading
+  it would hand the item back beside the ground copy †.
+- **A drop the host could not read or answer stays busy until the level ends** †: a `DROP` the host
+  cannot parse, one that arrives with no a-life or no level, and one naming no shared id get no
+  answer (each logs one line on the host), so the peer's mark has no answer to end it.
+- **A script give of an own item to a live NPC with no transfer mark** still reaches the local-first
+  tail of `xrr_on_actor_item_drop`: the host grounds the avatar's copy and the granted answer then
+  moves the peer's copy out of the NPC onto the ground †.
+- **A thrown drop converges only through the unreliable physics stream** †. A peer whose ground
+  move was still deferred until after the host's item retired from the stream (its flight, about
+  3 s of 100 ms entries at rest, then three settled poses), or that lost every entry, keeps the
+  copy where its own throw put it. A peer holding the item under an offline avatar mirror gets the
+  host's record, the holder's spot at the drop, not where the host's shell came to rest.
+- **The promote arm is not thrown on the host** †: an item the avatar did not hold (a bolt, whose
+  `ADD` never promotes, among them) is spawned at rest where the dropper stood, so the dropper sees
+  its own throw pulled back there by the stream.
+- **A moving dropper sees its item step** †: it throws from where it stands when the answer
+  arrives, then the replay moves the copy onto the host's flight, which starts from the avatar's
+  interpolated position, so at a run the copy jumps about half a metre to a metre.
+- **A peer's `drop_item_and_teleport` loses its point** †: the routed reject leaves the item held
+  when the `GE_CHANGE_POS` arrives, and the answer throws it from the actor (vanilla's
+  `xr_effects.drop_object_item_on_point` is the one base caller).
+- **The dropper's exclusion from the ground spawn pops on the first fact for the id** within 2 s
+  (`xrr_suppress_world_item`): a fact other than that spawn in the window skips the dropper †.
 - **A `REMOVE` with no PeerDb row for the id checks no section**: it names none, so it acts on
   whatever the avatar holds at the id. `ADD`, and a `REMOVE` with a row, check the section the peer
   named (`xrr_avatar_holds_item`).
@@ -1339,15 +1601,47 @@ Item data:
   `CWeaponRG6`, `CWeaponSSRS`) bypass `xrr_on_weapon_reload`, so a shotgun's or
   launcher's reload reaches the host only with a later report; whether `store_inventory` corrects the count
   is unverified.
-- **A gifted or looted weapon may record an empty launcher.** The recipient's `ADD` captures the
-  launcher before `apply_to` refills it, so its PeerDb record can say 0 rounds.
-- **`remaining_uses == 0` cannot be stated** in a snapshot: `apply_to` treats zero as "not set". An empty
-  launcher is the same case: `apply_to` requires a launcher count above zero, so only PeerDb takes it.
+- **A gifted or looted weapon may record an empty launcher** where the engine does not refill
+  `m_magazine2` at `net_Spawn`: the recipient's `ADD` captures the launcher before `apply_to`
+  refills it, so its PeerDb record can say 0 rounds. With the engine's refill from the baked
+  `a_elapsed_grenades` the capture sees the rounds †.
+- **A weapon in grenade mode has no record home for its primary count** † (two layouts, above). A
+  copy that reaches a peer in grenade mode without a blob comes back with an empty primary. A
+  snapshot of a weapon offline in grenade mode (`xrr_item_snapshot_of_se`) states its primary as
+  empty, because a whole-item snapshot has no "unknown" count, so a recipient's live copy loses its
+  primary rounds (a loss, never a duplicate). The masked `ITEM_STATE` path never sends that 0: the
+  host states `AMMO_ELAPSED` only from a live weapon. A launcher fact (`GL_GRENADES` without
+  `AMMO_ELAPSED`, or an `ADDON_STATE` that removes the launcher) on an offline copy in grenade mode
+  with a blob drops that blob, the primary's only carrier, so the copy comes back with an empty
+  primary; a fact that also states `AMMO_ELAPSED` keeps it, and an `ADDON_STATE` or `AMMO_TYPE` fact
+  alone leaves the magazines and the blob untouched. Dropping the blob also loses what only it held for that one item: its
+  ground pose and any mod binder tail.
+- **An old save's launcher reads empty in a record-only snapshot** †: on a save from a build before
+  the launcher record write, the record's grenade byte is 0 while the blob holds the grenade, so
+  `xrr_item_snapshot_of_se` of such a weapon states an empty launcher to a peer's live copy until the
+  weapon has been online on the host once, whose export writes the record.
+- **A mode baked into an offline holder is lost** †: `xrr_defer_child_props`' offline branch bakes the
+  record, which clears grenade mode, and drops the deferred apply that would set it.
+- **A mode change on a weapon live on the host reaches no peer copy that is offline** †: modes travel
+  only in rows (`XRR_ROW_MODES`) and snapshots, never as an `ITEM_STATE` delta, and a copy's switch
+  offline clears its `client_data`, so a peer copy that goes offline and back while the host's stays
+  live returns at the default mode (or the row's, if a row reached it since).
+- **`remaining_uses == 0` cannot be stated** in a snapshot: `apply_to` treats zero as "not set", and
+  `xrr_item_write_binder_tables` writes no table entry for it.
+- **A fact landing between a copy's spawn and its binder's first update is undone** by a stale table
+  entry †: the copy has a client object, so only `apply_to` runs, and the binder's restore then
+  sets the entry's older uses or condition. The window is the frame or so between `net_Spawn` and
+  the first update.
 - **A plain degradable item read in its first update after spawn gives the stale CSE condition.**
   `xrr_item_condition_of_se` trusts the live object before its binder has restored it. A cut built
   inside a save load has no live objects, so it is not affected.
-- **An offline host item's uses ride only the rows' rider**: `xrr_item_snapshot_of_se` leaves
-  `remaining_uses` at 0, so a single item fact for an offline item does not correct them.
+- **A snapshot baked into an item whose holder is offline loses its uses** †: the offline branch of
+  `xrr_defer_child_props` (`sync/xrr_container_sync.cpp`) bakes the record and drops the deferred
+  apply, and the rider states nothing for an item that was in the sender's actor inventory, so
+  `remaining_uses` reaches no table there.
+- **A snapshot of an offline item carries no uses**: `xrr_item_snapshot_of_se` leaves
+  `remaining_uses` at 0, so a whole-item send from an offline record (a trade answer, a host fact
+  re-read from the record) states none; the rows' rider carries them for rows.
 - **The prime still runs every mod's `save_state` once per world.** The scratch table only stops
   writes through the argument; handlers that write `get_state()` or the world directly still act
   (vanilla binders, NPE, Soulslike's `set_spawn(false)`, Laser Settings' `flush_user_cfg()`), and one
