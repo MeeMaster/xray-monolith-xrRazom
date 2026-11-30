@@ -31,8 +31,8 @@ found. The readers vanished from the exe: the engine input gates, the teardown, 
 reachable through them (`xrr_wounded_view_stop`, `hold_target_in_reach`). Making the flag `volatile` and
 forcing a full rebuild brought every read back. Which of the two fixed it is not known: an
 incremental link that kept stale code is as likely as a real fold, so force a full rebuild before
-blaming the optimizer. The flag is a plain `bool` again; whether the current exe keeps the reads is not
-checked.
+blaming the optimizer. The flag is a plain `bool` again, and a later DX11-AVX build keeps its
+reads (checked with `u` in `CActor::g_cl_CheckControls`; `hold_target_in_reach` is present).
 
 When the log contradicts every path in the code, read the shipped code before reasoning further.
 The build's PDB is beside the exe in `_build\_game\bin_dbg`:
