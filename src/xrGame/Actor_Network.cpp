@@ -771,7 +771,12 @@ void CActor::net_Destroy()
 	SetDefaultVisualOutfit(NULL);
 
 
-	if (g_actor == this) g_actor = NULL;
+	if (g_actor == this)
+	{
+		g_actor = NULL;
+		// demonized: disable crash saving when actor is destroyed
+		crash_saving::save_impl = nullptr;
+	}
 
 	Engine.Sheduler.Unregister(this);
 
@@ -781,9 +786,6 @@ void CActor::net_Destroy()
 		this
 	)
 		destroy_physics_shell(actor_camera_shell);
-
-	// demonized: disable crash saving when actor is destroyed
-	crash_saving::save_impl = nullptr;
 }
 
 void CActor::net_Relcase(CObject* O)

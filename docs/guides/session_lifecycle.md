@@ -659,8 +659,8 @@ host's ([Decisions](#decisions-that-stand)).
 asserts and Lua fatals) runs `crash_saving::save` first (`crash_save`, on by default). `_save_impl`
 (`Level.cpp`) sends `M_SAVE_GAME` for `fatal_ctd_save_N` on the asserting thread, past the peer gate in
 `CCC_ALifeSave::Execute`; on the host it runs `xrr_on_alife_save` and so writes the PeerDb sidecar †. It is
-armed when the load screen is dismissed (`CGamePersistent`) and disarmed by `CActor::net_Destroy`.
-**Known gap †:** an avatar's destroy disarms it too, so after a peer leaves the host has none until the next load.
+armed when the load screen is dismissed (`CGamePersistent`) and disarmed by the local actor's
+`CActor::net_Destroy`; an avatar's leaves it armed.
 
 **A peer's save is a request, gated twice.** A peer's F5 or save-dialog save first runs the peer's own
 `on_before_save_input` chain (`level_input`, `ui_main_menu`). Its last handler, a

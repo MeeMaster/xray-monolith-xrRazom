@@ -103,6 +103,7 @@ Correct with no co-op at all; each is portable to upstream as-is.
 | X29 | A dead poltergeist, or one whose actor died, left its last value in the actor's visibility map | `CPoltergeist::update_detection` (`poltergeist.cpp`), `SetActorVisibility(ID(), 0)` on a failed `check_work_condition`; `3029e05a5` (medium confidence) |
 | X30 | A destroyed object cleared the `map_NETID` slot of another object holding its id; no effect on vanilla's own paths | `CObjectList::net_Unregister` (`xr_object_list.cpp`); `6e0503891` |
 | X31 | Null deref when a manually dropped item has no holder | `CInventory::UpdateDropItem` (`Inventory.cpp`); `36c399cc7` |
+| X32 | Any `CActor`'s destroy disarmed crash saving; now only the local actor's. Same in solo, which has one actor | `CActor::net_Destroy` (`Actor_Network.cpp`) |
 
 ## Owed
 
