@@ -596,6 +596,8 @@ void xrr_handle_player_item_drop(XrrUp& up)
         return;
     }
 
+    // Now, not on the peer's REMOVE: a disconnect in between would restore a second copy.
+    xrr_forget_sender_item_row(sender_conn, item_id);
     // Client-only fields (remaining_uses, GL round) and the se_object blob.
     xrr_defer_item_props(se->ID, snap);
     // Spawned at rest, while the dropper's copy is thrown: the stream brings it here.

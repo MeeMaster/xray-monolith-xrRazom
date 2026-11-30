@@ -891,7 +891,8 @@ script release and a thrown grenade as before; a bolt first heard of at the drop
 ending as one copy on each side), `drop_refused_by_host.lua` (the "neither leased nor reported"
 arm), `drop_on_death.lua`, `drop_routed_3p.lua` (host + two peers: the drop reaches the other peer
 at the same id, and two peers dropping at once each resolve) and
-`drop_answer_across_transition.lua`. Not run †: an all.spawn explosive, a drop still queued at a
+`drop_answer_across_transition.lua` and `drop_before_ready.lua` (a drop read before the dropper's
+gear is materialised stays the dropper's). Not run †: an all.spawn explosive, a drop still queued at a
 level change, the artefact activation, a script give to a live NPC, GAMMA, the thrown landing and
 its convergence (*Where the item lands*, below), and anything by eye.
 
@@ -920,9 +921,15 @@ its convergence (*Where the item lands*, below), and anything by eye.
    - the host has some other entity at the id: the restate (`xrr_restate_item_to_sender`), a move to
      where it is or a `RETIRE`;
    - an id the dropper neither leases nor reported (a host destroy raced the drop), or a refused
-     promotion: the restate, which retires the dropper's copy;
+     promotion: the restate, which retires the dropper's copy. The dropper's own gear its avatar has
+     not materialised yet (a recorded id whose mark no entity holds: a `DROP` sent before the host's
+     level change and read after it, or one right after a join) is restated as still the dropper's
+     (`drop_before_ready.lua`), for a refused put or sell too †;
    - otherwise `xrr_promote_leased_id` spawns it baked at that id where the dropper stands (the
-     promote arm: there is no held copy to throw), and the ground `ITEM_MOVE` answers.
+     promote arm: there is no held copy to throw), its PeerDb row is erased
+     (`xrr_forget_sender_item_row`, `drop_promoted_row.lua`) and the ground `ITEM_MOVE` answers.
+   An `ITEM_INTENT` from a timeline a save load discarded is dropped before any of this
+   ([session_lifecycle.md](session_lifecycle.md)).
    The other peers get the ground `ITEM_SPAWN` a frame later, as before. The dropper stays out of it
    (`xrr_suppress_world_item`, pushed after a granted drop, for an item that rides the world
    channel): that capture's se blob would clear the item's `m_data` entries on the dropper's copy.
@@ -931,7 +938,7 @@ its convergence (*Where the item lands*, below), and anything by eye.
    lets through, so `actor_on_item_drop` fires once, on landing, and the engine throws the item from
    the actor's own camera. The seam then sends
    `REMOVE TRANSFERRED` (the `xrr_verb_is_moving_own_item` arm of `xrr_on_actor_item_drop`), which
-   finds nothing in the avatar and erases a promoted item's PeerDb row. An answer that applies after
+   finds nothing in the avatar or the record. An answer that applies after
    a level change names the old level's game vertex; the peer then releases its own copy as a
    `RETIRE` would, instead of grounding it here, and the host keeps the item on the old level's
    ground (`drop_answer_across_transition.lua`, Zaton → Jupiter; the PeerDb row it leaves for a

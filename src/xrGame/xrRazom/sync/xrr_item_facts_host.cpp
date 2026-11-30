@@ -399,6 +399,18 @@ void xrr_forget_sender_item_row(u32 sender_conn, u16 item_id)
         host->net.peer_db().on_item_remove(players->peer_nickname(netid).c_str(), item_id);
 }
 
+// The sender's own gear with no entity yet: its avatar is not materialised in this world,
+// and the record's mark holds the id.
+static bool sender_gear_unmaterialised(XrrHost& host, HSteamNetConnection conn, u16 item_id, pcstr section)
+{
+    XrrPlayerManager* players = host.net.get_player_manager();
+    const u64 netid = players->netid_by_conn(conn);
+    const PeerPlayerData* pd = netid ? host.net.peer_db().find(players->peer_nickname(netid).c_str()) : nullptr;
+    if (!pd || !pd->reserved.count(item_id)) return false;
+    const auto row = pd->inventory.find(item_id);
+    return row != pd->inventory.end() && section && xr_strcmp(row->second.section.c_str(), section) == 0;
+}
+
 // A MOVE names no section, so only a same-section copy is moved; any other copy at
 // the id is the sender's phantom.
 bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam)
@@ -426,6 +438,14 @@ bool xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn
         Msg("![xrRazom][possess] %s: id %u (%s) is at parent %d on the host — restated to the sender",
             seam, item_id, wire_section, int(parent));
         return dest == XRR_ITEM_DEST_SELF;
+    }
+    if (!se && sender_gear_unmaterialised(*host, conn, item_id, wire_section))
+    {
+        xrr_send_to_conn(conn, XrrMsgType::ITEM_MOVE,
+                         item_move_payload(item_id, XRR_ITEM_DEST_SELF, XrrItemPlacement()));
+        Msg("![xrRazom][possess] %s: id %u (%s) is the sender's gear, not materialised yet — stays the sender's",
+            seam, item_id, wire_section);
+        return true;
     }
 
     XrrWriter writer;
