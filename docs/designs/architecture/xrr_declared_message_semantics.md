@@ -30,8 +30,10 @@ now its source for the diagnosis (§1–§2), the Stage 0 fixes (§3) and the en
   (`MONEY_TRANSFER`'s `REFUND`, `NPC_LOCK_RESULT`, the vehicle seat answer,
   `xrr_restate_item_to_sender`), and no refusal message is added beyond a refused save, load or
   level request. No `RESULT` row, token or pending table is built.
-- **§4.5, epoch:** adopted as written: the echo in two messages. The frame-field form the
-  architecture doc once proposed is rejected there.
+- **§4.5, epoch and section crc:** re-cut as the architecture doc's track H. The echo is
+  withdrawn for a rule on the peer's stage (a peer is live only behind its `CLIENT_READY`), which
+  changes no wire; the crc on seven facts is withdrawn, and what is left of it is not designed.
+- **§4.6, relay frame:** withdrawn for one lag field on the relayed `PLAYER_STATE`.
 - **§5, stages:** replaced by the architecture doc's migration.
 - **§6, F2 and F3:** replaced by its §3–§4. The drift digest of F3 is not built: the two proven
   causes of drift are fixed where they arise, on the condition that no park drops a row on a

@@ -591,8 +591,9 @@ settled or the actor is dead; a failed send leaves `m_live_sent` clear, so it is
 tick †. It does not wait for `JOIN_PRE_COMPLETE`, nor for the load-screen hold to
 release. A `LOAD_LEVEL` replayed earlier in the same tick ends the block: `game_live` is re-tested
 after `replay_deferred_load_level`, so the peer never reports live for the world it is leaving †. On the host it can even land before `CLIENT_READY`, which `dispatch_typed` defers while the
-item m_data prime is pending. That order is harmless: the host's handler needs no join state (`mark_live`,
-music, `fire_peer_new_character`). One edge: a `PEER_LIVE` that beats the avatar spawn leaves
+item m_data prime is pending. The handler itself needs no join state (`mark_live`,
+music, `fire_peer_new_character`), but that order opens the in-flight barrier early
+([known gaps](#known-gaps)). One edge: a `PEER_LIVE` that beats the avatar spawn leaves
 `fresh_character` set, and starter items wait for the next world entry †.
 
 A refused host transition or save load also queues a "waiting" [join notice](#join-notices) on the
@@ -1407,8 +1408,20 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   the edge `SaveLoading → Transitioning`, which `XrrHostTransition::enter` does not allow: it asserts
   (`xrr_phase_log`, with `xrr_phase_assert` at its default 1), or with the switch off logs `illegal
   edge … taken`.
-- **A `PEER_LIVE` already in flight when the host sends a `LOAD_LEVEL` re-marks the peer live** †.
-  Closing it needs a world epoch in `PEER_LIVE`, a payload change.
+- **A `PEER_LIVE` that reaches a `Joining` peer opens the in-flight barrier** †.
+  `XrrPlayerManager::mark_live` moves it to `LiveUnready`, which `is_live` counts. It happens behind
+  a redirect (the `PEER_LIVE` of the wrong-level world follows the redirected `CLIENT_READY`) and
+  while the m_data prime holds the `CLIENT_READY` (`host_holds_client_ready`), so the host can
+  change level or load a save while that peer is still loading or has no avatar yet. Outside those
+  two the barrier keeps a `PEER_LIVE` from being in flight when a `LOAD_LEVEL` goes out. The fix
+  is on the stage, with no payload change
+  ([xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#6-migration),
+  track H step 2).
+- **A request a peer sent before a host save load is applied to the loaded world** †, for every
+  type except the item intents, `PLAYER_INVENTORY`, `MONEY_TRANSFER` and the reports read through
+  `xrr_peer_data_for`: a kill (`host_npc_killed`), a quest accept, a despawn, a stash or mine
+  placed, a sleep request, and `PLAYER_DIED`, `PLAYER_EQUIPPED` and `PLAYER_QUICKSLOTS` written
+  to the loaded PeerDb record (same design, track H step 1).
 - **A pstor key the host holds but the peer failed to apply is missing from the peer's baseline** †,
   so the peer undercounts and the host can refuse a last key the peer recorded as sent. Only a data
   fault leaves one unapplied (an undecodable value, an own-field overlay over a non-table, a failing
