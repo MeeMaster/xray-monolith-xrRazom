@@ -500,7 +500,8 @@ It is `GetTickCount() - recv_ms` for the message `dispatch_one` is running (`net
 0 for a synthesised dispatch. Because `recv_ms` comes from GNS's arrival stamp, the wait includes the
 time a message sat in the socket while a load frame pulled nothing, which is often seconds. The value
 is meaningful only inside a handler, on the main thread. Handlers also use it to drop stale input
-(`sync/xrr_vehicle_sync.cpp`, `sync/xrr_mounted_gun_sync.cpp`).
+(`sync/xrr_vehicle_sync.cpp`, `sync/xrr_mounted_gun_sync.cpp`), and the host's `PLAYER_STATE` relay
+counts it into the sample's upstream lag (`relay_player_state`, `net/xrr_rpc_player_sync.cpp`) †.
 
 ## Merging the MT upstream
 

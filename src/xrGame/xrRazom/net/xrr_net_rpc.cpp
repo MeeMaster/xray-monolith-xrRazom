@@ -1830,6 +1830,7 @@ void xrr_test_forge_sender_cmd(pcstr args)
         writer.w_u64(forged);
         writer.w_u16(0);   // seq
         writer.w_u16(0);   // mask: no fields
+        writer.w_u16(0);   // upstream lag
     }
     else if (named("PLAYER_EQUIPPED"))
     {

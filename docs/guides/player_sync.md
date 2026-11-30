@@ -90,7 +90,7 @@ are spread out: `player/xrr_player_sync.cpp` (state, equipment, death, push),
 
 | Message | Lane | Route | Carries |
 |---|---|---|---|
-| `PLAYER_STATE` | unreliable | owner → host → others | Pose, health, flags, movement word, lean, radiation, physics slice |
+| `PLAYER_STATE` | unreliable | owner → host → others | Pose, health, flags, movement word, lean, radiation, physics slice, upstream lag |
 | `PLAYER_EQUIPPED` | reliable | owner → host → others | Visual, armor, weapon, slot, addons, hand-device item id, fire mode, launcher mode, lights, helmet, item ids, worn-light item id |
 | `WPN_STATE_EDGE` | reliable | owner → host → others | One state edge of the held item |
 | `ACTOR_SHOTS` | reliable | owner → host → others | Exact shell count this tick, plus the fire ray |
@@ -124,6 +124,14 @@ coalesces the seed away.
 - `PLAYER_VEL` goes while the actor moves and on the stop sample. It is `NET_SavedAccel`, an
   acceleration, not a speed ([local-view landmines](../engine/actor-and-avatar.md#local-view-landmines-in-cactor-code)).
 - `AI_WEAPON_STATE` is sent only by `send_full` ([join seeding](#join-seeding)).
+
+**`PLAYER_STATE` ends with its upstream lag.** The last field, after every masked slice, is a `u16` of
+milliseconds the sample aged before its last hop. The owner writes 0 (`write_player_state`, both
+writers). The host's relay of a peer's sample restates it in place (`relay_player_state`,
+`net/xrr_rpc_player_sync.cpp`): the owner's one-way lag on the connection it came on plus its wait in
+the host's queue (`xrr_msg_queue_wait_ms`), capped at `MAX_HOP_LAG_MS` (200 ms, the same cap
+`gns_lag_ms` puts on one hop); the reader caps it again (`PlayerStateSample::read`). So a sample the host relays reaches a third player with the owner →
+host leg counted, and one the host or a peer gets straight from its owner reads 0 †.
 
 **`PLAYER_EQUIPPED` is polled.** The sender compares its gear every 250 ms and sends on change; a join
 sends it from `send_full`. A failed send moves neither the baseline nor the force flag, so the next
@@ -197,7 +205,11 @@ vanilla's `M_CL_UPDATE` handler does, because the RPC path bypasses that handler
    avatar pins the default fixed window (`Level().SetInterpolationSteps`). Vanilla declared
    `SetInterpolationSteps` but never defined it; xrRazom gave it a body. Do not remove the pin.
 3. **`Level().SetNumCrSteps`.** It is the only setter of `m_bNeed_CrPr`. Without it client-side
-   prediction never runs and the body freezes. The step count comes from the measured lag, at least 1.
+   prediction never runs and the body freezes. The step count comes from the lag, at least 1: the
+   one-way lag of the connection the packet arrived on (`gns_lag_ms`) plus the packet's upstream lag,
+   which is non-zero only on a relayed sample. The count is level-wide: `CLevel::SetNumCrSteps` keeps
+   the largest asked before the next `make_NetCorrectionPrediction`, which steps the whole physics
+   world that many times. That is why each hop's share is capped.
 
 It also refreshes `NET_Last` on every packet (the join seed ships no physics slice) and normalizes
 the wire torso yaw (the sender's camera yaw is unbounded). The movement word is applied as sent.
@@ -1286,8 +1298,8 @@ Behaviour:
   `unaffected_r_torso` only when `!m_bInInterpolation`.
 - **After a packet gap, the body may need more than one correction.** The prediction step count comes
   from lag only; it should add the time since the previous packet.
-- **With three or more players, relayed state underestimates its lag.** `gns_lag_ms` misses the owner →
-  host hop. A relay age stamp would fix it.
+- **A relayed sample's lag is built, not run in-game †.** With three or more players the upstream lag
+  field carries the owner → host leg; no run has read the step count a third player gets.
 - **A start from standing slides a little.** An immediate send on the `mcAnyMove` edge would remove it.
 - **An edge can reach the avatar before the equip that gives it the weapon.** `PLAYER_EQUIPPED` is a
   250 ms poll; edges go at once. It converges on the next equip.
