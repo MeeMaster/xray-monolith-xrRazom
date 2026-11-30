@@ -652,7 +652,11 @@ every host load:
    Each detached peer's reports are discarded until its `CLIENT_READY` for the loaded world: the peer's
    flush at the `LOAD_LEVEL`, and any periodic report in flight, describe the discarded timeline and
    would land on the reloaded record. `xrr_peer_data_for` (`player/xrr_player_manager.cpp`) returns null meanwhile, which covers
-   pstor, m_data, progress, stats, condition, PeerVar, faction and disguise; the host's join pump keeps
+   pstor, m_data, progress, stats, condition, PeerVar, faction and disguise. `dispatch_item_intent_up`
+   (`net/xrr_net_rpc.cpp`) drops its `ITEM_INTENT`s too, whose ids name the loaded world's items, and
+   `handle_player_inventory` (`net/xrr_rpc_player_sync.cpp`) its `PLAYER_INVENTORY`, which would
+   replace the loaded record (`save_load_discards_items.lua`). The loaded world's own come after the `CLIENT_READY`, which the peer sends
+   at its actor's `net_Spawn`, ahead of the actor's items. The host's join pump keeps
    that peer's messages in wire order behind the `CLIENT_READY` (`keeps_wire_order`;
    `tools/xrr_test/tests/save_load_cut.lua`).
 5. After the host's own a-life load, `xrr_level_flush_save_load_notify` sends each peer's

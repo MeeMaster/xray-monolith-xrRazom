@@ -713,6 +713,9 @@ void xrr_handle_player_item_pickup(XrrUp& up)
 
 static void handle_player_inventory(XrrUp& up)
 {
+    // Of a timeline a host save load discarded: it would replace the loaded record.
+    if (up.host.net.get_player_manager()->drop_report(up.sender)) return;
+
     XrrReader& rd  = up.rd;
     u16 item_count = rd.r_u16();
     xr_vector<PeerInventoryItem> items;
