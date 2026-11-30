@@ -539,8 +539,9 @@ level other than the host's with a `TRANSITION` `LOAD_LEVEL` to the host actor's
 faction and health, no bundle), at most 3 times (`XrrHostTransition::redirects`) and only for a peer
 with a character; a matching ready resets the count. The redirected peer stays `Joining`, and the
 `PEER_LIVE` of the world it is leaving is dropped (`handle_peer_live`), so the in-flight barrier holds
-until the redirected world's `CLIENT_READY` and `PEER_LIVE` † (`tests/redirect_keeps_barrier.lua`, not
-run). While a host
+until the redirected world's `CLIENT_READY` and `PEER_LIVE` (`tests/redirect_keeps_barrier.lua`, on
+the hold's replay path; a `PEER_LIVE` that follows an unheld redirect on its own is not run †). While
+a host
 save load's DETACH is outstanding for the peer, a `CLIENT_READY` from another level is stale and is
 dropped instead (`client_ready_passes_discard`, `net/xrr_net_rpc.cpp`); one from `fake_start` still
 redirects †. Two `fake_start` landings feed it:
@@ -595,12 +596,12 @@ tick †. It does not wait for `JOIN_PRE_COMPLETE`, nor for the load-screen hold
 release. A `LOAD_LEVEL` replayed earlier in the same tick ends the block: `game_live` is re-tested
 after `replay_deferred_load_level`, so the peer never reports live for the world it is leaving †. On
 the host a peer is live only behind its `CLIENT_READY` (`Joining` → `Ready` → `Live`,
-`XrrPlayerManager::mark_live`) †. A `PEER_LIVE` whose sender's `CLIENT_READY` is held (the m_data
+`XrrPlayerManager::mark_live`). A `PEER_LIVE` whose sender's `CLIENT_READY` is held (the m_data
 prime, or the test hold in `host_holds_client_ready`) is held behind it in the same list and replayed
 right after it (`dispatch_typed`, `XrrNetManager::replay_deferred_client_ready`); a `PEER_LIVE` from any
 other peer that is not ready, such as one whose `CLIENT_READY` was just redirected, is dropped with
 `PEER_LIVE from peer … dropped — not ready in this world` and runs none of the handler's side effects
-(`handle_peer_live`: music, `fire_peer_new_character`). `tests/peer_live_held_with_ready.lua` (not run)
+(`handle_peer_live`: music, `fire_peer_new_character`). `tests/peer_live_held_with_ready.lua`
 covers the held case. Starter items need the avatar online (`fire_peer_new_character`): a `PEER_LIVE`
 replayed in the frame of its `CLIENT_READY` finds the avatar spawned but not yet online, so
 `fresh_character` stays set and the items wait for the next world entry †, as they do when a
@@ -667,8 +668,8 @@ every host load:
    host handler runs for that peer meanwhile; `CLIENT_READY` is the only type that passes, and
    `host_client_ready_passes_discard` ends the discard at the one for the loaded level, logging how
    many messages were dropped, unreliable streams such as `PLAYER_STATE` included. The one check
-   is not run in-game † (`stale_requests_after_save_load.lua`; `save_load_discards_items.lua`
-   covers the item intents and `PLAYER_INVENTORY`). The loaded
+   is run by `stale_requests_after_save_load.lua` (host + one peer), not by eye †;
+   `save_load_discards_items.lua` covers the item intents and `PLAYER_INVENTORY`. The loaded
    world's own messages come after the `CLIENT_READY`, which the peer sends at its actor's
    `net_Spawn`, ahead of the actor's items and of its `PEER_LIVE`. The host's join pump keeps that
    peer's join-flow messages in wire order behind the `CLIENT_READY` (`keeps_wire_order`;

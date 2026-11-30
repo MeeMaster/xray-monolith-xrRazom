@@ -12,7 +12,8 @@ local HOME_SMART  = "zat_stalker_base_smart"
 local DEST_LEVEL  = "jupiter"
 local DEST_SMART  = "jup_b1"
 local HOLD_FRAMES = 20000
-local STEP_SEC    = 180   -- each wait of the driver: a peer boot at most
+local BOOT_SEC    = 180   -- a driver wait that spans a peer boot
+local STEP_SEC    = 30    -- any other wait of the driver
 local REFUSE_SEC  = 15
 
 local ARMED  = "xrr_t_rkb_armed"    -- peer -> host: "<run>:1" once the stub is in
@@ -117,17 +118,20 @@ local function drive_window()
     local lines = read_log()
     flush()
     local now = time_global()
+    -- host(t) runs only once the peer's Jupiter avatar exists, so the driver reports for itself.
     local function stop(why)
         window.error = why
         window.done = true
+        printf("[xrr_test][host] redirect_keeps_barrier: driver stopped at '%s': %s", window.step, why or "ok")
         exec_console_cmd("xrr_test_hold_client_ready 0")
         UnregisterScriptCallback("actor_on_update", drive_window)
     end
-    local function late(what)
+    local function late(what, sec)
         window.step_at = window.step_at or now
-        if now - window.step_at > STEP_SEC * 1000 then stop(what) end
+        if now - window.step_at > (sec or STEP_SEC) * 1000 then stop(what) end
     end
     local function next_step(name)
+        printf("[xrr_test][host] redirect_keeps_barrier: driver step '%s' -> '%s'", window.step, name)
         window.step = name
         window.step_at = now
     end
@@ -135,9 +139,12 @@ local function drive_window()
     local players = XrrPlayers()
 
     if window.step == "stayed" then
-        if not last_index(lines, CHANGING) then return late("no transition marker in this launch") end
-        window.nick, window.netid = peer_nick_and_netid()
-        if not window.nick or players:GetPeerVarOf(window.nick, STAYED) ~= stamped("1") then
+        local changing = last_index(lines, CHANGING)
+        if not changing then return late("no transition marker in this launch") end
+        window.netid = lines[changing]:match("%(peer (%d+)%)")
+        if not window.netid then return stop("the transition marker names no peer") end
+        window.nick = players:PeerNickByNetid(window.netid)
+        if window.nick == "" or players:GetPeerVarOf(window.nick, STAYED) ~= stamped("1") then
             return late("the peer never reported its refused ChangeLevel")
         end
         exec_console_cmd("xrr_test_hold_client_ready " .. HOLD_FRAMES)
@@ -157,14 +164,14 @@ local function drive_window()
     if not sent_at then return late("the marker of the sent LOAD_LEVEL never reached the log") end
     if window.step == "held" then
         window.held_at = first_after(lines, sent_at, "[xrRazom][test] CLIENT_READY from peer " .. window.netid .. " held until frame ")
-        if not window.held_at then return late("the Zaton CLIENT_READY was never held") end
+        if not window.held_at then return late("the Zaton CLIENT_READY was never held", BOOT_SEC) end
         return next_step("live")
     end
     if window.step == "live" then
         -- The hold line, or on a tree without it the PEER_LIVE applied at once.
         local live = first_after(lines, window.held_at, "HOST: PEER_LIVE from peer " .. window.netid .. " held behind")
                   or first_after(lines, window.held_at, "HOST: peer " .. window.netid .. " is live")
-        if not live then return late("no PEER_LIVE from the Zaton world") end
+        if not live then return late("no PEER_LIVE from the Zaton world", BOOT_SEC) end
         exec_console_cmd("xrr_test_hold_client_ready 0")
         return next_step("redirect")
     end
@@ -193,8 +200,8 @@ end
 
 return {
     save         = "test_place",
-    timeout      = 900,
-    join_timeout = 600,
+    timeout      = 420,
+    join_timeout = 300,
     reloads      = true,
 
     host = function(t)
@@ -209,6 +216,7 @@ return {
 
         if level.name() == HOME_LEVEL then
             local lines = log_lines(t)
+            if last_index(lines, CHANGING) then t.fail("the host left Jupiter: the probe transition went through") end
             -- The barrier counts the peer: a transition before its PEER_LIVE is refused.
             local entered = last_index(lines, "[xrRazom] set_game_loaded(true)")
             t.wait_until(function() return first_after(log_lines(t), entered, "HOST: peer " .. netid .. " is live") ~= nil end,
@@ -216,7 +224,8 @@ return {
             t.wait_until(function() return players:GetPeerVarOf(nick, ARMED) == stamped("1") end, 60, "the peer's stub")
             local se = smart_target(DEST_SMART)
             if not se then t.fail("no " .. DEST_SMART .. " smart terrain") end
-            t.log(CHANGING)
+            -- On Jupiter the peer has no avatar, so the driver takes its netid from this line.
+            t.log(CHANGING .. " (peer " .. netid .. ")")
             change_level_to(se)
             t.wait(1e6)   -- this VM dies with the load
         end

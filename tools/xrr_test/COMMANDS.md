@@ -292,7 +292,7 @@ the host's transition and save load (`peer_live_held_with_ready.lua`). A `CLIENT
 hold is armed waits too, but starts no frame cap: only `0` releases it. While it holds, the runner's wait for the peer's avatar blocks a
 resumed host body, so the window is driven from outside it. Put `0` in `t.defer`.
 `forced_task_during_load.lua`, `stash_spot_survives_transition.lua`, `credits_parked_during_load.lua`
-and `money_relay_3p.lua`, `peer_live_held_with_ready.lua` and `redirect_keeps_barrier.lua` (not run)
+and `money_relay_3p.lua`, `peer_live_held_with_ready.lua` and `redirect_keeps_barrier.lua`
 use it.
 
 **Host ends hosting.**

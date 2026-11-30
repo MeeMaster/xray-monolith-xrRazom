@@ -1896,7 +1896,9 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    `PEER_LIVE` beat the avatar. Accepted limit: a redirected peer whose own `ChangeLevel` is refused
    (`handle_load_level`'s rollback) sends no new `CLIENT_READY` or `PEER_LIVE`, so the barrier stays
    closed until it leaves, where its old `PEER_LIVE` used to open it. Tests:
-   `peer_live_held_with_ready.lua` and `redirect_keeps_barrier.lua` (not run).
+   `peer_live_held_with_ready.lua` and `redirect_keeps_barrier.lua`, both run with host + one
+   peer; the redirect test drops the `PEER_LIVE` on the hold's replay path only, and was not run
+   against the tree before the change.
 3. **Item facts at a diverged id.** Not built, and not planned: nothing in the logs shows it.
    Each way a peer comes to hold an item at an id the host's world owns writes a `!` line, and
    across the kept logs (485 files, 173 with a peer session) the differing-section retire
