@@ -7,7 +7,6 @@
 #include "../../visual_memory_manager.h"
 #include "../../actor.h"
 #include "../../actor_memory.h"
-#include "../../xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "../../xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 CMonsterEnemyManager::CMonsterEnemyManager()
@@ -244,14 +243,9 @@ bool CMonsterEnemyManager::see_enemy_recently(const CEntityAlive* enemy)
 
 bool CMonsterEnemyManager::enemy_see_me_now()
 {
-	if (Actor() == enemy)
+	if (const CActor* actor = smart_cast<const CActor*>(enemy))
 	{
-		return (Actor()->memory().visual().visible_right_now(monster));
-	}
-
-	if (xrr_is_player_dummy(enemy->ID()))
-	{
-		return see_enemy_now();
+		return (actor->memory().visual().visible_right_now(monster));
 	}
 
 	CCustomMonster* cm = const_cast<CEntityAlive*>(enemy)->cast_custom_monster();

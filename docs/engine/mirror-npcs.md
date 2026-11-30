@@ -402,11 +402,10 @@ is the local actor only, so a mirror never picks the host's avatar.
 | `CStateMonsterAttack::check_run_away_state` (`states/monster_state_attack_inline.h`) | a despondent monster flees from no player; vanilla's `!= Actor()` exempted the host only |
 | `CStateBloodsuckerPredator::check_start_conditions` (`bloodsucker/bloodsucker_predator_inline.h`) | predator stalking starts only while `xrr_any_player_sees` nothing; before, only the host's sight counted |
 
-All seven are †. **Known gap †:** an eighth site, `CMonsterEnemyManager::enemy_see_me_now`
-(`monster_enemy_manager.cpp`), asks a different question for an avatar. Vanilla reads whether the actor sees
-the monster; the avatar branch returns `see_enemy_now()`, whether the monster sees the avatar. It feeds the
-burer's shield start, the chimera's stealth, the bloodsucker's encircle branch (never true for an avatar)
-and predator-lite. Not targeting: `CControlPathBuilder::can_use_distributed_computations` reads only the
+All seven are †. An eighth site, `CMonsterEnemyManager::enemy_see_me_now` (`monster_enemy_manager.cpp`), asks
+the enemy itself: for any `CActor`, avatars included, whether it sees the monster
+(`visible_right_now`). It feeds the burer's shield start and, not run in-game †, the chimera's stealth, the
+bloodsucker's encircle branch and predator-lite. Not targeting: `CControlPathBuilder::can_use_distributed_computations` reads only the
 host's sight, for path-search scheduling. Per-machine effects, symmetric by construction:
 `monster_aura`, `CPsyDogAura`, the poltergeist's detection (host plus the nearest peer). Not audited: the
 bloodsucker's script-driven alien control, which installs `CControlledActor` on `Actor()` only.

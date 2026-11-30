@@ -104,6 +104,7 @@ Correct with no co-op at all; each is portable to upstream as-is.
 | X30 | A destroyed object cleared the `map_NETID` slot of another object holding its id; no effect on vanilla's own paths | `CObjectList::net_Unregister` (`xr_object_list.cpp`); `6e0503891` |
 | X31 | Null deref when a manually dropped item has no holder | `CInventory::UpdateDropItem` (`Inventory.cpp`); `36c399cc7` |
 | X32 | Any `CActor`'s destroy disarmed crash saving; now only the local actor's. Same in solo, which has one actor | `CActor::net_Destroy` (`Actor_Network.cpp`) |
+| X33 | A monster asked only the `Actor()` singleton whether it sees the monster; now any `CActor` enemy. Same in solo, which has one actor | `CMonsterEnemyManager::enemy_see_me_now` (`monster_enemy_manager.cpp`) |
 
 ## Owed
 
