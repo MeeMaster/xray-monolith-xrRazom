@@ -36,6 +36,8 @@
 #include "level_graph.h"
 #include "stalker_animation_manager.h"
 #include "weapon.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
 using namespace StalkerDecisionSpace;
 
@@ -409,19 +411,29 @@ CStalkerPropertyEvaluatorPlayerOnThePath::CStalkerPropertyEvaluatorPlayerOnThePa
 {
 }
 
+static bool player_on_the_path(const CEntityAlive* player, void* stalker)
+{
+	CAI_Stalker& object = *static_cast<CAI_Stalker*>(stalker);
+	if (!object.is_relation_enemy(player))
+		return (false);
+
+	if (!object.memory().visual().visible_now(player))
+		return (false);
+
+	return (object.movement().is_object_on_the_way(player, 2.f));
+}
+
 _value_type CStalkerPropertyEvaluatorPlayerOnThePath::evaluate()
 {
 	const CEntityAlive* enemy = object().memory().enemy().selected();
 	if (!enemy)
 		return (false);
 
-	if (!object().is_relation_enemy(Actor()))
-		return (false);
+	// xrRazom: any live player, not only the host
+	if (xrr_is_host_session())
+		return (xrr_pick_player_target(nullptr, object().Position(), player_on_the_path, &object()) != nullptr);
 
-	if (!m_object->memory().visual().visible_now(Actor()))
-		return (false);
-
-	return (object().movement().is_object_on_the_way(Actor(), 2.f));
+	return (player_on_the_path(Actor(), &object()));
 }
 
 //////////////////////////////////////////////////////////////////////////

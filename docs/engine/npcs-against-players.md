@@ -77,6 +77,10 @@ and `on_enemy_change` reverts a switch from a player to a non-player within `ai_
 (6 s) of the last change. `process_wounded` drops wounded *stalkers* from the pick while any other
 enemy remains; a downed player is a `CActor`, so it stays a full target.
 
+**xrRazom: a player blocking a stalker's path is any player.** Vanilla's
+`CStalkerPropertyEvaluatorPlayerOnThePath` (`stalker_property_evaluators.cpp`) asks about `Actor()` alone before the
+stalker stops to shoot; on the host it asks every live player through `xrr_pick_player_target` instead.
+
 **Vanilla: a stalker forgets an unseen player after 90 s in GAMMA** (Useful Idiots'
 `mod_xr_combat_ignore_z_idiots.ltx`: `memory_time = 90000`, `memory_distance = 160`; base Anomaly 120 s
 in `is_enemy`). The rule tests the player literally; `xrr_useful_idiots.ltx` makes it reach a peer.

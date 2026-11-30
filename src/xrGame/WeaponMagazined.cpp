@@ -22,6 +22,7 @@
 #include "script_game_object.h"
 #include "player_hud.h"
 #include "HudSound.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 
 #include "../build_config_defines.h"
@@ -1586,7 +1587,8 @@ void CWeaponMagazined::InitAddons()
 			if (m_UIScope)
 			{
 				xr_delete(m_UIScope);
-				scope_2dtexactive = 0;//crookr
+				if (!xrr_is_remote_authored(H_Parent()))  // xrRazom
+					scope_2dtexactive = 0;//crookr
 			}
 
 			if (!g_dedicated_server && scope_tex_name != NULL)
@@ -1603,7 +1605,8 @@ void CWeaponMagazined::InitAddons()
 		if (m_eScopeStatus != ALife::eAddonPermanent && m_UIScope)
 		{
 			xr_delete(m_UIScope);
-			scope_2dtexactive = 0;//crookr
+			if (!xrr_is_remote_authored(H_Parent()))  // xrRazom
+				scope_2dtexactive = 0;//crookr
 		}
 		ResetScopeKoeffs();
 	}

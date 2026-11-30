@@ -221,8 +221,8 @@ The avatar reads three bits of the `AI_FLAGS` byte; the others have no reader on
 - **`FLAG_SAFE`:** writes `m_bSafemode` directly. `set_safemode` would reach `g_player_hud` and Lua
   callbacks, which are the observer's own.
 - **`FLAG_AIM`:** `CWeapon::xrr_set_zoom_state`. `OnZoomIn` would touch screen DOF, night vision and
-  HUD globals; the flag still opens `OnZoomOut` and `UpdateZoomParams` to them
-  ([known gap](../engine/actor-and-avatar.md#local-view-landmines-in-cactor-code)). It drives both the rifle aim pose and the detector's `aim_0`.
+  HUD globals; `OnZoomOut` and `UpdateZoomParams`, which the flag opens, skip them for a remote-authored parent
+  ([landmines](../engine/actor-and-avatar.md#local-view-landmines-in-cactor-code)). It drives both the rifle aim pose and the detector's `aim_0`.
 
 **A slung weapon stays the active item.** The sender reports `NO_ACTIVE_SLOT`, and
 `apply_player_state` skips its slot activation while `FLAG_STRAPPED` is set. The flag

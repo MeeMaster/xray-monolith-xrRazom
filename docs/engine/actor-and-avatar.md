@@ -265,13 +265,18 @@ relative to the observer, grep the `CActor` method for those globals first. Know
   camera angles.
 - Sight state is global: `scope_radius`, `scope_2dtexactive`, `sens_multiple`. `CWeapon::UpdateZoomParams`
   (while `IsZoomed()`) and `CWeapon::OnZoomOut` (`Weapon.cpp`) write it for any weapon, and `FLAG_AIM` makes
-  an avatar's weapon `IsZoomed()`. **Known gap †:** a teammate's launcher toggle while aiming, or a weapon
-  hidden while still flagged aiming, overwrites the observer's values.
-- `CWeapon::SetZoomType` (`Weapon.cpp`) raises `actor_on_weapon_zoom_type_changed` with no owner test, an avatar's
-  weapon included. **Known gap †:** a mod that takes it for the local player's acts on a teammate's weapon.
-- `CActor::net_Destroy` (`Actor_Network.cpp`) clears `crash_saving::save_impl`, the avatar's destroy too.
-  **Known gap †:** after any avatar is destroyed, no crash save is written until the load screen is next
-  dismissed ([Saves](../guides/session_lifecycle.md#saves)).
+  an avatar's weapon `IsZoomed()`. Both skip those writes for a remote-authored parent, as `UpdateUIScope` and
+  `CWeaponMagazined::InitAddons` skip theirs of `scope_2dtexactive`. GAMMA's Shader Driven Scopes (`fakelens.script`)
+  polls that variable in `actor_on_update` and resets the lens and mouse sensitivity on a 0. Left as vanilla: a
+  weapon's own spawn clears it with no parent set, and `ZoomTexture` clears it for a launcher in use. The local
+  `render_item_ui` sets it back later in the same frame.
+- `CWeapon::OnH_B_Chield` calls `OnZoomOut` before the parent is set, so no parent test can see the new holder.
+  `OnZoomOut` returns unless the weapon `IsZoomed()`, which covers the knife, the one weapon class without its own
+  guard.
+- `CWeapon::SetZoomType` (`Weapon.cpp`) raises `actor_on_weapon_zoom_type_changed` for any weapon, and mods take
+  it for the local player's. It raises nothing for a remote-authored parent.
+- `CActor::net_Destroy` (`Actor_Network.cpp`) disarms crash saving for the local actor only
+  ([Saves](../guides/session_lifecycle.md#saves)).
 - The wire `vel` of `PLAYER_STATE` is not a speed. The sender fills it from `GetMovementSpeed()`, which
   is `NET_SavedAccel`, the commanded acceleration (about 10× the speed). Never cap or seed from it; use
   the `PLAYER_PHYS` slice's `phys_lin_vel`, kept as `m_xrr_wire_speed`.
@@ -521,7 +526,6 @@ are base-game scripts. "repo-root" means the engine's companion `gamedata/script
 | Site | Kind | Fix shape |
 | --- | --- | --- |
 | `CAI_Stalker::shedule_Update` (`CNPCBeforeLookAtActor`, `NPCsLookAtActorMinDistance`) and `CAI_Stalker::LookAtActor` (`ai/stalker/ai_stalker.cpp`) on the host: as the host sees it, an NPC turns its head only to the host actor | singleton | measure the nearest player |
-| `CStalkerPropertyEvaluatorPlayerOnThePath::evaluate` (`stalker_property_evaluators.cpp`): an NPC does not stop to shoot when a peer blocks its path | singleton | test every player |
 | `anomaly_restrictor_update` (repo-root `aaaa_script_fixes_mp.script`): dynamic anomaly evasion | camera | min with `nearest_player_dist_sqr` in both filters |
 | `script_action_danger_corpse` (`xr_danger.script`): a witness turns hostile to the killer | singleton | `XrrIsPlayerId(killer:id())` for `== AC_ID` |
 | `npc_on_hear_callback` (`xr_danger.script`): scripted danger from hits and shots; `IsStalker(who)` rejects a peer outright | type test, singleton | `IsStalker` swap and `XrrIsPlayerId(who_id)` |

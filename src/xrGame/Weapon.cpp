@@ -378,13 +378,15 @@ void CWeapon::UpdateZoomParams() {
 	}
 
 	if (IsZoomed()) {
-		scope_radius = SDS_Radius(m_zoomtype == 1);
-		if (m_zoomtype == 0 && zoomFlags.test(SDS_SPEED) && (scope_radius > 0.0)) {
-			sens_multiple = scope_scrollpower;
-		} else {
-			sens_multiple = 1.0f;
+		// xrRazom: the sight globals are the local player's
+		if (!xrr_is_remote_authored(H_Parent())) {
+			scope_radius = SDS_Radius(m_zoomtype == 1);
+			if (m_zoomtype == 0 && zoomFlags.test(SDS_SPEED) && (scope_radius > 0.0)) {
+				sens_multiple = scope_scrollpower;
+			} else {
+				sens_multiple = 1.0f;
+			}
 		}
-
 
 		if (m_zoom_params.m_bUseDynamicZoom) {
 			SetZoomFactor(m_fRTZoomFactor / zoom_multiple);
@@ -431,7 +433,8 @@ void CWeapon::UpdateUIScope()
 	if (!g_dedicated_server)
 	{
 		xr_delete(m_UIScope);
-		scope_2dtexactive = 0; //crookr
+		if (!xrr_is_remote_authored(H_Parent()))  // xrRazom
+			scope_2dtexactive = 0; //crookr
 
 		if (!scope_tex_name || scope_tex_name.equal("none") || HudAdjustTargetsThis()) {
 			//
@@ -524,6 +527,10 @@ void CWeapon::SetZoomType(u8 new_zoom_type)
 {
     int previous_zoom_type = m_zoomtype;
     m_zoomtype = new_zoom_type;
+
+    // xrRazom: mods take this callback for the local player's weapon
+    if (xrr_is_remote_authored(H_Parent()))
+        return;
 
     ::luabind::functor<void> funct;
     if (ai().script_engine().functor("_G.CWeapon_OnSwitchZoomType", funct))
@@ -2204,6 +2211,15 @@ void CWeapon::OnZoomOut()
 		return;
 
 	m_zoom_params.m_bIsZoomModeNow = false;
+
+	// xrRazom: the rest is the local player's view
+	if (xrr_is_remote_authored(H_Parent()))
+	{
+		m_zoom_params.m_fCurrentZoomFactor = g_fov;
+		ResetSubStateTime();
+		return;
+	}
+
     if (m_zoom_params.m_bUseDynamicZoom)
     {
         m_fRTZoomFactor = scope_radius > 0.0 ? GetZoomFactor() * scope_scrollpower : GetZoomFactor(); //store current

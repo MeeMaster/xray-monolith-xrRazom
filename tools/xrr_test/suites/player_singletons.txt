@@ -1,0 +1,7 @@
+# Vanilla code that took the one local actor for every player.
+#   .\test.ps1 -Suite player_singletons -Peer
+save test_place
+knife_attach_view
+weapon_view_globals
+monster_seen_by_peer
+peer_on_stalker_path

@@ -529,9 +529,10 @@ void CMainMenu::OnFrame()
 		m_Flags.set(flGameSaveScreenshot,FALSE);
 		::Render->Screenshot(IRender_interface::SM_FOR_GAMESAVE, m_screenshot_name);
 
-		if (g_pGameLevel && m_Flags.test(flActive) && !xrr_session_active())  // xrRazom
+		if (g_pGameLevel && m_Flags.test(flActive))
 		{
-			Device.seqFrame.Remove(g_pGameLevel);
+			if (!xrr_session_active())  // xrRazom
+				Device.seqFrame.Remove(g_pGameLevel);
 			Device.seqRender.Remove(g_pGameLevel);
 		};
 
@@ -578,11 +579,12 @@ void CMainMenu::Screenshot(IRender_interface::ScreenshotMode mode, LPCSTR name)
 	{
 		m_Flags.set(flGameSaveScreenshot, TRUE);
 		xr_strcpy(m_screenshot_name, name);
-		// xrRazom: in a session Activate() leaves the level in seqFrame, so adding it for the
-		// thumbnail frame would register it twice.
-		if (g_pGameLevel && m_Flags.test(flActive) && !xrr_session_active())  // xrRazom
+		if (g_pGameLevel && m_Flags.test(flActive))
 		{
-			Device.seqFrame.Add(g_pGameLevel);
+			// xrRazom: in a session Activate() leaves the level in seqFrame, so adding it for the
+			// thumbnail frame would register it twice.
+			if (!xrr_session_active())
+				Device.seqFrame.Add(g_pGameLevel);
 			Device.seqRender.Add(g_pGameLevel);
 		};
 		m_screenshotFrame = Device.dwFrame + 1;

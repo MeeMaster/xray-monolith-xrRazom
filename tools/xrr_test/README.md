@@ -56,8 +56,8 @@ the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budg
 `fanout_one_peer_fails_3p` (not run †), `forced_task_mixed_ready_3p`, `stash_remove_two_peers_3p`,
 `companion_flag_split_3p` and `pstor_hold_two_peers_3p` (`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
 `stash_spot_survives_transition`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `row_flags_join` (it sets state in solo, before the peer
-joins, so it runs alone or first in a suite),
-or `repl`; run those with `-Test`.
+joins, so it runs alone or first in a suite), the four tests of the `player_singletons` suite
+(`-Suite player_singletons -Peer`), or `repl`; run the others with `-Test`.
 
 A suite file holds a `save <name>` line (`-Save` overrides it), then test names in
 run order; `#` starts a comment. A `---` line starts another world, which may have

@@ -43,8 +43,9 @@ reads and sets shaders with the HUD flag, so the engine's `GetShaders` / `SetSha
 subscribers from a worker thread during `Render()` (NPC `CInventory::Update` → `_G.CActor_OnChangedSlot`
 → `actor_on_changed_slot`).
 
-`actor_on_weapon_zoom_type_changed` is a second path: `CWeapon::SetZoomType` raises it with no owner test, so
-a teammate's launcher toggle or equip reaches 3DSS on the observer †
+`actor_on_weapon_zoom_type_changed` was a second path: `z_3d_scopes`, `scope_fov_mcm` and
+`z_3dss_shader_switcher` act on whatever weapon it passes. `CWeapon::SetZoomType` no longer raises it for a
+teammate's weapon
 ([local-view landmines](../../engine/actor-and-avatar.md#local-view-landmines-in-cactor-code)).
 
 ## Open

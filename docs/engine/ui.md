@@ -197,8 +197,7 @@ does not stall it.
 (`SM_FOR_GAMESAVE`) adds `g_pGameLevel` back to `seqFrame` / `seqRender`, which `Activate` removed, so the
 thumbnail renders; `CMainMenu::OnFrame` removes it again after `Render->Screenshot`. `CRegistrator::Add`
 does not dedupe, so the add must be skipped while `Activate` left the level registered.
-**Known gap †:** in a session `Activate` leaves the level in `seqFrame` only, but `Screenshot` skips both adds, so
-by reading, the thumbnail frame has no level render.
+In a session `Activate` leaves the level in `seqFrame` only, so just that add and remove are skipped.
 
 ## Map spots
 
