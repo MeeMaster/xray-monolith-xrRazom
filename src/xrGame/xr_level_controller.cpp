@@ -122,6 +122,7 @@ _action actions[] = {
 	{"xrr_chat", kXRR_CHAT, _sp},	// xrRazom co-op text chat
 	{"xrr_voice_ptt", kXRR_VOICE_PTT, _sp},	// xrRazom co-op voice talk / mute key
 	{"wpn_light_toggle", kWPN_LIGHT_TOGGLE, _sp},
+	{"wpn_laser_toggle", kWPN_LASER_TOGGLE, _sp},
 	{NULL, kLASTACTION, _both}
 };
 
