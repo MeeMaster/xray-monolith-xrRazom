@@ -1856,12 +1856,33 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    `stale_requests_after_save_load.lua` (a quest accept, a despawn and two `PLAYER_EQUIPPED`
    sent inside the peer's `DETACH`; a quest accept behind the `CLIENT_READY`).
    A host level change gets no such gate: the a-life is the same, the ids stay valid, and the
-   peer's departure reports are wanted. Three cases there are not settled: a `DROP` intent
-   drained on the new level before the dropper's avatar exists (the promote arm of
-   `xrr_handle_player_item_drop` is reachable; `host_promote_leased_id` not read), an info portion
-   pumped while the host has no actor (`handle_info_portion_payload` skips the apply; the
-   rebroadcast order not read), and a sleep, time-advance or quicksave request applied on the
-   new level before its requester is ready.
+   peer's departure reports are wanted. The host purges only `PEER_LEVEL_REQUEST` at level-live
+   (`XrrNetManager::set_game_loaded`), so a request queued across its own level change is
+   drained on the new level, ahead of the sender's `CLIENT_READY`, while that peer is `Joining`
+   and has no avatar. Three cases, read in the tree, none run †, and none fixed: each needs a
+   request sent in the last moments before a host level change.
+   - **A `DROP` intent** (`xrr_handle_player_item_drop`, `sync/xrr_possession.cpp`). Gear the
+     old avatar held has no entity after the reload and its id is re-reserved, so
+     `host_promote_leased_id` refuses and `xrr_restate_item_to_sender` answers `ITEM_MOVE` to
+     the sender: the drop is undone. A leased id never promoted is spawned at the dropper's
+     old-level position and the peer's copy is retired, which is where the drop happened. The
+     item is lost (`ITEM_REMOVE` `RETIRE`) only at an id that is not reserved when the drain
+     runs: a bolt after a cross-level move (`bolts_await_report`), the id generator at its
+     floor, or a held item with neither a PeerDb row nor a lease (not established whether
+     that can exist).
+   - **An info portion.** No caller reaches `handle_info_portion_payload` with no host actor.
+     The window that exists is the frame or frames after `change_level`'s autosave, where the
+     old actor still pumps `dispatch_pending_join`: a portion given or disabled then is applied
+     after the save was written, lost on the host at the reload, and already rebroadcast to the
+     other peers (`host_rebroadcast_info_portions`). The host then lacks a portion every peer
+     has; a disable is undone for the party by the next `LOAD_LEVEL` snapshot.
+   - **A sleep or time-advance request.** `handle_peer_sleep_request` and
+     `handle_time_advance_request` check nothing about the requester. The host sleeps on
+     arrival, `SLEEP_BEGIN` at `READY` reach finds no ready peer, and the peers get the clock
+     jump through the join `TIME_SYNC` with no fade and no needs drain. A quicksave request
+     saves at the host's arrival point with the gate judging the host's actor
+     (`xrr_use_intent.requester_avatar` is nil); no wrong result established. A load request
+     is always refused (`xrr_level_any_peer_in_flight`).
 2. **The live mark** (E5). `LiveUnready` goes. A `PEER_LIVE` whose `CLIENT_READY` is held
    (`host_holds_client_ready`) is held behind it and replayed with it; a `PEER_LIVE` for any other
    `Joining` peer is dropped. No wire change. To settle first: every return of
