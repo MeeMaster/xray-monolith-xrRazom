@@ -35,6 +35,29 @@ release FOMOD installs it when the player answers G.A.M.M.A., and
 fingerprint, so every player in a session must give the installer the same
 answer.
 
+Local edit over the Discord copy: 3DSS's world-position fixes move many rifles
+to `animation_slot = 8`, xAGNA's SMG hold. GFY moves them back to 2 but missed
+`wpn_ace52` and `wpn_ak5c_bas_5c_tik`. Their rows here add `animation_slot = 2`
+and take `position`/`orientation` from the GFY row of the section on the same
+model (`wpn_ace21`, `wpn_ak5c_isg`). The
+`wpn_saiga12s`, `_m1`, `_m2` and `wpn_vepr` rows were tuned for other meshes
+(all but `_m2` fit the optional "[GRYF] Saiga Remodel") and float the gun on
+stock GAMMA's `wpn_saiga12s.ogf`, whose origin matches vanilla. They now hold
+that mesh by the GFY `wpn_akms_alt` row, with xAGNA's base Saiga `fire_point`.
+An install that enables the GRYF remodel holds the Saiga too low with these
+rows.
+
+The 38 rows at the end of the file, under the "xrRazom rows" comment, are
+generated, not hand-tuned. They cover GAMMA weapons that no GFY row reaches,
+with two kinds of rows, and each row's comment names its source:
+- a copy of the GFY row of a section that uses the same world model;
+- a prediction from aligning the gun's side silhouette against GFY-tuned guns
+  of the same `animation_slot`, kept only when the match is close.
+
+Guns with no close match keep their current values. The generator lives
+outside the repo. Re-apply the local edits and regenerate these rows when
+refreshing the file.
+
 ## What changed from VOL1.2
 
 1.05 is no longer only animation data.
