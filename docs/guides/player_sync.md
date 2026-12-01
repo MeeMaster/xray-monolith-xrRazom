@@ -194,8 +194,8 @@ as gone once any peer took it, so a peer whose copy failed, a closing one, gets 
 ### Movement and interpolation
 
 `apply_player_state` builds a vanilla net-update snapshot and hands it to `CActorMP::process_packet`
-and `postprocess_packet`, which xrRazom made protected for this. It then does the three things
-vanilla's `M_CL_UPDATE` handler does, because the RPC path bypasses that handler (its call sites in
+and `postprocess_packet`, which xrRazom made protected for this (`handle_player_state` drops a sample that ends short
+before it applies or relays anything). It then does the four things vanilla's `M_CL_UPDATE` handler does, because the RPC path bypasses that handler (its call sites in
 `Level_network_messages.cpp` are gated on `OnClient()`, which is false on every xrRazom machine;
 [the game type stays single](../engine/networking.md#the-game-type-stays-single)):
 1. **`Level().UpdateDeltaUpd`.** It is the only writer of `lvInterpSteps`. Without it the interpolation
@@ -207,9 +207,14 @@ vanilla's `M_CL_UPDATE` handler does, because the RPC path bypasses that handler
 3. **`Level().SetNumCrSteps`.** It is the only setter of `m_bNeed_CrPr`. Without it client-side
    prediction never runs and the body freezes. The step count comes from the lag, at least 1: the
    one-way lag of the connection the packet arrived on (`gns_lag_ms`) plus the packet's upstream lag,
-   which is non-zero only on a relayed sample. The count is level-wide: `CLevel::SetNumCrSteps` keeps
-   the largest asked before the next `make_NetCorrectionPrediction`, which steps the whole physics
-   world that many times. That is why each hop's share is capped.
+   which is non-zero only on a relayed sample. The host reads the owner's upstream field and ignores
+   it: the owner's own link is the sample's only hop there. The count is level-wide:
+   `CLevel::SetNumCrSteps` keeps the largest asked before the next `make_NetCorrectionPrediction`.
+   That pass freezes the physics world and steps only the bodies it unfreezes, that many times, so
+   the cost follows the unfrozen bodies, not the whole world. That is why each hop's share is
+   capped.
+4. **`Level().AddActor_To_Actors4CrPr`.** The pass rewinds by the largest count asked, and only this
+   list activates an actor that asked for fewer on its own step inside the pass.
 
 It also refreshes `NET_Last` on every packet (the join seed ships no physics slice) and normalizes
 the wire torso yaw (the sender's camera yaw is unbounded). The movement word is applied as sent.

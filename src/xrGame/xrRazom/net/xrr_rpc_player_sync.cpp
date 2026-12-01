@@ -46,8 +46,9 @@
 #include "xrServer_Objects_ALife_Items.h"
 #include <steam/isteamnetworkingsockets.h>
 
-// Each hop's share of the avatar's lag is capped: CLevel::SetNumCrSteps keeps the largest
-// step count asked before the next correction pass, which steps the whole physics world.
+// Each hop's share of the avatar's lag is capped: CLevel::SetNumCrSteps keeps the largest step
+// count asked, and the next correction pass steps every body it unfreezes that many times (the
+// world stays frozen).
 static constexpr u32 MAX_HOP_LAG_MS = 200;
 
 // One-way lag, sizing the avatar's CrPr prediction steps.
@@ -150,8 +151,7 @@ struct PlayerStateSample
 };
 
 // true = applied to a live avatar; only then is the sample passed on.
-static bool apply_player_state(XrrNetManager& net, HSteamNetConnection sender,
-                               const PlayerStateSample& sample)
+static bool apply_player_state(XrrNetManager& net, const PlayerStateSample& sample, u32 lag_ms)
 {
     CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
         resolve_dummy_object(net, sample.sender_netid, "PLAYER_STATE"));
@@ -174,7 +174,7 @@ static bool apply_player_state(XrrNetManager& net, HSteamNetConnection sender,
                                sample.torso_roll, sample.health, sample.mstate, sample.flags, sample.slot,
                                sample.have_vel, sample.vel,
                                sample.have_phys, sample.phys_quat, sample.phys_lin_vel,
-                               gns_lag_ms(sender) + sample.upstream_lag_ms);
+                               lag_ms);
     if (sample.mask & AI_WEAPON_STATE)
         avatar->apply_weapon_state(sample.weapon_state, sample.weapon_substate);
     return true;
@@ -184,7 +184,6 @@ static bool apply_player_state(XrrNetManager& net, HSteamNetConnection sender,
 // plus its wait in this queue. up.rd has just read that field, the payload's last.
 static void relay_player_state(XrrUp& up)
 {
-    if (!up.rd.good()) return;
     xr_vector<u8> relay = up.raw;
     const u16 age_ms = u16(std::min(gns_lag_ms(up.conn) + xrr_msg_queue_wait_ms(), MAX_HOP_LAG_MS));
     u8* field = relay.data() + (relay.size() - up.rd.remaining() - 2);
@@ -207,10 +206,12 @@ static void handle_player_state(XrrUp& up)
 {
     PlayerStateSample sample;
     sample.read(up.rd);
+    if (!up.rd.good()) return;
     if (!xrr_sent_by(up, sample.sender_netid, "PLAYER_STATE")) return;
     if (!g_pGameLevel) return;
 
-    if (apply_player_state(up.host.net, up.conn, sample))
+    // The owner's link is the sample's only hop: an upstream lag it claims is not counted.
+    if (apply_player_state(up.host.net, sample, gns_lag_ms(up.conn)))
         finish_player_state(up, sample);
 }
 
@@ -218,9 +219,10 @@ static void handle_player_state(XrrDown& down)
 {
     PlayerStateSample sample;
     sample.read(down.rd);
+    if (!down.rd.good()) return;
     if (!g_pGameLevel) return;
 
-    if (!apply_player_state(down.peer.net, down.conn, sample)) return;
+    if (!apply_player_state(down.peer.net, sample, gns_lag_ms(down.conn) + sample.upstream_lag_ms)) return;
 
     // Not while a restore is pending: empty equipment would wipe the host's PeerDb.
     XrrPlayerSyncState& st = xrr_player_sync_state();

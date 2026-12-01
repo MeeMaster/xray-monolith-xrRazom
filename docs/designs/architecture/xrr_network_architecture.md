@@ -1960,7 +1960,9 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    the sample's wait in the host's queue (`relay_player_state`, `xrr_msg_queue_wait_ms`), capped
    at the 200 ms `gns_lag_ms` puts on one hop, and the receiver adds it to `gns_lag_ms`. The cap
    matters because `CLevel::SetNumCrSteps` keeps the largest step count asked before the next
-   correction pass, which steps the whole physics world. Nothing else reads the lag: vehicle playback interpolates, and the mounted gun reads
+   correction pass, which steps every body it unfreezes that many times (the world stays
+   frozen). The host reads the owner's upstream field and ignores it: the owner's link is the
+   sample's only hop there. Nothing else reads the lag: vehicle playback interpolates, and the mounted gun reads
    only its own queue age. Wire: bump. Gate: needs a three-player lag readout, which does not
    exist, so no test was written.
 
