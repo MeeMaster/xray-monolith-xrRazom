@@ -63,7 +63,8 @@ the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budg
 `stash_spot_survives_transition`, `drop_answer_across_transition`, `drop_before_ready`, `credits_parked_during_load` and
 `progress_flush_at_level_change` (not run †) and `redirect_keeps_barrier` (they end on Jupiter), the host + peer `corpse_drag_bone` (the refusal it looks for is logged once per connection), the host + peer
 `peer_live_held_with_ready` (it changes level twice, beside `peer_transition_latch`), `save_load_discards_items`, `stale_requests_after_save_load`,
-`drop_promoted_row` and `money_reported_at_once`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `send_buffer_full` (not run †;
+`drop_promoted_row` and `money_reported_at_once`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the tests under
+[Pump seat and world entry](#pump-seat-and-world-entry), the host + peer `send_buffer_full` (not run †;
 its peer is dropped and rejoins twice, `reloads`, so it may sit mid-world as `corpse_join` does), the host + peer `row_flags_join` and `join_behind_esc_menu` (not run †) (they set state in solo,
 before the peer joins, so they run alone or first in a suite), the host + peer `drop_on_death` (the peer dies and quits
 itself, so it ends the launch), the four tests of the `player_singletons` suite
@@ -132,6 +133,27 @@ The tests run like this:
 - Test files are copied into the run folder's `suite\` and loaded at their turn.
   Only a world's first loads at the first actor update, so a test with file-scope
   code goes first in its world.
+
+## Pump seat and world entry
+
+Run each alone with `-Test`; none is in a suite (each needs solo, reloads its world, takes
+an extra argument or a third player). The runnable ones have run on base Anomaly with every role
+on one PC. The defect each one fails on:
+
+| test | command | fails when |
+| --- | --- | --- |
+| `join_behind_pause` | `-Peer` | a host paused by script (`device():pause`), not by the menu, does not accept the first peer or keeps its pause; a pause nothing lifts shows as a stall, not a `FAIL` |
+| `join_behind_esc_menu_3p` | `-Peer -Peer2 peer2` | the second peer, joining behind the host's open menu with the first live, is held or the host's clock stops again |
+| `deferred_load_level_replay` | `-Peer` | the host's redirect, landing while the peer's ChangeLevel boot to a third level (Pripyat) is in flight, is not deferred and replayed after that world's first update; the peer refuses the host's transition first, so it ends on Jupiter (a redirect slower than the boot's tail is handled live and fails the run) |
+| `late_first_update_deltas` | `-Peer` | an actor info delta reaching a peer that left and is rejoining before its binder's first update is lost or applied out of order (the window is hit by spread, not pinned) |
+| `keep_lua_first_update` | not runnable | `-keep_lua` reruns every script's `on_game_start` in the kept VM, and xrRazom's patches wrap vanilla functions there without a wrap-once guard: `xrr_patch_meet` saves its own wrapper as the original and the first save load dies on a Lua stack overflow. Vanilla's `on_game_start`s wrap nothing; xrRazom's unguarded wraps are too many to fix here |
+| `peer_drops_during_host_load` | `-Peer` | after the peer ends its session as the host loads a save, then as its LOAD_LEVEL for the host's level change arrives, the host holds no peer, two, or one that never goes live again; ends on Jupiter |
+
+`save_load_resets_peer`: host save load with a peer the save does not know: the peer is
+unregistered before the load, its lease is not re-reserved.
+
+Each command is `.\test.ps1 -Test tools\xrr_test\tests\<test>.lua` plus the column. The
+Steam-overlay join from a solo ESC menu needs Steam and has no test.
 
 ## Two peers
 
