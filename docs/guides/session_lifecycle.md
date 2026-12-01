@@ -662,12 +662,19 @@ every host load:
    is still on the faction screen, which is kept.
 4. It clears every peer's ready and world flags: each gets a fresh cut once the save is loaded.
    Every message a detached peer sends is dropped until its `CLIENT_READY` for the loaded world
-   (`begin_report_discard`): the peer's flush at the `LOAD_LEVEL`, any report in flight and any
-   request it made describe the discarded world, whose ids and record the load replaced. The drop
+   (`begin_report_discard`); a peer that got `SESSION_RESET` is discarded from that send on, until
+   it leaves. The peer's flush at the `LOAD_LEVEL`, any report in flight and any
+   request it made describe the discarded world, whose ids and record the load replaced; of the
+   session-scoped ones, a chat line, a map mark request and a tag in flight are dropped without an
+   answer. The drop
    is one check in `dispatch_typed` (`net/xrr_net_rpc.cpp`), behind the `CLIENT_READY` branch, so no
-   host handler runs for that peer meanwhile; `CLIENT_READY` is the only type that passes, and
-   `host_client_ready_passes_discard` ends the discard at the one for the loaded level, logging how
-   many messages were dropped, unreliable streams such as `PLAYER_STATE` included. The one check
+   host handler runs for that peer meanwhile; `CLIENT_READY` is the only type that passes. Two
+   places end the discard: `host_client_ready_passes_discard` at the `CLIENT_READY` for the loaded
+   level, and `handle_client_ready` (`net/xrr_rpc_join.cpp`) when the peer becomes ready off the
+   loaded level (a `fake_start` landing the redirect limit left where it is). Each logs how many
+   messages were dropped. The count leaves out the peer's streams (`PLAYER_STATE` and
+   the other samples in `is_stream_sample`): they are dropped too, but the next sample supersedes
+   one, so `drop_report(netid, counted)` does not count them. The one check
    is run by `stale_requests_after_save_load.lua` (host + one peer), not by eye †;
    `save_load_discards_items.lua` covers the item intents and `PLAYER_INVENTORY`. The loaded
    world's own messages come after the `CLIENT_READY`, which the peer sends at its actor's
@@ -1395,7 +1402,9 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 - **A redirected peer whose own `ChangeLevel` is refused holds the in-flight barrier until it
   leaves** †. The refusal in `handle_load_level` sends no new `CLIENT_READY` or `PEER_LIVE`, and the
   `PEER_LIVE` of the world it stays in was dropped behind the redirect. It needs a Lua error in
-  `ChangeLevel`; the same holds for a peer whose forged `CLIENT_READY` `xrr_sent_by` refused.
+  `ChangeLevel`; the same holds for a peer whose forged `CLIENT_READY` `xrr_sent_by` refused. A peer
+  the host is discarding (after a save load, or after its `SESSION_RESET`) also has every message
+  dropped until it leaves, or until a `CLIENT_READY` ends the discard.
 
 **Defects and risks**
 - **A join refused on a load screen shows nothing.** `xrr_join_refused_in_world` runs while the level is

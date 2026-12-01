@@ -1847,8 +1847,9 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    loads a save gives no task in the loaded world; a report the peer sends behind its
    `CLIENT_READY` for the loaded world is still applied.
    **Built, run by its scripted test with host + one peer, not by eye †**: the check in `dispatch_typed` counts each drop through
-   `XrrPlayerManager::drop_report`, so the count logged when the discard ends now includes the
-   unreliable streams (`PLAYER_STATE`); the four checks are gone, and `xrr_peer_data_for` lost
+   `XrrPlayerManager::drop_report`, which leaves the peer's streams (`is_stream_sample`:
+   `PLAYER_STATE` among them) out of the count logged when the discard ends, since the next sample
+   supersedes a dropped one; a peer that got `SESSION_RESET` is discarded from that send on; the four checks are gone, and `xrr_peer_data_for` lost
    its `out_netid`, which only the discard set. Every host inbound path reaches the check: the
    transport pull (`XrrNetManager::pull_inbound_messages`) handles only `HELLO` inline and queues
    the rest; `XrrRpcDispatcher::dispatch_pending` (its `PLAYER_STATE` and `JOIN_PRE_COMPLETE`

@@ -13,7 +13,7 @@ local SAVE  = "xrr_t_discard_items"
 
 local LOADING = "save_load_discards_items: loading with ghost "   -- host log
 local STALE   = "save_load_discards_items: stale messages sent"   -- peer log
-local CUT_END = "CLIENT_READY for the loaded world"
+local CUT_END = " CLIENT_READY for the loaded world"
 
 local function cli_arg(name)
     local args = command_line()
@@ -139,9 +139,11 @@ return {
         local lines = log_lines(t)
         local mark = last_index(lines, LOADING)
         local ghost = mark and tonumber(lines[mark]:match("with ghost (%d+)"))
-        local ready = mark and first_after(lines, mark, CUT_END)
+        local ready = mark and first_after(lines, mark, "peer " .. netid .. CUT_END)
         if not ghost or not ready then t.fail("no load marker or no line for the discard's end") end
         local dropped = tonumber(lines[ready]:match("(%d+) reports from the discarded timeline")) or 0
+        -- Stream samples are dropped uncounted. Not exact: the peer may send item reports of its own
+        -- in the DETACH's latency, and such a one would stand in for a message that never left.
         t.check(dropped >= 2, "the discard counted the inventory and the PUT", dropped .. " dropped")
         t.check(count_between(lines, mark, ready, "[xrRazom][PeerDb] store_inventory nick=") == 0,
                 "no inventory was stored before the loaded world's CLIENT_READY")

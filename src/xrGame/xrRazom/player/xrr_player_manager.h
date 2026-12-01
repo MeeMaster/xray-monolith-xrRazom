@@ -73,13 +73,13 @@ public:
     void mark_live(u64 netid);
     bool is_live(u64 netid) const;
 
-    // From a host save load's DETACH to the peer's CLIENT_READY for the loaded
-    // world, what the peer reports belongs to the discarded timeline.
+    // From a host save load's DETACH to the peer's CLIENT_READY for the loaded world, or
+    // from its SESSION_RESET on, what the peer reports belongs to the discarded timeline.
     void begin_report_discard(u64 netid);
     bool discards_reports(u64 netid) const;
-    // Counts the drop; false when the peer is not discarding.
-    bool drop_report(u64 netid);
-    // False when the peer was not discarding; dropped = reports dropped meanwhile.
+    // True = drop it; counted = it goes into end_report_discard's count.
+    bool drop_report(u64 netid, bool counted);
+    // False when the peer was not discarding; dropped = counted reports dropped meanwhile.
     bool end_report_discard(u64 netid, u32& dropped);
 
 private:

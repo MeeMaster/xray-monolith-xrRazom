@@ -16,7 +16,7 @@ local SAVE  = "xrr_t_stale_requests"
 
 local LOADING  = "stale_requests_after_save_load: loading"          -- host log
 local STALE    = "stale_requests_after_save_load: stale messages sent"   -- peer log
-local CUT_END  = "CLIENT_READY for the loaded world"
+local CUT_END  = " CLIENT_READY for the loaded world"
 local ACCEPTED = "[xrRazom][Quest] QUEST_ACCEPT task=" .. TID
 local REFUSED  = "PLAYER_EQUIPPED refused: names"
 
@@ -69,7 +69,7 @@ local function peer_slot()
     local players = XrrPlayers()
     for i = 1, players:GetPeerCount() do
         if not players:IsPeerHostAt(i) then
-            return players:GetPeerNicknameAt(i), players:GetPeerLocalIdAt(i)
+            return players:GetPeerNicknameAt(i), players:GetPeerLocalIdAt(i), players:GetPeerNetidAt(i)
         end
     end
 end
@@ -99,9 +99,9 @@ return {
     host = function(t)
         local players = XrrPlayers()
         local tm = task_manager.get_task_manager()
-        local nick, avatar
+        local nick, avatar, netid
         t.wait_until(function()
-            nick, avatar = peer_slot()
+            nick, avatar, netid = peer_slot()
             return nick and nick ~= "" and avatar and level.object_by_id(avatar)
         end, 120, "the peer's avatar")
         local function say(key, value) players:SetPeerVarOf(nick, key, stamped(value)) end
@@ -138,9 +138,11 @@ return {
 
         local lines = log_lines(t)
         local mark  = last_index(lines, LOADING)
-        local ready = mark and first_after(lines, mark, CUT_END)
+        local ready = mark and first_after(lines, mark, "peer " .. netid .. CUT_END)
         if not ready then t.fail("no load marker or no line for the discard's end") end
         local dropped = tonumber(lines[ready]:match("(%d+) reports from the discarded timeline")) or 0
+        -- Stream samples are dropped uncounted, so nothing the peer sends by itself stands in for
+        -- one of the four, unless one of its periodic reports falls into the DETACH's latency.
         t.check(dropped >= 4, "the discard counted the four stale messages", dropped .. " dropped")
         t.check(count_between(lines, mark, ready, ACCEPTED) == 0, "the stale quest accept reached no handler")
         t.check(tm.task_info[TID] == nil, "the loaded world has no " .. TID .. " task")

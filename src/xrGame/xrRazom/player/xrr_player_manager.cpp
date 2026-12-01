@@ -239,11 +239,11 @@ bool XrrPlayerManager::discards_reports(u64 netid) const
     return info && info->discarding;
 }
 
-bool XrrPlayerManager::drop_report(u64 netid)
+bool XrrPlayerManager::drop_report(u64 netid, bool counted)
 {
     PeerInfo* info = find(netid);
     if (!info || !info->discarding) return false;
-    ++info->discard_dropped;
+    if (counted) ++info->discard_dropped;
     return true;
 }
 

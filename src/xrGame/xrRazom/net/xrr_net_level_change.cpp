@@ -855,6 +855,9 @@ void xrr_level_on_host_save_load(pcstr save_name)
             XrrWriter writer;
             writer.w_u8(1);  // reason: no peer data in loaded save
             xrr_send_to(*host, peer.netid, XrrMsgType::SESSION_RESET, writer.buf);
+            // It leaves on its own; what it sent before would land in the loaded world if its
+            // link outlasts the load.
+            host->net.get_player_manager()->begin_report_discard(peer.netid);
 
             Msg("[xrRazom] on_host_save_load: SESSION_RESET (no data) sent to '%s' (netid=%llu)",
                 nick.c_str(), peer.netid);

@@ -1138,6 +1138,22 @@ static void note_unknown_sender(XrrMsgType type)
     Msg("![xrRazom][RPC] %s (0x%02X) dropped: sender has no player record", xrr_msg_type_name(type_byte), type_byte);
 }
 
+// The peer's streams: the next sample supersedes a dropped one, so its loss is nothing to report.
+static bool is_stream_sample(XrrMsgType type)
+{
+    switch (type)
+    {
+    case XrrMsgType::PLAYER_STATE:
+    case XrrMsgType::VEHICLE_STATE:
+    case XrrMsgType::MOUNTED_GUN_STATE:
+    case XrrMsgType::PEER_DISGUISE_INPUT:
+    case XrrMsgType::DETECTOR_BEEP:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
 {
     if (type == XrrMsgType::HELLO) return;
@@ -1161,7 +1177,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         }
         // Sent from the world a host save load discarded; the CLIENT_READY for the loaded
         // world ends the discard.
-        if (type != XrrMsgType::CLIENT_READY && host->net.get_player_manager()->drop_report(netid))
+        if (type != XrrMsgType::CLIENT_READY
+            && host->net.get_player_manager()->drop_report(netid, !is_stream_sample(type)))
             return;
         XrrUp up{ *host, netid, sender, rd, raw, L };
         dispatch_up(type, up);
