@@ -879,7 +879,7 @@ struct XrrPhysImpulseWire
 };
 
 // Null when nothing was kicked.
-static CObject* apply_phys_impulse(XrrReader& rd, bool on_host, XrrPhysImpulseWire& kick)
+static CObject* apply_phys_impulse(XrrReader& rd, HSteamNetConnection sender, bool on_host, XrrPhysImpulseWire& kick)
 {
     if (!g_pGameLevel) return nullptr;
 
@@ -891,6 +891,9 @@ static CObject* apply_phys_impulse(XrrReader& rd, bool on_host, XrrPhysImpulseWi
     CPhysicsShellHolder* psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
     CPhysicsShell* shell = psh->PPhysicsShell();
     if (!shell) return nullptr;
+    // applyHit ignores BI_NONE itself.
+    if (kick.bone != BI_NONE && !xrr_bone_in_range(sender, shell->PKinematics(), kick.bone, "PHYS_IMPULSE"))
+        return nullptr;
 
     shell->applyHit(kick.pos, kick.dir, kick.impulse, kick.bone, ALife::eHitTypeStrike);
     return obj;
@@ -899,7 +902,7 @@ static CObject* apply_phys_impulse(XrrReader& rd, bool on_host, XrrPhysImpulseWi
 void xrr_handle_phys_impulse(XrrUp& up)
 {
     XrrPhysImpulseWire kick;
-    CObject* obj = apply_phys_impulse(up.rd, true, kick);
+    CObject* obj = apply_phys_impulse(up.rd, up.conn, true, kick);
     if (!obj) return;
 
     up.host.net.phys_broadcast().mark_interesting(obj->ID());
@@ -913,7 +916,7 @@ void xrr_handle_phys_impulse(XrrUp& up)
 void xrr_handle_phys_impulse(XrrDown& down)
 {
     XrrPhysImpulseWire kick;
-    CObject* obj = apply_phys_impulse(down.rd, false, kick);
+    CObject* obj = apply_phys_impulse(down.rd, down.conn, false, kick);
     if (!obj) return;
 
     down.peer.net.phys_broadcast().mark_interesting(obj->ID());

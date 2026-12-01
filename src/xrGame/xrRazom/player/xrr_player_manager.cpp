@@ -267,14 +267,29 @@ PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender)
     return host.net.peer_db().find(nick.c_str());
 }
 
+// Once per connection and key: a forged stream would otherwise log at its send rate.
+static bool first_refusal(HSteamNetConnection conn, const xr_string& key)
+{
+    static xr_set<std::pair<HSteamNetConnection, xr_string>> s_logged;
+    return s_logged.insert({ conn, key }).second;
+}
+
 bool xrr_sent_by(const XrrUp& up, u64 claimed, pcstr what)
 {
     if (up.sender == claimed) return true;
-    // Once per connection and message: a forged stream would otherwise log at its send rate.
-    static xr_set<std::pair<HSteamNetConnection, xr_string>> s_logged;
-    if (s_logged.insert({ up.conn, what }).second)
+    if (first_refusal(up.conn, what))
         Msg("![xrRazom] %s refused: names %llu, sent by %llu (logged once per connection)",
             what, claimed, up.sender);
+    return false;
+}
+
+bool xrr_bone_in_range(HSteamNetConnection conn, IKinematics* kinematics, u16 bone, pcstr what)
+{
+    if (!kinematics || bone < kinematics->LL_BoneCount()) return true;
+    // A key of its own, or a refused sender would hide the refused bone.
+    if (first_refusal(conn, xr_string(what) + " bone"))
+        Msg("![xrRazom] %s refused: element %u past the model's %u bones (logged once per connection)",
+            what, u32(bone), u32(kinematics->LL_BoneCount()));
     return false;
 }
 

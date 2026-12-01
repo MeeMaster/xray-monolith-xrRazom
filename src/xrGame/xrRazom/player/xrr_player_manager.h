@@ -7,6 +7,7 @@ struct PeerPlayerData;
 struct XrrHost;
 struct XrrUp;
 class XrrNetManager;
+class IKinematics;
 
 enum class XrrPeerStage : u8 { Joining, Ready, Live };
 
@@ -96,6 +97,10 @@ PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender);
 // A payload netid is only a claim: true when it names the sender's own. An up handler
 // that acts on a sender netid from its payload checks it here before relaying or applying.
 bool xrr_sent_by(const XrrUp& up, u64 claimed, pcstr what);
+
+// A wire bone the engine indexes kinematics' bone instances with, unchecked in a release
+// build: false, logged once per connection, past the model's bones. Null indexes nothing.
+bool xrr_bone_in_range(HSteamNetConnection conn, IKinematics* kinematics, u16 bone, pcstr what);
 
 // Host-only; nullptr elsewhere.
 PeerPlayerData* xrr_peer_data_for_proxy(u32 proxy_id);
