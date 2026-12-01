@@ -368,15 +368,15 @@ The barrier had one hole, and it was the stage, not the wire. It is closed (trac
 run by its scripted tests); the rule stays. `XrrPlayerManager::mark_live` moved a `Joining` peer to
 `LiveUnready`, which `is_live` counted as live. A `PEER_LIVE` reaches a `Joining` peer in two ways:
 
-- **Behind a redirect.** `handle_client_ready` answers a wrong-level `CLIENT_READY` with
-  `clear_ready` and a re-sent `LOAD_LEVEL`; the `PEER_LIVE` the peer sent for the wrong-level
-  world follows and opens the barrier the redirect had just armed. The redirected boot's
-  `CLIENT_READY` and `PEER_LIVE` are then still to come, so a host save load or transition can
-  cross them, which is how both gaps above become reachable.
+- **Behind a redirect.** Before this step `handle_client_ready` answered a wrong-level
+  `CLIENT_READY` with `clear_ready` and a re-sent `LOAD_LEVEL`; the `PEER_LIVE` the peer sent for
+  the wrong-level world followed and opened the barrier the redirect had just armed. The redirected
+  boot's `CLIENT_READY` and `PEER_LIVE` were then still to come, so a host save load or transition
+  could cross them, which is how both gaps above became reachable.
 - **Past a held `CLIENT_READY`.** `host_holds_client_ready` parks the `CLIENT_READY` while the
-  item m_data prime is pending, and `dispatch_typed` holds nothing else, so the peer's `PEER_LIVE`
-  is handled first and the barrier opens before the peer's avatar, lease and gear exist on the
-  host.
+  item m_data prime is pending, and before this step `dispatch_typed` held nothing else, so the
+  peer's `PEER_LIVE` was handled first and the barrier opened before the peer's avatar, lease and
+  gear existed on the host.
 
 An echoed number does not close the second, since both messages belong to the current world, and
 closes the first only if it counts per peer and per `LOAD_LEVEL`: a redirect re-sends `LOAD_LEVEL`
@@ -1479,7 +1479,9 @@ refactors that make those steps one-line changes, and each is listed under the s
    eye. Left open: a reload, an unload, an attach and a detach of an item whose drop is in
    flight, and the PeerDb row a sent drop leaves on the next level ([§8](#8-open-questions)).
 8. Track H, in its own order: the stale-request gate, the live mark, then the avatar's lag
-   field, which bumps the protocol; all three built, not run in-game †. Its step 3 is not planned.
+   field, which bumps the protocol. All three are built and none is run by eye †; the gate and
+   the live mark are run by scripted tests with host + one peer, and the lag value is not
+   observable. Its step 3 is not planned.
 
 Step 1 holds the defects a refusal turns into a loss (a refused put or sell destroys the item, a
 refused buy takes the money, a refused level request locks the other players for 15 s), but they
@@ -1823,7 +1825,8 @@ before and after; RPC-out per type and reliability otherwise unchanged.
 **H — World identity.** Needs B's built half only. Re-cut against the tree at protocol 158: the
 sender check, the routed drop and the item facts closed or moved most of what the first cut cited
 ([§6.1](#61-the-gaps-behind-each-track)). Four steps, independent of each other; the first two
-change no wire, and the third is recorded but not planned. Read in the tree, none run †. Already
+change no wire, and the third is recorded but not planned. Steps 1 and 2 are run by scripted tests
+with host + one peer, none by eye; step 4's lag value is not observable †. Already
 in the tree, outside these steps †: the host no longer serves a joiner from a world it is replacing.
 A `HELLO` is held while a host transition or a host save load is in flight (the
 `SaveLoading` phase of `XrrHostTransition`) or no level is live, and answered once the world is
@@ -1863,15 +1866,15 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    drained on the new level, ahead of the sender's `CLIENT_READY`, while that peer is `Joining`
    and has no avatar. Three cases, read in the tree, none run †, and none fixed: each needs a
    request sent in the last moments before a host level change.
-   - **A `DROP` intent** (`xrr_handle_player_item_drop`, `sync/xrr_possession.cpp`). Gear the
+   - **A `DROP` intent** (`xrr_handle_player_item_drop`, `net/xrr_rpc_player_sync.cpp`). Gear the
      old avatar held has no entity after the reload and its id is re-reserved, so
      `host_promote_leased_id` refuses and `xrr_restate_item_to_sender` answers `ITEM_MOVE` to
      the sender: the drop is undone. A leased id never promoted is spawned at the dropper's
-     old-level position and the peer's copy is retired, which is where the drop happened. The
-     item is lost (`ITEM_REMOVE` `RETIRE`) only at an id that is not reserved when the drain
-     runs: a bolt after a cross-level move (`bolts_await_report`), the id generator at its
-     floor, or a held item with neither a PeerDb row nor a lease (not established whether
-     that can exist).
+     old-level position and the peer's copy is retired, which is where the drop happened; so is
+     a free, unleased id the dropper has a PeerDb row for, which the promotion adopts. The
+     item is lost (`ITEM_REMOVE` `RETIRE`) only when another entity or lease holds the id, the
+     id generator is at its floor, or the id has neither a PeerDb row nor a lease (not
+     established whether that can exist).
    - **An info portion.** No caller reaches `handle_info_portion_payload` with no host actor.
      The window that exists is the frame or frames after `change_level`'s autosave, where the
      old actor still pumps `dispatch_pending_join`: a portion given or disabled then is applied
@@ -1916,8 +1919,8 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    duplicate now always finds its peer `Joining`. `fire_peer_new_character` also requires the avatar
    online, because a `PEER_LIVE` replayed in the frame of its `CLIENT_READY` finds it spawned but not
    yet online; the starter items then wait for the next world entry, as they did when the
-   `PEER_LIVE` beat the avatar. Accepted limit: a redirected peer whose own `ChangeLevel` is refused
-   (`handle_load_level`'s rollback) sends no new `CLIENT_READY` or `PEER_LIVE`, so the barrier stays
+   `PEER_LIVE` beat the avatar. Accepted limit: a redirected peer whose own `ChangeLevel` raises a
+   Lua error (`handle_load_level`'s rollback; an engine-side refusal is not detected) sends no new `CLIENT_READY` or `PEER_LIVE`, so the barrier stays
    closed until it leaves, where its old `PEER_LIVE` used to open it. Tests:
    `peer_live_held_with_ready.lua` and `redirect_keeps_barrier.lua`, both run with host + one
    peer; the redirect test drops the `PEER_LIVE` on the hold's replay path only, and was not run
@@ -2205,7 +2208,7 @@ save, load or level request.
 - **A per-id generation counter.** Deferred in semantics §4.5; no known gap needs one.
 - **The echoed world number** (E5's first form). The in-flight barrier already keeps a stale
   `CLIENT_READY` or `PEER_LIVE` from arriving, and its one hole, `LiveUnready`, is closed (track H
-  step 2, not run in-game †). A number bumped
+  step 2, run by its scripted tests, not by eye †). A number bumped
   per host world passes the stale `PEER_LIVE` of a redirect, and no number separates a `PEER_LIVE`
   from its own held `CLIENT_READY`.
 - **A section crc on all seven bare-id facts** (E5). On `ITEM_REMOVE` `RETIRE` it defeats the

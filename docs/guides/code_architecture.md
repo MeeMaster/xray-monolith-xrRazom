@@ -588,8 +588,8 @@ malformed if the handler read past its end. `dispatch_typed` skips HELLO, then r
 2. **That role's gates**, before the chain.
    - Host, `CLIENT_READY` (`host_holds_client_ready`): the report-discard test
      (`host_client_ready_passes_discard`) drops one from a peer whose reports are being discarded after a
-     save load unless it names the loaded level or `fake_start`; the host then defers it while settling or
-     before the m_data prime.
+     save load unless it names the loaded level or `fake_start`; the host then defers it behind the
+     test hold (`-xrr_test` only) or until the m_data prime is done †.
    - Host, `PEER_LIVE` whose sender has a `CLIENT_READY` deferred
      (`XrrHostTransition::holds_client_ready_from`): held behind it in the same list and replayed after
      it. This runs before the discard drop below, because the held `CLIENT_READY` may be the one that

@@ -543,7 +543,7 @@ until the redirected world's `CLIENT_READY` and `PEER_LIVE` (`tests/redirect_kee
 the hold's replay path; a `PEER_LIVE` that follows an unheld redirect on its own is not run †). While
 a host
 save load's DETACH is outstanding for the peer, a `CLIENT_READY` from another level is stale and is
-dropped instead (`client_ready_passes_discard`, `net/xrr_net_rpc.cpp`); one from `fake_start` still
+dropped instead (`host_client_ready_passes_discard`, `net/xrr_net_rpc.cpp`); one from `fake_start` still
 redirects †. Two `fake_start` landings feed it:
 - Connected: `on_local_actor_net_spawned` (`net/xrr_net_send_level.cpp`) normally suppresses
   `CLIENT_READY` while a join is pending, but sends it when the actor spawned on `fake_start` with a
@@ -678,7 +678,9 @@ every host load:
    is run by `stale_requests_after_save_load.lua` (host + one peer), not by eye †;
    `save_load_discards_items.lua` covers the item intents and `PLAYER_INVENTORY`. The loaded
    world's own messages come after the `CLIENT_READY`, which the peer sends at its actor's
-   `net_Spawn`, ahead of the actor's items and of its `PEER_LIVE`. The host's join pump keeps that
+   `net_Spawn`, ahead of the actor's items and of its `PEER_LIVE`. What the peer's scripts send from
+   `on_game_load` is not one of them: it fires inside that `net_Spawn`, ahead of the `CLIENT_READY`,
+   so after a host save load those sends are dropped † (send from `actor_on_first_update`). The host's join pump keeps that
    peer's join-flow messages in wire order behind the `CLIENT_READY` (`keeps_wire_order`;
    `tools/xrr_test/tests/save_load_cut.lua`).
 5. After the host's own a-life load, `xrr_level_flush_save_load_notify` sends each peer's
@@ -1216,7 +1218,7 @@ left out.
 | `actor spawned on fake_start with pending join to '…' — override failed, sending CLIENT_READY for redirect` | peer | The relocation failed; the redirect will heal it |
 | `on_host_save_load: detach LOAD_LEVEL sent to '…'` / `SESSION_RESET (no data) sent to '…'` | host | How each peer was treated at a host load |
 | `transition blocked` / `save load blocked` / `PEER_LEVEL_REQUEST: transition blocked — waiting for '…' to finish loading` | host | The loading-peer barrier held, and which gate |
-| `HOST: peer … is live` / `PEER_LIVE from peer … held behind its CLIENT_READY` / `PEER_LIVE from peer … dropped — not ready in this world` | host | The peer joined the barrier's count, waits behind its held ready, or reported a world it is not counted in |
+| `HOST: peer … is live` / `PEER_LIVE from peer … held behind its CLIENT_READY` / `PEER_LIVE from peer … dropped — not ready in this world` | host | The peer left the barrier's count (transitions and save loads no longer wait on it), waits behind its held ready, or reported a world it is not ready in |
 | `PEER_QUICKSAVE_REQUEST refused by host save gate` | host | The host's own save chain vetoed a peer's save |
 | `[possess] gear ids re-taken at disconnect` / `after load` | host | Gear ids stayed reserved |
 | `[idspace] lease grant: id N already taken locally — dropped` | peer | A lease id collided; about the lease |
@@ -1424,7 +1426,7 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   first frees the peer's lease (`host_free_lease`). After a world swap that is unsafe: the peer's
   cross-level transition keeps its old world, with entities at the freed ids. Inferred, not
   established, which paths still reach it after a swap: a `CLIENT_READY` from a `fake_start` landing,
-  which `client_ready_passes_discard` lets through during a save load's `DETACH`, and a peer whose
+  which `host_client_ready_passes_discard` lets through during a save load's `DETACH`, and a peer whose
   redirected or cross-level boot lands on another level than the host's.
 - † **`-keep_lua` on the host leaves `SaveLoading` set after a same-level load.** A same-level load
   rebuilds the Lua VM (`restart_all` → `script_engine().init()`, `alife_simulator.cpp`) unless the launch

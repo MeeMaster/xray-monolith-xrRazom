@@ -719,7 +719,7 @@ replacing the `m_ready_peers` and `m_live_peers` sets: ready is `Ready` or `Live
 fourth stage, `LiveUnready` (a `PEER_LIVE` handled while that peer's `CLIENT_READY` was held), was
 removed by track H step 2 of [xrr_network_architecture.md](xrr_network_architecture.md#6-migration):
 such a `PEER_LIVE` is now held behind its `CLIENT_READY`, and one from any other `Joining` peer is
-dropped †. A redirect leaves the peer `Joining`, where its `CLIENT_READY` found it. The world
+dropped (run by `peer_live_held_with_ready.lua` and `redirect_keeps_barrier.lua`, host + one peer, not by eye †). A redirect leaves the peer `Joining`, where its `CLIENT_READY` found it. The world
 subscription and the report discard become fields of `PeerInfo` beside the stage, because each
 deliberately crosses the ready reset.
 
@@ -739,8 +739,8 @@ narrowly:
   trigger is a Lua error inside `ChangeLevel`, which nothing is known to raise;
 - one logged transition line replaces reading ten flags out of a log.
 
-It does not fix defect 4 (the boot latch is outside any phase) or the host's live-without-ready
-state, which goes only if `PEER_LIVE` is made to require `Ready`, a behaviour decision.
+It does not fix defect 4 (the boot latch is outside any phase). The host's live-without-ready
+state is gone: `PEER_LIVE` requires `Ready` (§ open item 7).
 
 Enforced by: `enter` is the only writer; the edge table is data.
 
@@ -1501,6 +1501,7 @@ conventions.
 6. **The helicopter gates** (§4.1): unify with the creatures' object lifetime, or leave.
 7. **`PEER_LIVE` before `CLIENT_READY`** (the host's live-without-ready state): decided, require
    `Ready`; built as track H step 2 of [xrr_network_architecture.md](xrr_network_architecture.md#6-migration),
-   not run in-game †.
+   run by `peer_live_held_with_ready.lua` and `redirect_keeps_barrier.lua` (host + one peer), not
+   by eye †.
 8. **Where the suspected defects of §1.4 are tracked** until T0 fixes them:
    [code_issues_to_revalidate.md](../../plans/code_issues_to_revalidate.md) is the existing home.

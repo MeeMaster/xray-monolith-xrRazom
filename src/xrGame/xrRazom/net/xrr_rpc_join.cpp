@@ -1185,8 +1185,8 @@ static void handle_client_ready(XrrUp& up)
     lua_pushboolean(L, first_ready ? 1 : 0);
     xrr_lua_call_safe(L, "OnClientReady", 3);
 
-    // Queued: the avatar spawned above only goes online later this frame, so
-    // net_Find is still null here.
+    // Queued: the avatar spawned above is online no earlier than the next frame, when
+    // CLevel::OnFrame takes its spawn event, so net_Find is still null here.
     if (pd)
     {
         const u16 avatar_id = mgr->dummies().avatar_id(snetid);
@@ -1295,8 +1295,8 @@ void xrr_join_notify_transition_cancel(XrrHost& host)
     xrr_send(host, XrrMsgType::TRANSITION_PENDING, writer.buf);
 }
 
-// A peer whose CLIENT_READY was redirected, or never handled, reports a world the
-// host is not counting it in.
+// A peer whose CLIENT_READY was redirected, or never handled, reports another world: it stays
+// not live, so the in-flight barrier keeps counting it.
 static void handle_peer_live(XrrUp& up)
 {
     XrrPlayerManager* const players = up.host.net.get_player_manager();

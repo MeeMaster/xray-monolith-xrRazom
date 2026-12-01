@@ -80,9 +80,9 @@ This is the ["two sources of truth for one engine concept"](../../../CONTRIBUTIN
 | Shape | Mechanism in the tree | Gaps it explains |
 |---|---|---|
 | No request/result contract | Most refusals are a host log line. Peers wait forever (MAP_MARK, TIME_ADVANCE, ALIFE_TELEPORT, LEVEL_REQUEST, GIVE) or have already applied the change and are never told (MINE_PLANT, QUEST_ACCEPT, STASH_DEPLOY). Timeouts are 5 s, 12 s, 300 s, or none. | Silent save, load and use refusals; gifts; a level request that leaves the other players faded. Which refusals an unmodified client can reach is in [architecture §6.2](xrr_network_architecture.md#62-how-real-the-refusals-are): the map mark, time advance, mine and stash refusals are defensive only, and the companion take is rare |
-| No lifetime tag, no world epoch | `ITEM_MOVE/REMOVE/STATE`, `NPC_DIED`, `ENTITY_RELEASED/OFFLINE` and `CORPSE_DRAG` carry a bare id. `s_world_gen` (`core/xrr_id_space.cpp`) never goes on the wire. `CLIENT_READY` compares level names. | `ITEM_MOVE` on a recycled id; a stale `PEER_LIVE` re-marking a peer live †; a same-level save load passing `CLIENT_READY` †. (`DROP` re-creating an item is closed by the host's own check, with two early returns left.) |
+| No lifetime tag, no world epoch | `ITEM_MOVE/REMOVE/STATE`, `NPC_DIED`, `ENTITY_RELEASED/OFFLINE` and `CORPSE_DRAG` carry a bare id. `s_world_gen` (`core/xrr_id_space.cpp`) never goes on the wire. `CLIENT_READY` compares level names. | `ITEM_MOVE` on a recycled id; a stale `PEER_LIVE` re-marking a peer live (closed by the live mark, track H step 2, run by its scripted tests; not by eye †); a same-level save load passing `CLIENT_READY` † (not reachable while the in-flight barrier holds, architecture doc E5). (`DROP` re-creating an item is closed by the host's own check, with two early returns left.) |
 | Delivery class undeclared | Transitions ride unreliable delta bits that are marked sent on send and left out of the heartbeat (NPC weapon state and invulnerability; aim is in the heartbeat). Reliable BEGIN edges are found only when the NPC is extracted (at most `XRR_EXTRACT_CEIL` per tick, latest first). One fact can travel two paths with no ordering between them (heli dead bit vs `HELI_LIFECYCLE`). Pollers move their baseline whatever the send's result. | NPC weapon state or invulnerability lost with one packet (a reload only when it starts and ends inside one heartbeat interval); short monster actions losing BEGIN; heli explode vs death; last report window lost on a drop |
-| Routing undeclared | Each up handler that relays chooses its primitive, reach and reliability. | `PLAYER_CHAT` and thirteen more types sent at two reaches; relayed state under-reporting its lag. (`PLAYER_DIED` relayed unreliably is fixed, §3.) |
+| Routing undeclared | Each up handler that relays chooses its primitive, reach and reliability. | `PLAYER_CHAT` and thirteen more types sent at two reaches; a relayed avatar under-reporting its lag (closed by `PLAYER_STATE`'s upstream lag field, track H step 4, built, not run in-game †). (`PLAYER_DIED` relayed unreliably is fixed, §3.) |
 | Sender identity unvalidated | The gift (`host_give_item`), `PEER_NPC_KILLED`, `PEER_CHARACTER_SELECT` and twelve more handlers act on a netid from the payload; `MONEY_TRANSFER` and `PEER_ACTOR_HIT` only relay or log it. | A wrong-attribution class one bug away from use; an unmodified client always writes its own netid |
 
 ## 3. Stage 0: defects to fix before any design
@@ -238,8 +238,9 @@ rejected. The host stamps a `u16` world epoch into `LOAD_LEVEL` /
 `PEER_LIVE`, and the host drops a mismatch.
 
 Host → peer already has the arrival watermark (`xrr_msg_queue_drop_preceding`). Peer → host is where
-a stale message is acted on today. This closes the stale-`PEER_LIVE` gap and the same-level
-save-load pass through `CLIENT_READY`.
+a stale message is acted on today. As first written this closed the stale-`PEER_LIVE` gap and
+the same-level save-load pass through `CLIENT_READY`; the echo is withdrawn (see the status block
+above), and the live mark does that instead.
 
 ### 4.6 Relay frame (protocol bump, last)
 
@@ -248,7 +249,8 @@ is the hop's queue time plus the measured owner → host lag.
 
 **What it fixes:**
 - The receiver gets the true origin without trusting the payload.
-- The avatar's lag stops undercounting with three or more players.
+- The avatar's lag stops undercounting with three or more players (built as one `u16` field on
+  `PLAYER_STATE`, not as this frame).
 - The vehicle stamp rebase and the grenade id patch become uses of the frame instead of hand
   edits.
 

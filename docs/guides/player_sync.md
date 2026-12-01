@@ -607,7 +607,7 @@ whose forward failed, so that drift is still owed (`host_store_peer_progress`) �
 
 **`CLIENT_READY`'s rank and reputation seed only a new character's record.** `handle_client_ready`
 (`net/xrr_rpc_join.cpp`) takes them, when non-zero, only while `PeerPlayerData::fresh_character` is
-set (from character select until the first `PEER_LIVE` with an avatar) or for a record with no
+set (from character select until the first `PEER_LIVE` that finds the avatar online) or for a record with no
 character yet; that is how a first join's record gets the chosen character's starting values †.
 Every other `CLIENT_READY` comes from a fresh actor at its defaults (a rejoin, a save load, a menu
 reconnect) or from a ChangeLevel, whose last window the level-change `PEER_PROGRESS` flush already
@@ -1305,6 +1305,10 @@ Behaviour:
   from lag only; it should add the time since the previous packet.
 - **A relayed sample's lag is built, not run in-game †.** With three or more players the upstream lag
   field carries the owner → host leg; no run has read the step count a third player gets.
+- **The starter items can fire before the avatar's gear is materialised †.** `xrr_on_peer_new_character`
+  runs at the first `PEER_LIVE` that finds the avatar online (`fire_peer_new_character`), which does
+  not wait for the peer's gear. A grant postponed because the avatar was not online yet is lost on a
+  host save load: `fresh_character` is never saved.
 - **A start from standing slides a little.** An immediate send on the `mcAnyMove` edge would remove it.
 - **An edge can reach the avatar before the equip that gives it the weapon.** `PLAYER_EQUIPPED` is a
   250 ms poll; edges go at once. It converges on the next equip.
