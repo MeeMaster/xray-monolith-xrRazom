@@ -193,13 +193,18 @@ stays in `seqFrame`, and `CLevel::OnFrame` pumps on its paused frames, so the fi
 and `xrr_net_unpause_for_multiplayer` releases that pause †. The menu-time pump
 (`xrr_menu_tick()` from `CMainMenu::OnFrame`, [networking.md](networking.md#the-inbound-queue-and-the-dispatch-pumps))
 keys on `IsActive()`, which stays true behind Options, MCM and the faction screen, so a sub-dialog
-does not stall it.
+does not stall it. The menu is in `seqFrame` behind the level whether active or not, so in a frame
+`CLevel::OnFrame` ran the frame guard makes the menu's call a no-op; behind the solo ESC menu, where
+the level is out of `seqFrame`, it is the pump †.
 
 **Vanilla: a save from the menu re-registers the level for one frame.** `CMainMenu::Screenshot`
 (`SM_FOR_GAMESAVE`) adds `g_pGameLevel` back to `seqFrame` / `seqRender`, which `Activate` removed, so the
 thumbnail renders; `CMainMenu::OnFrame` removes it again after `Render->Screenshot`. `CRegistrator::Add`
 does not dedupe, so the add must be skipped while `Activate` left the level registered.
 In a session `Activate` leaves the level in `seqFrame` only, so just that add and remove are skipped.
+In solo an add made inside `seqFrame.Process` is appended behind the menu, so on that frame the menu's
+pump runs first and `CLevel::OnFrame`'s is the frame guard's no-op; one made outside it is sorted
+ahead, and the menu's is the no-op. With no session there is no role to tick either way †.
 
 ## Map spots
 

@@ -153,14 +153,16 @@ bool xrr_world_ready()
 
 void xrr_tick()
 {
-    if (XrrNetManager* mgr = XrrNetManager::get())
-        mgr->tick();
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (lua_State* L = mgr ? mgr->lua_state() : nullptr)
+        mgr->update(L, true);
 }
 
 void xrr_menu_tick()
 {
-    if (XrrNetManager* mgr = XrrNetManager::get())
-        mgr->tick();
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (lua_State* L = mgr ? mgr->lua_state() : nullptr)
+        mgr->update(L, false);
 }
 
 void xrr_on_local_actor_net_spawned()
@@ -561,9 +563,10 @@ bool XrrNetManager::send_peer_goodwill(u8 community, u8 kind, s32 value)
     return true;
 }
 
-void XrrNetManager::update(lua_State* L)
+void XrrNetManager::update(lua_State* L, bool level_frame)
 {
-    // CLevel::OnFrame and the menu each tick through here; only the first call per frame runs.
+    // CLevel::OnFrame runs ahead of CMainMenu::OnFrame in seqFrame, so the menu's call
+    // serves only the frames no level is framed in.
     if (m_last_update_frame == Device.dwFrame)
         return;
     m_last_update_frame = Device.dwFrame;
@@ -572,21 +575,36 @@ void XrrNetManager::update(lua_State* L)
 
     xrr_probe_frame();
 
+    if (service_session(L))
+        tick_world(L, level_frame);
+}
+
+// update()'s steps
+
+bool XrrNetManager::service_session(lua_State* L)
+{
     sync_lua_session_flags();
 
     if (!service_session_lifecycle(L))
-        return;
+        return false;
 
     xrr_probe_zone_begin(XPZ_DISPATCH);
     pull_inbound_messages();
     m_rpc.dispatch_pending_join(L);
     xrr_probe_zone_end(XPZ_DISPATCH);
+    return true;
+}
 
-    maybe_host_auto_start(L);
+void XrrNetManager::tick_world(lua_State* L, bool level_frame)
+{
+    // Not from the menu: behind the solo ESC menu the level is unframed, and a session entered
+    // there would leave it so, since CMainMenu::Activate(false) re-adds it only with none.
+    if (level_frame)
+        maybe_host_auto_start(L);
 
     // A first update late in a world LOAD_LEVEL is leaving raises m_game_loaded
     // again, and it stays up until that teardown's end_objects.
-    const bool live = m_game_loaded && xrr_world_ready();
+    const bool live = level_frame && m_game_loaded && xrr_world_ready();
     if (live)
         check_coop_boot_landing(L);
 
@@ -595,8 +613,6 @@ void XrrNetManager::update(lua_State* L)
     else if (XrrPeer* peer = xrr_peer())
         tick_peer(*peer, L, live);
 }
-
-// update()'s steps
 
 void XrrNetManager::tick_host(XrrHost& host, lua_State* L, bool live)
 {
@@ -1157,8 +1173,11 @@ void XrrNetManager::sync_lua_session_flags(bool force)
 
 void XrrNetManager::tick()
 {
+    // Called from a world ahead of CLevel::OnFrame, it would spend the frame's update
+    // with no live world tick.
+    if (g_pGameLevel && g_pGameLevel->bReady) return;
     lua_State* L = lua_state();
-    if (L) update(L);
+    if (L) update(L, false);
 }
 
 void XrrNetManager::pump_join_flow(lua_State* L)

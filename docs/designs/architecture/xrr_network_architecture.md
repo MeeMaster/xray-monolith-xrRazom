@@ -1484,7 +1484,8 @@ refactors that make those steps one-line changes, and each is listed under the s
    observable. Its step 3 is not planned.
 9. Track I: the pump leaves `CActor::UpdateCL`. Planned from a read of the tree at protocol 159.
    Three commits: the move, the re-cut of `m_game_loaded`, then session service apart from the
-   world tick. The first two are built, not run in-game †; the third is not built.
+   world tick. All three are built, none is run in-game †; the third took the fallback shape (two
+   named halves, one per-frame call from the level or the menu) and closes the solo-ESC-menu join gap.
 
 Step 1 holds the defects a refusal turns into a loss (a refused put or sell destroys the item, a
 refused buy takes the money, a refused level request locks the other players for 15 s), but they
@@ -2120,6 +2121,63 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    handlers behind `CLIENT_READY` create objects). If it may not, session service is called
    first thing by the world tick's seat in a level and by the menu otherwise, and the step only
    names the two halves.
+
+   Built, not run in-game †, in the fallback shape. The reads:
+   - **The seat.** `CMainMenu` registers in `seqFrame` in its constructor (from
+     `CGamePersistent::OnAppStart`) and leaves only in its destructor, active or not, at
+     `REG_PRIORITY_LOW - 1000`; `CRegistrator::Process` runs descending priority, so it runs on
+     every frame, paused ones and the solo ESC menu's included, but behind the level
+     (`REG_PRIORITY_NORMAL`). `IGame_Persistent` registers at `REG_PRIORITY_HIGH + 1` for the
+     process's life, ahead of the level; `CGamePersistent::OnFrame`'s `!g_pGameLevel` and `bReady`
+     returns come before its scheduler call, so a seat valid with no level sits ahead of the
+     binder's first update as well as `ClientReceive`. No always-present seat sits where the pump
+     does today.
+   - **The code contradicts "the world tick means something only in a ready level", and that
+     decides the shape.** With `live` false, `tick_peer` still runs `shroud_reconcile`,
+     `XrrPdaSync::update`, `XrrSquadSync::peer_update`, the connection-health clear and the stats,
+     and `tick_host` the peer-view clear, `XrrSquadSync::host_update`, the health clear, the stats
+     and the `m_had_peers` edge. A peer at the menu during a join runs them; one seat for session
+     service alone would still leave the menu calling the role lists.
+   - **Ahead of `ClientReceive`: not established, not taken.** Only `handle_load_level` and the
+     `WORLD_CREATE` handler were read, not the other eleven join-flow types on both roles.
+     `handle_load_level` branches on `is_game_loaded()`, which the seat would read ahead of the
+     binder's first update; `peer_defers_boot_msg` holds a `LOAD_LEVEL` through a boot, so the
+     window where that matters was not pinned. `CLIENT_READY` is not join-flow (`jf=0`): the object
+     creation behind it stays in `tick_host`'s live branch at any seat. **Behind the world tick
+     (the menu as the one seat): not taken.** The join-flow pass at the end of a frame still
+     precedes the next frame's `dispatch_pending` with the watermark moved, but every pull would
+     trail by up to a frame and the in-frame order would reverse.
+
+   As built: `update(L, level_frame)` is the frame guard and `xrr_probe_frame`, then
+   `service_session` (`sync_lua_session_flags`, `service_session_lifecycle`, the pull, the
+   join-flow dispatch; false skips the rest), then `tick_world` (`maybe_host_auto_start` on a level
+   frame only, `live = level_frame && m_game_loaded && xrr_world_ready()`,
+   `check_coop_boot_landing` when live, the role list). `xrr_tick` passes true; `xrr_menu_tick` and
+   the Lua `Update` export (`tick()`) pass false, and `tick()` returns while a level is ready, where
+   a call ahead of `CLevel::OnFrame` would spend the frame's update with no live tick. `CMainMenu::OnFrame` drops the level-ready test
+   and keeps `IsActive()`: behind the level in `seqFrame`, its call is the guard's no-op in any
+   frame `CLevel::OnFrame` ran, so the hand-kept condition goes and the solo ESC menu, whose level
+   `Activate` takes out of `seqFrame`, is pumped. `maybe_host_auto_start` moves to the world side
+   because a session entered into an unframed level stays unframed (`Activate(false)` re-adds it
+   only with no session); the pause test already kept it from firing there. `IsActive()` stays so
+   a cold-start `+connect` is not served during the startup intro, before `main_menu on`.
+
+   | Mode | First seat in the frame | Runs |
+   | --- | --- | --- |
+   | Main menu, no level | `CMainMenu::OnFrame` | session service, role list not live |
+   | Level ready, session or solo | `CLevel::OnFrame` | session service, world tick; the menu's call (if active) is the guard's no-op |
+   | In-session ESC menu (level stays in `seqFrame`), paused or not | `CLevel::OnFrame` | as above |
+   | Solo ESC menu (level out of `seqFrame`) | `CMainMenu::OnFrame` | session service (the Steam join is read and refused), world tick not live, no role, no auto-start |
+   | Paused frame without the menu (pause key, dialog) | `CLevel::OnFrame` | as in a level |
+   | Loading event queued | none | `on_idle` runs no `seqFrame`; the boot pumps stay |
+   | `CLevel::remove_objects` passes | none | `Objects.Update` only, no `CLevel::OnFrame` |
+   | Solo thumbnail frame (level added for one frame) | the menu if the add landed inside `Process` (appended behind it), else the level | one `update`; with no session no role either way |
+   | Level registered twice (a session that ended behind an in-session ESC menu, then the close) | `CLevel::OnFrame` | one `update`; the second call is the guard's no-op |
+
+   Before and after at the menu: the same calls. The menu ran `update` with `live` false (no
+   ready level, so `xrr_world_ready` was false) and still does; `maybe_host_auto_start` returned
+   there on `xrr_world_ready` and is now not called. New: the solo ESC menu runs session service
+   each frame, where nothing ran.
 
    Not in this track: moving the pump ahead of the `m_bNeed_CrPr` test, where vanilla's
    `M_CL_UPDATE` import sits. It would give an avatar its correction a frame sooner, and it changes

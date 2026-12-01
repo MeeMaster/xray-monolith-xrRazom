@@ -21,7 +21,8 @@ pcstr xrr_mod_version();
 // From CLevel::OnFrame, paused frames included.
 void xrr_tick();
 
-// From CMainMenu::OnFrame while no level is ready; must not depend on Lua.
+// From CMainMenu::OnFrame while the menu is active. It runs behind CLevel::OnFrame in
+// seqFrame, so it pumps only a frame whose level is absent or unframed (the solo ESC menu).
 void xrr_menu_tick();
 
 // Local player actor only.

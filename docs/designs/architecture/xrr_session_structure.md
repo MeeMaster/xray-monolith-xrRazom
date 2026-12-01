@@ -185,9 +185,10 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     A["CLevel::OnFrame"] --> B["xrr_tick: manager exists"]
-    B --> C["update(): no session test"]
-    C --> D["service_session_lifecycle, pull_inbound_messages,<br/>dispatch_pending_join, shroud_reconcile, maybe_host_auto_start"]
-    D --> E{"m_game_loaded && xrr_world_ready()"}
+    B --> C["update(L, true): no session test<br/>(the solo ESC menu: xrr_menu_tick, update(L, false))"]
+    C --> D["service_session: service_session_lifecycle,<br/>pull_inbound_messages, dispatch_pending_join"]
+    D --> D2["tick_world: maybe_host_auto_start"]
+    D2 --> E{"level frame && m_game_loaded && xrr_world_ready()"}
     E -->|"true in solo"| F["3 replay steps, restore tick, PEER_LIVE test,<br/>dispatch_pending, 6 mirror drains, vehicle, mounted gun"]
     F --> G["run_frame_polls: 30 module ticks,<br/>each returns on its own guard"]
     G --> H["6 role steps, PDA, squad, connection health"]
@@ -614,8 +615,9 @@ cannot †:
   work) and from main-menu UI handlers through the `EndSession` bind (`xrr_menu.script`,
   `xrr_ui_peer_faction.script`). Everything else asks with `request_session_reset()`, which waits
   for the next `update()`.
-- A session starts from the prologue of `update()` (`maybe_host_auto_start`, the Steam join) or
-  from the menu's connect binds; no context is held there.
+- A session starts from `update()` ahead of any role work (the Steam join in `service_session`,
+  `maybe_host_auto_start` at the top of `tick_world`) or from the menu's connect binds; no context
+  is held there.
 
 So no hook, tick, handler or in-game bind ends a session under a caller that holds a context. The
 invariant is to be checked on `end_session`: the tick lists and `dispatch_one` count their depth,

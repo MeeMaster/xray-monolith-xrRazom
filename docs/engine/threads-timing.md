@@ -217,7 +217,9 @@ The network threads (the link's poll thread and the transport pump) are in
 
 **xrRazom: the dispatch pump and every handler run on the main thread.** `xrr_tick` is called once per
 frame from `CLevel::OnFrame` (`Level.cpp`), paused frames included, ahead of `Objects.Update`, inside
-`FrameMove`, and drives `XrrNetManager::update`, the inbound dispatch and the per-frame ticks †. None of it is reachable from `Sheduler.UpdateDeferred` or a `seq*MT`
+`FrameMove`, and drives `XrrNetManager::update`, the inbound dispatch and the per-frame ticks †. In a
+frame with no level framed (the main menu, the solo ESC menu) `xrr_menu_tick` from
+`CMainMenu::OnFrame`, also inside `FrameMove`, drives the same `update` with no live world †. None of it is reachable from `Sheduler.UpdateDeferred` or a `seq*MT`
 callback. Also on the main thread inside `FrameMove`: client spawn and destroy, `UpdateCL` (including
 `AlwaysTheCrow` and `xrr_peer_wants_crow_id`), hits (they arrive as `GE_HIT` events or from
 `CBulletManager::CommitEvents`), input, UI, load and save. The actor and every avatar tick in the

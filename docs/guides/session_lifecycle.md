@@ -148,7 +148,9 @@ Steam join (overlay Join Game or a cold-start `+connect`) ahead of its "session 
 a host or peer in its world is told too. While `g_pGameLevel` holds any level, `fake_start` and a
 load screen included, it logs `<route> refused: a world is loaded`, opens no link and fires
 `OnJoinRefusedInWorld` (`xrr_net_client.script`), whose news tip `st_xrr_join_needs_main_menu` tells
-the player to quit to the main menu and join from there (`tests/join_refused_in_world.lua` †). An existing
+the player to quit to the main menu and join from there (`tests/join_refused_in_world.lua` †). Behind
+the solo ESC menu, which takes the level out of `seqFrame`, the menu's pump reads the Steam join, so
+the refusal comes while the menu is open, not once it closes †. An existing
 session's moves never join: the fresh rejoin and the DETACH rebuild keep the link, and the auto-rejoin
 and the test runner's reconnect run at the menu.
 
@@ -1416,10 +1418,6 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 **Defects and risks**
 - **A join refused on a load screen shows nothing.** `xrr_join_refused_in_world` runs while the level is
   not ready too, but `OnJoinRefusedInWorld` has no `db.actor` to tip, so only the log line records it.
-- † **A Steam join waits behind a solo ESC menu.** With a ready level, `CMainMenu::OnFrame` skips
-  `xrr_menu_tick`, so the latched `take_steam_join` is read only by the `update()` from
-  `CLevel::OnFrame`. That runs on paused frames, but with no session `CMainMenu::Activate` removes the
-  level from `seqFrame`, so the refusal and its tip come once the menu closes.
 - **`register_player_dummy` is not idempotent** on rejoin or respawn.
 - † **A connect that starts during a long host load can time out.** The host accepts connections on its
   main thread, so a connect begun while the host is on a load screen can hit the transport's

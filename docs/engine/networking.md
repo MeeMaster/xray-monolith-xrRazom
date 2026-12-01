@@ -80,13 +80,24 @@ Rules that follow:
   converted by `transport_recv_ms`), and `seq`, its 1-based arrival order.
 - On the peer the pull loops until the socket is empty, so join messages never wait behind a backlog.
 
-**xrRazom: who pulls depends on where the peer is.** There is one pump per situation:
-1. **Main menu:** `CMainMenu::OnFrame` (`MainMenu.cpp`) calls `xrr_menu_tick` while the menu is active
-   and no level is ready. That reaches `XrrNetManager::update` through `tick()`.
-2. **In game:** `CLevel::OnFrame` (`Level.cpp`) calls `xrr_tick` once per frame, paused frames
+**xrRazom: who pulls depends on where the peer is.** `XrrNetManager::update` has two halves:
+`service_session` (the lifecycle drains, the Steam join, the pull and the join-flow dispatch), which
+needs no world, then `tick_world` (the host auto-start, `game_live`, and `tick_host` / `tick_peer`).
+It runs only for the first call of a frame (`m_last_update_frame`), from one of two seats:
+1. **In game:** `CLevel::OnFrame` (`Level.cpp`) calls `xrr_tick` once per frame, paused frames
    included, behind `ClientReceive`, `ProcessGameEvents` and the spawn-event block and ahead of the
-   object update (`inherited::OnFrame`). `update` runs only for the first call of a frame
-   (`m_last_update_frame`) †.
+   object update (`inherited::OnFrame`) †.
+2. **Main menu:** `CMainMenu::OnFrame` (`MainMenu.cpp`) calls `xrr_menu_tick` while the menu is active.
+   The menu is registered in `seqFrame` from `OnAppStart` to `OnAppEnd` at `REG_PRIORITY_LOW - 1000`,
+   behind the level's `REG_PRIORITY_NORMAL`, so a frame `CLevel::OnFrame` already pumped makes it a
+   no-op. It pumps with no level, a level not yet ready, and behind the solo ESC menu, which takes the
+   level out of `seqFrame`. Its `update(L, false)` never makes `game_live` true, so a role ticks only
+   its non-live half there and the auto-start never runs †.
+
+The always-registered seat ahead of the level, `CGamePersistent::OnFrame` (`REG_PRIORITY_HIGH + 1`),
+is not used: its level returns sit above its scheduler call, so a pump there would run the join-flow
+handlers ahead of the binder's first update and of `ClientReceive`, which has not been shown safe.
+The menu seat alone would pull behind the world tick's `dispatch_pending`, a frame late.
 3. **Loading screen:** nothing above runs. While a loading event is pending, `on_idle` runs it, draws the
    load screen and returns before `FrameMove` (`device.cpp`). The peer's boot steps pull the wire
    themselves:
@@ -103,7 +114,7 @@ Rules that follow:
 
 **xrRazom: before the world is live, only join-flow messages dispatch.** `update` drains the queue in
 two calls, which are not equivalent:
-- `dispatch_pending_join` runs on every tick, the menu's included, and in the boot hold. It dispatches
+- `dispatch_pending_join` runs in every `service_session`, the menu's included, and in the boot hold. It dispatches
   only the rows marked `jf=1` in `net/xrr_msg_table.h` (`SHOW_START`, `LOAD_LEVEL`, `WORLD_CREATE`,
   `SESSION_RESET`, `MCM_AUTHORITY`, the actor-state rows, `WORLD_ROWS`, …). Everything else goes back
   into the queue **in front of** whatever arrived meanwhile, since it preceded those later arrivals on

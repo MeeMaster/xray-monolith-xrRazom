@@ -442,7 +442,9 @@ level-transition + menu-open pass.
 **Built, not run in-game †.** The call moved to `CLevel::OnFrame` (`Level.cpp`), right before
 `inherited::OnFrame`, as step 1 of track I in
 [xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md); that seam
-supersedes the `CGamePersistent` candidate above. The menu pump and the W5 guard stay.
+supersedes the `CGamePersistent` candidate above. The menu pump and the W5 guard stay: track I's
+step 3 found the `CGamePersistent` hook ahead of the binder's first update, and the menu pump now
+calls without a level test, the guard picking whichever seat runs first †.
 
 ---
 

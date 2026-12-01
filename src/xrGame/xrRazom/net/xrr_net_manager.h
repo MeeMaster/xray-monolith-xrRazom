@@ -110,8 +110,10 @@ public:
     XrrPendingJoin&       pending_join()       { return m_pending_join; }
     const XrrPendingJoin& pending_join() const { return m_pending_join; }
 
-    void update(lua_State* L);
-    void tick();  // Lua-callable
+    // Once per frame: session service, then the world tick, live only when
+    // level_frame (the call from CLevel::OnFrame).
+    void update(lua_State* L, bool level_frame);
+    void tick();  // Lua's Update(): the menu's update(), none with a ready level
 
     // Never cache it: the engine re-creates the VM on every new game and load.
     // Null before the first VM exists.
@@ -249,7 +251,9 @@ private:
     // update()'s steps, in tick order. Each role's list recomputes game_live once,
     // after its replay, and passes it on: a dispatch can flip m_game_loaded, and
     // every later gate in the tick must agree.
-    bool service_session_lifecycle(lua_State* L);   // false = abandon this tick
+    bool service_session(lua_State* L);             // false = abandon this tick
+    bool service_session_lifecycle(lua_State* L);
+    void tick_world(lua_State* L, bool level_frame);
     void maybe_host_auto_start(lua_State* L);
     void check_coop_boot_landing(lua_State* L);
     void tick_host(XrrHost& host, lua_State* L, bool live);

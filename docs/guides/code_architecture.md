@@ -198,18 +198,33 @@ is forced after a VM rebuild.
 
 ### `update()`
 
-`CLevel::OnFrame` calls it through `xrr_tick` once per frame, paused frames included, ahead of the
-object update, and the menu through `xrr_menu_tick`; only the first call per frame runs
-(`m_last_update_frame`) †. It is a prologue that every machine runs, then one of two lists, picked by
-role. With no session neither list runs.
+`CLevel::OnFrame` calls `update(L, true)` through `xrr_tick` once per frame, paused frames included,
+ahead of the object update, and the active menu calls `update(L, false)` through `xrr_menu_tick`; only
+the first call per frame runs (`m_last_update_frame`) †. The Lua `Update` export (`tick()`) is the
+menu's call too, and returns while a level is ready, where it would spend the level's frame. The menu sits behind the level
+in `seqFrame`, so its call runs only in a frame no level is framed in: the main menu, a level not yet
+ready, the solo ESC menu. `update` is the frame dedup and `xrr_probe_frame`, then two halves.
 
-**Prologue:** the frame dedup, `xrr_probe_frame`, `sync_lua_session_flags`,
-`service_session_lifecycle` (accepts, disconnects, the Steam join, a requested or lost session;
-returns false to abandon the tick), the pull and the join-flow dispatch, `maybe_host_auto_start` (the
-only place hosting starts; never under a pause), then `live = m_game_loaded && xrr_world_ready()` (a
-ready level and a local actor not being destroyed) and, when live,
-`check_coop_boot_landing`. These either work with no session or decide whether there is one. Then
-`xrr_host()` → `tick_host`, else `xrr_peer()` → `tick_peer`.
+**`service_session`**, which needs no world: `sync_lua_session_flags`, `service_session_lifecycle`
+(accepts, disconnects, the Steam join, a requested or lost session; false abandons the frame and skips
+the world tick), the pull and the join-flow dispatch.
+
+**`tick_world(L, level_frame)`:** on a level frame only, `maybe_host_auto_start` (the only place
+hosting starts; never under a pause, never into an unframed level, which `CMainMenu::Activate(false)`
+would not re-add once a session exists), then `live = level_frame && m_game_loaded &&
+xrr_world_ready()` (a framed, ready level and a local actor not being destroyed) and, when live,
+`check_coop_boot_landing`. These work with no session. Then `xrr_host()` → `tick_host`, else
+`xrr_peer()` → `tick_peer`; with no session neither list runs. At the menu the lists run with `live`
+false, which is what a peer joining from there needs: the shroud, the PDA and squad updates, the
+connection-health clear.
+
+The two halves stay one call from two seats, not one seat each. The role lists' non-live half is
+needed at the menu, so the menu stays a seat of the world tick whatever seats session service. The
+menu runs behind the level: as the only session seat it would pull after the world tick's
+`dispatch_pending`, a frame late and in the reverse order. The always-registered seat ahead of the
+level, `CGamePersistent::OnFrame`, would run the join-flow handlers ahead of the binder's first update
+and of `ClientReceive`, which nothing has shown safe
+([networking.md](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)).
 
 **`tick_host(XrrHost&, L, live)`:**
 1. When live: `replay_deferred_client_ready`, then `live` recomputed.

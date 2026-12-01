@@ -517,9 +517,8 @@ void CMainMenu::OnFrame()
 	}
 	CDialogHolder::OnFrame();
 
-	// xrRazom: menu-time network pump; IsActive() stays true behind Options / MCM / the faction
-	// screen. Not with a ready level: in a session it stays in seqFrame, and CLevel::OnFrame pumps.
-	if (IsActive() && (!g_pGameLevel || !g_pGameLevel->bReady))
+	// xrRazom: IsActive() stays true behind Options / MCM / the faction screen
+	if (IsActive())
 		xrr_menu_tick();
 
 	//screenshot stuff
