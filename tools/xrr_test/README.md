@@ -55,7 +55,7 @@ The regression passes are suite files too, one command each:
 ```
 
 Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_session`,
-`join_refused_in_world`),
+`join_refused_in_world`, `solo_load_no_session` (not run †)),
 the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
 `devtools_profile`, `gamma_coop_profile`), the three-player `reach_unification_3p`,
 `fanout_one_peer_fails_3p` and `send_buffer_full_fanout_3p` (not run †), `forced_task_mixed_ready_3p`, `stash_remove_two_peers_3p`,
@@ -64,8 +64,8 @@ the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budg
 `progress_flush_at_level_change` (not run †) and `redirect_keeps_barrier` (they end on Jupiter), the host + peer `corpse_drag_bone` (the refusal it looks for is logged once per connection), the host + peer
 `peer_live_held_with_ready` (it changes level twice, beside `peer_transition_latch`), `save_load_discards_items`, `stale_requests_after_save_load`,
 `drop_promoted_row` and `money_reported_at_once`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `send_buffer_full` (not run †;
-its peer is dropped and rejoins twice, `reloads`, so it may sit mid-world as `corpse_join` does), the host + peer `row_flags_join` (it sets state in solo, before the peer
-joins, so it runs alone or first in a suite), the host + peer `drop_on_death` (the peer dies and quits
+its peer is dropped and rejoins twice, `reloads`, so it may sit mid-world as `corpse_join` does), the host + peer `row_flags_join` and `join_behind_esc_menu` (not run †) (they set state in solo,
+before the peer joins, so they run alone or first in a suite), the host + peer `drop_on_death` (the peer dies and quits
 itself, so it ends the launch), the four tests of the `player_singletons` suite
 (`-Suite player_singletons -Peer`),
 or `repl`; run the others with `-Test`. `base_pass` runs `drop_refused_by_host` and `drop_routed` after
