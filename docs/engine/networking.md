@@ -119,12 +119,12 @@ two calls, which are not equivalent:
   `SESSION_RESET`, `MCM_AUTHORITY`, the actor-state rows, `WORLD_ROWS`, …). Everything else goes back
   into the queue **in front of** whatever arrived meanwhile, since it preceded those later arrivals on
   the wire.
-- `dispatch_pending` dispatches the rest, and only while `game_live = m_game_loaded &&
-  xrr_world_ready()` holds (a ready level and a local actor not being destroyed). `m_game_loaded`
-  means that the local actor's binder has run its first update in this world: Lua's
-  `actor_on_first_update` raises it and `XrrNetManager::end_objects`, at the end of every
-  `CLevel::remove_objects`, drops it †. It alone is not enough: a first update late in a world that
-  `LOAD_LEVEL` is leaving raises it again, and it stays up until that teardown has destroyed the actor.
+- `dispatch_pending` dispatches the rest, and only while `game_live = is_game_loaded() &&
+  xrr_world_ready()` holds (a ready level and a local actor not being destroyed). `is_game_loaded()`
+  means that the first scheduler pass since the local actor's `net_Spawn` has run, so its binder's
+  first update has: `XrrNetManager::on_world_pass_end` raises it behind that pass, and
+  `leave_live_world` or `XrrNetManager::end_objects` (at the end of every `CLevel::remove_objects`)
+  takes it down. It alone is not enough: it stays up from the actor's destroy to `end_objects`.
 
 So a message without `jf=1` waits, silently, until the world is built. Nothing logs the delay, so it
 reads as "the feature did not work". Most world state therefore lands only once the world is live,
@@ -149,12 +149,13 @@ path is easy to forget. In a join-flow handler write `g_pGameLevel ? Actor() : n
 (`handle_load_level`, `net/xrr_rpc_join.cpp`) or read `g_actor`. Inside `update`'s `game_live` block
 `Actor()` is safe.
 
-**xrRazom: the peer holds the actor's state until its first update.** `dispatch_typed`
+**xrRazom: the peer holds the actor's state until its world opens.** `dispatch_typed`
 (`net/xrr_net_rpc.cpp`) holds back the six `is_actor_state_msg` types — `JOIN_INFO_PORTIONS`,
 `INFO_PORTION_DISABLE`, `JOIN_ACTOR_PSTOR`, `PEER_PSTOR` (every sub-action), `JOIN_TASK_BULK`,
-`JOIN_PRE_COMPLETE` — in arrival order, while on a non-host `!(is_game_loaded() && xrr_world_ready())`.
-`NPC_INFO_PORTION` is not held. `XrrNetManager::set_game_loaded(true)` replays them. The actor binder's first update reaches that
-call before any `actor_on_first_update` reader runs.
+`JOIN_PRE_COMPLETE` — in arrival order, while on a non-host `!(actor_state_open() && xrr_world_ready())`.
+`NPC_INFO_PORTION` is not held. `XrrNetManager::on_world_pass_begin` replays them just ahead of the
+scheduler pass that runs the actor binder's first update, so before any `actor_on_first_update`
+reader. From there the world is open and later ones dispatch at once.
 
 A boot in flight also holds a newer `LOAD_LEVEL`, and what follows it, until the world is ready.
 `replay_deferred_load_level` then runs that `LOAD_LEVEL`.
@@ -245,7 +246,7 @@ one is, three gates refuse, all in `net/xrr_net_level_change.cpp`
   then retracts the requester's transition notice the same way †.
 
 A save load the gate lets through enters the host transition's `SaveLoading` phase
-(`XrrHostTransition::begin_save_load`) until the loaded world's first update †. While that phase or
+(`XrrHostTransition::begin_save_load`) until the loaded world goes live †. While that phase or
 `Transitioning` holds, `xrr_level_handle_peer_request` drops a `PEER_LEVEL_REQUEST` with no answer
 (`level change or save load already in flight — dropped`) and a `HELLO` is held (above).
 

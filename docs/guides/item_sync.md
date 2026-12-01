@@ -79,7 +79,7 @@ never revokes an id from the peer's pool: `ID_LEASE_GRANT` carries a count and i
 **A host save load frees every lease** (`reset_for_save_load`, `net/xrr_net_level_change.cpp`), while
 the generator being left is still alive †. Each is superseded: a peer sent `SESSION_RESET` has left
 the roster, a `DETACH` peer clears its pool when the `LOAD_LEVEL` unloads its world
-(`set_game_loaded(false)` → `peer_clear_lease_pool`) and gets a fresh lease in the notify's
+(`leave_live_world` → `peer_clear_lease_pool`) and gets a fresh lease in the notify's
 `WORLD_CREATE`, and a peer kept on the faction screen holds none: a lease is minted only into a
 `WORLD_CREATE` (`xrr_level_send_world_create`) or at `CLIENT_READY`, and both follow its character
 select.

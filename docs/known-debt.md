@@ -61,10 +61,10 @@ writer and a table of legal edges
 ([designs/architecture/xrr_session_structure.md](designs/architecture/xrr_session_structure.md) §4.4)
 †. What is left as `bool` latches beside it is what the phase cannot hold: `m_await_bundle`,
 `m_await_group`, `m_coop_boot_latch`, `m_pending_auto_rejoin`, `m_shroud_on` and the manager's
-`m_game_loaded`, `m_live_sent` and `m_host_directed_level_change`, each written by hand on the paths
-of `handle_load_level` (`net/xrr_rpc_join.cpp`). `m_game_loaded` has one meaning, the local actor's
-binder has run its first update in this world, but several writers still close it early by hand †;
-the boot latch outlives the session it reports on.
+`m_live_sent` and `m_host_directed_level_change`, each written by hand on the paths of
+`handle_load_level` (`net/xrr_rpc_join.cpp`). The manager's live state (`m_world_live`) has one owner,
+the scheduler-pass hooks, but `leave_live_world` is still called by hand from six places †; the boot
+latch outlives the session it reports on.
 
 On top of the phase and the latches, the inbound path has its own layers of hold and defer:
 - the pre-gates at the top of `dispatch_typed` (`net/xrr_net_rpc.cpp`);
@@ -79,6 +79,14 @@ live), with the holds keyed on it instead of on latch combinations.
 [guides/code_architecture.md](guides/code_architecture.md#known-gaps) lists the same gap under
 "Lifecycle untidiness" and makes it conditional: the change is to be made only if it proves to help. No
 design yet.
+
+## `-keep_lua` does not run
+
+Most `xrr_patch_*` files wrap vanilla functions in `on_game_start` with no wrap-once guard, and
+`-keep_lua` reruns `on_game_start` into the kept VM: `xrr_patch_meet` then recurses into its own
+wrapper and overflows the Lua stack at the first save load
+([engine/lua-script-env.md](engine/lua-script-env.md)). The `_applied` guards cover only the files
+that have one. `keep_lua_first_update.lua` cannot pass until this is fixed.
 
 ## Two squad systems
 

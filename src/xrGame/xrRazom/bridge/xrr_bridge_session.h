@@ -28,6 +28,12 @@ void xrr_menu_tick();
 // Local player actor only.
 void xrr_on_local_actor_net_spawned();
 
+// Around each scheduler pass that runs the real-time queue, on its thread: the main thread
+// in CGamePersistent::OnFrame, GameThread under mt_schedulerRT. Not session-gated: the
+// local actor's world goes live behind the first pass after its net_Spawn, solo too.
+void xrr_on_world_pass_begin();
+void xrr_on_world_pass_end();
+
 void xrr_script_register(lua_State* L);
 
 // Host in a session: true = abort the transition, a peer is still loading. Ahead of the

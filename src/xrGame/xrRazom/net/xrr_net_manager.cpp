@@ -171,6 +171,18 @@ void xrr_on_local_actor_net_spawned()
         mgr->on_local_actor_net_spawned();
 }
 
+void xrr_on_world_pass_begin()
+{
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->on_world_pass_begin();
+}
+
+void xrr_on_world_pass_end()
+{
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->on_world_pass_end();
+}
+
 void xrr_on_level_objects_removed()
 {
     if (XrrNetManager* mgr = XrrNetManager::get())
@@ -219,63 +231,69 @@ bool XrrNetManager::has_peer_data_lua(pcstr nickname) const
     return pd && pd->has_character;
 }
 
-void XrrNetManager::set_game_loaded(bool loaded)
+void XrrNetManager::on_world_pass_begin()
 {
-    bool was = m_game_loaded;
-    m_game_loaded = loaded;
-    // The once-per-world effects below must not repeat on a second raise.
-    if (loaded && was) return;
-    // The script VM is rebuilt per game start; re-assert the globals once the world is live.
-    if (loaded) sync_lua_session_flags(true);
-    // Peer world unload: the lease pool's reservations die with the world's id generator.
-    if (!loaded && was && !m_is_host)
-        xrr::idspace::peer_clear_lease_pool("world unload");
-    Msg("[xrRazom] set_game_loaded(%s)  was=%s  queue=%u  is_host=%d",
-        loaded ? "true" : "false", was ? "true" : "false",
+    if (m_world_live != XrrWorldLive::Armed || !xrr_world_ready()) return;
+    m_world_live = XrrWorldLive::Opened;
+
+    // The script VM is rebuilt per game start; the first-update readers see the globals.
+    sync_lua_session_flags(true);
+
+    // Second seam for the LOAD_LEVEL lease: net_start2 misses it on a save-load rejoin.
+    if (!m_is_host)
+        xrr::idspace::peer_apply_stashed_lease();
+
+    // From here a LOAD_LEVEL is a new move, not this boot's request. Ahead of the
+    // replay: its JOIN_PRE_COMPLETE moves the phase on from Hold.
+    if (xrr_world_entry().booting())
+        xrr_world_entry().enter(xrr_world_entry().behind_load_screen() ? XrrEntryPhase::Hold
+                                                                       : XrrEntryPhase::LiveUnjoined,
+                                "first update");
+
+    if (!m_is_host && is_session_active())
+    {
+        xr_vector<XrrRawMessage> held;
+        xrr_world_entry().take_held_actor_state(held);
+        if (lua_State* LL = ai().script_engine().lua())
+            for (auto& msg : held)
+                m_rpc.dispatch_one(LL, msg.sender, msg.data, msg.recv_ms);
+        Msg("[xrRazom] actor-state hold: replayed %u before first update", (u32)held.size());
+    }
+}
+
+void XrrNetManager::on_world_pass_end()
+{
+    if (m_world_live != XrrWorldLive::Opened) return;
+    m_world_live = XrrWorldLive::Live;
+
+    // The old setter's name stays in the text: tests and log_health match it.
+    Msg("[xrRazom] set_game_loaded(true)  was=false  queue=%u  is_host=%d",
         (u32)m_rpc.queue_size(), (int)m_is_host);
-    if (loaded)
-    {
-        CActor* actor = Actor();
-        u32 money = actor ? actor->get_money() : 0;
-        Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore=%s",
-            money, m_pending_restore.has_pending() ? "yes" : "no");
-        m_live_sent = false;
+    CActor* actor = Actor();
+    Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore=%s",
+        actor ? actor->get_money() : 0, m_pending_restore.has_pending() ? "yes" : "no");
+    m_live_sent = false;
 
-        // Second seam for the LOAD_LEVEL lease: net_start2 misses it on a save-load rejoin.
-        if (!m_is_host)
-            xrr::idspace::peer_apply_stashed_lease();
+    // Queued PEER_LEVEL_REQUESTs survived the transition and name the level
+    // just left; dispatching one would re-run the transition.
+    if (xrr_host_transition().on_level_live())
+        m_rpc.purge_type(XrrMsgType::PEER_LEVEL_REQUEST);
+}
 
-        // From here a LOAD_LEVEL is a new move, not this boot's request.
-        if (xrr_world_entry().booting())
-            xrr_world_entry().enter(xrr_world_entry().behind_load_screen() ? XrrEntryPhase::Hold
-                                                                           : XrrEntryPhase::LiveUnjoined,
-                                    "first update");
-
-        // This call is the binder's first update, ahead of every actor_on_first_update
-        // reader, and m_game_loaded is already true, so the held messages dispatch now.
-        if (!m_is_host && is_session_active())
-        {
-            xr_vector<XrrRawMessage> held;
-            xrr_world_entry().take_held_actor_state(held);
-            if (lua_State* LL = ai().script_engine().lua())
-                for (auto& msg : held)
-                    m_rpc.dispatch_one(LL, msg.sender, msg.data, msg.recv_ms);
-            Msg("[xrRazom] actor-state hold: replayed %u before first update", (u32)held.size());
-        }
-
-        // Queued PEER_LEVEL_REQUESTs survived the transition and name the level
-        // just left; dispatching one would re-run the transition.
-        if (xrr_host_transition().on_level_live())
-            m_rpc.purge_type(XrrMsgType::PEER_LEVEL_REQUEST);
-    }
-    if (!loaded)
-    {
-        m_pending_join.clear();
-        m_ai_broadcast.reset();
-        m_phys_broadcast.reset();
-        m_corpse_broadcast.reset();
-        xrr_player_sync_reset();
-    }
+void XrrNetManager::leave_live_world(pcstr why)
+{
+    const bool was_live = is_game_loaded();
+    // The lease applies when the world opens.
+    if (!m_is_host && actor_state_open())
+        xrr::idspace::peer_clear_lease_pool("world unload");
+    m_world_live = XrrWorldLive::Down;
+    Msg("[xrRazom] set_game_loaded(false)  was=%s  queue=%u  is_host=%d  (%s)",
+        was_live ? "true" : "false", (u32)m_rpc.queue_size(), (int)m_is_host, why);
+    m_pending_join.clear();
+    m_ai_broadcast.reset();
+    m_phys_broadcast.reset();
+    m_corpse_broadcast.reset();
+    xrr_player_sync_reset();
 }
 
 void xrr_arm_host_menu_block()
@@ -556,9 +574,9 @@ void XrrNetManager::send_peer_live_if_settled()
 
 bool XrrNetManager::send_peer_goodwill(u8 community, u8 kind, s32 value)
 {
-    // m_live_sent re-arms only at the next set_game_loaded(true), so on its own it
-    // reads "live" through a load window; m_game_loaded closes that window.
-    if (m_is_host || !is_session_active() || !m_game_loaded || !g_pGameLevel || !m_live_sent)
+    // m_live_sent re-arms only when the next world goes live, so on its own it
+    // reads "live" through a load window; is_game_loaded() closes that window.
+    if (m_is_host || !is_session_active() || !is_game_loaded() || !g_pGameLevel || !m_live_sent)
         return false;
 
     XrrWriter writer;
@@ -609,9 +627,8 @@ void XrrNetManager::tick_world(lua_State* L, bool level_frame)
     if (level_frame)
         maybe_host_auto_start(L);
 
-    // A first update late in a world LOAD_LEVEL is leaving raises m_game_loaded
-    // again, and it stays up until that teardown's end_objects.
-    const bool live = level_frame && m_game_loaded && xrr_world_ready();
+    // is_game_loaded() stays up from the actor's destroy to end_objects.
+    const bool live = level_frame && is_game_loaded() && xrr_world_ready();
     if (live)
         check_coop_boot_landing(L);
 
@@ -626,7 +643,7 @@ void XrrNetManager::tick_host(XrrHost& host, lua_State* L, bool live)
     if (live)
     {
         replay_deferred_client_ready(L);
-        live = m_game_loaded && xrr_world_ready();
+        live = is_game_loaded() && xrr_world_ready();
     }
 
     if (live)
@@ -671,7 +688,7 @@ void XrrNetManager::tick_peer(XrrPeer& peer, lua_State* L, bool live)
     {
         replay_deferred_load_level(L);
         // A replayed LOAD_LEVEL leaves this world: nothing below may report it live.
-        live = m_game_loaded && xrr_world_ready();
+        live = is_game_loaded() && xrr_world_ready();
     }
 
     if (live)
@@ -756,7 +773,7 @@ bool XrrNetManager::service_session_lifecycle(lua_State* L)
     xr_string close_reason;
     if (m_link.take_session_lost(close_reason))
     {
-        bool was_connecting = !m_is_host && !m_game_loaded;
+        bool was_connecting = !m_is_host && !is_game_loaded();
 
         Msg("[xrRazom] session lost — running end_session on main thread (reason: %s)", close_reason.c_str());
         end_session();
@@ -820,6 +837,7 @@ void XrrNetManager::check_coop_boot_landing(lua_State* L)
     {
         Msg("! [xrRazom] co-op rejoin boot finished in fake_start with no session — "
             "the session died mid-load; returning to the main menu");
+        leave_live_world("co-op boot lost");
         if (L) xrr_lua_call_safe(L, "OnCoopBootLost", 0);
     }
 }
@@ -1115,7 +1133,7 @@ void XrrNetManager::run_peer_player_streams(XrrPeer& peer, bool game_live)
 bool XrrNetManager::connection_health_due()
 {
     if (!xrr::nethealth::try_consume_window(Device.dwTimeGlobal)) return false;
-    if (m_game_loaded && xrr_world_ready()) return true;
+    if (is_game_loaded() && xrr_world_ready()) return true;
     xrr::nethealth::evaluate({});  // empty clears the indicator
     return false;
 }
@@ -1592,9 +1610,8 @@ void XrrNetManager::reset_session_flags()
     // empties m_mirrors a frame before GE_DESTROY lands, un-gating live CObjects (CTD).
     xrr_clear_monster_ability_state();
     xrr_restore_always_active();
-    m_pending_join.clear();
+    leave_live_world("session end");
     m_is_host       = false;
-    m_game_loaded   = false;
     m_had_peers     = false;
     m_host_directed_level_change = false;
     m_peer_chain_window = false;

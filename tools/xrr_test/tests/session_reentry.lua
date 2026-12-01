@@ -18,6 +18,7 @@ local MALFORMED = "[xrRazom][RPC] Malformed message"
 local DRAIN     = "[xrRazom] Peer disconnected: netid="
 local SESSION_IDLE = "-> Idle (session end)"
 local LIVE         = "-> Live (world ready)"
+local RAISED       = "[xrRazom] set_game_loaded(true)  was=false"
 
 local function obj(id) return id and level.object_by_id(id) end
 
@@ -247,6 +248,9 @@ local function host_third_join(t, players, nick, lines)
     end)
     local from = last_index(lines, "end_session: is_host=1")
     t.check(from ~= nil, "the host's session end is in the log")
+    -- The world the session ended in goes on solo until the load; only the loaded one goes live.
+    local raises = count_after(lines, from, RAISED)
+    t.check(raises == 1, "one world went live since the session end", raises .. " lines")
     t.check(players:GetPeerVar(SCRATCH) == "", "the new session starts with no host scratch var", players:GetPeerVar(SCRATCH))
     host_join_checks(t, "third join", nick, from, 0)
     t.wait_until(function() return players:GetPeerVarOf(nick, DONE):find("^third:") ~= nil end, 180,

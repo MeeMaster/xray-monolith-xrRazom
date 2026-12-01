@@ -204,13 +204,13 @@ return {
 
         local lines = log_lines(t)
         local replayed = last_before(lines, nil, "[xrRazom] actor-state hold: replayed")
-        local loaded   = replayed and last_before(lines, replayed, "[xrRazom] set_game_loaded(true)  was=false")
-        local snap     = loaded and last_before(lines, loaded, "[xrRazom] SNAPSHOT_END held")
-        local restore  = loaded and first_after(lines, loaded, "[xrRazom][PeerPstor] restore: applied ")
-        check(snap and restore and restore < replayed,
-              "the restore was held and replayed at the first update",
-              string.format("held=%s loaded=%s restore=%s replayed=%s",
-                            tostring(snap), tostring(loaded), tostring(restore), tostring(replayed)))
+        local snap     = replayed and last_before(lines, replayed, "[xrRazom] SNAPSHOT_END held")
+        local restore  = snap and first_after(lines, snap, "[xrRazom][PeerPstor] restore: applied ")
+        local loaded   = replayed and first_after(lines, replayed, "[xrRazom] set_game_loaded(true)  was=false")
+        check(snap and restore and restore < replayed and loaded,
+              "the restore was held and replayed ahead of the first update, and the world went live behind it",
+              string.format("held=%s restore=%s replayed=%s live=%s",
+                            tostring(snap), tostring(restore), tostring(replayed), tostring(loaded)))
         local applied = restore and tonumber(lines[restore]:match("restore: applied (%d+) keys")) or 0
         check(applied >= 2, "the restore applied the own keys", tostring(applied))
 

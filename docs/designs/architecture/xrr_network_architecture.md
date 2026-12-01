@@ -1483,9 +1483,11 @@ refactors that make those steps one-line changes, and each is listed under the s
    the live mark are run by scripted tests with host + one peer, and the lag value is not
    observable. Its step 3 is not planned.
 9. Track I: the pump leaves `CActor::UpdateCL`. Planned from a read of the tree at protocol 159.
-   Three commits: the move, the re-cut of `m_game_loaded`, then session service apart from the
-   world tick. All three are built, none is run in-game †; the third took the fallback shape (two
-   named halves, one per-frame call from the level or the menu) and closes the solo-ESC-menu join gap.
+   Four steps: the move, the re-cut of `m_game_loaded`, session service apart from the world
+   tick, then the live state owned by C++ around the scheduler pass. All four are run by
+   script with host + one peer and the three-player tests; the third took the fallback shape (two
+   named halves, one per-frame call from the level or the menu) and closes the solo-ESC-menu join
+   gap. None is run by eye or on GAMMA †.
 
 Step 1 holds the defects a refusal turns into a loss (a refused put or sell destroys the item, a
 refused buy takes the money, a refused level request locks the other players for 15 s), but they
@@ -1866,7 +1868,7 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    sent inside the peer's `DETACH`; a quest accept behind the `CLIENT_READY`).
    A host level change gets no such gate: the a-life is the same, the ids stay valid, and the
    peer's departure reports are wanted. The host purges only `PEER_LEVEL_REQUEST` at level-live
-   (`XrrNetManager::set_game_loaded`), so a request queued across its own level change is
+   (`XrrNetManager::on_world_pass_end`), so a request queued across its own level change is
    drained on the new level, ahead of the sender's `CLIENT_READY`, while that peer is `Joining`
    and has no avatar. Three cases, read in the tree, none run †, and none fixed: each needs a
    request sent in the last moments before a host level change.
@@ -2018,7 +2020,7 @@ which is rebuilt inside a loading event or the `Game:QuickLoad` event and never 
 found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` and resumes.
 `Device.TimerAsync()` is the paused timer too.
 
-1. **The move.** Built, not run in-game †. One `xrr_tick` call in `CLevel::OnFrame` (`Level.cpp`), right before
+1. **The move.** Built; run by script, not by eye †. One `xrr_tick` call in `CLevel::OnFrame` (`Level.cpp`), right before
    `inherited::OnFrame()`: behind the `net_isDisconnected()` return, `ProcessGameEvents`, the
    spawn-event block and the `m_bNeed_CrPr` test. `Level.cpp` includes
    `bridge/xrr_bridge_session.h` only. The calls in `CActor::UpdateCL` and
@@ -2062,7 +2064,7 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    frame it arrived and the host samples every NPC at one pose; the 500 ms raw-`XFORM` gate in
    `mirror/xrr_mirror_apply.cpp` still works and its stated reason no longer occurs. The teardown
    pumps stop.
-2. **`m_game_loaded` keeps one meaning.** Built, not run in-game †. What survives is the fact no
+2. **`m_game_loaded` keeps one meaning.** Built; run by script. Step 4 replaces its writers. What survives is the fact no
    engine flag gives: the local
    actor's binder has run its first update in this world. The peer's `dispatch_pending`, the
    actor-state hold, `XrrMcmSync`'s notify, `send_peer_goodwill` and the Lua ChangeLevel guard need
@@ -2076,7 +2078,7 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    is the only reason the save load writes true. The C++ flag is the latch; Lua reads it
    (`XrrNet():IsGameLoaded()`, a plain getter).
 
-   As built: the clear is the bare flag. `set_game_loaded(false)`'s resets would wipe the pending
+   As built in this step (step 4 replaces the Lua writers named here): the clear is the bare flag. `set_game_loaded(false)`'s resets would wipe the pending
    join a peer's `LOAD_LEVEL` set ahead of its teardown, and the rest are done already by the early
    clears or `reset_for_save_load`. The peer's lease pool stays with the clears that already free it
    (`handle_load_level`'s two `set_game_loaded(false)` calls, the session end); a late first update in
@@ -2122,7 +2124,7 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    first thing by the world tick's seat in a level and by the menu otherwise, and the step only
    names the two halves.
 
-   Built, not run in-game †, in the fallback shape. The reads:
+   Built in the fallback shape; run by script, not by eye †. The reads:
    - **The seat.** `CMainMenu` registers in `seqFrame` in its constructor (from
      `CGamePersistent::OnAppStart`) and leaves only in its destructor, active or not, at
      `REG_PRIORITY_LOW - 1000`; `CRegistrator::Process` runs descending priority, so it runs on
@@ -2174,7 +2176,8 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
 
    The level is never registered twice: `CMainMenu::Activate` re-added it on close whenever the
    recomputed test held, so a session ending behind an in-session ESC menu ran `CLevel::OnFrame`
-   twice a frame. It now re-adds only what it removed (`flLevelFrameRemoved`) †.
+   twice a frame. It now re-adds only what it removed (`flLevelFrameRemoved`); `session_reentry`
+   and `join_behind_esc_menu` run through it, no test asserts the single registration †.
 
    Before and after at the menu: the same calls. The menu ran `update` with `live` false (no
    ready level, so `xrr_world_ready` was false) and still does; `maybe_host_auto_start` returned
@@ -2195,7 +2198,8 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    Now the host unregisters it where it sends the reset (`XrrNetManager::unregister_peer`, the
    drain's own teardown, from `xrr_level_on_host_save_load` and the no-record fallback of
    `xrr_level_flush_save_load_notify`); the link stays open for the reset, and the peer's close
-   drains as `(unregistered)` (`save_load_resets_peer.lua`) †.
+   drains as `(unregistered)` (`save_load_resets_peer.lua`, run). In the `base_pass` run below no
+   lease line reads `already taken AT ALIFE LOAD`, and every registered close drained within 24 ms.
 
    Known gap: a peer whose link drops by itself during a host load stays registered until the
    loaded world's first frame. At a save load the flush still serves it: if its close has reached the
@@ -2205,16 +2209,90 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    the drain. Neither is new to this seat. Also not new, on both seats: the host takes no connection
    while it loads (no `seqFrame` runs, so `XrrLink::drain_accepts` does not either), so a joiner's
    connect can hit the transport's default 10 s connect timeout and retry †.
+4. **C++ owns "the world is live".** Built (decided: the state is derived from the engine, Lua
+   never tells the engine its state; raising it from `CActor::shedule_Update` was rejected). Before
+   it, Lua raised the flag from `actor_on_first_update` (`XrrNet():SetGameLoaded(true)`, run twice
+   per world, from a chain guard on `bind_stalker_ext` and as a listener) and lowered it from
+   `xrr_session_cleanup`. The binding is deleted outright: it was internal, not mod API.
+   - **The state.** `XrrNetManager::m_world_live`, `XrrWorldLive` `Down → Armed → Opened → Live`.
+     `is_game_loaded()` is `Live`; `actor_state_open()` is `Opened` or `Live`.
+   - **The seam.** The binder's first update runs in the first scheduler pass that holds the actor:
+     `CActor::net_Spawn` registers it real-time, and `UpdateRT` runs every real-time item whose
+     `shedule_Needed` (`!getDestroy()`) holds. `xrr_on_world_pass_begin` / `xrr_on_world_pass_end`
+     (`bridge/xrr_bridge_session.h`) wrap that pass where it runs: in `CGamePersistent::OnFrame`
+     around `Sheduler.Update()` (`mt_scheduler 0`) or `UpdateInit` + `UpdateRT` (the default), and
+     in `XRay::Engine::GameThread` around `Sheduler.Update()` under `mt_schedulerRT 1`, where the
+     main-thread block runs no real-time pass. The hooks run on the pass's own thread, as the Lua
+     raise did; nothing else runs between them, so the pump never sees a half-entered world. Not
+     session-gated (solo needs the state); idle they cost a pointer and an enum test. Ungated,
+     so `upstream-divergence.md` lists them (R8).
+   - **Arm:** every local actor `net_Spawn` (`XrrNetManager::on_local_actor_net_spawned`).
+   - **Open** (`on_world_pass_begin`, armed and `xrr_world_ready()`): the forced Lua flag sync, the
+     peer's stashed lease, the entry phase `Booting → Hold / LiveUnjoined`, then the held
+     actor-state replay. The phase edge stays ahead of the replay, as before: the replayed
+     `JOIN_PRE_COMPLETE` enters `HoldJoined`, and `Booting → HoldJoined` is not a legal edge.
+     `JOIN_PRE_COMPLETE` stays in the group: its handler only moves the phase and arms the 2 s
+     shadow sweep. `peer_holds_actor_state` holds until the world opens, not until it is live, so a
+     group message landing after the replay dispatches once and is never re-held.
+   - **Live** (`on_world_pass_end`, opened): `Live`, the two `set_game_loaded(true)` log lines
+     (their text kept for the tests and `log_health`), `m_live_sent = false` and the
+     `PEER_LEVEL_REQUEST` purge. `CLevel::OnFrame` then runs the live tick in the same frame.
+   - **Leave** (`leave_live_world`): `Down`, the peer's lease pool when the world had opened, the
+     pending join, the three broadcasters and player sync. Called from `handle_load_level`'s two
+     branches as before, `on_host_level_change` (its raw write and hand-copied resets go),
+     `reset_session_flags` (the broadcasters now reset at every session end, also with no Lua
+     state), `handle_session_reset` behind its phase choice and ahead of Lua `OnSessionReset` (so
+     the rest of its batch finds no live world, which the Lua call used to do), and
+     `check_coop_boot_landing` ahead of `OnCoopBootLost`. `end_objects` writes `Down` alone: the
+     pending join a peer's `LOAD_LEVEL` set must survive its teardown. Disarming at every leave
+     closes the late first update in a world being left: a pass there no longer goes live.
+   - **A leave while armed.** It disarms, where the Lua raise used to follow anyway. No caller
+     reaches that window on the default seat: between the actor's `net_Spawn` and the pass only
+     loading events run (the boot hold, the one load-time pump, ends before `net_Spawn`), and the
+     first ready, unpaused frame runs the pass in `CGamePersistent::OnFrame` ahead of `CLevel::OnFrame`
+     and the menu. A paused first frame (a script pause; a session forces always-active) or
+     `mt_schedulerRT 1` (the pass behind the frame's pump) opens it: a peer's session loss,
+     `SESSION_RESET` or `LOAD_LEVEL` there leaves the world through a `disconnect` or the new boot,
+     and a host's session ends only with its world or from the main menu, outside it. A world
+     that goes on with no role reads not live, as one whose session ended while live already did †.
+   - **Lua keeps** `IsGameLoaded()` (read-only; the `ChangeLevel` guard). `actor_on_first_update` in
+     `xrr_callbacks.script` is a plain listener (module-level, so the test runner can unregister
+     it). Deleted: `SetGameLoaded`, the `IsGameLoaded` early return, the chain guard and its
+     install. Its `pcall` protected the vanilla chain only from a throwing userdata registrant
+     (function registrants are wrapped at registration), and none exists in the repo layers or
+     the local GAMMA mods. `OnConnected`'s `GameLoaded` branch stays: a solo world started while a
+     join connects would reach it, so it is not proven dead.
+   - **Behaviour changes.** A dead-on-load actor goes live (the vanilla binder skips the first
+     update of a dead actor); the peer reports it with `PEER_LIVE … gear restore skipped (actor
+     dead)`, and the join-into-death seed (`xrr_seed_join_health`) still spawns it alive. The gate
+     no longer depends on the first-update chain finishing, nor on a mod overriding
+     `bind_stalker.script` †. First-update Lua sees `IsGameLoaded()` false: on a peer the
+     `ChangeLevel` guard now suppresses a vanilla `ChangeLevel` made from a first-update listener
+     †, and `XrrMcmSync`'s notify and the inventory tick wait for the pass to end. The
+     `JOIN_PRE_COMPLETE received` log prints `live=0` inside the replay.
 
 Gate, by script unless marked: a join, a level transition, a same-level and a cross-level save
 load, a refused transition (`smoke`, `level_transition`, `save_load_cut`, `hello_during_load`,
-`refused_change_level`, the `base_pass` suite); a join while the host is behind the ESC menu, which
-has no test and needs one (the host opens the menu with `main_menu on`, the peer joins, the
-host's clock runs afterwards; the harness answers nothing on a paused host, so the host's half is
-judged from its log); a solo load with no session, which nothing asserts today. Not covered by any test: a
-peer's replayed deferred `LOAD_LEVEL`, the late first update, `-keep_lua`, and a join against a
-pause other than the menu's. To confirm from a log before the move lands: that no RPC is dispatched
-between the start of a save load and `end_objects`, or that nothing relies on one that is.
+`refused_change_level`, the `base_pass` suite), a join behind the host's ESC menu
+(`join_behind_esc_menu`, `join_behind_esc_menu_3p`) and behind a script pause (`join_behind_pause`),
+a solo load with no session (`solo_load_no_session`), a peer's replayed deferred `LOAD_LEVEL`
+(`deferred_load_level_replay`) and the late first update (`late_first_update_deltas`). Steps 1–3:
+`base_pass` passed 65 of 66 (`_build\_test\20261201-221206-suite-base_pass`; the one failure is
+`lua_cpp_batch2`, known flaky, which passed alone), and `reach_unification_3p`,
+`companion_flag_split_3p`, `pstor_hold_two_peers_3p`, `drop_routed_3p` and `money_relay_3p` passed.
+Step 4: `base_pass` passed 65 of 66 (`_build\_test\20261202-004403-suite-base_pass`; again
+`lua_cpp_batch2`, which passed alone, `20261202-010813`); against the steps 1–3 run, each of the 24
+peer worlds logs the replay, then the first update, then one `set_game_loaded(true)  was=false`, each
+of the 21 host worlds one raise, no lease line `already taken AT ALIFE LOAD`, and every registered
+close drained within 11 ms. The singles passed: `smoke`, `solo_load_no_session`, `new_game_ends_session`,
+`late_first_update_deltas` (also with `-xrr_no_xrr_first_update`), `pstor_first_report`,
+`host_solo_transition`, `session_reentry`, `join_behind_esc_menu`, `join_behind_pause`,
+`deferred_load_level_replay`, `save_load_resets_peer`, `save_load_cut`, `peer_drops_during_host_load`,
+`refused_change_level` (`_build\_test\20261202-0009*` to `-002314-*`), and the six three-player tests
+(`join_behind_esc_menu_3p` and the five above, `20261202-0036*` to `-004237-*`). `mt_schedulerRT 1` is
+not run †.
+`-keep_lua` does not run: `keep_lua_first_update` dies in `xrr_patch_meet`'s re-wrap
+([lua-script-env.md](../../engine/lua-script-env.md)). Not by eye, not on GAMMA †.
 
 Docs that state the seat and change with step 1: `engine/networking.md` (the dispatch pumps),
 `engine/threads-timing.md` (two paragraphs), `engine/ui.md` (the main menu),

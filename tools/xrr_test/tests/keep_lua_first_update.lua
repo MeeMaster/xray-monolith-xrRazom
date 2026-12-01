@@ -1,8 +1,8 @@
 -- Host only, run with -Test and -ExtraArgs "-keep_lua": the Lua VM outlives two save loads
--- (three worlds), and xrRazom's first-update body must run exactly once in each. The body
--- runs twice per world (chain guard and callback); only XrrNet():IsGameLoaded() keeps the
--- second call out. Counted in-process by wrapping xrr_patch_currency.apply_late, which the body
--- calls; this file loads after that call in each world, so a world reads the calls since the last.
+-- (three worlds). xrRazom's first-update listener must run exactly once in each, and each world
+-- must go live once, behind its first scheduler pass. Counted in-process by wrapping
+-- xrr_patch_currency.apply_late, which the listener calls; this file loads after that call
+-- in each world, so a world reads the calls since the last.
 local SAVE  = "xrr_t_keep_lua"
 local LOADS = 2
 
@@ -23,7 +23,7 @@ end
 local world = {}
 if level.present() then
     state.worlds = state.worlds + 1
-    world = { index = state.worlds, calls = state.calls, loaded = XrrNet():IsGameLoaded() }
+    world = { index = state.worlds, calls = state.calls }
     state.calls = 0
 end
 
@@ -66,9 +66,8 @@ return {
             local label = "load " .. loads
             if world.index == 1 then t.fail(label .. ": the VM was rebuilt; -keep_lua did not hold") end
             t.check(world.index == loads + 1, label .. ": the VM saw every world", world.index .. " worlds")
-            t.check(world.loaded, label .. ": IsGameLoaded() is up when actor_on_first_update readers run")
-            t.check(world.calls == 1, label .. ": the first-update body ran once in this world", world.calls .. " runs")
-            t.check(count_after(lines, at, RAISED) == 1, label .. ": the flag was raised from down once",
+            t.check(world.calls == 1, label .. ": the first-update listener ran once in this world", world.calls .. " runs")
+            t.check(count_after(lines, at, RAISED) == 1, label .. ": the world went live once",
                     count_after(lines, at, RAISED) .. " lines")
             t.check(level.name() == lines[at]:match(" from (%S+)"), label .. ": back on the same level", level.name())
         end

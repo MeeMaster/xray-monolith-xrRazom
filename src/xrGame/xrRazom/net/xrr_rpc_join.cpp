@@ -692,7 +692,7 @@ static void handle_load_level(XrrDown& down)
         // No ChangeLevel: its autosave captures stale xrRazom state that
         // crashes on reload. Execute only defers the disconnect to the event pump.
         Console->Execute("disconnect");
-        mgr->set_game_loaded(false);
+        mgr->leave_live_world("LOAD_LEVEL: rejoin");
         mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
         mgr->set_host_directed_level_change(true);
         xrr_world_entry().set_boot_shape(XrrBootShape::Rejoin);
@@ -738,7 +738,7 @@ static void handle_load_level(XrrDown& down)
         {
             // Only after the call returned: a refused one leaves the peer
             // playing this world.
-            mgr->set_game_loaded(false);
+            mgr->leave_live_world("LOAD_LEVEL: ChangeLevel");
             // No coop-boot latch: a ChangeLevel from a live world never ends at fake_start.
             xrr_world_entry().enter(XrrEntryPhase::Booting, "LOAD_LEVEL: ChangeLevel");
             // The reload keeps this world: its deltas still apply, after it.
@@ -1202,10 +1202,11 @@ static void handle_client_ready(XrrUp& up)
     Msg("[xrRazom] HOST: sent JOIN_BULK_COMPLETE to peer %llu", snetid);
 }
 
-// Ends Phase A and marks the join complete; it is itself held behind the peer's first update.
+// Ends Phase A and marks the join complete; held with the actor state, it replays behind
+// the first update's phase edge and ahead of the binder's first update.
 static void handle_join_pre_complete(XrrDown& down)
 {
-    Msg("[xrRazom] JOIN_PRE_COMPLETE received  game_loaded=%d  level=%s",
+    Msg("[xrRazom] JOIN_PRE_COMPLETE received  live=%d  level=%s",
         (int)down.peer.net.is_game_loaded(),
         g_pGameLevel ? Level().name().c_str() : "none");
     XrrWorldEntry& entry = xrr_world_entry();

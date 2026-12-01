@@ -592,7 +592,7 @@ logged `level change or save load already in flight — dropped`) is carried by 
 unmodified client. Both log on the host.
 
 **`PEER_LIVE` is sent at the peer's first live tick.** `send_peer_live_if_settled` runs in
-`XrrNetManager::update`'s `game_live` block once per `set_game_loaded(true)`, when the gear restore has
+`XrrNetManager::update`'s `game_live` block once per live world, when the gear restore has
 settled or the actor is dead; a failed send leaves `m_live_sent` clear, so it is retried on each live
 tick †. It does not wait for `JOIN_PRE_COMPLETE`, nor for the load-screen hold to
 release. A `LOAD_LEVEL` replayed earlier in the same tick ends the block: `game_live` is re-tested
@@ -702,9 +702,9 @@ every host load:
 
 **The save load has its own transition phase** †. Once `xrr_host_save_load_refused` lets a named load
 through, it runs `xrr_on_host_save_load` and then `XrrHostTransition::begin_save_load`, entering
-`SaveLoading`; the loaded world's first update (`on_level_live`) or session end returns it to `Steady`.
-The host's `m_game_loaded` stays up until the teardown's `XrrNetManager::end_objects` drops it, so
-from there to that first update the host is not live: a peer's `CLIENT_READY`, like every message
+`SaveLoading`; the loaded world going live (`on_level_live`) or session end returns it to `Steady`.
+The host's live state stays up until the teardown's `XrrNetManager::end_objects` takes it down, so
+from there to the loaded world's first scheduler pass the host is not live: a peer's `CLIENT_READY`, like every message
 that is not join-flow, waits in its queue, and a held `HELLO` waits on both the phase and the flag †. The
 phase cannot outlive a load that did not happen: the console load commands
 (`CCC_ALifeLoadFrom`, `CCC_LoadLastSave`, `console_commands.cpp`) vet the save before `M_LOAD_GAME` is
@@ -1177,11 +1177,11 @@ Each of these is easy to break from a module that does not own it:
   world is live ([networking.md](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)).
 - **Actor state rides the snapshot, never the join bulk.** The bulk follows `CLIENT_READY`, too late
   for the peer's first update.
-- **The dispatch gate is `XrrNetManager::m_game_loaded`,** raised by `XrrNet():SetGameLoaded(true)` in
-  `xrr_callbacks`' `actor_on_first_update` after the actor binder's first update, and dropped by
-  `XrrNetManager::end_objects` at every teardown †. It is the only latch: Lua asks it with
-  `XrrNet():IsGameLoaded()`, so a `-keep_lua` VM that outlives the world raises it again at the next
-  first update †.
+- **The dispatch gate is the live world, `XrrNetManager::is_game_loaded()`.** C++ owns it: every
+  local actor `net_Spawn` arms it, the first scheduler pass after that raises it (the binder's first
+  update runs inside that pass, so the gate opens behind it), and `leave_live_world` or
+  `XrrNetManager::end_objects` takes it down. The held actor-state group replays just ahead of that
+  pass. Lua only reads it (`XrrNet():IsGameLoaded()`), so a `-keep_lua` VM changes nothing.
 - **Info-portion deltas relay any to any.** Engine hooks in `inventory_owner_info.cpp` send them; the
   host re-relays to everyone but the originator (`xrr_send_any`; the rows' reach is `CONNECTED`), joining
   peers included. A remote
@@ -1222,7 +1222,8 @@ left out.
 | `await cut: a newer LOAD_LEVEL is … — load aborted, returning to the main menu` | peer | A superseded boot gave way |
 | `SyncJoinActorPstor: N essentials (M dropped by ownership filter) …` | host | The host's pstor keys in the snapshot |
 | `[PeerMData] load: applied N keys (B), stored S s of game time ago` | peer | The m_data blob applied at world create |
-| `actor-state hold: replayed N before first update` | peer | The held actor state ran |
+| `actor-state hold: replayed N before first update` | peer | The held actor state ran, ahead of the world's first scheduler pass |
+| `set_game_loaded(true)  was=false  queue=… is_host=…` | both | The world went live, behind that pass; once per world |
 | `[PeerMData] sweep armed: N manifest keys, M host-held` | peer | The m_data sweep runs |
 | `[PeerMData] sweep(<reason>): N keys, M deleted (B): <names>` | peer | A boundary sweep, with the keys it sent |
 | `![xrRazom][PeerMData] sweep(<reason>): N keys, M deleted (B) — send failed, <d> of <n> entries sent, the rest retried: <names>` | peer | A sweep whose send failed after `d` of its `n` entries; the next one re-sends the rest †. `[PeerPstor] report(…)` ends `— send failed, <d> of <n> entries sent, the rest retried` the same way |
@@ -1287,7 +1288,7 @@ in the ruck: `Take` auto-slots an item, and the restore's un-slot step undoes th
   the first update until `JOIN_PRE_COMPLETE` (seconds on every entry), a second copy in Phase A (two
   sources of truth), the group ahead of `LOAD_LEVEL` (it applied into the world being discarded), and
   booting on the bundle instead of the DETACH (it serialises the two loads). The replay waits for the
-  gate flip because `give_info` needs `db.actor`.
+  world's first scheduler pass because `give_info` needs `db.actor`.
 - **No engine pause during the load-screen hold.** The release needs a running engine (the pump runs
   on a paused frame, but mirror spawns need live ones), and a running world hands the player a
   caught-up world at the prompt. The player is simply not an agent until then. Game time advancing

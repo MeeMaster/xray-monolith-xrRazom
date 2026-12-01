@@ -17,7 +17,6 @@ end
 
 _G.xrr_session_cleanup = function()
     log("[xrRazom] xrr_session_cleanup")
-    XrrNet():SetGameLoaded(false)
     -- Emptied, never nil'd: a nil global read is an auto_load file-system probe.
     _G.xrr_synced_task_targets = {}
     _G.xrr_synced_task_text = {}

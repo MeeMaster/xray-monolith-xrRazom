@@ -117,6 +117,7 @@ What 1.5 changes for a patch written against 1.4.
 | global `OnTeleportApply(...)` (`xrr_patch_teleport.script`) | nothing — C++ moves the local actor when a teleport applies; no Lua runs (see [Teleport](#teleport)) |
 | `XrrPda():SendPdaInfo(blob, len)` | nothing — a PDA's `info` reaches peers through item sync's `se_object` `info` key † |
 | `XrrAlife():SendFactionSet(conn, community)` | `XrrAlife():SendFactionSetTo(netid_str, community)`; `XrrPlayers():PeerNetidByConn(conn)` maps a connection to its netid † |
+| `XrrNet():SetGameLoaded(loaded)` | nothing — the engine takes the world live itself; read `XrrNet():IsGameLoaded()` |
 
 **Deprecated** — still callable in 1.5, removed in 1.6. Each predicate returns
 the value of its replacement and logs one line per script VM at its first call;
@@ -236,7 +237,7 @@ current — free to read on any hot path, never assign them:
 ```lua
 XrrSessionActive  -- any session is up, hosting or joined
 XrrHosting        -- this machine is hosting, with or without peers yet
-XrrPeerCount      -- other players' avatars on this machine (on the host: joined peers)
+XrrPeerCount      -- other players' avatars spawned on this machine (on the host: not the roster; a joining peer counts once its avatar spawns)
 XrrPeering        -- this world is a peer's: its creatures are the host's, until the level unloads
 XrrOwnsWorld      -- not XrrPeering: hosting, or solo
 ```
@@ -291,8 +292,7 @@ the socket once the level is ready, off the `xrr_host_session` / `xrr_host_steam
 | `Connect(input)` | `string` | — | Join by direct IP. `input` is `"IP:PORT"` or `"IP/port=PORT"`; the port defaults to 27015, and an input without a `.` is ignored — a Steam join arrives through the Steam overlay, not this call. Refused while any level is loaded: it opens no link, logs `join_host_lan refused: a world is loaded`, and the player gets a tip to join from the main menu. May throw — the menu wraps it in `pcall`. Check `IsConnected()` afterwards; a connect in flight raises the `ConsumeShowConnecting` edge. |
 | `EndSession()` | — | — | Tear the session down. |
 | `Update()` | — | — | Drives the manager tick the main menu runs: session service and the per-role steps that need no live world. Does nothing while a level is ready or in a frame the manager already ticked, and the engine already ticks it every frame in game and while the main menu is open, so a call is never needed. Do not call from gameplay code. |
-| `SetGameLoaded(loaded)` | `bool` | — | Tell the manager the level is live (`true`, from `actor_on_first_update` in `xrr_callbacks`) or gone (`false`). Opens the peer's held join messages and the per-tick join steps, and re-asserts the five session globals (`XrrSessionActive`, `XrrHosting`, `XrrPeerCount`, `XrrPeering`, `XrrOwnsWorld`). A `true` while already live does nothing; the engine drops the flag itself when a level unloads. Auto-host does not wait on it. |
-| `IsGameLoaded()` | — | `bool` | True once the local actor's first update has run in the current world, until that world unloads or the co-op session ends. |
+| `IsGameLoaded()` | — | `bool` | True once the world is live: the engine sets it right after the scheduler pass that runs the local actor's first update, in a solo game too. False inside `actor_on_first_update` itself, and again from the moment the world starts unloading or the co-op session ends; a world that goes on solo after its session stays false until the next load. |
 | `ConsumePendingAutoRejoin()` | — | `bool` | Read-and-clear edge: a rejoin was requested. |
 | `ConsumeShowConnecting()` | — | `bool` | Read-and-clear edge: raise the "Connecting…" dialog. |
 | `SetPendingError(msg)` | `string` | — | Post an error for the menu watchdog to display. |

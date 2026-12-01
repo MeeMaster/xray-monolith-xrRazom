@@ -142,8 +142,8 @@ struct XrrWorldEntry
     void take_deferred_load_level(xr_vector<XrrRawMessage>& out)
          { out.swap(m_deferred_load_level); }
 
-    // Actor-state group held until set_game_loaded(true) replays it, ahead of
-    // every actor_on_first_update reader. Lifetime as above; dropped by every
+    // Actor-state group held until the world's first scheduler pass replays it, ahead
+    // of every actor_on_first_update reader. Lifetime as above; dropped by every
     // dispatched LOAD_LEVEL, whose snapshot covers it.
     void hold_actor_state(HSteamNetConnection conn, const xr_vector<u8>& raw)
          { m_held_actor_state.push_back(XrrRawMessage{ conn, raw }); }

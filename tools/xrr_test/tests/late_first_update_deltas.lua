@@ -39,8 +39,10 @@ local function unstamp(value)
     if value and value:sub(1, #prefix) == prefix then return value:sub(#prefix + 1) end
 end
 
--- Inside actor_on_first_update, after xrRazom's body: the held deltas are already replayed.
-local at_entry = { loaded = XrrNet():IsGameLoaded() }
+-- The runner loads this file from an actor_on_first_update listener: the line marks the
+-- first-update readers, which the replay precedes and the world going live follows.
+local READER = "late_first_update_deltas: first-update reader"
+log(READER)
 
 -- flush() only asks the logger thread; the wait lets it write before the read.
 local function log_lines(t)
@@ -173,18 +175,22 @@ return {
             if not cond then failed[#failed + 1] = what end
             t.check(cond and true or false, what, detail)
         end
-        check(at_entry.loaded, "IsGameLoaded() was up when the first-update readers ran")
         check(#wrong == 0, "every info matches the host's ops", #wrong .. " wrong, first: " .. tostring(wrong[1]))
 
         lines = log_lines(t)
         local moved    = first_after(lines, mark, "[xrRazom] LOAD_LEVEL | target=")
+        local replayed = moved and first_after(lines, moved, REPLAYED)
+        local reader   = replayed and first_after(lines, replayed, READER)
         local raised   = moved and first_after(lines, moved, RAISED)
-        local replayed = raised and first_after(lines, raised, REPLAYED)
-        local next_raise = raised and first_after(lines, raised, RAISED)
         local held     = replayed and tonumber(lines[replayed]:match("replayed (%d+) before"))
-        check(replayed ~= nil and (not next_raise or replayed < next_raise),
-              "the hold replayed at the rejoined world's first update",
-              string.format("raised=%s replayed=%s", tostring(raised), tostring(replayed)))
+        check(replayed ~= nil and reader ~= nil and raised ~= nil and replayed < reader and reader < raised,
+              "the hold replayed ahead of the rejoined world's first-update readers, and it went live behind them",
+              string.format("replayed=%s reader=%s raised=%s", tostring(replayed), tostring(reader), tostring(raised)))
+        local raises = 0
+        for i = (moved or #lines) + 1, #lines do
+            if lines[i]:find(RAISED, 1, true) then raises = raises + 1 end
+        end
+        check(raises == 1, "the rejoined world went live once", raises .. " raises")
         check(held ~= nil and held > 0, "the hold carried messages into the first update", tostring(held))
 
         players:SetPeerVar(DONE, stamped(#failed == 0 and "ok" or table.concat(failed, "; ")))

@@ -276,6 +276,19 @@ therefore under the worker rules.
 `mt_schedulerRT 1` would move the actor's and the avatars' `shedule_Update` onto `GameThread` as well;
 nobody has audited that configuration.
 
+**xrRazom: the world goes live on the thread that runs the real-time pass.**
+`xrr_on_world_pass_begin` / `xrr_on_world_pass_end` (`bridge/xrr_bridge_session.h`) bracket the
+scheduler pass that runs the real-time queue, and so the local actor binder's first update: in
+`CGamePersistent::OnFrame` around `Sheduler.Update()` or `UpdateInit` + `UpdateRT`, and in
+`XRay::Engine::GameThread` around `Sheduler.Update()` under `mt_schedulerRT 1`. Their first call after
+a local actor `net_Spawn` replays the peer's held actor state (Lua) and the second takes the world live.
+With the defaults both run on the main thread, ahead of `CLevel::OnFrame`, so the pump is live in the
+same frame. Under `mt_schedulerRT 1` they run on `GameThread` during the render, as the Lua raise they
+replace did, before that thread starts the Lua GC task. `CRenderDevice` starts that task after
+`seqFrame` and waits for it (`secondary_tasks.wait()`) before the next frame, so the pump and the hooks
+never overlap; the pump sees the world live one frame later. That configuration stays unaudited and
+not run †.
+
 **xrRazom: the nameplate and tag head-bone read can tear.** `xrr_render_nameplates`
 (`ui/xrr_nameplates.cpp`) and the tag renderer (`ui/xrr_tag_render.cpp`) run during the render. They
 call `CalculateBones()`, then read the avatar's head bone with plain `LL_GetTransform`. The read is not

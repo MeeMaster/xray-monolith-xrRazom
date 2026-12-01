@@ -825,15 +825,19 @@ void CGamePersistent::OnFrame()
 		if (!mt_Scheduler)
 		{
 			PROF_EVENT("Sheduler");
+			xrr_on_world_pass_begin();  // xrRazom
 			::Engine.Sheduler.Update();
+			xrr_on_world_pass_end();  // xrRazom
 		}
 		else
 		{
             if (!mt_SchedulerRT)
             {
                 PROF_EVENT("Sheduler RT");
+                xrr_on_world_pass_begin();  // xrRazom
                 ::Engine.Sheduler.UpdateInit();
                 ::Engine.Sheduler.UpdateRT();
+                xrr_on_world_pass_end();  // xrRazom
             }
 		}
 

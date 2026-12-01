@@ -1161,6 +1161,8 @@ static void handle_session_reset(XrrDown& down)
     xrr_world_entry().enter(xrr_world_entry().booting() ? XrrEntryPhase::Resetting
                             : down.peer.net.is_game_loaded() ? XrrEntryPhase::LiveUnjoined
                                                           : XrrEntryPhase::Idle, "SESSION_RESET");
+    // Here, not at the end_session it schedules: the rest of this batch must find no live world.
+    down.peer.net.leave_live_world("SESSION_RESET");
 
     if (L)
     {

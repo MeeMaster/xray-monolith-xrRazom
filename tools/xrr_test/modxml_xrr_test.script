@@ -654,4 +654,12 @@ function on_game_start()
     if not ACTIVE then return end
     RegisterScriptCallback("actor_on_first_update", start_role)
     RegisterScriptCallback("actor_on_update", tick)
+    -- -xrr_no_xrr_first_update keeps xrRazom's own first-update listener out of every world.
+    -- on_game_load runs behind every on_game_start and ahead of the first update.
+    if command_line():find("-xrr_no_xrr_first_update", 1, true) then
+        RegisterScriptCallback("on_game_load", function()
+            UnregisterScriptCallback("actor_on_first_update", xrr_callbacks.actor_on_first_update)
+            out("xrRazom's actor_on_first_update listener unregistered")
+        end)
+    end
 end

@@ -19,6 +19,10 @@ struct lua_State;
 struct XrrItemSnapshot;
 struct XrrNewsPart;
 
+// The local actor's world. Armed at its net_Spawn; Opened ahead of the next scheduler
+// pass, which runs the binder's first update; Live behind that pass.
+enum class XrrWorldLive : u8 { Down, Armed, Opened, Live };
+
 // Facade exposed to Lua as XrrNet(). Lives for the whole process, so pointers
 // into it stay valid; end_session clears what they point at.
 class XrrNetManager
@@ -56,11 +60,17 @@ public:
 
     static XrrNetManager* get() noexcept           { return s_instance; }
 
-    // True once the local actor's binder ran its first update in this world; end_objects
-    // drops it. Raised only from Lua actor_on_first_update: earlier (e.g. on bReady) runs
-    // Phase B during actor load and leaves the binder unscheduled.
-    void set_game_loaded(bool loaded);
-    bool is_game_loaded() const { return m_game_loaded; }
+    // The world is live: the first scheduler pass since the local actor's net_Spawn has run.
+    // Down from leave_live_world or end_objects until the next spawn's pass.
+    bool is_game_loaded() const { return m_world_live == XrrWorldLive::Live; }
+    // Peer: this world's held actor state has replayed, so the rest of the group dispatches.
+    bool actor_state_open() const { return m_world_live >= XrrWorldLive::Opened; }
+    // Around the world's scheduler pass, on the thread that runs it.
+    void on_world_pass_begin();
+    void on_world_pass_end();
+    // Not live, and no later pass of this world goes live. Ends the per-world streams and
+    // clears the pending join, so a LOAD_LEVEL that keeps one sets it after this call.
+    void leave_live_world(pcstr why);
     int  max_players()   const { return g_xrr_max_players; }
     // Gates only the relay of player→player hits; avatars stay locally
     // invulnerable either way, so a flip needs nothing re-applied.
@@ -93,7 +103,7 @@ public:
 
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
 
-    // Once per set_game_loaded(true), when the gear restore settled or the actor is dead;
+    // Once per live world, when the gear restore settled or the actor is dead;
     // the host's transition barrier waits on it. On the manager: it writes
     // m_live_sent, which has no public setter.
     void send_peer_live_if_settled();
@@ -253,7 +263,7 @@ private:
     void pull_inbound_messages();
 
     // update()'s steps, in tick order. Each role's list recomputes game_live once,
-    // after its replay, and passes it on: a dispatch can flip m_game_loaded, and
+    // after its replay, and passes it on: a dispatch can leave the live world, and
     // every later gate in the tick must agree.
     bool service_session(lua_State* L);             // false = abandon this tick
     bool service_session_lifecycle(lua_State* L);
@@ -307,7 +317,7 @@ private:
     XrrPendingJoin      m_pending_join;
     XrrPendingRestore   m_pending_restore;
 
-    bool                m_game_loaded{ false };
+    XrrWorldLive        m_world_live{ XrrWorldLive::Down };
     u32                 m_last_update_frame{ 0 };
     struct { bool active{ false }; bool hosting{ false }; bool peering{ false }; u32 peers{ 0 }; } m_lua_flags;
 

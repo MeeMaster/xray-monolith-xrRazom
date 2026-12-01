@@ -184,7 +184,7 @@ wounded set in step. `m_rpc` and `m_link` stay private; the few outside needs go
 `link()`, which hands `m_link` to the sends in `net/xrr_send.cpp` for the peer's link to the host and the
 raw relay path.
 
-**Its own state** is a handful of session flags (`m_is_host`, `m_game_loaded`, `m_live_sent`,
+**Its own state** is a handful of session flags (`m_is_host`, `m_world_live`, `m_live_sent`,
 `m_host_directed_level_change`, `m_peer_chain_window`, the save/load cooldown), the actor-shot
 accumulator (`note_actor_shot`, `take_actor_shots`), the scheduler's peer-view cache (`PeerView`,
 `sched_peer_views`), queued join notices, the pending error, and the Lua session-flag mirror. The class has
@@ -210,7 +210,7 @@ ready, the solo ESC menu. `update` is the frame dedup and `xrr_probe_frame`, the
 the world tick), the pull and the join-flow dispatch.
 
 **`tick_world(L, level_frame)`:** on a level frame only, `maybe_host_auto_start` (the only place
-hosting starts; never under a pause, never into an unframed level), then `live = level_frame && m_game_loaded &&
+hosting starts; never under a pause, never into an unframed level), then `live = level_frame && is_game_loaded() &&
 xrr_world_ready()` (a framed, ready level and a local actor not being destroyed) and, when live,
 `check_coop_boot_landing`. These work with no session. Then `xrr_host()` → `tick_host`, else
 `xrr_peer()` → `tick_peer`; with no session neither list runs. At the menu the lists run with `live`
@@ -242,7 +242,7 @@ and of `ClientReceive`, which nothing has shown safe
 4. Always: `run_peer_physics`, `tick_peer_world_entry`, `run_peer_player_streams`, the PDA update,
    the squad peer update, `update_peer_connection_health`, the stats.
 
-After its recompute a list's `live` is fixed: a dispatch can flip `m_game_loaded`, and every later
+After its recompute a list's `live` is fixed: a dispatch can leave the live world, and every later
 gate in one tick must agree. The steps test liveness, peers and their own state, never the role: the
 list proves it, and a module tick that needs the role takes the list's `XrrHost&` or `XrrPeer&`. A
 tick with no role test inside (a drain of a queue only one role fills) keeps a plain signature and
@@ -269,8 +269,8 @@ salvage running after the session already reads inactive, or the peer's own `Xrr
 1. `send_final_peer_reports`: the last pstor, m_data and report flushes.
 2. `notify_and_close_peer_links`: `SESSION_RESET` to every peer, Lua `OnSessionEnd`, the peer's MCM
    overlay (`XrrMcmSync::end_session`), `close_session`.
-3. `reset_session_flags`: the role and session flags, the shroud, the world entry
-   (`xrr_world_entry_end_session`).
+3. `reset_session_flags`: `leave_live_world` (while `m_is_host` still holds the role), the role and
+   session flags, the shroud, the world entry (`xrr_world_entry_end_session`).
 4. `end_world("session end", "session end")`, which runs `end_level` first.
 5. `reset_session_modules`: the session steps.
 6. `reset_owned_subsystems`: the player manager, the dummies, the peer views and crow set, the link's
@@ -285,12 +285,11 @@ side effect or an order constraint: the id leases and gear reservations returned
 the peer's lease pool and stash, the world-seed and squad-row queues, the PDA and squad spots and beacons,
 the tags, map focus, the host transition, the wounded set and its render resources. Pure session state
 is declared and ends with the session lifetime ([state lifetimes](#state-lifetimes)).
-`set_game_loaded(false)` also runs inside step 2, nested: `OnSessionEnd` calls `xrr_session_cleanup`
-(`xrr_core.script`), which calls `SetGameLoaded(false)`; step 3 writes it false again. A world that
-goes on after its session so has the flag down although its first update ran. Nothing reads it
-there: no role list runs, and `maybe_host_auto_start`'s attempt latch re-arms only at the next actor
-`net_Spawn` †. On a peer the Lua call is what closes the dispatch gate in the middle of a batch that
-carried `SESSION_RESET`.
+A world that goes on after its session is not live, and no later pass makes it live: only the next
+actor `net_Spawn` arms a world. Nothing reads it there: no role list runs, and
+`maybe_host_auto_start`'s attempt latch re-arms only at that same `net_Spawn` †. On a peer
+`handle_session_reset` leaves the live world itself, so the rest of the batch that carried
+`SESSION_RESET` finds it down before `end_session` runs.
 
 `request_session_reset()` defers the whole thing to the next `update()`, so
 a session never tears down in the middle of a dispatch batch. `m_peer_save_load_cooldown_ms`,
@@ -319,7 +318,7 @@ loader):
 - `end_objects()` (phase 2) runs from `xrr_on_level_objects_removed` at the end of
   `CLevel::remove_objects`, after every `CObject` is destroyed: at `net_Stop` and at a same-level quick
   load, in a solo game too. It clears the mirrors and the dummies, ends the peer world
-  (`xrr_peer_world_end`), drops `m_game_loaded` (the flag alone, not `set_game_loaded(false)`, whose
+  (`xrr_peer_world_end`), sets `m_world_live` down (that alone, not `leave_live_world`, whose
   pending-join clear would wipe the target a peer's `LOAD_LEVEL` set ahead of this teardown), forces
   the Lua session flags, runs `xrr_possession_end_objects` and `xrr_monster_ability_end_objects`, then
   ends the objects lifetime †. It is not part of a session end.
@@ -341,13 +340,25 @@ The peer-world flag stays set until the objects die, or un-gated vanilla `Update
 crashes. The peer's entry phase is not reset by a seam: `handle_load_level` and `handle_session_reset`
 enter the phase their teardown leaves. `handle_load_level` also keeps the two prunes only a `LOAD_LEVEL`
 needs after its `end_world`: `XrrPdaSync::invalidate_stale_stash_anchors` and
-`XrrSquadSync::invalidate_local_anchors`. `m_game_loaded` means that the local actor's binder has run
-its first update in this world: Lua's `actor_on_first_update` raises it (a raise while it is up does
-nothing) and `end_objects` drops it at every teardown. Three earlier clears close the live branch in
-the frames before the teardown: the two `set_game_loaded(false)` calls in `handle_load_level`, and the
-host's raw `m_game_loaded = false` in `on_host_level_change`, because the host never calls
-`set_game_loaded(false)` for its own change. A host save load writes nothing: from its `end_objects` to
-the loaded world's first update the host is not live †.
+`XrrSquadSync::invalidate_local_anchors`.
+
+**The live world is C++ state, read from the engine.** `m_world_live` (`XrrWorldLive`) goes
+`Armed` at every local actor `net_Spawn` (`on_local_actor_net_spawned`), `Opened` ahead of the next
+scheduler pass and `Live` behind it. The binder's first update runs in that pass, which is the
+real-time queue's: `xrr_on_world_pass_begin` / `xrr_on_world_pass_end` wrap it in
+`CGamePersistent::OnFrame`, or in `GameThread` under `mt_schedulerRT 1`, on whichever thread runs it.
+`on_world_pass_begin` forces the Lua session flags, applies the peer's stashed lease, takes the entry
+phase out of `Booting` and replays the held actor-state group, so every `actor_on_first_update`
+reader finds that state in place. `on_world_pass_end` raises `Live` (log line
+`set_game_loaded(true)  was=false`), re-arms `m_live_sent` and purges `PEER_LEVEL_REQUEST`; the pump
+runs live from `CLevel::OnFrame` in the same frame. Lua only reads it (`IsGameLoaded()`).
+`leave_live_world` takes the world down ahead of a teardown and ends the streams (the peer's lease pool,
+the pending join, the broadcasters, player sync): the two branches of `handle_load_level` that leave
+a live world, `on_host_level_change`, `reset_session_flags`, `handle_session_reset` and
+`check_coop_boot_landing`. Since only `net_Spawn` arms, a pass in a world being left cannot raise it
+again. A host save load writes nothing: from its `end_objects` to the loaded world's first pass the
+host is not live †. A dead actor goes live too: vanilla skips its binder's first update, the pass does
+not.
 
 ## Outside the manager
 
@@ -371,7 +382,7 @@ module, not on `XrrNetManager`. Before adding a member to the manager, find its 
 | MCM and the actor's PDA record in Lua | `XrrMcm()`, `XrrPda()`; teleport and the blobs on `XrrPlayers()` | [the Lua side](#the-lua-side) |
 
 Nearly every lifecycle latch here is host-only or peer-only, so each role gets one object with one
-`reset()`. Three are neither: `m_game_loaded` (the manager's, raised in a solo game too),
+`reset()`. Three are neither: `m_world_live` (the manager's, live in a solo game too),
 `XrrWorldEntry::m_host_auto_attempted` (read by `maybe_host_auto_start` on any machine) and
 `XrrHostTransition::m_notice_sent` (`xrr_join_notify_transition_pending` latches it on a peer as well).
 Staggered lifetimes inside a role stay explicit. For example, `XrrWorldEntry` keeps the join faction apart
@@ -429,10 +440,10 @@ hooks). One that fails the third stays in its step.
   in its step. The PDA stash's parked adds are declared (World); its peer `s_tracked` and
   `s_pending_removal` stay session statics cleared in `XrrPdaSync::on_session_end`.
 
-**None of the four lifetimes:** the broadcasters and player sync end with a "stream". `set_game_loaded(false)`
+**None of the four lifetimes:** the broadcasters and player sync end with a "stream". `leave_live_world`
 keeps its own resets (the peer's lease pool, the pending join, the three broadcasters,
-`xrr_player_sync_reset`), and `on_host_level_change` and `xrr_level_on_host_save_load` reset the
-broadcasters and player sync directly.
+`xrr_player_sync_reset`), and `xrr_level_on_host_save_load` resets the broadcasters and player sync
+directly.
 
 **The log line.** Each lifetime's end logs `[xrRazom] lifetime end: <lifetime> (<n> entries)`. The count
 is the number of registered wrappers, fixed per build, and `objects` prints in a solo game too. Host and
@@ -922,10 +933,6 @@ silently runs a different function.
   would make what a joiner sees depend on who acted. A type that needs joining peers declares
   `CONNECTED` or `WORLD` on its row.
 
-**`on_host_level_change` keeps its raw `m_game_loaded = false`.** A narrow setter would be a third spelling
-of `set_game_loaded(false)`. Splitting `set_game_loaded`, the hinge between world entry, host transition and
-broadcasts, was refused as standalone work.
-
 **Slot numbers are not kept stable.** With no value column and the fingerprint in HELLO ([the message
 table](#the-message-table)), a
 stable-numbers policy and retired-slot placeholders buy nothing; don't reintroduce them.
@@ -970,17 +977,15 @@ with a second world entry, because a slip in reset code stays silent until re-en
 
 **Lifecycle untidiness.** Nothing here is a live defect; each is a review hazard.
 - **Resets outside the four [lifetimes](#state-lifetimes).** The "stream" resets (the three
-  broadcasters, player sync) run from `set_game_loaded(false)`, `on_host_level_change` and
-  `xrr_level_on_host_save_load`, owned by none of the seam functions. A host level change resets the
-  physics and corpse broadcasters twice under two names: directly, and through `xrr_physics_end_level` /
+  broadcasters, player sync) run from `leave_live_world` and `xrr_level_on_host_save_load`, owned by
+  none of the seam functions. A host level change resets the physics and corpse broadcasters twice
+  under two names: through `leave_live_world`, and through `xrr_physics_end_level` /
   `xrr_corpse_end_level` in `end_level` (the first also stops the peer's telekinesis effects).
-- **`set_game_loaded(false)` runs nested inside `end_session`**, through Lua `OnSessionEnd` →
-  `xrr_session_cleanup`, in the middle of the teardown.
 - **The steps are still hand-listed** in `reset_session_modules` and `clear_level_sync_state`. Pure state
   can no longer miss its reset, but a missing step is caught only by review.
 - **Several predicates mean "the peer is in the world":** `is_join_complete` (true solo and on the host),
   `world_sync_ready`,
-  `XrrWorldEntry`'s phase sets (`behind_load_screen` / `bulk_landed` / `booting`), `m_game_loaded`,
+  `XrrWorldEntry`'s phase sets (`behind_load_screen` / `bulk_landed` / `booting`), `is_game_loaded`,
   `XrrPlayerManager::is_ready`, `has_character`. A `game_live` step runs behind the load screen unless it
   also tests `xrr_world_entry().behind_load_screen()`. `dispatch_pending`, the mirror drains, the restore
   tick and `PEER_LIVE` run there on purpose; a step that shows or plays something tests it.
@@ -992,13 +997,13 @@ with a second world entry, because a slip in reset code stays silent until re-en
   and the `end_session` step order.
 - **Long multi-job bodies:**
   - `handle_load_level` and `handle_client_ready` (`net/xrr_rpc_join.cpp`);
-  - `xrr_level_on_host_save_load` (`net/xrr_net_level_change.cpp`);
-  - `set_game_loaded(bool)`, which is still two procedures under one name.
+  - `xrr_level_on_host_save_load` (`net/xrr_net_level_change.cpp`).
 - **"Who is connected"** is `peers()` on the host (host-populated only) and `XrrLink::is_peer_connected`
   on a peer, joined in `has_active_peers`.
 - **`XrrRpcDispatcher::m_mutex` looks vestigial.** `enqueue` is called only from `pull_inbound_messages`
-  and the only `queue_size()` caller is a log line in `XrrNetManager::set_game_loaded`, both on the main
-  thread.
+  and the only `queue_size()` callers are log lines in `XrrNetManager::on_world_pass_end` and
+  `leave_live_world`. `enqueue` runs on the main thread; `on_world_pass_end` runs on `GameThread`
+  under `mt_schedulerRT 1`.
 - `mirrors()` is a public mutable sub-object. `xrr_physics_end_level` and `xrr_corpse_end_level` reach
   through the singleton to reset objects the manager owns.
 

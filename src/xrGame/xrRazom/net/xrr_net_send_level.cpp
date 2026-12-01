@@ -236,6 +236,7 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
 void XrrNetManager::on_local_actor_net_spawned()
 {
     xrr_world_entry().rearm_host_auto();
+    m_world_live = XrrWorldLive::Armed;
 
     if (!m_link.is_peer_connected())  return;
 
@@ -265,6 +266,6 @@ void XrrNetManager::on_local_actor_net_spawned()
     send_client_ready(visual_pc ? visual_pc : "", faction_pc,
                       pos.x, pos.y, pos.z, lvid, gvid);
 
-    Msg("[xrRazom] on_local_actor_net_spawned: CLIENT_READY sent  game_loaded=%d  auto_rejoin=%d",
-        (int)m_game_loaded, (int)xrr_world_entry().auto_rejoin_pending());
+    Msg("[xrRazom] on_local_actor_net_spawned: CLIENT_READY sent  auto_rejoin=%d",
+        (int)xrr_world_entry().auto_rejoin_pending());
 }

@@ -523,8 +523,8 @@ void XrrNetManager::end_objects()
     m_mirrors.clear();
     m_dummies.clear();
     xrr_peer_world_end();
-    // The flag alone: a peer's LOAD_LEVEL set the pending join this teardown must keep.
-    m_game_loaded = false;
+    // Not leave_live_world: a peer's LOAD_LEVEL set the pending join this teardown must keep.
+    m_world_live = XrrWorldLive::Down;
     // Forced: a save load's proxies re-register at the old count, so update()'s
     // compare would leave the rebuilt VM on xrr_core's seed.
     sync_lua_session_flags(true);
@@ -553,12 +553,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     // Peers or none: what the host keeps of the level being left would meet the next joiner.
     auto leave_level = [this] {
         end_level("level transition");
-        // Written raw: the host never calls set_game_loaded(false) for its own transition.
-        m_game_loaded = false;
-        m_ai_broadcast.reset();
-        m_phys_broadcast.reset();
-        m_corpse_broadcast.reset();
-        xrr_player_sync_reset();
+        leave_live_world("host level change");
     };
 
     if (m_players.peers().empty())
@@ -677,7 +672,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     for (const auto& peer : m_players.peers())
         m_players.clear_ready(peer.netid, "transition");
 
-    // Lets set_game_loaded(true) tell this transition from an initial join.
+    // Lets the next world going live tell this transition from an initial join.
     tr.begin();
 
     Msg("[xrRazom] Host level change: broadcast done, state reset for %s.", level_name);
