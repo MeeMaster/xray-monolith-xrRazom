@@ -14,6 +14,10 @@
     Anomaly\ merges into the game folder; gamedata\ installs like any mod, and so
     does whichever options\<name>\ the player wants.
 
+    The compile always regenerates all code: it drops the xrGame/xrRazom objects
+    and the exe's incremental link state first, so no shipped function body comes
+    from a previous build.
+
     Bundle composition comes from the mod table in lib\xrr-common.ps1 - a mod's
     Bundle field decides which zips carry it. Both bundles are the same build:
     identical binaries and co-op gamedata, differing only in which optional mods
@@ -38,7 +42,8 @@
     Do not compile; use whatever is already in _build\_game\bin_dbg.
 
 .PARAMETER Force
-    Repack every archive regardless of the cache.
+    Repack every archive regardless of the cache. Does not affect the compile,
+    which always regenerates all code.
 
 .PARAMETER OutDir
     Where the zips land. Default: _build\_release_out\.
@@ -113,7 +118,7 @@ $mods = @(Get-XrrReleaseMods -Xrr $xrr -Tier $(if ($Bundle -eq 'Slim') { 'Slim' 
 if ($SkipBuild) {
     Write-Host "`nSkipping MSBuild (-SkipBuild)" -ForegroundColor DarkYellow
 } else {
-    $null = Invoke-XrrCompile -Xrr $xrr -Configs $configs
+    $null = Invoke-XrrCompile -Xrr $xrr -Configs $configs -Force
 }
 
 # ── Assemble ─────────────────────────────────────────────────────────────────
