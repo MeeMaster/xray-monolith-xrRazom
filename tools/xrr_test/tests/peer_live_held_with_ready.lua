@@ -4,7 +4,7 @@
 -- runner's wait for the avatar blocks host(t), so an actor_on_update driver then tries a host
 -- transition, which must be refused, and releases the hold. Once the replay made the peer live, host(t)
 -- changes level back to Zaton, which must start. A transition that went through while the hold was up
--- is seen on the Zaton re-entry and fails the test.
+-- is seen on the Zaton re-entry and fails the test, as does one that was never tried.
 local HOME_SMART  = "zat_stalker_base_smart"
 local DEST_LEVEL  = "jupiter"
 local DEST_SMART  = "jup_b1"
@@ -215,6 +215,7 @@ return {
             t.check(live ~= nil and ready ~= nil and live > ready,
                     "the peer was first live behind its replayed CLIENT_READY",
                     string.format("ready=%s live=%s", tostring(ready), tostring(live)))
+            if window.error then t.fail("the window driver gave no verdict: " .. window.error) end
 
             local se = smart_target(HOME_SMART)
             if not se then t.fail("no " .. HOME_SMART .. " smart terrain") end
@@ -225,9 +226,11 @@ return {
 
         -- Back on Zaton: through FINAL, or through the attempt the barrier should have refused.
         local attempt = marker_after(lines, mark, ATTEMPT)
+        local blocked = attempt and first_after(lines, attempt, BLOCKED)
         local final   = marker_after(lines, mark, FINAL)
-        t.check(final ~= nil, "the transition tried while the CLIENT_READY was held was refused",
-                final and "" or "the host left Jupiter from the attempt at line " .. tostring(attempt))
+        t.check(final ~= nil and blocked ~= nil and blocked < final,
+                "the transition tried while the CLIENT_READY was held was refused",
+                string.format("attempt=%s blocked=%s final=%s", tostring(attempt), tostring(blocked), tostring(final)))
         t.check(final ~= nil and first_after(lines, final, STARTED) ~= nil,
                 "the transition with the peer live started", tostring(final))
         t.check(level.name() == "zaton", "host back on Zaton", level.name())

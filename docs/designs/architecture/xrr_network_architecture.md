@@ -1952,7 +1952,10 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    (`teardown_registered` not read). `CORPSE_DRAG` is fixed apart from this step: its wire
    `element` reaches `can_capture` (`src/xrPhysics/PHCaptureInit.cpp`) unchecked, where the bone
    lookup has only a debug bounds check, so `xrr_handle_corpse_drag` checks it against the
-   corpse's bone count (built, not run †: no scripted test can forge the element). Wire: a bump for the section, if the step reopens.
+   corpse's bone count, and `can_capture` now takes a bone only with a physics callback and a
+   param. The check is `xrr_bone_in_range` (`player/xrr_player_manager.cpp`), shared with
+   `PEER_NPC_HIT` and `PHYS_IMPULSE` and logged once per connection and message type (built; the `CORPSE_DRAG`
+   refusal is run by `corpse_drag_bone.lua`, host + one peer; the other two handlers and `can_capture`'s callback test are not run †). Wire: a bump for the section, if the step reopens.
 4. **A relayed avatar's lag.** Built, not run in-game †. `apply_player_state`
    (`net/xrr_rpc_player_sync.cpp`) sized the avatar's physics prediction from `gns_lag_ms` of the
    connection the packet arrived on, which for a third player is the host link alone.

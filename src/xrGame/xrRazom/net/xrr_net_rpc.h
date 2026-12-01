@@ -56,6 +56,9 @@ void xrr_reliable_send_refused(HSteamNetConnection conn, u8 type_byte, EResult r
 // is not this peer (default a bogus netid), for the host's xrr_sent_by refusal.
 void xrr_test_forge_sender_cmd(pcstr args);
 
+// -xrr_test only, peer: sends one PEER_LIVE now, beside the peer's own.
+void xrr_test_send_peer_live_cmd();
+
 // -xrr_test only, peer: "<frames|0>" holds the non-join-flow dispatch, so what the host sends
 // stays queued until LOAD_LEVEL moves the drop watermark, the frame cap passes, or "0".
 void xrr_test_hold_dispatch_cmd(pcstr args);

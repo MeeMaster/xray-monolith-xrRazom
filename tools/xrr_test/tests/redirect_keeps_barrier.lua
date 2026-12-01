@@ -4,9 +4,12 @@
 -- Joining on the host. On Jupiter an actor_on_update driver arms the CLIENT_READY hold and sends the
 -- peer a LOAD_LEVEL for Zaton, the level it stayed on: a fresh rejoin there, whose CLIENT_READY names
 -- the wrong level. It is held, the PEER_LIVE of that Zaton world arrives behind it, and the release
--- replays both: the CLIENT_READY is redirected to Jupiter and the PEER_LIVE dropped. A host transition
--- tried during the redirected boot is refused. The peer is first live behind its Jupiter
--- CLIENT_READY. Ends on Jupiter.
+-- replays both: the CLIENT_READY is redirected to Jupiter and the PEER_LIVE dropped. Inside the
+-- handling of that redirect the peer sends one more PEER_LIVE, so it meets a peer that is Joining with
+-- nothing held; it is dropped too. A host transition tried after it, during the redirected boot, is
+-- refused: a stage rule that takes a PEER_LIVE from a Joining peer lets it through. The peer is first
+-- live behind its Jupiter CLIENT_READY. Ends on Jupiter. A PEER_LIVE the peer sends by itself between
+-- its redirect and the LOAD_LEVEL is not produced here.
 local HOME_LEVEL  = "zaton"
 local HOME_SMART  = "zat_stalker_base_smart"
 local DEST_LEVEL  = "jupiter"
@@ -102,6 +105,13 @@ local function peer_nick_and_netid()
     end
 end
 
+-- The second dropped PEER_LIVE after the redirect: the first is the replayed one.
+local function extra_drop(lines, redirect, netid)
+    local dropped = "HOST: PEER_LIVE from peer " .. netid .. " dropped"
+    local replayed = first_after(lines, redirect, dropped)
+    return replayed and first_after(lines, replayed, dropped)
+end
+
 local function redirect_needles(nick)
     return "CLIENT_READY from '" .. nick .. "' on level '" .. HOME_LEVEL .. "' but host is on '" .. DEST_LEVEL .. "'",
            "redirect #"
@@ -181,6 +191,11 @@ local function drive_window()
         if first_after(lines, redirect, "[xrRazom][Server] Client ready: id=" .. window.netid .. " ") then
             return stop("the peer was ready on Jupiter before the probe")
         end
+        -- On a tree without the drop the PEER_LIVE is applied.
+        if not extra_drop(lines, redirect, window.netid)
+           and not first_after(lines, redirect, "HOST: peer " .. window.netid .. " is live") then
+            return late("the PEER_LIVE sent behind the redirect never arrived")
+        end
         local se = smart_target(HOME_SMART)
         if not se then return stop("no " .. HOME_SMART .. " smart terrain") end
         printf("[xrr_test][host] %s", PROBE)
@@ -196,6 +211,18 @@ end
 
 if (cli_arg("xrr_role") or "host") == "host" and level.present() and level.name() == DEST_LEVEL then
     RegisterScriptCallback("actor_on_update", drive_window)
+end
+
+-- Peer, the rejoined Zaton world, where peer(t) never runs. handle_load_level calls
+-- xrr_change_level for the redirect while this world still counts as live.
+if cli_arg("xrr_role") == "peer" and level.present() and level.name() == HOME_LEVEL
+   and last_index(read_log(), STUBBED) then
+    local change_level = _G.xrr_change_level
+    _G.xrr_change_level = function(...)
+        _G.xrr_change_level = change_level
+        exec_console_cmd("xrr_test_send_peer_live")
+        return change_level(...)
+    end
 end
 
 return {
@@ -242,6 +269,7 @@ return {
         local released = held and first_after(lines, held, HOLD_OFF)
         local redirect = released and first_after(lines, released, redirect_needles(nick))
         local dropped  = redirect and first_after(lines, redirect, "HOST: PEER_LIVE from peer " .. netid .. " dropped")
+        local extra    = redirect and extra_drop(lines, redirect, netid)
         local probe    = redirect and marker_after(lines, redirect, PROBE)
         local blocked  = probe and first_after(lines, probe, BLOCKED)
         local ready    = redirect and first_after(lines, redirect, "[xrRazom][Server] Client ready: id=" .. netid .. " ")
@@ -251,6 +279,9 @@ return {
         t.check(redirect ~= nil, "the replayed CLIENT_READY was redirected", tostring(redirect))
         t.check(dropped ~= nil and (not ready or dropped < ready),
                 "the replayed Zaton PEER_LIVE was dropped", string.format("dropped=%s ready=%s", tostring(dropped), tostring(ready)))
+        t.check(extra ~= nil and probe ~= nil and extra < probe,
+                "the PEER_LIVE sent behind the redirect was dropped, ahead of the probe",
+                string.format("extra=%s probe=%s", tostring(extra), tostring(probe)))
         t.check(blocked ~= nil and (not ready or blocked < ready),
                 "a host transition during the redirected boot was refused",
                 string.format("probe=%s blocked=%s ready=%s", tostring(probe), tostring(blocked), tostring(ready)))

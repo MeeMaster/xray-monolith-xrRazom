@@ -215,6 +215,22 @@ where `<name>` is `<TYPE>`, or `WOUNDED_STATE ENTER` / `EXIT` for the last two. 
 once per connection and name, so a second forgery of one type in a launch leaves no new line.
 `forged_sender.lua` uses it.
 
+**Corpse-grab hook** (registered only under the test switches).
+`t.cmd("xrr_test_corpse_grab <corpse_id> <element>")` (P) sends the host a `CORPSE_DRAG` grab of that
+corpse by that bone id, naming this peer's own netid; neither number is checked on the peer, and no
+local drag state is set, so nothing releases it at the next Use. The peer logs `[xrRazom][test] corpse
+grab sent: corpse <id> element <n>`. A bone past the model logs on the host `CORPSE_DRAG refused: element
+<n> past the model's <m> bones (logged once per connection)`; a grab of a live, offline or unknown object, or
+before the avatar has a physics character, is dropped with no line. `xrr_test_forge_sender CORPSE_DRAG
+<own netid>` is the release. `corpse_drag_bone.lua` uses it.
+
+**PEER_LIVE hook** (registered only under the test switches).
+`t.cmd("xrr_test_send_peer_live")` (P) sends one `PEER_LIVE` now, whatever the peer's state, and leaves
+the peer's own one per world entry as it was. The peer logs `[xrRazom][test] extra PEER_LIVE handed to
+the link`; the host answers as to any other: `HOST: peer <netid> is live`, `HOST: PEER_LIVE from peer
+<netid> dropped — not ready in this world`, or held behind a deferred `CLIENT_READY`.
+`redirect_keeps_barrier.lua` sends it from inside the peer's handling of a redirect.
+
 **Dispatch hold hook** (read from the code, not run; registered only under the test switches).
 `t.cmd("xrr_test_hold_dispatch <frames>")` (P) stops the peer's non-join-flow dispatch
 (`dispatch_pending`): every message that is not `jf=1` stays queued, while the join-flow pump
@@ -283,9 +299,9 @@ the peer stays not Ready, with no avatar on the host, while a world-subscribed o
 held`; the frames count from the first held message (at most 20000), so it can be armed before a
 transition. Each held message logs `[xrRazom][test] CLIENT_READY from peer <netid> held until frame
 <n>` once. The sender's `PEER_LIVE` that arrives meanwhile is held behind it (`HOST: PEER_LIVE from
-peer <netid> held behind its CLIENT_READY`), so the peer stays out of the in-flight barrier's count
-too. `xrr_test_hold_client_ready 0` lifts it (`CLIENT_READY hold off`), as does the frame cap
-(`CLIENT_READY hold released: frame cap`); the held messages then replay on the next live frame
+peer <netid> held behind its CLIENT_READY`), so the peer is not live and stays in the count of peers
+the in-flight barrier waits on. `xrr_test_hold_client_ready 0` lifts it (`CLIENT_READY hold off`), as
+does the frame cap (`CLIENT_READY hold released: frame cap`); the held messages then replay on the next live frame
 (`HOST: replaying <n> deferred CLIENT_READY / PEER_LIVE`). A session flush clears it, and a host level change
 drops a message held at the time; while a peer with a character is held the in-flight barrier refuses
 the host's transition and save load (`peer_live_held_with_ready.lua`). A `CLIENT_READY` already deferred for the m_data prime when the

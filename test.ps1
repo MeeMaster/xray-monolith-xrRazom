@@ -592,7 +592,11 @@ foreach ($r in $roles) {
     if ($illegal.Count) { Write-Host "  $($illegal.Count) illegal phase edge(s)" -ForegroundColor Red }
     $illegal | Select-Object -First 5 | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
 
-    $ok = -not $r.Killed -and -not $foreign -and -not $fatal.Count -and -not $illegal.Count -and ($ours -cmatch "\[xrr_test\]\[$($r.Role)\] DONE ok ")
+    # A -Test run starts its count over in each Lua VM, so DONE ok covers only the last one.
+    $failed = @(if (-not $suiteTests.Count) { $ours -cmatch "\[xrr_test\]\[$($r.Role)\] (FAIL|ERROR) " })
+    if ($failed.Count) { Write-Host "  $($failed.Count) FAIL / ERROR line(s)" -ForegroundColor Red }
+
+    $ok = -not $r.Killed -and -not $foreign -and -not $fatal.Count -and -not $illegal.Count -and -not $failed.Count -and ($ours -cmatch "\[xrr_test\]\[$($r.Role)\] DONE ok ")
     # DONE ok precedes quit, so a crash in shutdown still follows it. Steam's crash
     # handler can end the process without xray's `at address` line or any exit trace.
     $closed  = [bool]($lines | Where-Object { $_.Contains('[xrLogger] InternalCloseLog called') })

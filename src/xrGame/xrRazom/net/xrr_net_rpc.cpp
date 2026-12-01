@@ -1966,3 +1966,15 @@ void xrr_test_forge_sender_cmd(pcstr args)
     xrr_send(*peer, type, writer.buf);
     Msg("[xrRazom][test] forged %s naming %llu sent", name, forged);
 }
+
+void xrr_test_send_peer_live_cmd()
+{
+    XrrPeer* peer = xrr_peer();
+    if (!peer)
+    {
+        Msg("![xrRazom][test] xrr_test_send_peer_live: needs a peer link");
+        return;
+    }
+    xrr_send(*peer, XrrMsgType::PEER_LIVE, xr_vector<u8>{});
+    Msg("[xrRazom][test] extra PEER_LIVE handed to the link");
+}

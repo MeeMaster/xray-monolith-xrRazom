@@ -89,5 +89,9 @@ private:
 void xrr_handle_corpse_pose(XrrDown& down);
 void xrr_handle_corpse_drag(XrrUp& up);
 
+// -xrr_test only, peer: "<corpse_id> <element>" sends a grab with that element, unchecked here,
+// for the host's bone check and capture.
+void xrr_test_corpse_grab_cmd(pcstr args);
+
 // Reset (level transition / session end)
 void xrr_corpse_end_level();
