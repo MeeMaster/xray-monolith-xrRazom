@@ -53,8 +53,9 @@
     if something needed was never packed.
 
 .PARAMETER Force
-    Drop xrGame/xrRazom object files before compiling, and repack every -Mod
-    archive regardless of the cache.
+    Drop xrGame/xrRazom object files and the exe's incremental link-time code
+    generation state before compiling, so every function is generated afresh, and
+    repack every -Mod archive regardless of the cache.
 
 .PARAMETER To
     Deploy targets by name, from $XrrDeployTargets in build.local.ps1. Omit to

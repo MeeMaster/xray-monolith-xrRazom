@@ -36,15 +36,19 @@ function Invoke-XrrCompile {
     }
 
     if ($Force) {
-        # Only our own projects: the rest of the engine rarely needs the hammer,
-        # and rebuilding it costs far more than the problem being chased.
-        Write-Host "Force: dropping xrGame/xrRazom object files ..." -ForegroundColor Yellow
-        foreach ($proj in @('xrGame', 'xrRazom')) {
+        # Recompiles only our own projects, which is far cheaper than the engine. The
+        # exe links with /LTCG:INCREMENTAL, which reuses code generated from its
+        # .iobj/.ipdb; without them the link regenerates every function.
+        Write-Host "Force: dropping xrGame/xrRazom object files and the exe's incremental LTCG state ..." -ForegroundColor Yellow
+        $clean = @{ xrGame = @('*.obj'); xrRazom = @('*.obj'); xrEngine = @('*.iobj', '*.ipdb') }
+        foreach ($proj in $clean.Keys) {
             Get-ChildItem (Join-Path $Xrr.Root '_build\intermediate') -Directory -ErrorAction SilentlyContinue |
                 ForEach-Object {
                     $dir = Join-Path $_.FullName $proj
                     if (Test-Path $dir) {
-                        Get-ChildItem $dir -Filter *.obj -ErrorAction SilentlyContinue | Remove-Item -Force
+                        foreach ($pattern in $clean[$proj]) {
+                            Get-ChildItem $dir -Filter $pattern -ErrorAction SilentlyContinue | Remove-Item -Force
+                        }
                         Write-Host "  cleaned $($_.Name)\$proj" -ForegroundColor DarkYellow
                     }
                 }

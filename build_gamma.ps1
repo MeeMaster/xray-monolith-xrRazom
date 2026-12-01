@@ -36,7 +36,8 @@
     Skip MSBuild and deploy whatever is already built.
 
 .PARAMETER Force
-    Drop xrGame/xrRazom object files before compiling.
+    Drop xrGame/xrRazom object files and the exe's incremental link-time code
+    generation state before compiling, so every function is generated afresh.
 
 .PARAMETER To
     GAMMA environments by name, from $XrrGammaEnvs in build.local.ps1. Omit to use
