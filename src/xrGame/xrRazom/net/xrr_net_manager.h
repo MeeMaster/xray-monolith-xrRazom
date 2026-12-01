@@ -132,6 +132,10 @@ public:
     // with nothing queued, for a connection already closed.
     bool close_peer_conn(HSteamNetConnection conn, pcstr reason) { return m_link.close_peer(conn, reason); }
 
+    // Host: a peer's whole departure, from the disconnect drain or where the host itself sends
+    // the peer away. Its link is left alone; its close later drains as unregistered.
+    void unregister_peer(u64 netid, lua_State* L, pcstr why);
+
     // For the sends in xrr_send.h: the link to the host and the raw relay path.
     XrrLink& link() { return m_link; }
 

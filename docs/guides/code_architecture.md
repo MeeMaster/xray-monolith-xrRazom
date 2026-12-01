@@ -210,8 +210,7 @@ ready, the solo ESC menu. `update` is the frame dedup and `xrr_probe_frame`, the
 the world tick), the pull and the join-flow dispatch.
 
 **`tick_world(L, level_frame)`:** on a level frame only, `maybe_host_auto_start` (the only place
-hosting starts; never under a pause, never into an unframed level, which `CMainMenu::Activate(false)`
-would not re-add once a session exists), then `live = level_frame && m_game_loaded &&
+hosting starts; never under a pause, never into an unframed level), then `live = level_frame && m_game_loaded &&
 xrr_world_ready()` (a framed, ready level and a local actor not being destroyed) and, when live,
 `check_coop_boot_landing`. These work with no session. Then `xrr_host()` → `tick_host`, else
 `xrr_peer()` → `tick_peer`; with no session neither list runs. At the menu the lists run with `live`
@@ -884,7 +883,8 @@ that only re-parks a field whose logic lives elsewhere is not.
 are listed under [Outside the manager](#outside-the-manager)), so `XrrHostTransition` and
 `XrrWorldEntry` each own one role with one `reset()`. Join and level change are one cluster (a transition
 is a re-join, and both write the same latches), so they were not split from each other. A disconnect is
-cross-cutting by nature and stays on the manager (`drain_pending_disconnects`).
+cross-cutting by nature and stays on the manager (`unregister_peer`, run by `drain_pending_disconnects`
+and by the host save load's `SESSION_RESET`).
 
 **`update()` and `end_session()` are a cross-cut, not a responsibility.** By construction they touch most
 state, and extracting them would mean extracting everything. Their steps are named instead.

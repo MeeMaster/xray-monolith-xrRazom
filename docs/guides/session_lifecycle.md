@@ -661,11 +661,19 @@ every host load:
    actor's saved game vertex, which is what the engine loads, never the save header's level: a
    transition autosave's header names the level being left (U35 in `docs/mt/upstream/known_defects.md`).
    A peer not in the sidecar gets `SESSION_RESET`, unless it
-   is still on the faction screen, which is kept.
+   is still on the faction screen, which is kept. The host unregisters it right after the send
+   (`XrrNetManager::unregister_peer`, the disconnect drain's teardown: avatar, NPC locks, seat,
+   squad and focus state, lease, roster, Lua `OnPlayerDisconnected`), in the world being left and
+   ahead of the `DETACH`es, so the detached peers see it leave that world. Its link is left open
+   for the reset to arrive; the peer closes it, and that close drains as `(unregistered)`. Left to
+   the close, the unregister would land in the loaded world, re-reserving its lease there
+   (`save_load_resets_peer.lua`, not run †). Its messages until the close are dropped as from an
+   unknown sender (`dispatch_typed`). A dead peer's connection ends at the transport's timeout; a
+   live one that never closes keeps it, every message dropped, until the host's session end closes
+   the listen socket †.
 4. It clears every peer's ready and world flags: each gets a fresh cut once the save is loaded.
    Every message a detached peer sends is dropped until its `CLIENT_READY` for the loaded world
-   (`begin_report_discard`); a peer that got `SESSION_RESET` is discarded from that send on, until
-   it leaves. The peer's flush at the `LOAD_LEVEL`, any report in flight and any
+   (`begin_report_discard`). The peer's flush at the `LOAD_LEVEL`, any report in flight and any
    request it made describe the discarded world, whose ids and record the load replaced; of the
    session-scoped ones, a chat line, a map mark request and a tag in flight are dropped without an
    answer. The drop
@@ -689,7 +697,8 @@ every host load:
    `WORLD_CREATE` and actor snapshot. It waits until then because the bundle's ids must come from the
    loaded world's generator. The host's actor does not exist yet; `xrr_get_actor_pstor`
    (`xrr_core.script`) falls back to the loaded save's `game_object[0].pstor_all`, and the other
-   collectors read the registry and PeerDb.
+   collectors read the registry and PeerDb. A detached peer the reloaded PeerDb lacks gets
+   `SESSION_RESET` instead and is unregistered there, as in step 3 †.
 
 **The save load has its own transition phase** †. Once `xrr_host_save_load_refused` lets a named load
 through, it runs `xrr_on_host_save_load` and then `XrrHostTransition::begin_save_load`, entering
@@ -1412,8 +1421,8 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   leaves** †. The refusal in `handle_load_level` sends no new `CLIENT_READY` or `PEER_LIVE`, and the
   `PEER_LIVE` of the world it stays in was dropped behind the redirect. It needs a Lua error in
   `ChangeLevel`; the same holds for a peer whose forged `CLIENT_READY` `xrr_sent_by` refused. A peer
-  the host is discarding (after a save load, or after its `SESSION_RESET`) also has every message
-  dropped until it leaves, or until a `CLIENT_READY` ends the discard.
+  the host is discarding after a save load also has every message dropped until it leaves, or until
+  a `CLIENT_READY` ends the discard; one sent `SESSION_RESET` is no longer registered at all.
 
 **Defects and risks**
 - **A join refused on a load screen shows nothing.** `xrr_join_refused_in_world` runs while the level is

@@ -2158,8 +2158,7 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    and keeps `IsActive()`: behind the level in `seqFrame`, its call is the guard's no-op in any
    frame `CLevel::OnFrame` ran, so the hand-kept condition goes and the solo ESC menu, whose level
    `Activate` takes out of `seqFrame`, is pumped. `maybe_host_auto_start` moves to the world side
-   because a session entered into an unframed level stays unframed (`Activate(false)` re-adds it
-   only with no session); the pause test already kept it from firing there. `IsActive()` stays so
+   so no session is entered into an unframed level; the pause test already kept it from firing there. `IsActive()` stays so
    a cold-start `+connect` is not served during the startup intro, before `main_menu on`.
 
    | Mode | First seat in the frame | Runs |
@@ -2172,7 +2171,10 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    | Loading event queued | none | `on_idle` runs no `seqFrame`; the boot pumps stay |
    | `CLevel::remove_objects` passes | none | `Objects.Update` only, no `CLevel::OnFrame` |
    | Solo thumbnail frame (level added for one frame) | the menu if the add landed inside `Process` (appended behind it), else the level | one `update`; with no session no role either way |
-   | Level registered twice (a session that ended behind an in-session ESC menu, then the close) | `CLevel::OnFrame` | one `update`; the second call is the guard's no-op |
+
+   The level is never registered twice: `CMainMenu::Activate` re-added it on close whenever the
+   recomputed test held, so a session ending behind an in-session ESC menu ran `CLevel::OnFrame`
+   twice a frame. It now re-adds only what it removed (`flLevelFrameRemoved`) †.
 
    Before and after at the menu: the same calls. The menu ran `update` with `live` false (no
    ready level, so `xrr_world_ready` was false) and still does; `maybe_host_auto_start` returned
@@ -2182,6 +2184,27 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    Not in this track: moving the pump ahead of the `m_bNeed_CrPr` test, where vanilla's
    `M_CL_UPDATE` import sits. It would give an avatar its correction a frame sooner, and it changes
    avatar motion that was tuned against the delay.
+
+   As built, what relied on the teardown pump: the unregister of a peer a host save load sends
+   `SESSION_RESET`. The host left it to the peer's link close, which the poll thread queues for
+   `drain_pending_disconnects`; with the pump in `CActor::UpdateCL` a `CLevel::remove_objects` pass
+   usually drained it in the world being left, and with the pump in `CLevel::OnFrame` it drains at
+   the loaded world's first frame. Its lease was then re-reserved against the loaded world
+   (`lease id … already taken AT ALIFE LOAD`), and its avatar, PeerDb mark, NPC locks, seat, squad
+   rows, map focus, gear reservations and Lua `OnPlayerDisconnected` ran against the wrong world.
+   Now the host unregisters it where it sends the reset (`XrrNetManager::unregister_peer`, the
+   drain's own teardown, from `xrr_level_on_host_save_load` and the no-record fallback of
+   `xrr_level_flush_save_load_notify`); the link stays open for the reset, and the peer's close
+   drains as `(unregistered)` (`save_load_resets_peer.lua`) †.
+
+   Known gap: a peer whose link drops by itself during a host load stays registered until the
+   loaded world's first frame. At a save load the flush still serves it: if its close has reached the
+   poll thread, the handle is gone and the cut's first send fails (`send_failed`), so no
+   `WORLD_CREATE` and no lease; if not, it gets `WORLD_CREATE` and a lease the drain frees a frame
+   later. At a level change its transition lease is re-reserved after the host's load and freed at
+   the drain. Neither is new to this seat. Also not new, on both seats: the host takes no connection
+   while it loads (no `seqFrame` runs, so `XrrLink::drain_accepts` does not either), so a joiner's
+   connect can hit the transport's default 10 s connect timeout and retry †.
 
 Gate, by script unless marked: a join, a level transition, a same-level and a cross-level save
 load, a refused transition (`smoke`, `level_transition`, `save_load_cut`, `hello_during_load`,

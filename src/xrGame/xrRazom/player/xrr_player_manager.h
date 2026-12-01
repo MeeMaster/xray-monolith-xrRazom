@@ -42,8 +42,8 @@ public:
         // Once per connection, unlike the stage: survives transitions and
         // save loads, which also rebuild the host's Lua VM.
         bool                ever_ready{ false };
-        // The transport already closed `conn`; the disconnect teardown still needs
-        // the record, but nothing may be sent to it.
+        // Inside unregister_peer: the teardown still needs the record, but nothing
+        // may be sent to it.
         bool                departing{ false };
         XrrPeerStage        stage{ XrrPeerStage::Joining };
         // world and the report discard cross clear_ready.
@@ -73,8 +73,8 @@ public:
     void mark_live(u64 netid);
     bool is_live(u64 netid) const;
 
-    // From a host save load's DETACH to the peer's CLIENT_READY for the loaded world, or
-    // from its SESSION_RESET on, what the peer reports belongs to the discarded timeline.
+    // From a host save load's DETACH to the peer's CLIENT_READY for the loaded world, what
+    // the peer reports belongs to the discarded timeline.
     void begin_report_discard(u64 netid);
     bool discards_reports(u64 netid) const;
     // True = drop it; counted = it goes into end_report_discard's count.

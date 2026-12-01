@@ -709,6 +709,9 @@ static void reset_for_save_load(XrrNetManager& net)
     net.phys_broadcast().reset();
     net.corpse_broadcast().reset();
     xrr_player_sync_reset();
+    // Every lease is superseded: a DETACH peer's pool dies with its world and its WORLD_CREATE
+    // mints a fresh one, and a faction-screen peer has none yet. Freed while this generator lives.
+    xrr::idspace::host_free_all_leases();
 }
 
 void xrr_level_on_host_save_load(pcstr save_name)
@@ -792,11 +795,42 @@ void xrr_level_on_host_save_load(pcstr save_name)
         save_name, level_name, (u32)best_gvid, best_lvid,
         (u32)host->net.get_player_manager()->peers().size(), save_db.empty() ? "empty" : "present");
 
+    XrrPlayerManager* const players = host->net.get_player_manager();
+    xr_vector<u64> sent_away;
+    for (const auto& peer : players->peers())
+    {
+        const xr_string& nick = players->peer_nickname(peer.netid);
+        if (save_db.find(nick.c_str()))
+            continue;
+        // A peer still on the faction screen is kept: its character select
+        // is built live against the loaded world.
+        const PeerPlayerData* cur = host->net.peer_db().find(nick.c_str());
+        if (cur && !cur->has_character)
+        {
+            Msg("[xrRazom] on_host_save_load: keeping pending peer '%s' (netid=%llu) — no character yet",
+                nick.c_str(), peer.netid);
+            continue;
+        }
+        sent_away.push_back(peer.netid);
+    }
+
+    // Unregistered here, not at its link's close: that lands after the load, against the
+    // loaded world. Ahead of the DETACHes, so the other peers see it leave this world.
+    for (u64 netid : sent_away)
+    {
+        XrrWriter writer;
+        writer.w_u8(1);  // reason: no peer data in loaded save
+        xrr_send_to(*host, netid, XrrMsgType::SESSION_RESET, writer.buf);
+        Msg("[xrRazom] on_host_save_load: SESSION_RESET (no data) sent to '%s' (netid=%llu)",
+            players->peer_nickname(netid).c_str(), netid);
+        host->net.unregister_peer(netid, host->net.lua_state(), "session reset");
+    }
+
     int peer_idx = 0;
 
-    for (const auto& peer : host->net.get_player_manager()->peers())
+    for (const auto& peer : players->peers())
     {
-        xr_string nick = host->net.get_player_manager()->peer_nickname(peer.netid);
+        xr_string nick = players->peer_nickname(peer.netid);
         PeerPlayerData* pd = save_db.find(nick.c_str());
 
         if (pd)
@@ -825,7 +859,7 @@ void xrr_level_on_host_save_load(pcstr save_name)
                                       pd->health);
             // Its flush at this LOAD_LEVEL, and any report in flight, would land
             // on the record the load is about to reread.
-            host->net.get_player_manager()->begin_report_discard(peer.netid);
+            players->begin_report_discard(peer.netid);
 
             XrrPendingSaveLoadNotify notify;
             notify.netid      = peer.netid;
@@ -842,37 +876,15 @@ void xrr_level_on_host_save_load(pcstr save_name)
                 "%u-item bundle deferred to the alife-load seam, reports discarded until its CLIENT_READY",
                 nick.c_str(), peer.netid, (u32)pd->inventory.size());
         }
-        else
-        {
-            // A peer still on the faction screen is kept: its character select
-            // is built live against the loaded world.
-            const PeerPlayerData* cur = host->net.peer_db().find(nick.c_str());
-            if (cur && !cur->has_character)
-            {
-                Msg("[xrRazom] on_host_save_load: keeping pending peer '%s' (netid=%llu) — no character yet",
-                    nick.c_str(), peer.netid);
-                continue;
-            }
-
-            XrrWriter writer;
-            writer.w_u8(1);  // reason: no peer data in loaded save
-            xrr_send_to(*host, peer.netid, XrrMsgType::SESSION_RESET, writer.buf);
-            // It leaves on its own; what it sent before would land in the loaded world if its
-            // link outlasts the load.
-            host->net.get_player_manager()->begin_report_discard(peer.netid);
-
-            Msg("[xrRazom] on_host_save_load: SESSION_RESET (no data) sent to '%s' (netid=%llu)",
-                nick.c_str(), peer.netid);
-        }
     }
 
     reset_for_save_load(host->net);
 
     // Each peer gets a fresh cut once the save is loaded; nothing until then.
-    for (const auto& peer : host->net.get_player_manager()->peers())
+    for (const auto& peer : players->peers())
     {
-        host->net.get_player_manager()->clear_ready(peer.netid, "save load");
-        host->net.get_player_manager()->clear_world(peer.netid);
+        players->clear_ready(peer.netid, "save load");
+        players->clear_world(peer.netid);
     }
 
     // Rerun once the load has restored its ids; idempotent.
@@ -933,6 +945,7 @@ void xrr_level_flush_save_load_notify(XrrHost& host)
             xrr_send_to(host, notify.netid, XrrMsgType::SESSION_RESET, writer.buf);
             Msg("! [xrRazom] save-load notify: no PeerDb entry for '%s' after the load — "
                 "SESSION_RESET (no data) sent instead of LOAD_LEVEL", notify.nick.c_str());
+            host.net.unregister_peer(notify.netid, host.net.lua_state(), "session reset");
             continue;
         }
 

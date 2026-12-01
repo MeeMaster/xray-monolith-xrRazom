@@ -360,39 +360,46 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
             Msg("[xrRazom] Peer disconnected: conn=%u (unregistered)", conn_raw);
             continue;
         }
-        Msg("[xrRazom] Peer disconnected: netid=%llu", netid);
+        unregister_peer(netid, L, "link closed");
+    }
+}
 
-        xr_string nick = m_players.peer_nickname(netid);
-        const bool was_ready = m_players.was_ever_ready(netid);
-        m_players.mark_departing(netid);
+void XrrNetManager::unregister_peer(u64 netid, lua_State* L, pcstr why)
+{
+    const HSteamNetConnection conn = m_players.conn_by_netid(netid);
+    if (conn == k_HSteamNetConnection_Invalid) return;
+    Msg("[xrRazom] Peer disconnected: netid=%llu (%s)", netid, why);
 
-        // A peer dropping mid-dialog never sends NPC_UNLOCK: the NPCs it held are
-        // force-unlocked below, or they stay un-talkable on the host and every mirror.
-        xr_vector<u32> released_locks = xrr_npc_lock_release_all(conn);
+    xr_string nick = m_players.peer_nickname(netid);
+    const bool was_ready = m_players.was_ever_ready(netid);
+    m_players.mark_departing(netid);
 
-        // Before the release: the avatar's exit broadcasts the vacancy, its destroy would not.
-        xrr_vehicle_on_peer_departed(this, netid);
-        xrr_proxy_release(netid);
-        m_ai_broadcast.prune_peer(netid);
-        XrrSquadSync::on_peer_disconnected(netid);
-        xrr_map_focus_on_peer_left(netid);
-        m_peer_db.mark_disconnected(nick.c_str(), xrr_game_time_now_ms());
-        xrr_host_transition().clear_redirects(netid);
-        xrr::idspace::host_free_lease(netid);
-        // After the avatar destroy and the lease free, before remove_peer drops the nick.
-        xrr_reserve_gear_ids_at_disconnect(netid);
-        m_players.remove_peer(netid);
+    // A peer dropping mid-dialog never sends NPC_UNLOCK: the NPCs it held are
+    // force-unlocked below, or they stay un-talkable on the host and every mirror.
+    xr_vector<u32> released_locks = xrr_npc_lock_release_all(conn);
 
-        // After remove_peer, so the unlock notice skips the leaver.
-        for (u32 npc_host_id : released_locks)
-            xrr_host_force_unlock_npc(npc_host_id);
-        if (L)
-        {
-            xrr_lua_push_u64_str(L, netid);
-            lua_pushstring(L, nick.c_str());
-            lua_pushboolean(L, was_ready ? 1 : 0);
-            xrr_lua_call_safe(L, "OnPlayerDisconnected", 3);
-        }
+    // Before the release: the avatar's exit broadcasts the vacancy, its destroy would not.
+    xrr_vehicle_on_peer_departed(this, netid);
+    xrr_proxy_release(netid);
+    m_ai_broadcast.prune_peer(netid);
+    XrrSquadSync::on_peer_disconnected(netid);
+    xrr_map_focus_on_peer_left(netid);
+    m_peer_db.mark_disconnected(nick.c_str(), xrr_game_time_now_ms());
+    xrr_host_transition().clear_redirects(netid);
+    xrr::idspace::host_free_lease(netid);
+    // After the avatar destroy and the lease free, before remove_peer drops the nick.
+    xrr_reserve_gear_ids_at_disconnect(netid);
+    m_players.remove_peer(netid);
+
+    // After remove_peer, so the unlock notice skips the leaver.
+    for (u32 npc_host_id : released_locks)
+        xrr_host_force_unlock_npc(npc_host_id);
+    if (L)
+    {
+        xrr_lua_push_u64_str(L, netid);
+        lua_pushstring(L, nick.c_str());
+        lua_pushboolean(L, was_ready ? 1 : 0);
+        xrr_lua_call_safe(L, "OnPlayerDisconnected", 3);
     }
 }
 
