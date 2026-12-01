@@ -210,7 +210,7 @@ are summarised, not repeated per row: folders in A.3, co-sited clusters in A.4.
 | 129 | `xrr_vehicle_is_kinematic` | bool | V | 1 | Car.cpp: CCar::PhDataUpdate | 1 | sync/xrr_vehicle_sync | S | 1/1 w P | N | vehicles | S | S |
 | 130 | `xrr_mod_version` | pcstr | R | 1 | string_table.cpp: CStringTable::Init | 0 | net/xrr_net_handshake | E | 1/1 w | N | session | S | S |
 | 131 | `xrr_has_active_peers` | bool | P | 3 | GamePersistent.cpp: CGamePersistent::CanBePaused; MainMenu.cpp: CMainMenu::Activate +1 | 1 | net/xrr_net_manager | Sx3 | 3/3 r F | Nx2 M | core | S | S |
-| 132 | `xrr_tick` | void | L | 1 | Actor.cpp: CActor::UpdateCL | 1 | net/xrr_net_manager | U | 1/1 m F | N | session | S | S |
+| 132 | `xrr_tick` | void | L | 1 | Level.cpp: CLevel::OnFrame | 0 | net/xrr_net_manager | U | 1/1 m F | N | session | S | S |
 | 133 | `xrr_menu_tick` | void | L | 1 | MainMenu.cpp: CMainMenu::OnFrame | 0 | net/xrr_net_manager | E | 1/1 m F | N | session | S | S |
 | 134 | `xrr_on_local_actor_net_spawned` | void | L | 1 | Actor_Network.cpp: CActor::net_Spawn | 0 | net/xrr_net_manager | E | 1/1 m | N | session | S | S |
 | 135 | `xrr_script_register` | void | L | 1 | script_engine_export.cpp: export_classes | 0 | net/xrr_net_script | U | 1/1 w | N | session | S | S |
@@ -512,7 +512,7 @@ the wounded module, so the core header carries 14; inlining `xrr_is_remote_actor
 | `xrr_peer_anchors` | B | role | `xrr_add_peer_bone_spatials` (bone thread) |
 | `xrr_note_translation`, `xrr_note_name_translation` | S | role / manager (R5) | CStringTable::translate, TranslateName |
 | the wounded hooks (`_on_condition_update`, `_on_external_health`, `_clamp_bleed`, `_scale_staged_hit`, `_note_hit`, `_full_body_clip`, `_rescue_locks_input`, `_rescue_hud_fov`, `_move_scale`) | F T H | static test, inert unless armed | CActorCondition, CEntityCondition::UpdateHealth, CActor input / camera / animation |
-| `xrr_tick`, `xrr_menu_tick`, the five render calls, detector hooks | F | manager / empty list / role | CActor::UpdateCL, CMainMenu::OnFrame, CLevel::OnRender, CHUDManager::RenderUI, the detector `UpdateAf` |
+| `xrr_tick`, `xrr_menu_tick`, the five render calls, detector hooks | F | manager / empty list / role | CLevel::OnFrame, CMainMenu::OnFrame, CLevel::OnRender, CHUDManager::RenderUI, the detector `UpdateAf` |
 
 ## 2. Level 1: the cut
 
@@ -665,7 +665,7 @@ every avatar itself. The factory is a static CLSID → creator table built once 
 `CEntityAlive::Die`, and 18 sites share a body with a script callback, but those callbacks call into Lua:
 hooking them would make each event an engine → Lua → xrRazom round-trip, which the project rules forbid
 (CLAUDE.md, "no DLL → Lua → DLL round-trips; heavy sync logic in C++"). `Device.seqFrame` / `seqRender` exist, but `xrr_tick` runs at a
-chosen point of `CActor::UpdateCL` (the main-thread dispatch pump) and the HUD calls need
+chosen point of `CLevel::OnFrame` (the main-thread dispatch pump, ahead of the object update) and the HUD calls need
 `CHUDManager::RenderUI`'s UI phase: moving them changes frame order. **The one extension point that
 fits is the console:** `Console->AddCommand` (the `CMD*` macros) can be called from xrRazom.
 

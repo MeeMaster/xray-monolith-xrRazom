@@ -18,8 +18,8 @@ void xrr_register_console_commands();
 // Display only; never gates compatibility.
 pcstr xrr_mod_version();
 
-// Call once per frame.
-void xrr_tick(lua_State* L);
+// From CLevel::OnFrame, paused frames included.
+void xrr_tick();
 
 // From CMainMenu::OnFrame while no level is ready; must not depend on Lua.
 void xrr_menu_tick();
@@ -51,7 +51,7 @@ void xrr_on_level_change_holder(CSE_ALifeObject* holder, const Fvector& stood_at
 // as offline children so add_online brings it up with the actor.
 void xrr_apply_join_world();
 
-// Un-pauses the device timer only.
+// Releases any device pause, timer and sound, while a level exists.
 void xrr_net_unpause_for_multiplayer();
 
 // Poll every frame from game_loaded; while true, do not show the "Press Any Key"

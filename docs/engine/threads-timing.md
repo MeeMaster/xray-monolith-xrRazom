@@ -215,10 +215,9 @@ The network threads (the link's poll thread and the transport pump) are in
 
 ## xrRazom code on worker threads
 
-**xrRazom: the dispatch pump and every handler run on the main thread.** `xrr_tick` is called from
-`CActor::UpdateCL` (`Actor.cpp`) and at the top of `CXrrPeerAvatar::UpdateCL` (`player/xrr_peer_avatar.cpp`;
-only the frame's first call does work), inside `FrameMove`, and drives `XrrNetManager::update`, the inbound
-dispatch and the per-frame ticks. None of it is reachable from `Sheduler.UpdateDeferred` or a `seq*MT`
+**xrRazom: the dispatch pump and every handler run on the main thread.** `xrr_tick` is called once per
+frame from `CLevel::OnFrame` (`Level.cpp`), paused frames included, ahead of `Objects.Update`, inside
+`FrameMove`, and drives `XrrNetManager::update`, the inbound dispatch and the per-frame ticks †. None of it is reachable from `Sheduler.UpdateDeferred` or a `seq*MT`
 callback. Also on the main thread inside `FrameMove`: client spawn and destroy, `UpdateCL` (including
 `AlwaysTheCrow` and `xrr_peer_wants_crow_id`), hits (they arrive as `GE_HIT` events or from
 `CBulletManager::CommitEvents`), input, UI, load and save. The actor and every avatar tick in the
@@ -283,8 +282,8 @@ locked against `CalculateBonesThread`, so it can tear for a frame. `LL_GetTransf
 
 **xrRazom: the peer views are rebuilt on the main thread and read by two workers.**
 `XrrNetManager::refresh_host_peer_views` (`net/xrr_net_manager.cpp`) refills the peer positions,
-facings and scope flags, then rebuilds the crow set. It runs from the top of `CActor::UpdateCL`, so in
-the middle of `Objects.Update`: NPCs updated before the actor use last frame's set. The crow set itself
+facings and scope flags, then rebuilds the crow set. It runs from `CLevel::OnFrame` ahead of
+`Objects.Update`, so every object updates against this frame's set †. The crow set itself
 is read only on the main thread, from `UpdateCL`. The views are read on `GameThread` (`shedule_Scale`
 through `xrr_nearest_peer_dist_sq`) and on `CalculateBonesThread` (`xrr_peer_anchors`). That is safe
 because both start after `FrameMove`. `xrr_stat_sched_bubble_hit`, the bubble counter, is a plain `u32`

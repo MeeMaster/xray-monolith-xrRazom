@@ -106,8 +106,9 @@ then carries upstream's changelog for the release doc.
    ([actor-and-avatar.md](../../engine/actor-and-avatar.md)). The bones thread centred on the host
    camera was this kind.
 8. **Frame-core placement**, when the release touches `device.cpp`, `EngineThreading.cpp`,
-   `xr_object_list.cpp` or `CustomMonster.cpp`. Check that `xrr_tick` is still called only from
-   `CActor::UpdateCL` and `CXrrPeerAvatar::UpdateCL`, and that `dispatch_pending` is still unreachable from
+   `Level.cpp`, `xr_object_list.cpp` or `CustomMonster.cpp`. Check that `xrr_tick` is still called only
+   from `CLevel::OnFrame`, ahead of `inherited::OnFrame`, that `CLevel::OnFrame` still runs on the main
+   thread on paused frames, and that `dispatch_pending` is still unreachable from
    `Sheduler.UpdateDeferred`. Check that nothing of ours runs on a worker beyond the table in
    [threads-timing.md](../../engine/threads-timing.md#xrrazom-code-on-worker-threads).
 9. **Changed virtual signatures:** grep `src/xrGame/xrRazom/` for overrides. A stale override

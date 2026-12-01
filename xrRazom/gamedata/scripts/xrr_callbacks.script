@@ -32,7 +32,7 @@ local function actor_on_first_update()
 
     xrr_patch_currency.apply_late()
 
-    -- WillHost: the host's socket opens off CActor::UpdateCL, possibly after this.
+    -- WillHost: the host's socket opens off the level's frame tick, possibly after this.
     if not (XrrSessionActive or XrrWillHost()) then return end
     xrr_peer_hud.activate_hud()
 

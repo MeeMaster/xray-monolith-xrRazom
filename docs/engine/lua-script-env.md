@@ -639,8 +639,9 @@ binder; the cause is not pinned. Wrap the plain module function the binder calls
 false in solo play and on a peer. The host's listen socket opens late:
 1. `on_game_start` runs at VM build, during the level load.
 2. The socket opens in `XrrNetManager::maybe_host_auto_start` (`net/xrr_net_manager.cpp`), which
-   `XrrNetManager::update` calls from the actor's `UpdateCL`. It waits for `g_pGameLevel->bReady` and a
-   live `Actor()`, and never runs on `fake_start` (the placeholder level a boot can pass through).
+   `XrrNetManager::update` calls from `CLevel::OnFrame`. It waits for `xrr_world_ready()` (a ready
+   level and a local actor not being destroyed) and an unpaused device, and never runs on `fake_start`
+   (the placeholder level a boot can pass through) †.
 3. The socket then stays open across level changes: only `XrrNetManager::end_session` closes it. So
    on later world entries `XrrHosting` is already true at `on_game_start`.
 

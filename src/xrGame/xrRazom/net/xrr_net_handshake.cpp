@@ -641,7 +641,7 @@ static pcstr hello_wait_reason(const XrrNetManager& mgr)
 {
     if (s_test_hold_hello)                      return "test hold";
     if (!xrr_host_transition().settled())       return "the host's world is being replaced";
-    if (!mgr.is_game_loaded() || !g_pGameLevel) return "the host has no live level";
+    if (!mgr.is_game_loaded() || !xrr_world_ready()) return "the host has no live level";
     return nullptr;
 }
 

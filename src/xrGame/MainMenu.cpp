@@ -61,14 +61,13 @@ extern bool b_shniaganeed_pp;
 
 CMainMenu* MainMenu() { return (CMainMenu*)g_pGamePersistent->m_pMainMenu; };
 
-// xrRazom: first peer joined while the host sits in the menu; only the "mm_activate2" pause needs undoing.
-// Activate() left the level in seqFrame, and CRegistrator::Add does not dedupe; a second Add
-// runs CLevel::OnFrame twice per frame, which crashes the bullet manager.
+// xrRazom: the first peer joined; with one, CanBePaused refuses every new pause, so any pause left
+// standing (menu, pause key, dialog) goes. Not via Activate(false): in a session the level is
+// still in seqFrame, and a second Add runs CLevel::OnFrame twice per frame.
 void xrr_net_unpause_for_multiplayer()
 {
-    auto* mm = static_cast<CMainMenu*>(g_pGamePersistent->m_pMainMenu);
-    if (!mm || !mm->IsActive() || !g_pGameLevel) return;
-    Device.Pause(FALSE, TRUE, FALSE, "xrr_peer_connected");
+    if (!g_pGameLevel) return;
+    Device.Pause(FALSE, TRUE, TRUE, "xrr_peer_connected");
 }
 //----------------------------------------------------------------------------------
 #define INIT_MSGBOX(_box, _template)	{ _box = xr_new<CUIMessageBoxEx>(); _box->InitMessageBox(_template);}
@@ -519,7 +518,7 @@ void CMainMenu::OnFrame()
 	CDialogHolder::OnFrame();
 
 	// xrRazom: menu-time network pump; IsActive() stays true behind Options / MCM / the faction
-	// screen. Not with a ready level: it stays in seqFrame and its XrrNetManager::update covers tick().
+	// screen. Not with a ready level: in a session it stays in seqFrame, and CLevel::OnFrame pumps.
 	if (IsActive() && (!g_pGameLevel || !g_pGameLevel->bReady))
 		xrr_menu_tick();
 

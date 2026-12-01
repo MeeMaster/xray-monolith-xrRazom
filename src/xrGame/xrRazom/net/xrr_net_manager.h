@@ -46,7 +46,7 @@ public:
     // from reading as a host.
     bool                host_session_intended() const
     { return xrr_setting(XRR_SET_HOST_SESSION) && !m_is_host && !m_link.is_peer_connected(); }
-    // Install-time predicate: the socket opens off CActor::UpdateCL, so
+    // Install-time predicate: the socket opens off the level's frame tick, so
     // is_listening() is false through on_game_start. Undefined at the menu.
     bool                will_host()           const
     { return is_listening() || host_session_intended(); }
@@ -343,3 +343,6 @@ private:
 
     static XrrNetManager* s_instance;
 };
+
+// A ready level holding a local actor that is not being destroyed.
+bool xrr_world_ready();

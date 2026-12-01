@@ -187,8 +187,10 @@ and `OnBtnClick` swallows a click on a greyed one. Lua cannot query the state.
 **xrRazom: in a session with peers, the menu neither pauses the game nor stops its frames.**
 `CMainMenu::Activate` (`MainMenu.cpp`) skips its first `Device.Pause` while `xrr_session_active()`, and
 its second pause and the `seqFrame` removal whenever a peer is connected (`b_is_single` is
-`IsGameTypeSingle() && !xrr_has_active_peers()`; the removal also needs no session), so `xrr_tick` keeps
-running behind the ESC menu. A host with no peers yet still pauses at the second. The menu-time pump
+`IsGameTypeSingle() && !xrr_has_active_peers()`; the removal also needs no session), so the game keeps
+running behind the ESC menu. A host with no peers yet still pauses the timer at the second; the level
+stays in `seqFrame`, and `CLevel::OnFrame` pumps on its paused frames, so the first joiner is accepted
+and `xrr_net_unpause_for_multiplayer` releases that pause †. The menu-time pump
 (`xrr_menu_tick()` from `CMainMenu::OnFrame`, [networking.md](networking.md#the-inbound-queue-and-the-dispatch-pumps))
 keys on `IsActive()`, which stays true behind Options, MCM and the faction screen, so a sub-dialog
 does not stall it.

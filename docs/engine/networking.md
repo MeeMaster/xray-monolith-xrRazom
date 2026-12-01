@@ -83,8 +83,10 @@ Rules that follow:
 **xrRazom: who pulls depends on where the peer is.** There is one pump per situation:
 1. **Main menu:** `CMainMenu::OnFrame` (`MainMenu.cpp`) calls `xrr_menu_tick` while the menu is active
    and no level is ready. That reaches `XrrNetManager::update` through `tick()`.
-2. **In game:** every `CActor::UpdateCL` (the local actor's and each avatar's, on host and peer alike) calls `xrr_tick`
-   (`Actor.cpp`). `update` runs only for the first call of a frame (`m_last_update_frame`).
+2. **In game:** `CLevel::OnFrame` (`Level.cpp`) calls `xrr_tick` once per frame, paused frames
+   included, behind `ClientReceive`, `ProcessGameEvents` and the spawn-event block and ahead of the
+   object update (`inherited::OnFrame`). `update` runs only for the first call of a frame
+   (`m_last_update_frame`) †.
 3. **Loading screen:** nothing above runs. While a loading event is pending, `on_idle` runs it, draws the
    load screen and returns before `FrameMove` (`device.cpp`). The peer's boot steps pull the wire
    themselves:
@@ -106,9 +108,10 @@ two calls, which are not equivalent:
   `SESSION_RESET`, `MCM_AUTHORITY`, the actor-state rows, `WORLD_ROWS`, …). Everything else goes back
   into the queue **in front of** whatever arrived meanwhile, since it preceded those later arrivals on
   the wire.
-- `dispatch_pending` dispatches the rest, and only while `game_live = m_game_loaded && g_pGameLevel`
-  holds. `m_game_loaded` alone is not enough: a same-level reload's late first update can raise it
-  after `LOAD_LEVEL` tore the level down.
+- `dispatch_pending` dispatches the rest, and only while `game_live = m_game_loaded &&
+  xrr_world_ready()` holds (a ready level and a local actor not being destroyed). `m_game_loaded`
+  alone is not enough: a same-level reload's late first update can raise it after `LOAD_LEVEL` tore
+  the level down.
 
 So a message without `jf=1` waits, silently, until the world is built. Nothing logs the delay, so it
 reads as "the feature did not work". Most world state therefore lands only once the world is live,

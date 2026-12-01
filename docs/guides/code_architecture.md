@@ -198,14 +198,16 @@ is forced after a VM rebuild.
 
 ### `update()`
 
-Every `CActor::UpdateCL` (the host actor and each avatar) calls it; only the first call per frame runs
-(`m_last_update_frame`). It is a prologue that every machine runs, then one of two lists, picked by
+`CLevel::OnFrame` calls it through `xrr_tick` once per frame, paused frames included, ahead of the
+object update, and the menu through `xrr_menu_tick`; only the first call per frame runs
+(`m_last_update_frame`) †. It is a prologue that every machine runs, then one of two lists, picked by
 role. With no session neither list runs.
 
 **Prologue:** the frame dedup, `xrr_probe_frame`, `sync_lua_session_flags`,
 `service_session_lifecycle` (accepts, disconnects, the Steam join, a requested or lost session;
 returns false to abandon the tick), the pull and the join-flow dispatch, `maybe_host_auto_start` (the
-only place hosting starts), then `live = m_game_loaded && g_pGameLevel` and, when live,
+only place hosting starts; never under a pause), then `live = m_game_loaded && xrr_world_ready()` (a
+ready level and a local actor not being destroyed) and, when live,
 `check_coop_boot_landing`. These either work with no session or decide whether there is one. Then
 `xrr_host()` → `tick_host`, else `xrr_peer()` → `tick_peer`.
 

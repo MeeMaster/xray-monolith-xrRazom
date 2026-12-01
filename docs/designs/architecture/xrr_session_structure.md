@@ -181,10 +181,10 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A["CActor::UpdateCL"] --> B["xrr_tick: manager exists"]
+    A["CLevel::OnFrame"] --> B["xrr_tick: manager exists"]
     B --> C["update(): no session test"]
     C --> D["service_session_lifecycle, pull_inbound_messages,<br/>dispatch_pending_join, shroud_reconcile, maybe_host_auto_start"]
-    D --> E{"m_game_loaded && g_pGameLevel"}
+    D --> E{"m_game_loaded && xrr_world_ready()"}
     E -->|"true in solo"| F["3 replay steps, restore tick, PEER_LIVE test,<br/>dispatch_pending, 6 mirror drains, vehicle, mounted gun"]
     F --> G["run_frame_polls: 30 module ticks,<br/>each returns on its own guard"]
     G --> H["6 role steps, PDA, squad, connection health"]

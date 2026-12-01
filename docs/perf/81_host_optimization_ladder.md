@@ -439,6 +439,11 @@ zero measured win. Do the call-site archaeology first (what depends on
 pump-before-actor ordering), land it alone, verify with a full join +
 level-transition + menu-open pass.
 
+**Built, not run in-game †.** The call moved to `CLevel::OnFrame` (`Level.cpp`), right before
+`inherited::OnFrame`, as step 1 of track I in
+[xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md); that seam
+supersedes the `CGamePersistent` candidate above. The menu pump and the W5 guard stay.
+
 ---
 
 ## Landing order (differs from win order)

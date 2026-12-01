@@ -1,6 +1,7 @@
 #include "pch_script.h"
 #include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 #include "xrEngine/FDemoRecord.h"
 #include "xrEngine/FDemoPlay.h"
 #include "xrEngine/Environment.h"
@@ -1084,6 +1085,8 @@ void CLevel::OnFrame()
             sticky_pointers::update();
         }
 	}
+
+	xrr_tick();  // xrRazom: main-thread dispatch pump, ahead of the object update
 
 	// Inherited update
 	inherited::OnFrame();

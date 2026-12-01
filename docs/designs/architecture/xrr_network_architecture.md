@@ -1442,7 +1442,7 @@ escape (C4), and the weapon-arm queue, a local fix that belongs with the deadlin
 
 Every commit is a hard cut-over that deletes what it replaces, with an in-game gate: host + 1 peer,
 "3p" where relay or attribution is in play — a 3p gate is a scripted run of three instances on one
-machine (`test.ps1`, `tools/xrr_test/`), not a tester session. The work is eight **tracks**. A
+machine (`test.ps1`, `tools/xrr_test/`), not a tester session. The work is nine **tracks**. A
 track is one idea landed in order; inside it, "per kind" or "per domain" means one gated commit
 each, in the stated order. Tracks depend only where the graph says, so after the envelope lands,
 four of them can run side by side. Most steps have a player-visible gate; the rest are the
@@ -1482,6 +1482,9 @@ refactors that make those steps one-line changes, and each is listed under the s
    field, which bumps the protocol. All three are built and none is run by eye †; the gate and
    the live mark are run by scripted tests with host + one peer, and the lag value is not
    observable. Its step 3 is not planned.
+9. Track I: the pump leaves `CActor::UpdateCL`. Planned from a read of the tree at protocol 159,
+   not built †. Three commits: the move, the re-cut of `m_game_loaded`, then session service
+   apart from the world tick.
 
 Step 1 holds the defects a refusal turns into a loss (a refused put or sell destroys the item, a
 refused buy takes the money, a refused level request locks the other players for 15 s), but they
@@ -1972,6 +1975,150 @@ the level-mismatch redirect frees and re-mints the peer's lease (§8).
    sample's only hop there. Nothing else reads the lag: vehicle playback interpolates, and the mounted gun reads
    only its own queue age. Wire: bump. Gate: needs a three-player lag readout, which does not
    exist, so no test was written.
+
+**I — The pump's seat.** Independent of every other track; no wire change. Everything below is
+read in the tree, none of it run †. It is W9 of
+[81_host_optimization_ladder.md](../../perf/81_host_optimization_ladder.md), whose candidate seam
+(`CGamePersistent`'s frame hook) is superseded by the one here.
+
+Today `XrrNetManager::update` runs from `xrr_tick` at the top of `CActor::UpdateCL` and
+`CXrrPeerAvatar::UpdateCL`, so the tick sits partway through `CObjectList::Update` and stops
+whenever that does. Three things follow from the seat, not from any decision:
+
+- **A paused host has no pump.** `CMainMenu::Activate` keeps the level in `seqFrame` for a session
+  but pauses the timer while the host has no peers (`mm_activate2`; `CGamePersistent::CanBePaused`
+  is true until `has_active_peers()`), and `CObjectList::Update` skips a paused frame. The menu pump
+  excludes a ready level. So a listening host with no peers behind the ESC menu, the pause key, a
+  tutorial or the level-changer dialog never reaches `XrrLink::drain_accepts`, and the first
+  joiner's connection stays queued. The first-peer unpause (`xrr_net_unpause_for_multiplayer`, from
+  `tick_host`) sits in the same `update()` and cannot run in the one case it exists for.
+- **A teardown pumps.** `CLevel::remove_objects` bumps `Device.dwFrame` on each of its passes and
+  runs `Objects.Update`, which defeats the frame guard: while the actor or an avatar is still alive,
+  `update()` can run on every pass, dispatching into a world and a VM that are being torn down
+  (read from the loop; no log was checked for it).
+- **"The world is ready" is implied.** An actor updating means a ready level, a spawned actor and a
+  VM. `live` (`m_game_loaded && g_pGameLevel`) states none of them, and `m_game_loaded` is stale-true
+  in three windows the seat hides: a same-level quickload, a host save load (the host with peers
+  writes it true on purpose in `xrr_level_on_host_save_load`, a host without peers writes nothing),
+  and a peer's late `actor_on_first_update` that re-raises it behind a join-flow `LOAD_LEVEL`.
+
+What does not depend on the seat, checked: the avatar's correction-prediction (the apply sets
+`m_bNeed_CrPr` behind this frame's test in `CLevel::OnFrame` in both seats, so the pass runs next
+frame in both); the local actor's outbound sample (`player_sync_tick` reads behind the real-time
+scheduler and ahead of the actor's `UpdateCL` in both); every "next frame" assumption on a spawn
+(`CLIENT_READY`'s online, the `xrr_tick_possession` materialise wait, `gift_right_after_create.lua`),
+which hold for any seat behind `ClientReceive` and `ProcessGameEvents`; the held actor-state replay
+in `set_game_loaded`, which Lua's first update drives from the real-time scheduler queue in
+`CGamePersistent::OnFrame`, ahead of `CLevel::OnFrame` (with `mt_schedulerRT 0`, the default; at 1
+the binder runs on `GameThread` behind the pump in either seat);
+the map manager, whose `Update` `CLevel::OnFrame` only queues for `seqParallel`; the Lua state,
+which is rebuilt inside a loading event or the `Game:QuickLoad` event and never mid-frame; and
+`net_isDisconnected()`, which a direct-connect world never raises. No divide by a frozen delta was
+found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` and resumes.
+`Device.TimerAsync()` is the paused timer too.
+
+1. **The move.** Built, not run in-game †. One `xrr_tick` call in `CLevel::OnFrame` (`Level.cpp`), right before
+   `inherited::OnFrame()`: behind the `net_isDisconnected()` return, `ProcessGameEvents`, the
+   spawn-event block and the `m_bNeed_CrPr` test. `Level.cpp` includes
+   `bridge/xrr_bridge_session.h` only. The calls in `CActor::UpdateCL` and
+   `CXrrPeerAvatar::UpdateCL` go; the frame guard, `xrr_menu_tick` with its condition unchanged,
+   and the boot pumps stay. In the same commit, because the move is what exposes each:
+   - **The pump runs on a paused frame.** That is the fix for the first joiner, so the call is not
+     gated on `Device.Paused()`.
+   - **The first-peer unpause loses its menu test.** `xrr_net_unpause_for_multiplayer` releases
+     any pause while a level exists: with a peer `CanBePaused` refuses every new pause, so a
+     pause left standing is the inconsistency. It releases the sound with the timer: the pause key
+     and the dialogs pause both, and with the timer running the key's next press only pauses the
+     sound again (`CRenderDevice::Pause` tests `Paused()`, which is the timer's). The menu's own
+     pause in a session is timer-only; the emitter count guards the extra release there. Without this a host paused by the pause key or a
+     dialog accepts the joiner and runs the whole join on a frozen clock while the joiner's
+     `await_bundle_expired` counts.
+   - **`maybe_host_auto_start` does not start under a pause.** `enter_session` forces
+     always-active, behind which `OnAppActivate` returns early, so a pause taken before the session
+     (focus lost during the load) would have no release but an ESC open and close.
+   - **`live` asks the engine.** One predicate, `xrr_world_ready()`: `g_pGameLevel`, its `bReady`,
+     and `g_actor` not being destroyed. `g_actor` is read directly; `Actor()` reaches through
+     `Level().game`. `Device.dwPrecacheFrame` is not a term: the pump runs through the precache
+     frames today, and gating on it would hold the join about 60 frames. `g_loading_events` is not a
+     term either: nothing in `seqFrame` runs while it is non-empty. `live` becomes
+     `m_game_loaded && xrr_world_ready()` in `update`, `tick_host`, `tick_peer` and
+     `connection_health_due`, and `hello_wait_reason` asks the same pair.
+     `maybe_host_auto_start` spells the same three terms out by hand and asks the predicate
+     instead; the `is_game_loaded()` test in `xrr_player_quickslots_poll` runs under `live` already
+     and goes, while `xrr_player_inventory_tick`'s stays, because `xrr_player_inventory_send_now`
+     also reaches it from a Lua bind and from `handle_request_inventory`; `read_teleport` means "the host
+     is not leaving its level" and keeps the flag. Without it a no-actor
+     frame runs the live branch: `send_peer_live_if_settled` reports an absent actor as a dead one
+     and sends `PEER_LIVE`, `peer_holds_actor_state` stops holding, and code that takes
+     `Level().CurrentEntity()` for the player can find the first stalker spawned.
+   - **A null Lua state returns at the call**, as `XrrNetManager::tick` already does.
+   - Comments that name the old seat: `XrrNetManager::update`, `will_host` (`xrr_net_manager.h`),
+     `xrr_probe_frame` (its paused-frame note), `actor_on_first_update` (`xrr_callbacks.script`),
+     the header of `gift_right_after_create.lua`.
+
+   What changes with no decision to make: objects ahead of the actor in the crow list (cars, zones,
+   crowed NPCs) update behind the pump instead of ahead of it, so every mirror uses a sample in the
+   frame it arrived and the host samples every NPC at one pose; the 500 ms raw-`XFORM` gate in
+   `mirror/xrr_mirror_apply.cpp` still works and its stated reason no longer occurs. The teardown
+   pumps stop.
+2. **`m_game_loaded` keeps one meaning.** What survives is the fact no engine flag gives: the local
+   actor's binder has run its first update in this world. The peer's `dispatch_pending`, the
+   actor-state hold, `XrrMcmSync`'s notify, `send_peer_goodwill` and the Lua ChangeLevel guard need
+   exactly that. It is set from Lua's first update, which keeps the two effects tied to that moment
+   (the held replay, the world-entry phase). One clear is added, in `XrrNetManager::end_objects`,
+   which every teardown reaches (`xrr_on_level_objects_removed` at the end of
+   `CLevel::remove_objects`); it closes the three stale windows at the source and removes the
+   `set_game_loaded(true)` in `xrr_level_on_host_save_load`. The Lua latch `_G.GameLoaded` goes
+   with it: it is per VM, so under `-keep_lua` the flag is never raised again after a clear, which
+   is the only reason the save load writes true. The C++ flag is the latch; Lua reads it.
+
+   The three early clears stay, because each stops the live branch in the frames before the
+   teardown: the two `set_game_loaded(false)` calls in `handle_load_level` (`tick_peer` recomputes
+   `live` behind `replay_deferred_load_level` for them) and the raw write in
+   `on_host_level_change`. The false-branch resets of `set_game_loaded` stay where they are too:
+   `handle_load_level` sets the pending join ahead of its `end_world`, so a
+   `m_pending_join.clear()` in `end_level` would wipe it for the new-game and ChangeLevel
+   branches. Readers that mean "this peer reached a world" (`was_connecting`,
+   `handle_load_level`'s `was_in_game`, the entry-phase choices) keep reading the flag.
+
+3. **Session service leaves the world tick.** `update()` fuses two things with different
+   lifetimes. Session service (`service_session_lifecycle`, `pull_inbound_messages`,
+   `dispatch_pending_join`, `maybe_host_auto_start`) is needed whenever a session can exist, with
+   or without a level. The world tick (`tick_host`, `tick_peer`) means something only in a ready
+   level. Fused, each seat calls its own slice by hand: the boot hold calls `pump_join_flow`, the
+   menu calls `update` knowing `live` is false, the level calls all of it. The cut: the world tick
+   alone stays in `CLevel::OnFrame`, and session service runs once per frame from a seat that
+   exists with and without a level, which removes `xrr_menu_tick` and its condition in
+   `CMainMenu::OnFrame`. The loading-screen pumps stay: nothing in `seqFrame` runs while a loading
+   event is queued. To read before building: which per-frame seat exists in the menu and in a
+   level and runs on a paused frame; and whether join-flow dispatch may run ahead of
+   `ClientReceive` and `ProcessGameEvents` (a dispatched `LOAD_LEVEL` defers its disconnect, the
+   handlers behind `CLIENT_READY` create objects). If it may not, session service is called
+   first thing by the world tick's seat in a level and by the menu otherwise, and the step only
+   names the two halves.
+
+   Not in this track: moving the pump ahead of the `m_bNeed_CrPr` test, where vanilla's
+   `M_CL_UPDATE` import sits. It would give an avatar its correction a frame sooner, and it changes
+   avatar motion that was tuned against the delay.
+
+Gate, by script unless marked: a join, a level transition, a same-level and a cross-level save
+load, a refused transition (`smoke`, `level_transition`, `save_load_cut`, `hello_during_load`,
+`refused_change_level`, the `base_pass` suite); a join while the host is behind the ESC menu, which
+has no test and needs one (the host opens the menu with `main_menu on`, the peer joins, the
+host's clock runs afterwards; the harness answers nothing on a paused host, so the host's half is
+judged from its log); a solo load with no session, which nothing asserts today. Not covered by any test: a
+peer's replayed deferred `LOAD_LEVEL`, the late first update, `-keep_lua`, and a join against a
+pause other than the menu's. To confirm from a log before the move lands: that no RPC is dispatched
+between the start of a save load and `end_objects`, or that nothing relies on one that is.
+
+Docs that state the seat and change with step 1: `engine/networking.md` (the dispatch pumps),
+`engine/threads-timing.md` (two paragraphs), `engine/ui.md` (the main menu),
+`engine/upstream-divergence.md` (row R2), `guides/code_architecture.md` (`update()`),
+`guides/npc_mirror_sync.md` ("Why only then"), `guides/session_lifecycle.md` (the load-screen
+decision, and the "Steam join waits behind a pause" gap, which closes), `mt/decisions.md`,
+`mt/upstream/00_plan.md` (the merge check), `xrr_engine_bridge_cleanup.md` (three rows),
+`xrr_session_structure.md` (the solo-frame diagram), `xrr_equip_sampling.md`,
+`plans/code_issues_to_revalidate.md` (the S3 auto-host row, whose † this read settles) and W9.
 
 What was cut from the first draft of this table, and why: the apply-scope template apart from the setter
 gates that needed it (both withdrawn, §7), the create-gate arming as a stage (one commit of C), and C1 and C2 as separate

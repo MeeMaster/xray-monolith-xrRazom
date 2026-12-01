@@ -146,15 +146,19 @@ bool xrr_has_active_peers()
     return mgr && mgr->has_active_peers();
 }
 
-void xrr_tick(lua_State* L)
+bool xrr_world_ready()
+{
+    return g_pGameLevel && g_pGameLevel->bReady && g_actor && !g_actor->getDestroy();
+}
+
+void xrr_tick()
 {
     if (XrrNetManager* mgr = XrrNetManager::get())
-        mgr->update(L);
+        mgr->tick();
 }
 
 void xrr_menu_tick()
 {
-    // tick() resolves the Lua state itself — the menu has no actor to hand one in.
     if (XrrNetManager* mgr = XrrNetManager::get())
         mgr->tick();
 }
@@ -557,8 +561,7 @@ bool XrrNetManager::send_peer_goodwill(u8 community, u8 kind, s32 value)
 
 void XrrNetManager::update(lua_State* L)
 {
-    // Every CActor::UpdateCL (host actor and each peer avatar) calls this via
-    // xrr_tick; only the first call per frame runs.
+    // CLevel::OnFrame and the menu each tick through here; only the first call per frame runs.
     if (m_last_update_frame == Device.dwFrame)
         return;
     m_last_update_frame = Device.dwFrame;
@@ -581,7 +584,7 @@ void XrrNetManager::update(lua_State* L)
 
     // m_game_loaded alone is not enough: a same-level reload's late
     // actor_on_first_update can re-raise it after LOAD_LEVEL tore the level down.
-    const bool live = m_game_loaded && g_pGameLevel;
+    const bool live = m_game_loaded && xrr_world_ready();
     if (live)
         check_coop_boot_landing(L);
 
@@ -598,7 +601,7 @@ void XrrNetManager::tick_host(XrrHost& host, lua_State* L, bool live)
     if (live)
     {
         replay_deferred_client_ready(L);
-        live = m_game_loaded && g_pGameLevel;
+        live = m_game_loaded && xrr_world_ready();
     }
 
     if (live)
@@ -643,7 +646,7 @@ void XrrNetManager::tick_peer(XrrPeer& peer, lua_State* L, bool live)
     {
         replay_deferred_load_level(L);
         // A replayed LOAD_LEVEL leaves this world: nothing below may report it live.
-        live = m_game_loaded && g_pGameLevel;
+        live = m_game_loaded && xrr_world_ready();
     }
 
     if (live)
@@ -761,8 +764,9 @@ bool XrrNetManager::service_session_lifecycle(lua_State* L)
 // mid-game would auto-host against its own reconnect.
 void XrrNetManager::maybe_host_auto_start(lua_State* L)
 {
-    if (xrr_world_entry().host_auto_attempted()
-        || !g_pGameLevel || !g_pGameLevel->bReady || !Actor()
+    // Not under a pause: enter_session forces always-active, after which only the ESC
+    // menu would release a pause taken during the load.
+    if (xrr_world_entry().host_auto_attempted() || !xrr_world_ready() || Device.Paused()
         || 0 == xr_strcmp("fake_start", Level().name().c_str()))
         return;
 
@@ -1086,7 +1090,7 @@ void XrrNetManager::run_peer_player_streams(XrrPeer& peer, bool game_live)
 bool XrrNetManager::connection_health_due()
 {
     if (!xrr::nethealth::try_consume_window(Device.dwTimeGlobal)) return false;
-    if (m_game_loaded && g_pGameLevel) return true;
+    if (m_game_loaded && xrr_world_ready()) return true;
     xrr::nethealth::evaluate({});  // empty clears the indicator
     return false;
 }

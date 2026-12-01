@@ -1,6 +1,6 @@
 -- Host + peer: a host-as-giver gift sent before the item's creation fact has drained.
 -- The give runs from actor_on_item_take, inside the client spawn's ownership event, which
--- CLevel::OnFrame processes ahead of the object update whose xrr_tick drains the fact.
+-- CLevel::OnFrame processes ahead of its xrr_tick, which drains the fact.
 -- With spawn_antifreeze 0 that spawn is the first one after the create, so the give is in
 -- the creating frame or the next: before the first drain that may apply the fact.
 local GIFT    = "xrr_t_gift_now"      -- host -> peer: the gift's id

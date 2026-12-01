@@ -291,9 +291,6 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
 
 void CXrrPeerAvatar::UpdateCL()
 {
-    // Ahead of the zone, so the frame's xrr::update is never timed inside xrr::avatar;
-    // the xrr_tick at the top of CActor::UpdateCL then returns at once.
-    xrr_tick(ai().script_engine().lua());
     PROF_EVENT("xrr::avatar");
     inherited::UpdateCL();
 

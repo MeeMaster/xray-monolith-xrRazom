@@ -1273,7 +1273,7 @@ in the ruck: `Take` auto-slots an item, and the restore's un-slot step undoes th
   booting on the bundle instead of the DETACH (it serialises the two loads). The replay waits for the
   gate flip because `give_info` needs `db.actor`.
 - **No engine pause during the load-screen hold.** The release needs a running engine (the pump runs
-  from `CActor::UpdateCL`, mirror spawns need live frames), and a running world hands the player a
+  on a paused frame, but mirror spawns need live ones), and a running world hands the player a
   caught-up world at the prompt. The player is simply not an agent until then. Game time advancing
 during the hold is no leak: the peer's clock is the host's. The shroud is derived
   from `behind_load_screen()` every tick, not a latch of its own, and mutes by master volume, since
@@ -1411,10 +1411,10 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 **Defects and risks**
 - **A join refused on a load screen shows nothing.** `xrr_join_refused_in_world` runs while the level is
   not ready too, but `OnJoinRefusedInWorld` has no `db.actor` to tip, so only the log line records it.
-- † **A Steam join waits behind a pause.** With a ready level, `CMainMenu::OnFrame` skips
+- † **A Steam join waits behind a solo ESC menu.** With a ready level, `CMainMenu::OnFrame` skips
   `xrr_menu_tick`, so the latched `take_steam_join` is read only by the `update()` from
-  `CActor::UpdateCL`. Behind the ESC menu's pause that is believed not to run, so the refusal and its
-  tip come once the game resumes.
+  `CLevel::OnFrame`. That runs on paused frames, but with no session `CMainMenu::Activate` removes the
+  level from `seqFrame`, so the refusal and its tip come once the menu closes.
 - **`register_player_dummy` is not idempotent** on rejoin or respawn.
 - † **A connect that starts during a long host load can time out.** The host accepts connections on its
   main thread, so a connect begun while the host is on a load screen can hit the transport's
