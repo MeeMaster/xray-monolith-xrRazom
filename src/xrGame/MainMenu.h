@@ -64,6 +64,7 @@ class CMainMenu :
 		flRestoreCursor = (1 << 5),
 		flGameSaveScreenshot= (1 << 6),
 		flNeedVidRestart = (1 << 7),
+		flLevelFrameRemoved = (1 << 8), // xrRazom: Activate took the level out of seqFrame
 	};
 
 	Flags16 m_Flags;
