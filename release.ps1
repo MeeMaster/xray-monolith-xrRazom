@@ -14,9 +14,10 @@
     Anomaly\ merges into the game folder; gamedata\ installs like any mod, and so
     does whichever options\<name>\ the player wants.
 
-    The compile always regenerates all code: it drops the xrGame/xrRazom objects
-    and the exe's incremental link state first, so no shipped function body comes
-    from a previous build.
+    The compile always recompiles xrGame and xrRazom and drops the exe's
+    incremental link state (for the configurations being built), so the LTCG
+    link regenerates code for every function. Other projects' objects are
+    reused.
 
     Bundle composition comes from the mod table in lib\xrr-common.ps1 - a mod's
     Bundle field decides which zips carry it. Both bundles are the same build:
@@ -39,11 +40,12 @@
     config lands in the file name.
 
 .PARAMETER SkipBuild
-    Do not compile; use whatever is already in _build\_game\bin_dbg.
+    Do not compile; use whatever is already in _build\_game\bin_dbg. An exe
+    older than HEAD's commit is staged anyway, with a warning.
 
 .PARAMETER Force
     Repack every archive regardless of the cache. Does not affect the compile,
-    which always regenerates all code.
+    which always recompiles xrGame/xrRazom and drops the incremental link state.
 
 .PARAMETER OutDir
     Where the zips land. Default: _build\_release_out\.
@@ -117,6 +119,13 @@ $mods = @(Get-XrrReleaseMods -Xrr $xrr -Tier $(if ($Bundle -eq 'Slim') { 'Slim' 
 
 if ($SkipBuild) {
     Write-Host "`nSkipping MSBuild (-SkipBuild)" -ForegroundColor DarkYellow
+    $headTime = [DateTimeOffset]::FromUnixTimeSeconds([long](& git -C $xrr.Root log -1 --format=%ct)).UtcDateTime
+    foreach ($exe in ($configs | ForEach-Object { $XrrExeMap[$_] } | Select-Object -Unique)) {
+        $path = Join-Path $xrr.BuildOut $exe
+        if ((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).LastWriteTimeUtc -lt $headTime) {
+            Write-Host "  WARNING: $exe is older than the HEAD commit ($commit) and will be staged as built from it." -ForegroundColor Yellow
+        }
+    }
 } else {
     $null = Invoke-XrrCompile -Xrr $xrr -Configs $configs -Force
 }

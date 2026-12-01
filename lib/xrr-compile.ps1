@@ -5,9 +5,58 @@
     on nothing else.
 #>
 
+function Get-XrrForceCleanTargets {
+    <#
+        The intermediate directories -Force empties for the given solution
+        configurations, read from engine.sln: a project's intermediate folder is
+        its project configuration, so Release-AVX\xrGame is shared by several
+        solution configurations and ReleaseR4-AVX\xrEngine is DX11-AVX's alone.
+
+        xrGame and xrRazom lose their objects; xrEngine loses the incremental
+        LTCG state (.iobj/.ipdb), which only the LTCG configurations produce.
+        Nothing is deleted here. A configuration the solution does not map for
+        one of the three projects throws, so the clean can never fall short.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][object]   $Xrr,
+        [Parameter(Mandatory = $true)][string[]] $Configs
+    )
+
+    $projects = [ordered]@{
+        xrEngine = @{ Guid = '2578C6D8-660D-48AE-9322-7422F8664F06'; Patterns = @('*.iobj', '*.ipdb') }
+        xrGame   = @{ Guid = '200652A6-043E-4634-8837-87983B3BD5E0'; Patterns = @('*.obj') }
+        xrRazom  = @{ Guid = 'A7B3C4D5-E6F7-4890-ABCD-EF1234567890'; Patterns = @('*.obj') }
+    }
+    $slnLines = Get-Content -LiteralPath $Xrr.Sln
+
+    $seen = @{}
+    foreach ($cfg in $Configs) {
+        foreach ($name in $projects.Keys) {
+            $pattern = '^\s*\{' + $projects[$name].Guid + '\}\.' + [regex]::Escape($cfg) + '\|x64\.ActiveCfg = (.+)\|x64\s*$'
+            $found = @($slnLines | ForEach-Object { [regex]::Match($_, $pattern, 'IgnoreCase') } | Where-Object { $_.Success })
+            if ($found.Count -ne 1) { throw "engine.sln maps $cfg to no single $name configuration; cannot decide what -Force cleans." }
+
+            $projectConfig = $found[0].Groups[1].Value
+            $key = "$projectConfig\$name"
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            [pscustomobject]@{
+                Name     = $key
+                Dir      = Join-Path $Xrr.Root "_build\intermediate\$key"
+                Patterns = $projects[$name].Patterns
+            }
+        }
+    }
+}
+
 function Invoke-XrrCompile {
     <#
         Build each configuration in turn and return the exes produced.
+
+        -Force drops the xrGame/xrRazom objects and the exe's incremental LTCG
+        state for the configurations being built, so the LTCG link regenerates
+        code for every function. Other projects' objects are reused, and the
+        Profiled and Verified configurations have no LTCG.
 
         The eight solution configurations map onto two project configurations -
         Release and Release-AVX - differing only in which renderer project builds,
@@ -36,22 +85,13 @@ function Invoke-XrrCompile {
     }
 
     if ($Force) {
-        # Recompiles only our own projects, which is far cheaper than the engine. The
-        # exe links with /LTCG:INCREMENTAL, which reuses code generated from its
-        # .iobj/.ipdb; without them the link regenerates every function.
         Write-Host "Force: dropping xrGame/xrRazom object files and the exe's incremental LTCG state ..." -ForegroundColor Yellow
-        $clean = @{ xrGame = @('*.obj'); xrRazom = @('*.obj'); xrEngine = @('*.iobj', '*.ipdb') }
-        foreach ($proj in $clean.Keys) {
-            Get-ChildItem (Join-Path $Xrr.Root '_build\intermediate') -Directory -ErrorAction SilentlyContinue |
-                ForEach-Object {
-                    $dir = Join-Path $_.FullName $proj
-                    if (Test-Path $dir) {
-                        foreach ($pattern in $clean[$proj]) {
-                            Get-ChildItem $dir -Filter $pattern -ErrorAction SilentlyContinue | Remove-Item -Force
-                        }
-                        Write-Host "  cleaned $($_.Name)\$proj" -ForegroundColor DarkYellow
-                    }
-                }
+        foreach ($target in Get-XrrForceCleanTargets -Xrr $Xrr -Configs $Configs) {
+            if (-not (Test-Path -LiteralPath $target.Dir)) { continue }
+            foreach ($pattern in $target.Patterns) {
+                Get-ChildItem -LiteralPath $target.Dir -Filter $pattern -ErrorAction SilentlyContinue | Remove-Item -Force
+            }
+            Write-Host "  cleaned $($target.Name)" -ForegroundColor DarkYellow
         }
     }
 

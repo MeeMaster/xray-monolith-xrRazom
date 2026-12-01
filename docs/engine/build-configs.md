@@ -31,10 +31,19 @@ found. The readers vanished from the exe: the engine input gates, the teardown, 
 reachable through them (`xrr_wounded_view_stop`, `hold_target_in_reach`). Making the flag `volatile` and
 forcing a full rebuild brought every read back. Which of the two fixed it is not known: an
 incremental link that kept stale code is as likely as a real fold, so force a full rebuild before
-blaming the optimizer. `build.ps1 -Force` is that rebuild: it drops the xrGame/xrRazom objects and
-the exe link's `/LTCG:INCREMENTAL` state (`_build\intermediate\<config>\xrEngine\*.iobj`, `*.ipdb`),
-so the link generates every function again. The flag is a plain `bool` again, and a later DX11-AVX
-build keeps its reads (checked with `u` in `CActor::g_cl_CheckControls`; `hold_target_in_reach` is present).
+blaming the optimizer. `build.ps1 -Force` is that rebuild: for the configurations being built, it
+drops the xrGame/xrRazom objects and the exe link's `/LTCG:INCREMENTAL` state
+(`_build\intermediate\<config>\xrEngine\*.iobj`, `*.ipdb`), so the LTCG link regenerates code for
+every function; other projects' objects are reused. `<config>` is the xrEngine project
+configuration (`ReleaseR4-AVX` for DX11-AVX), not the `-Config` name. The flag is a plain `bool`
+again, and a later DX11-AVX build keeps its reads (checked with `u` in `CActor::g_cl_CheckControls`;
+`hold_target_in_reach` is present).
+
+**An ordinary build keeps the link state, so an inlined constant or layout can stay stale.**
+Observed: 14 world-reach senders kept a retired enum value (`Live == 3`) in an exe built that way;
+a forced link of the same source had none. The `heli_mirror` test covers only the helicopter
+stream, so a green run does not clear the other streams. After changing an enum, a struct layout or an
+inline function body that many files use, force the rebuild before judging a run.
 
 When the log contradicts every path in the code, read the shipped code before reasoning further.
 The build's PDB is beside the exe in `_build\_game\bin_dbg`:

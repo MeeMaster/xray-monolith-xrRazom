@@ -54,8 +54,10 @@
 
 .PARAMETER Force
     Drop xrGame/xrRazom object files and the exe's incremental link-time code
-    generation state before compiling, so every function is generated afresh, and
-    repack every -Mod archive regardless of the cache.
+    generation state of the configurations being built before compiling, so the
+    LTCG link regenerates code for every function (other projects' objects are
+    reused; Profiled and Verified have no LTCG), and repack every -Mod archive
+    regardless of the cache.
 
 .PARAMETER To
     Deploy targets by name, from $XrrDeployTargets in build.local.ps1. Omit to

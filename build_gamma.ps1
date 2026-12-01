@@ -37,7 +37,9 @@
 
 .PARAMETER Force
     Drop xrGame/xrRazom object files and the exe's incremental link-time code
-    generation state before compiling, so every function is generated afresh.
+    generation state of the configurations being built before compiling, so the
+    LTCG link regenerates code for every function. Other projects' objects are
+    reused; Profiled and Verified have no LTCG.
 
 .PARAMETER To
     GAMMA environments by name, from $XrrGammaEnvs in build.local.ps1. Omit to use
