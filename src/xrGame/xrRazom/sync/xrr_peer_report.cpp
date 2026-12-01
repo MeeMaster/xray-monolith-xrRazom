@@ -349,13 +349,12 @@ void xrr_handle_peer_progress_delta(XrrReader& rd, lua_State* L)
         rank_delta, rep_delta, iown->Rank(), iown->Reputation());
 }
 
-static void host_store_peer_progress(XrrHost& host, u64 sender,
+static void host_store_peer_progress(XrrHost& host, u64 netid,
                                      s32 rank, s32 rep, u32 money)
 {
     // The PeerDb write must precede the forward below, which banks credit
     // the peer hasn't seen yet on top of it.
-    u64 netid = 0;
-    PeerPlayerData* pd = xrr_peer_data_for(host, sender, &netid);
+    PeerPlayerData* pd = xrr_peer_data_for(host, netid);
     if (pd)
     {
         if (pd->rank != rank || pd->reputation != rep || pd->money != money)
@@ -364,7 +363,6 @@ static void host_store_peer_progress(XrrHost& host, u64 sender,
         pd->reputation = rep;
         pd->money      = money;
     }
-    if (netid == 0) return;
 
     const u16 proxy_id = host.net.dummies().avatar_id(netid);
     if (proxy_id == u16(-1)) return;

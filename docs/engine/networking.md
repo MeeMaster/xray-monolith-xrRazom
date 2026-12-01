@@ -202,7 +202,8 @@ How the level loads underneath is in [threads-timing.md](threads-timing.md#the-l
 
 **xrRazom: the host defers `CLIENT_READY` only for the item m_data prime.** `dispatch_typed`
 (`net/xrr_net_rpc.cpp`) stores a `CLIENT_READY` in `XrrHostTransition` while the prime is pending;
-`replay_deferred_client_ready` replays it from `update` under `game_live`. There is no wall-clock
+`replay_deferred_client_ready` replays it from `update` under `game_live`. The sender's `PEER_LIVE`
+that arrives meanwhile is held behind it in the same list and replayed right after it †. There is no wall-clock
 settle after the host's level goes live: the join sends creatures as host rows, and what it reads off
 a live object (pose, held weapon) is resent by the AI stream. `handle_client_ready` (`net/xrr_rpc_join.cpp`) drops a duplicate. A `CLIENT_READY` from
 another level than the host's gets a `LOAD_LEVEL` redirect, at most three per peer, and only for a
@@ -210,9 +211,12 @@ peer that has a character. The peer meanwhile waits behind its load-screen hold.
 
 **xrRazom: `PEER_LIVE`, not `CLIENT_READY`, lets the host make a transition.** `CLIENT_READY` only
 marks a peer ready for the join bulk. The peer sends `PEER_LIVE` (`send_peer_live_if_settled`,
-`net/xrr_net_manager.cpp`) once it is past the load screen and its gear restore has settled. A peer is
-in flight (`xrr_level_any_peer_in_flight`) while it is connected, has a character in PeerDb and has
-not sent `PEER_LIVE`; a peer without a character, one still on the faction screen, never blocks. While
+`net/xrr_net_manager.cpp`) once its world is live and its gear restore has settled. The host counts it
+only behind the `CLIENT_READY` of the same world (`Joining` → `Ready` → `Live`,
+`XrrPlayerManager::mark_live`); a `PEER_LIVE` from a peer that is not ready, such as one just
+redirected, is dropped in `handle_peer_live` †. A peer is in flight (`xrr_level_any_peer_in_flight`)
+while it is connected, has a character in PeerDb and is not live; a peer without a character, one
+still on the faction screen, never blocks. While
 one is, three gates refuse, all in `net/xrr_net_level_change.cpp`
 ([who starts a transition](../guides/session_lifecycle.md#who-starts-a-transition)):
 - `xrr_level_change_refused` refuses a host `change_level` and queues a "waiting" notice. It also

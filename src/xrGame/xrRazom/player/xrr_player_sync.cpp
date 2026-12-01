@@ -418,6 +418,8 @@ static void write_player_state(XrrWriter& writer, u64 snetid, u16 mask, const Xr
         writer.w_vec3(state.phys_lin_vel);
         writer.w_quat(state.phys_quat);
     }
+    // Upstream lag, last so the host's relay can restate it in place: none from the owner.
+    writer.w_u16(0);
 }
 
 // last_alive clears only once the edge went out, so the dead-actor tick retries it.

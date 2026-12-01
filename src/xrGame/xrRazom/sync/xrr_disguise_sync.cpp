@@ -94,21 +94,18 @@ void xrr_handle_peer_disguise(XrrUp& up)
     const u8   is_disguised = up.rd.r_u8();
     XrrStrView comm         = up.rd.r_str();
 
-    u64 netid = 0;
-    PeerPlayerData* pd = xrr_peer_data_for(up.host, up.sender, &netid);
-    if (netid == 0) return;
-
+    PeerPlayerData* pd = xrr_peer_data_for(up.host, up.sender);
     const xr_string bare(comm.ptr, comm.len);
 
     // Runtime-only: never write pd->faction, the persisted true faction.
     if (pd)
         pd->disguise_faction = is_disguised ? bare : xr_string();
 
-    const u16 proxy_id = up.host.net.dummies().avatar_id(netid);
+    const u16 proxy_id = up.host.net.dummies().avatar_id(up.sender);
     if (proxy_id != u16(-1) && !bare.empty())
         xrr_apply_disguise_community(proxy_id, bare.c_str());
 
-    host_send_disguise_mirror(up.host, netid, bare.c_str());
+    host_send_disguise_mirror(up.host, up.sender, bare.c_str());
 }
 
 void xrr_send_peer_faction_change(pcstr community)
@@ -125,10 +122,7 @@ void xrr_handle_peer_faction_change(XrrUp& up)
 {
     XrrStrView comm = up.rd.r_str();
 
-    u64 netid = 0;
-    PeerPlayerData* pd = xrr_peer_data_for(up.host, up.sender, &netid);
-    if (netid == 0) return;
-
+    PeerPlayerData* pd = xrr_peer_data_for(up.host, up.sender);
     const xr_string bare(comm.ptr, comm.len);
     if (bare.empty()) return;
     if (!pd) return;
@@ -137,11 +131,11 @@ void xrr_handle_peer_faction_change(XrrUp& up)
     pd->faction = bare;
 
     // A disguise owns the live community until its revert, which re-asserts pd->faction.
-    const u16 proxy_id = up.host.net.dummies().avatar_id(netid);
+    const u16 proxy_id = up.host.net.dummies().avatar_id(up.sender);
     if (proxy_id != u16(-1) && pd->disguise_faction.empty())
     {
         xrr_apply_disguise_community(proxy_id, bare.c_str());
-        host_send_disguise_mirror(up.host, netid, bare.c_str());
+        host_send_disguise_mirror(up.host, up.sender, bare.c_str());
     }
 }
 

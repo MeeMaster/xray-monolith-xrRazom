@@ -161,12 +161,28 @@ function t.log(msg) out(tostring(msg)) end
 
 function t.cmd(command) exec_console_cmd(command) end
 
+-- run|k|state|failures|test_failures: where this role stands, for the next Lua VM.
+local function cursor_path()
+    return REPL and (REPL .. "\\cursor")
+end
+
+local function write_cursor(state, at)
+    local path = cursor_path()
+    local file = path and io.open(path, "w")
+    if file then
+        file:write(table.concat({ RUN, at or test_index, state, failures, test_failures }, "|"))
+        file:close()
+    end
+end
+
 function t.check(cond, name, detail)
     if cond then
         out("PASS " .. name)
     else
         failures = failures + 1
         out("FAIL " .. name .. (detail ~= nil and (": " .. tostring(detail)) or ""))
+        -- A `reloads` test may lose this VM before its end_test writes the count.
+        if SUITE and running then write_cursor("run") end
     end
     return cond
 end
@@ -277,20 +293,6 @@ end
 -- Host: every peer has finished this test or left the session.
 function t.peers_done()
     t.wait_until(peers_ended, 1e6, "the peers to finish " .. name)
-end
-
--- run|k|state|failures|test_failures: where this role stands, for the next Lua VM.
-local function cursor_path()
-    return REPL and (REPL .. "\\cursor")
-end
-
-local function write_cursor(state, at)
-    local path = cursor_path()
-    local file = path and io.open(path, "w")
-    if file then
-        file:write(table.concat({ RUN, at or test_index, state, failures, test_failures }, "|"))
-        file:close()
-    end
 end
 
 local function read_cursor()

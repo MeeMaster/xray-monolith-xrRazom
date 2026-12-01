@@ -310,6 +310,14 @@ reordered or duplicate bulk by its `server_tick` (a backward jump of 10000 or mo
 is accepted), and skips an entry whose object is being destroyed or is not `xrr_is_npc_mirror`. There is no
 generation key: see [Decisions](#decisions-that-stand).
 
+**A wire bone is range-checked.** `CORPSE_DRAG` (`xrr_handle_corpse_drag`), `PEER_NPC_HIT` (the
+shot-corpse branch of `xrr_handle_peer_npc_hit`) and `PHYS_IMPULSE` (`apply_phys_impulse`,
+`sync/xrr_physics_sync.cpp`, host and peer) each carry a bone the engine indexes the kinematics' bone
+instances with, unchecked in a release build. All three go through `xrr_bone_in_range`
+(`player/xrr_player_manager.cpp`): a bone past the model's bone count refuses the application, logged
+once per connection and message type †. A capture then takes
+the bone only if it carries a physics callback ([upstream-divergence](../engine/upstream-divergence.md), X37).
+
 **The mirror's weapon** is the host's real item, which arrived in the rows. `reconcile_active_weapon`
 switches to it the way vanilla's `CObjectActionShow` does: the slot's occupant goes to the ruck, the
 item goes into the slot, and the slot activates. The tail's weapon section names *which* item, because

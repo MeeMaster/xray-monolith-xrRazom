@@ -537,10 +537,13 @@ to raise. The peer's log shows the state as an entry phase that stops at
 **A boot that lands on the wrong level heals.** `handle_client_ready` answers a `CLIENT_READY` from a
 level other than the host's with a `TRANSITION` `LOAD_LEVEL` to the host actor's position (PeerDb
 faction and health, no bundle), at most 3 times (`XrrHostTransition::redirects`) and only for a peer
-with a character; a matching ready resets the count. A redirect clears the peer's ready and live
-marks (`clear_ready`), so the in-flight barrier holds until the redirected world is live. While a host
+with a character; a matching ready resets the count. The redirected peer stays `Joining`, and the
+`PEER_LIVE` of the world it is leaving is dropped (`handle_peer_live`), so the in-flight barrier holds
+until the redirected world's `CLIENT_READY` and `PEER_LIVE` (`tests/redirect_keeps_barrier.lua`, on
+the hold's replay path; a `PEER_LIVE` that follows an unheld redirect on its own is not run †). While
+a host
 save load's DETACH is outstanding for the peer, a `CLIENT_READY` from another level is stale and is
-dropped instead (`client_ready_passes_discard`, `net/xrr_net_rpc.cpp`); one from `fake_start` still
+dropped instead (`host_client_ready_passes_discard`, `net/xrr_net_rpc.cpp`); one from `fake_start` still
 redirects †. Two `fake_start` landings feed it:
 - Connected: `on_local_actor_net_spawned` (`net/xrr_net_send_level.cpp`) normally suppresses
   `CLIENT_READY` while a join is pending, but sends it when the actor spawned on `fake_start` with a
@@ -573,7 +576,8 @@ still rides `WORLD_CREATE`.
 whole party as above.
 
 **Nothing moves while a peer is still loading.** A peer is in flight while it is connected, has a
-character in PeerDb and has not sent `PEER_LIVE` (`xrr_level_any_peer_in_flight`); a peer on the
+character in PeerDb and is not live, which takes its `CLIENT_READY` and then its `PEER_LIVE` for the
+same world (`xrr_level_any_peer_in_flight`); a peer on the
 faction screen never blocks. While one is, the host refuses its own transition and its own save load
 (the two gates are in [gates around a transition](../engine/networking.md#gates-around-a-transition)),
 and a peer's `PEER_LEVEL_REQUEST` (`xrr_level_handle_peer_request`) is refused too: the requester gets
@@ -590,11 +594,18 @@ unmodified client. Both log on the host.
 settled or the actor is dead; a failed send leaves `m_live_sent` clear, so it is retried on each live
 tick †. It does not wait for `JOIN_PRE_COMPLETE`, nor for the load-screen hold to
 release. A `LOAD_LEVEL` replayed earlier in the same tick ends the block: `game_live` is re-tested
-after `replay_deferred_load_level`, so the peer never reports live for the world it is leaving †. On the host it can even land before `CLIENT_READY`, which `dispatch_typed` defers while the
-item m_data prime is pending. The handler itself needs no join state (`mark_live`,
-music, `fire_peer_new_character`), but that order opens the in-flight barrier early
-([known gaps](#known-gaps)). One edge: a `PEER_LIVE` that beats the avatar spawn leaves
-`fresh_character` set, and starter items wait for the next world entry †.
+after `replay_deferred_load_level`, so the peer never reports live for the world it is leaving †. On
+the host a peer is live only behind its `CLIENT_READY` (`Joining` → `Ready` → `Live`,
+`XrrPlayerManager::mark_live`). A `PEER_LIVE` whose sender's `CLIENT_READY` is held (the m_data
+prime, or the test hold in `host_holds_client_ready`) is held behind it in the same list and replayed
+right after it (`dispatch_typed`, `XrrNetManager::replay_deferred_client_ready`); a `PEER_LIVE` from any
+other peer that is not ready, such as one whose `CLIENT_READY` was just redirected, is dropped with
+`PEER_LIVE from peer … dropped — not ready in this world` and runs none of the handler's side effects
+(`handle_peer_live`: music, `fire_peer_new_character`). `tests/peer_live_held_with_ready.lua`
+covers the held case. Starter items need the avatar online (`fire_peer_new_character`): a `PEER_LIVE`
+replayed in the frame of its `CLIENT_READY` finds the avatar spawned but not yet online, so
+`fresh_character` stays set and the items wait for the next world entry †, as they do when a
+`PEER_LIVE` is dropped.
 
 A refused host transition or save load also queues a "waiting" [join notice](#join-notices) on the
 host; a refused peer request answers only the requester. The state clears on `PEER_LIVE` or when GNS
@@ -650,15 +661,27 @@ every host load:
    A peer not in the sidecar gets `SESSION_RESET`, unless it
    is still on the faction screen, which is kept.
 4. It clears every peer's ready and world flags: each gets a fresh cut once the save is loaded.
-   Each detached peer's reports are discarded until its `CLIENT_READY` for the loaded world: the peer's
-   flush at the `LOAD_LEVEL`, and any periodic report in flight, describe the discarded timeline and
-   would land on the reloaded record. `xrr_peer_data_for` (`player/xrr_player_manager.cpp`) returns null meanwhile, which covers
-   pstor, m_data, progress, stats, condition, PeerVar, faction and disguise. `dispatch_item_intent_up`
-   (`net/xrr_net_rpc.cpp`) drops its `ITEM_INTENT`s too, whose ids name the loaded world's items, and
-   `handle_player_inventory` (`net/xrr_rpc_player_sync.cpp`) its `PLAYER_INVENTORY`, which would
-   replace the loaded record (`save_load_discards_items.lua`). The loaded world's own come after the `CLIENT_READY`, which the peer sends
-   at its actor's `net_Spawn`, ahead of the actor's items. The host's join pump keeps
-   that peer's messages in wire order behind the `CLIENT_READY` (`keeps_wire_order`;
+   Every message a detached peer sends is dropped until its `CLIENT_READY` for the loaded world
+   (`begin_report_discard`); a peer that got `SESSION_RESET` is discarded from that send on, until
+   it leaves. The peer's flush at the `LOAD_LEVEL`, any report in flight and any
+   request it made describe the discarded world, whose ids and record the load replaced; of the
+   session-scoped ones, a chat line, a map mark request and a tag in flight are dropped without an
+   answer. The drop
+   is one check in `dispatch_typed` (`net/xrr_net_rpc.cpp`), behind the `CLIENT_READY` branch, so no
+   host handler runs for that peer meanwhile; `CLIENT_READY` is the only type that passes. Two
+   places end the discard: `host_client_ready_passes_discard` at the `CLIENT_READY` for the loaded
+   level, and `handle_client_ready` (`net/xrr_rpc_join.cpp`) when the peer becomes ready off the
+   loaded level (a `fake_start` landing the redirect limit left where it is). Each logs how many
+   messages were dropped. The count leaves out the peer's streams (`PLAYER_STATE` and
+   the other samples in `is_stream_sample`): they are dropped too, but the next sample supersedes
+   one, so `drop_report(netid, counted)` does not count them. The one check
+   is run by `stale_requests_after_save_load.lua` (host + one peer), not by eye †;
+   `save_load_discards_items.lua` covers the item intents and `PLAYER_INVENTORY`. The loaded
+   world's own messages come after the `CLIENT_READY`, which the peer sends at its actor's
+   `net_Spawn`, ahead of the actor's items and of its `PEER_LIVE`. What the peer's scripts send from
+   `on_game_load` is not one of them: it fires inside that `net_Spawn`, ahead of the `CLIENT_READY`,
+   so after a host save load those sends are dropped † (send from `actor_on_first_update`). The host's join pump keeps that
+   peer's join-flow messages in wire order behind the `CLIENT_READY` (`keeps_wire_order`;
    `tools/xrr_test/tests/save_load_cut.lua`).
 5. After the host's own a-life load, `xrr_level_flush_save_load_notify` sends each peer's
    `WORLD_CREATE` and actor snapshot. It waits until then because the bundle's ids must come from the
@@ -1195,6 +1218,7 @@ left out.
 | `actor spawned on fake_start with pending join to '…' — override failed, sending CLIENT_READY for redirect` | peer | The relocation failed; the redirect will heal it |
 | `on_host_save_load: detach LOAD_LEVEL sent to '…'` / `SESSION_RESET (no data) sent to '…'` | host | How each peer was treated at a host load |
 | `transition blocked` / `save load blocked` / `PEER_LEVEL_REQUEST: transition blocked — waiting for '…' to finish loading` | host | The loading-peer barrier held, and which gate |
+| `HOST: peer … is live` / `PEER_LIVE from peer … held behind its CLIENT_READY` / `PEER_LIVE from peer … dropped — not ready in this world` | host | The peer left the barrier's count (transitions and save loads no longer wait on it), waits behind its held ready, or reported a world it is not ready in |
 | `PEER_QUICKSAVE_REQUEST refused by host save gate` | host | The host's own save chain vetoed a peer's save |
 | `[possess] gear ids re-taken at disconnect` / `after load` | host | Gear ids stayed reserved |
 | `[idspace] lease grant: id N already taken locally — dropped` | peer | A lease id collided; about the lease |
@@ -1377,6 +1401,12 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   new character.
 - **A peer that submits its character seconds before a host save load is kicked.** It has
   `has_character` set but is in no sidecar yet.
+- **A redirected peer whose own `ChangeLevel` is refused holds the in-flight barrier until it
+  leaves** †. The refusal in `handle_load_level` sends no new `CLIENT_READY` or `PEER_LIVE`, and the
+  `PEER_LIVE` of the world it stays in was dropped behind the redirect. It needs a Lua error in
+  `ChangeLevel`; the same holds for a peer whose forged `CLIENT_READY` `xrr_sent_by` refused. A peer
+  the host is discarding (after a save load, or after its `SESSION_RESET`) also has every message
+  dropped until it leaves, or until a `CLIENT_READY` ends the discard.
 
 **Defects and risks**
 - **A join refused on a load screen shows nothing.** `xrr_join_refused_in_world` runs while the level is
@@ -1396,7 +1426,7 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   first frees the peer's lease (`host_free_lease`). After a world swap that is unsafe: the peer's
   cross-level transition keeps its old world, with entities at the freed ids. Inferred, not
   established, which paths still reach it after a swap: a `CLIENT_READY` from a `fake_start` landing,
-  which `client_ready_passes_discard` lets through during a save load's `DETACH`, and a peer whose
+  which `host_client_ready_passes_discard` lets through during a save load's `DETACH`, and a peer whose
   redirected or cross-level boot lands on another level than the host's.
 - † **`-keep_lua` on the host leaves `SaveLoading` set after a same-level load.** A same-level load
   rebuilds the Lua VM (`restart_all` → `script_engine().init()`, `alife_simulator.cpp`) unless the launch
@@ -1408,20 +1438,6 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   the edge `SaveLoading → Transitioning`, which `XrrHostTransition::enter` does not allow: it asserts
   (`xrr_phase_log`, with `xrr_phase_assert` at its default 1), or with the switch off logs `illegal
   edge … taken`.
-- **A `PEER_LIVE` that reaches a `Joining` peer opens the in-flight barrier** †.
-  `XrrPlayerManager::mark_live` moves it to `LiveUnready`, which `is_live` counts. It happens behind
-  a redirect (the `PEER_LIVE` of the wrong-level world follows the redirected `CLIENT_READY`) and
-  while the m_data prime holds the `CLIENT_READY` (`host_holds_client_ready`), so the host can
-  change level or load a save while that peer is still loading or has no avatar yet. Outside those
-  two the barrier keeps a `PEER_LIVE` from being in flight when a `LOAD_LEVEL` goes out. The fix
-  is on the stage, with no payload change
-  ([xrr_network_architecture.md](../designs/architecture/xrr_network_architecture.md#6-migration),
-  track H step 2).
-- **A request a peer sent before a host save load is applied to the loaded world** †, for every
-  type except the item intents, `PLAYER_INVENTORY`, `MONEY_TRANSFER` and the reports read through
-  `xrr_peer_data_for`: a kill (`host_npc_killed`), a quest accept, a despawn, a stash or mine
-  placed, a sleep request, and `PLAYER_DIED`, `PLAYER_EQUIPPED` and `PLAYER_QUICKSLOTS` written
-  to the loaded PeerDb record (same design, track H step 1).
 - **A pstor key the host holds but the peer failed to apply is missing from the peer's baseline** †,
   so the peer undercounts and the host can refuse a last key the peer recorded as sent. Only a data
   fault leaves one unapplied (an undecodable value, an own-field overlay over a non-table, a failing

@@ -917,8 +917,10 @@ static void fire_peer_new_character(XrrHost& host, lua_State* L, u64 netid)
     PeerPlayerData* pd = host.net.peer_db().find(nick.c_str());
     if (!pd || !pd->fresh_character) return;
 
+    // The flag waits for the next world entry's PEER_LIVE. A PEER_LIVE replayed behind its
+    // CLIENT_READY runs in the frame the avatar was spawned, before it is online.
     const u16 avatar_id = host.net.dummies().avatar_id(netid);
-    if (avatar_id == u16(-1)) return;   // the flag waits for the next world entry's PEER_LIVE
+    if (avatar_id == u16(-1) || !Level().Objects.net_Find(avatar_id)) return;
     pd->fresh_character = false;
 
     lua_pushnumber(L, avatar_id);
@@ -1075,8 +1077,6 @@ static void handle_client_ready(XrrUp& up)
             if (rpd && rpd->has_character && tries < 3)
             {
                 xrr_host_transition().note_redirect(snetid);
-                // Not live until the redirected world is: the barrier must hold for it.
-                mgr->get_player_manager()->clear_ready(snetid, "redirect");
                 Msg("! [xrRazom] CLIENT_READY from '%s' on level '%s' but host is on '%s' "
                     "— redirect #%u", rnick.c_str(), peer_level, host_level, (u32)tries + 1);
 
@@ -1185,8 +1185,8 @@ static void handle_client_ready(XrrUp& up)
     lua_pushboolean(L, first_ready ? 1 : 0);
     xrr_lua_call_safe(L, "OnClientReady", 3);
 
-    // Queued: the avatar spawned above only goes online later this frame, so
-    // net_Find is still null here.
+    // Queued: the avatar spawned above is online no earlier than the next frame, when
+    // CLevel::OnFrame takes its spawn event, so net_Find is still null here.
     if (pd)
     {
         const u16 avatar_id = mgr->dummies().avatar_id(snetid);
@@ -1295,9 +1295,17 @@ void xrr_join_notify_transition_cancel(XrrHost& host)
     xrr_send(host, XrrMsgType::TRANSITION_PENDING, writer.buf);
 }
 
+// A peer whose CLIENT_READY was redirected, or never handled, reports another world: it stays
+// not live, so the in-flight barrier keeps counting it.
 static void handle_peer_live(XrrUp& up)
 {
-    up.host.net.get_player_manager()->mark_live(up.sender);
+    XrrPlayerManager* const players = up.host.net.get_player_manager();
+    if (!players->is_ready(up.sender))
+    {
+        Msg("[xrRazom] HOST: PEER_LIVE from peer %llu dropped — not ready in this world", up.sender);
+        return;
+    }
+    players->mark_live(up.sender);
     Msg("[xrRazom] HOST: peer %llu is live — transitions and save loads no longer wait on it",
         up.sender);
     fire_peer_new_character(up.host, up.L, up.sender);

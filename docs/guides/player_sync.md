@@ -90,7 +90,7 @@ are spread out: `player/xrr_player_sync.cpp` (state, equipment, death, push),
 
 | Message | Lane | Route | Carries |
 |---|---|---|---|
-| `PLAYER_STATE` | unreliable | owner → host → others | Pose, health, flags, movement word, lean, radiation, physics slice |
+| `PLAYER_STATE` | unreliable | owner → host → others | Pose, health, flags, movement word, lean, radiation, physics slice, upstream lag |
 | `PLAYER_EQUIPPED` | reliable | owner → host → others | Visual, armor, weapon, slot, addons, hand-device item id, fire mode, launcher mode, lights, helmet, item ids, worn-light item id |
 | `WPN_STATE_EDGE` | reliable | owner → host → others | One state edge of the held item |
 | `ACTOR_SHOTS` | reliable | owner → host → others | Exact shell count this tick, plus the fire ray |
@@ -124,6 +124,14 @@ coalesces the seed away.
 - `PLAYER_VEL` goes while the actor moves and on the stop sample. It is `NET_SavedAccel`, an
   acceleration, not a speed ([local-view landmines](../engine/actor-and-avatar.md#local-view-landmines-in-cactor-code)).
 - `AI_WEAPON_STATE` is sent only by `send_full` ([join seeding](#join-seeding)).
+
+**`PLAYER_STATE` ends with its upstream lag.** The last field, after every masked slice, is a `u16` of
+milliseconds the sample aged before its last hop. The owner writes 0 (`write_player_state`, both
+writers). The host's relay of a peer's sample restates it in place (`relay_player_state`,
+`net/xrr_rpc_player_sync.cpp`): the owner's one-way lag on the connection it came on plus its wait in
+the host's queue (`xrr_msg_queue_wait_ms`), capped at `MAX_HOP_LAG_MS` (200 ms, the same cap
+`gns_lag_ms` puts on one hop); the reader caps it again (`PlayerStateSample::read`). So a sample the host relays reaches a third player with the owner →
+host leg counted, and one the host or a peer gets straight from its owner reads 0 †.
 
 **`PLAYER_EQUIPPED` is polled.** The sender compares its gear every 250 ms and sends on change; a join
 sends it from `send_full`. A failed send moves neither the baseline nor the force flag, so the next
@@ -186,8 +194,8 @@ as gone once any peer took it, so a peer whose copy failed, a closing one, gets 
 ### Movement and interpolation
 
 `apply_player_state` builds a vanilla net-update snapshot and hands it to `CActorMP::process_packet`
-and `postprocess_packet`, which xrRazom made protected for this. It then does the three things
-vanilla's `M_CL_UPDATE` handler does, because the RPC path bypasses that handler (its call sites in
+and `postprocess_packet`, which xrRazom made protected for this (`handle_player_state` drops a sample that ends short
+before it applies or relays anything). It then does the four things vanilla's `M_CL_UPDATE` handler does, because the RPC path bypasses that handler (its call sites in
 `Level_network_messages.cpp` are gated on `OnClient()`, which is false on every xrRazom machine;
 [the game type stays single](../engine/networking.md#the-game-type-stays-single)):
 1. **`Level().UpdateDeltaUpd`.** It is the only writer of `lvInterpSteps`. Without it the interpolation
@@ -197,7 +205,16 @@ vanilla's `M_CL_UPDATE` handler does, because the RPC path bypasses that handler
    avatar pins the default fixed window (`Level().SetInterpolationSteps`). Vanilla declared
    `SetInterpolationSteps` but never defined it; xrRazom gave it a body. Do not remove the pin.
 3. **`Level().SetNumCrSteps`.** It is the only setter of `m_bNeed_CrPr`. Without it client-side
-   prediction never runs and the body freezes. The step count comes from the measured lag, at least 1.
+   prediction never runs and the body freezes. The step count comes from the lag, at least 1: the
+   one-way lag of the connection the packet arrived on (`gns_lag_ms`) plus the packet's upstream lag,
+   which is non-zero only on a relayed sample. The host reads the owner's upstream field and ignores
+   it: the owner's own link is the sample's only hop there. The count is level-wide:
+   `CLevel::SetNumCrSteps` keeps the largest asked before the next `make_NetCorrectionPrediction`.
+   That pass freezes the physics world and steps only the bodies it unfreezes, that many times, so
+   the cost follows the unfrozen bodies, not the whole world. That is why each hop's share is
+   capped.
+4. **`Level().AddActor_To_Actors4CrPr`.** The pass rewinds by the largest count asked, and only this
+   list activates an actor that asked for fewer on its own step inside the pass.
 
 It also refreshes `NET_Last` on every packet (the join seed ships no physics slice) and normalizes
 the wire torso yaw (the sender's camera yaw is unbounded). The movement word is applied as sent.
@@ -590,7 +607,7 @@ whose forward failed, so that drift is still owed (`host_store_peer_progress`) �
 
 **`CLIENT_READY`'s rank and reputation seed only a new character's record.** `handle_client_ready`
 (`net/xrr_rpc_join.cpp`) takes them, when non-zero, only while `PeerPlayerData::fresh_character` is
-set (from character select until the first `PEER_LIVE` with an avatar) or for a record with no
+set (from character select until the first `PEER_LIVE` that finds the avatar online) or for a record with no
 character yet; that is how a first join's record gets the chosen character's starting values †.
 Every other `CLIENT_READY` comes from a fresh actor at its defaults (a rejoin, a save load, a menu
 reconnect) or from a ChangeLevel, whose last window the level-change `PEER_PROGRESS` flush already
@@ -668,8 +685,10 @@ peer's cross-level `LOAD_LEVEL` survives it and is parked.
   Run by script for a payment and a refund (`money_reported_at_once.lua`), not for a received transfer †.
 - **The host relaying** (`host_money_send`) forwards to the target. When the target has left or the
   relay fails, `refund_money_sender` sends the amount back to the sender as a `REFUND`; a refund
-  whose own send fails is logged as lost. A transfer from a peer whose reports a host save load
-  discards is dropped: it was paid in the discarded timeline, and that peer's restore rewinds it.
+  whose own send fails is logged as lost. A transfer from a peer that a host save load detached never
+  reaches it: the dispatcher drops every message of that peer until its `CLIENT_READY` for the loaded
+  world ([the host's save load](session_lifecycle.md#the-hosts-save-load)), and that peer's restore
+  rewinds the payment.
 - **The host as target** credits its actor.
 - **A peer as target** applies the transfer or refund once it is replayed.
 
@@ -1284,8 +1303,12 @@ Behaviour:
   `unaffected_r_torso` only when `!m_bInInterpolation`.
 - **After a packet gap, the body may need more than one correction.** The prediction step count comes
   from lag only; it should add the time since the previous packet.
-- **With three or more players, relayed state underestimates its lag.** `gns_lag_ms` misses the owner →
-  host hop. A relay age stamp would fix it.
+- **A relayed sample's lag is built, not run in-game †.** With three or more players the upstream lag
+  field carries the owner → host leg; no run has read the step count a third player gets.
+- **The starter items can fire before the avatar's gear is materialised †.** `xrr_on_peer_new_character`
+  runs at the first `PEER_LIVE` that finds the avatar online (`fire_peer_new_character`), which does
+  not wait for the peer's gear. A grant postponed because the avatar was not online yet is lost on a
+  host save load: `fresh_character` is never saved.
 - **A start from standing slides a little.** An immediate send on the `mcAnyMove` edge would remove it.
 - **An edge can reach the avatar before the equip that gives it the weapon.** `PLAYER_EQUIPPED` is a
   250 ms poll; edges go at once. It converges on the next equip.
@@ -1419,8 +1442,8 @@ Code:
 - `[xrRazom][money] sent N to peer … (host sender)`, `sent N to … (via host)`, `relayed N: A -> B`,
   `received N from …`, `refunded N (target … unreachable)`; failures: `send of N … failed — nothing
   deducted`, `send of N refused: this world's progress restore has not landed` (peer), `target …
-  unreachable — refunded N to …`, `refund of N to … failed — the money is lost`, `transfer of N from
-  … dropped — a discarded timeline` (host), `credit: no local actor — N lost`.
+  unreachable — refunded N to …`, `refund of N to … failed — the money is lost`, `credit: no local
+  actor — N lost`.
 - `[xrRazom][PeerDb] store_inventory nick=… items=… stored=…` carries no money.
 - `[xrRazom][progress] record peer=<netid> money=… rank=… rep=…` (host): a `PEER_PROGRESS` report
   changed the record.

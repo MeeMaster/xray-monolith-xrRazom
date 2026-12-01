@@ -548,6 +548,19 @@ bool xrr_corpse_drag_release()
     return true;
 }
 
+void xrr_test_corpse_grab_cmd(pcstr args)
+{
+    XrrPeer* peer = xrr_peer();
+    u16 corpse_id = 0, element = 0;
+    if (!peer || !args || sscanf(args, "%hu %hu", &corpse_id, &element) != 2)
+    {
+        Msg("![xrRazom][test] xrr_test_corpse_grab <corpse_id> <element>: needs a peer link and both numbers");
+        return;
+    }
+    send_corpse_drag(*peer, corpse_id, 1, element);
+    Msg("[xrRazom][test] corpse grab sent: corpse %u element %u", corpse_id, element);
+}
+
 void xrr_handle_corpse_drag(XrrUp& up)
 {
     XrrCorpseDragWire drag;
@@ -575,6 +588,9 @@ void xrr_handle_corpse_drag(XrrUp& up)
     if (!corpse || corpse->g_Alive()) return;
     CPhysicsShellHolder* cpsh = corpse->cast_physics_shell_holder();
     if (!cpsh || !cpsh->PPhysicsShell() || !cpsh->PPhysicsShell()->isActive()) return;
+
+    IKinematics* kinematics = corpse->Visual() ? corpse->Visual()->dcast_PKinematics() : nullptr;
+    if (!kinematics || !xrr_bone_in_range(up.conn, kinematics, drag.element, "CORPSE_DRAG")) return;
 
     if (mc->PHCapture())
         mc->PHReleaseObject();

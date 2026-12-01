@@ -50,20 +50,16 @@ const XrrPlayerManager::PeerInfo* XrrPlayerManager::find(u64 netid) const
 }
 
 static bool stage_ready(XrrPeerStage stage) { return stage == XrrPeerStage::Ready || stage == XrrPeerStage::Live; }
-static bool stage_live (XrrPeerStage stage) { return stage == XrrPeerStage::LiveUnready || stage == XrrPeerStage::Live; }
 
 void XrrPlayerManager::enter(PeerInfo& info, XrrPeerStage next, pcstr why)
 {
     using Stage = XrrPeerStage;
-    static constexpr pcstr names[] = { "Joining", "Ready", "LiveUnready", "Live" };
+    static constexpr pcstr names[] = { "Joining", "Ready", "Live" };
     static constexpr struct { Stage from, to; } legal_edges[] = {
-        { Stage::Joining,     Stage::Ready       },
-        { Stage::LiveUnready, Stage::Live        },
-        { Stage::Joining,     Stage::LiveUnready },
-        { Stage::Ready,       Stage::Live        },
-        { Stage::Ready,       Stage::Joining     },
-        { Stage::LiveUnready, Stage::Joining     },
-        { Stage::Live,        Stage::Joining     },
+        { Stage::Joining, Stage::Ready   },
+        { Stage::Ready,   Stage::Live    },
+        { Stage::Ready,   Stage::Joining },
+        { Stage::Live,    Stage::Joining },
     };
     bool legal = false;
     for (const auto& entry : legal_edges)
@@ -118,8 +114,7 @@ bool XrrPlayerManager::sync_join_all(XrrHost& host, u64 netid, lua_State* L)
     if (!info) return true;
     if (stage_ready(info->stage)) return false;
 
-    enter(*info, info->stage == XrrPeerStage::LiveUnready ? XrrPeerStage::Live : XrrPeerStage::Ready,
-          "CLIENT_READY");
+    enter(*info, XrrPeerStage::Ready, "CLIENT_READY");
 
     const HSteamNetConnection conn = info->conn;
     if (conn == k_HSteamNetConnection_Invalid) return true;
@@ -220,17 +215,14 @@ bool XrrPlayerManager::is_world_reachable(u64 netid) const
 void XrrPlayerManager::mark_live(u64 netid)
 {
     PeerInfo* info = find(netid);
-    if (!info || stage_live(info->stage)) return;
-    if (info->stage == XrrPeerStage::Ready)
+    if (info && info->stage == XrrPeerStage::Ready)
         enter(*info, XrrPeerStage::Live, "PEER_LIVE");
-    else
-        enter(*info, XrrPeerStage::LiveUnready, "PEER_LIVE before CLIENT_READY");
 }
 
 bool XrrPlayerManager::is_live(u64 netid) const
 {
     const PeerInfo* info = find(netid);
-    return info && stage_live(info->stage);
+    return info && info->stage == XrrPeerStage::Live;
 }
 
 void XrrPlayerManager::begin_report_discard(u64 netid)
@@ -247,11 +239,11 @@ bool XrrPlayerManager::discards_reports(u64 netid) const
     return info && info->discarding;
 }
 
-bool XrrPlayerManager::drop_report(u64 netid)
+bool XrrPlayerManager::drop_report(u64 netid, bool counted)
 {
     PeerInfo* info = find(netid);
     if (!info || !info->discarding) return false;
-    ++info->discard_dropped;
+    if (counted) ++info->discard_dropped;
     return true;
 }
 
@@ -269,23 +261,35 @@ void XrrPlayerManager::reset()
     m_peers.clear();
 }
 
-PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender, u64* out_netid)
+PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender)
 {
-    if (out_netid) *out_netid = 0;
-    if (host.net.get_player_manager()->drop_report(sender)) return nullptr;
-    if (out_netid) *out_netid = sender;
     const xr_string nick = host.net.get_player_manager()->peer_nickname(sender);
     return host.net.peer_db().find(nick.c_str());
+}
+
+// Once per connection and key: a forged stream would otherwise log at its send rate.
+static bool first_refusal(HSteamNetConnection conn, const xr_string& key)
+{
+    static xr_set<std::pair<HSteamNetConnection, xr_string>> s_logged;
+    return s_logged.insert({ conn, key }).second;
 }
 
 bool xrr_sent_by(const XrrUp& up, u64 claimed, pcstr what)
 {
     if (up.sender == claimed) return true;
-    // Once per connection and message: a forged stream would otherwise log at its send rate.
-    static xr_set<std::pair<HSteamNetConnection, xr_string>> s_logged;
-    if (s_logged.insert({ up.conn, what }).second)
+    if (first_refusal(up.conn, what))
         Msg("![xrRazom] %s refused: names %llu, sent by %llu (logged once per connection)",
             what, claimed, up.sender);
+    return false;
+}
+
+bool xrr_bone_in_range(HSteamNetConnection conn, IKinematics* kinematics, u16 bone, pcstr what)
+{
+    if (!kinematics || bone < kinematics->LL_BoneCount()) return true;
+    // A key of its own, or a refused sender would hide the refused bone.
+    if (first_refusal(conn, xr_string(what) + " bone"))
+        Msg("![xrRazom] %s refused: element %u past the model's %u bones (logged once per connection)",
+            what, u32(bone), u32(kinematics->LL_BoneCount()));
     return false;
 }
 

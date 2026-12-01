@@ -1138,6 +1138,22 @@ static void note_unknown_sender(XrrMsgType type)
     Msg("![xrRazom][RPC] %s (0x%02X) dropped: sender has no player record", xrr_msg_type_name(type_byte), type_byte);
 }
 
+// The peer's streams: the next sample supersedes a dropped one, so its loss is nothing to report.
+static bool is_stream_sample(XrrMsgType type)
+{
+    switch (type)
+    {
+    case XrrMsgType::PLAYER_STATE:
+    case XrrMsgType::VEHICLE_STATE:
+    case XrrMsgType::MOUNTED_GUN_STATE:
+    case XrrMsgType::PEER_DISGUISE_INPUT:
+    case XrrMsgType::DETECTOR_BEEP:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
 {
     if (type == XrrMsgType::HELLO) return;
@@ -1151,6 +1167,18 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
             return;
         }
         if (type == XrrMsgType::CLIENT_READY && host_holds_client_ready(*host, netid, rd, sender, raw))
+            return;
+        // Ahead of the discard drop: a held CLIENT_READY may be the one that ends the discard.
+        if (type == XrrMsgType::PEER_LIVE && xrr_host_transition().holds_client_ready_from(sender))
+        {
+            xrr_host_transition().defer_client_ready(sender, raw);
+            Msg("[xrRazom] HOST: PEER_LIVE from peer %llu held behind its CLIENT_READY", netid);
+            return;
+        }
+        // Sent from the world a host save load discarded; the CLIENT_READY for the loaded
+        // world ends the discard.
+        if (type != XrrMsgType::CLIENT_READY
+            && host->net.get_player_manager()->drop_report(netid, !is_stream_sample(type)))
             return;
         XrrUp up{ *host, netid, sender, rd, raw, L };
         dispatch_up(type, up);
@@ -1283,10 +1311,6 @@ static void dispatch_residual_down(XrrMsgType type, XrrDown& down)
 // The op byte is consumed here; each handler parses only its own body.
 static void dispatch_item_intent_up(XrrUp& up)
 {
-    // Of a timeline a host save load discarded: its ids name the loaded world's items. The loaded
-    // world's own intents follow its CLIENT_READY, which ends the discard.
-    if (up.host.net.get_player_manager()->drop_report(up.sender)) return;
-
     const u8 op = up.rd.r_u8();
     if (!up.rd.good()) return;
     switch (op)
@@ -1823,6 +1847,7 @@ void xrr_test_forge_sender_cmd(pcstr args)
         writer.w_u64(forged);
         writer.w_u16(0);   // seq
         writer.w_u16(0);   // mask: no fields
+        writer.w_u16(0);   // upstream lag
     }
     else if (named("PLAYER_EQUIPPED"))
     {
@@ -1940,4 +1965,16 @@ void xrr_test_forge_sender_cmd(pcstr args)
     }
     xrr_send(*peer, type, writer.buf);
     Msg("[xrRazom][test] forged %s naming %llu sent", name, forged);
+}
+
+void xrr_test_send_peer_live_cmd()
+{
+    XrrPeer* peer = xrr_peer();
+    if (!peer)
+    {
+        Msg("![xrRazom][test] xrr_test_send_peer_live: needs a peer link");
+        return;
+    }
+    xrr_send(*peer, XrrMsgType::PEER_LIVE, xr_vector<u8>{});
+    Msg("[xrRazom][test] extra PEER_LIVE handed to the link");
 }

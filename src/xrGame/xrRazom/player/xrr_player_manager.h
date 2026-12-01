@@ -7,9 +7,9 @@ struct PeerPlayerData;
 struct XrrHost;
 struct XrrUp;
 class XrrNetManager;
+class IKinematics;
 
-// LiveUnready: PEER_LIVE handled while the peer's CLIENT_READY is held or dropped.
-enum class XrrPeerStage : u8 { Joining, Ready, LiveUnready, Live };
+enum class XrrPeerStage : u8 { Joining, Ready, Live };
 
 // Per-player routing state and the join-time sync (Lua: XrrPlayers()).
 class XrrPlayerManager
@@ -67,20 +67,19 @@ public:
     void clear_world(u64 netid);
     bool is_world_reachable(u64 netid) const;
 
-    // Live = the peer sent PEER_LIVE: its world ticks and its gear restore has
-    // settled. It may still be behind its load screen. A level
-    // transition or save load waits for live, not ready: before it the peer's
-    // actor is not yet the one its autosave would have to carry.
+    // Ready -> Live on PEER_LIVE: its world ticks and its gear restore has settled, maybe
+    // still behind its load screen. A transition or save load waits for live: before it
+    // the peer's actor is not the one its autosave must carry.
     void mark_live(u64 netid);
     bool is_live(u64 netid) const;
 
-    // From a host save load's DETACH to the peer's CLIENT_READY for the loaded
-    // world, what the peer reports belongs to the discarded timeline.
+    // From a host save load's DETACH to the peer's CLIENT_READY for the loaded world, or
+    // from its SESSION_RESET on, what the peer reports belongs to the discarded timeline.
     void begin_report_discard(u64 netid);
     bool discards_reports(u64 netid) const;
-    // Counts the drop; false when the peer is not discarding.
-    bool drop_report(u64 netid);
-    // False when the peer was not discarding; dropped = reports dropped meanwhile.
+    // True = drop it; counted = it goes into end_report_discard's count.
+    bool drop_report(u64 netid, bool counted);
+    // False when the peer was not discarding; dropped = counted reports dropped meanwhile.
     bool end_report_discard(u64 netid, u32& dropped);
 
 private:
@@ -92,13 +91,16 @@ private:
     xr_vector<PeerInfo>  m_peers;
 };
 
-// nullptr, with out_netid 0, for a sender whose reports a host save load discards;
-// nullptr alone for a sender with no PeerDb record.
-PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender, u64* out_netid = nullptr);
+// nullptr for a sender with no PeerDb record.
+PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender);
 
 // A payload netid is only a claim: true when it names the sender's own. An up handler
 // that acts on a sender netid from its payload checks it here before relaying or applying.
 bool xrr_sent_by(const XrrUp& up, u64 claimed, pcstr what);
+
+// A wire bone the engine indexes kinematics' bone instances with, unchecked in a release
+// build: false, logged once per connection, past the model's bones. Null indexes nothing.
+bool xrr_bone_in_range(HSteamNetConnection conn, IKinematics* kinematics, u16 bone, pcstr what);
 
 // Host-only; nullptr elsewhere.
 PeerPlayerData* xrr_peer_data_for_proxy(u32 proxy_id);

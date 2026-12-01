@@ -28,6 +28,11 @@ and no `FATAL ERROR`, then exited cleanly: its log ends with
 `[xrLogger] InternalCloseLog called` and the process returned 0. A role that
 passed but failed that last check is reported as `CRASH at exit`.
 
+A `-Test` (or `-Suite -Isolated`) role whose log holds a `FAIL` or `ERROR` line of its own
+fails as well, whatever its `DONE` says: each Lua VM of such a run counts from zero, so the
+last one's `DONE ok` knows nothing of a check that failed before a reload. A suite carries
+its count from VM to VM (the `cursor` file below) and keeps its per-test verdicts (both not run †).
+
 A role whose log holds a `![xrRazom][phase] illegal edge` line fails too; the count
 and the first lines are printed like a `FATAL ERROR`. By default such an edge also
 asserts and ends the process; `-PhaseAssertOff` forces `xrr_phase_assert 0` on every
@@ -54,9 +59,10 @@ Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_sessio
 the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
 `devtools_profile`, `gamma_coop_profile`), the three-player `reach_unification_3p`,
 `fanout_one_peer_fails_3p` and `send_buffer_full_fanout_3p` (not run †), `forced_task_mixed_ready_3p`, `stash_remove_two_peers_3p`,
-`companion_flag_split_3p`, `pstor_hold_two_peers_3p`, `drop_routed_3p` and `money_relay_3p` (not run †) (`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
+`companion_flag_split_3p`, `pstor_hold_two_peers_3p`, `drop_routed_3p` and `money_relay_3p` (`-Peer -Peer2 peer2`), the host + peer `scope_survives_transition`, `forced_task_during_load`,
 `stash_spot_survives_transition`, `drop_answer_across_transition`, `drop_before_ready`, `credits_parked_during_load` and
-`progress_flush_at_level_change` (not run †) (they end on Jupiter), `save_load_discards_items`,
+`progress_flush_at_level_change` (not run †) and `redirect_keeps_barrier` (they end on Jupiter), the host + peer `corpse_drag_bone` (the refusal it looks for is logged once per connection), the host + peer
+`peer_live_held_with_ready` (it changes level twice, beside `peer_transition_latch`), `save_load_discards_items`, `stale_requests_after_save_load`,
 `drop_promoted_row` and `money_reported_at_once`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `send_buffer_full` (not run †;
 its peer is dropped and rejoins twice, `reloads`, so it may sit mid-world as `corpse_join` does), the host + peer `row_flags_join` (it sets state in solo, before the peer
 joins, so it runs alone or first in a suite), the host + peer `drop_on_death` (the peer dies and quits

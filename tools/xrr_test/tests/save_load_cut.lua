@@ -1,8 +1,10 @@
 -- Host + peer: a host save load is a cut for the peer's own reports. The peer sets
 -- KEY1, the host saves, the peer sets KEY2 and the host loads at once, so KEY2 rides
 -- the peer's flush at the DETACH LOAD_LEVEL. Back in the loaded world the host's
--- record must hold KEY1 and not KEY2. The host's log shows the gate:
--- "reports from the discarded timeline were dropped" with a count of at least 1.
+-- record must hold KEY1 and not KEY2. The host's log shows the gate: this load's
+-- "reports from the discarded timeline were dropped" line for the peer counts at least
+-- 1, normally exactly 1, the flush (stream samples are dropped uncounted).
+local LOADING = "save_load_cut: loading with KEY2 unreported"   -- host log
 local KEY1  = "xrr_t_cut_1"        -- peer actor pstor, in the save
 local KEY2  = "xrr_t_cut_2"        -- peer actor pstor, set after the save
 local PHASE = "xrr_test_phase"     -- host-only marker, "saved" inside the test save
@@ -16,29 +18,34 @@ local SAVE_AFTER = "xrr_test_cut_after"
 local function obj(id) return id and level.object_by_id(id) end
 
 -- The roster calls are 1-based.
-local function peer_nick_and_avatar()
+local function peer_slot()
     local players = XrrPlayers()
     for i = 1, players:GetPeerCount() do
         if not players:IsPeerHostAt(i) then
-            return players:GetPeerNicknameAt(i), players:GetPeerLocalIdAt(i)
+            return players:GetPeerNicknameAt(i), players:GetPeerLocalIdAt(i), players:GetPeerNetidAt(i)
         end
     end
 end
 
--- The largest count the gate logged; 0 means KEY2 left before the DETACH and the
--- run proved nothing about the gate. flush() only asks the logger thread to write.
-local function discarded_reports(t)
+-- The peer's count of this test's load, nil without its line. 0 means KEY2 left on the
+-- 5 s period ahead of the DETACH, so the run proved nothing about the gate.
+-- flush() only asks the logger thread to write.
+local function discarded_reports(t, netid)
     flush()
     t.wait(1)
     local file = io.open(getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log"), "r")
-    if not file then return 0 end
-    local largest = 0
+    if not file then return nil end
+    local ended = "peer " .. netid .. " CLIENT_READY for the loaded world"
+    local count
     for line in file:lines() do
-        local count = tonumber(line:match("(%d+) reports from the discarded timeline were dropped"))
-        if count and count > largest then largest = count end
+        if line:find(LOADING, 1, true) then
+            count = nil
+        elseif not count and line:find(ended, 1, true) then
+            count = tonumber(line:match("(%d+) reports from the discarded timeline were dropped"))
+        end
     end
     file:close()
-    return largest
+    return count
 end
 
 local function read_sidecar(save)
@@ -57,9 +64,9 @@ return {
 
     host = function(t)
         local players = XrrPlayers()
-        local nick, avatar
+        local nick, avatar, netid
         t.wait_until(function()
-            nick, avatar = peer_nick_and_avatar()
+            nick, avatar, netid = peer_slot()
             return nick and nick ~= "" and obj(avatar)
         end, 120, "the peer's avatar")
 
@@ -70,15 +77,15 @@ return {
             t.cmd("save " .. SAVE_CUT)
             players:SetPeerVarOf(nick, GO, "1")
             t.wait_until(function() return players:GetPeerVarOf(nick, STEP) == "key2" end, 60, "the peer's KEY2")
-            t.log("loading " .. SAVE_CUT .. " with KEY2 unreported")
+            t.log(LOADING)
             t.cmd("load " .. SAVE_CUT)
             t.wait(1e6)   -- this VM dies with the load
         end
 
         -- The avatar is back, so the peer's DETACH flush, ahead of its CLIENT_READY
         -- on the wire, has been handled.
-        local dropped = discarded_reports(t)
-        t.check(dropped >= 1, "the gate dropped the peer's discarded-timeline reports", dropped .. " dropped")
+        local dropped = discarded_reports(t, netid)
+        t.check((dropped or 0) >= 1, "the gate dropped the peer's discarded-timeline reports", tostring(dropped) .. " dropped")
         t.cmd("save " .. SAVE_AFTER)
         local data = read_sidecar(SAVE_AFTER)
         t.check(data ~= nil, "post-load sidecar readable", SAVE_AFTER .. ".xrr_peers")

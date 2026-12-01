@@ -113,6 +113,14 @@ bool XrrHostTransition::take_deferred_client_ready(xr_vector<XrrRawMessage>& out
     return true;
 }
 
+bool XrrHostTransition::holds_client_ready_from(HSteamNetConnection conn) const
+{
+    for (const XrrRawMessage& msg : m_deferred_client_ready)
+        if (msg.sender == conn && !msg.data.empty() && msg.data[0] == static_cast<u8>(XrrMsgType::CLIENT_READY))
+            return true;
+    return false;
+}
+
 void XrrHostTransition::drop_conn(HSteamNetConnection conn)
 {
     m_deferred_client_ready.erase(
@@ -847,6 +855,9 @@ void xrr_level_on_host_save_load(pcstr save_name)
             XrrWriter writer;
             writer.w_u8(1);  // reason: no peer data in loaded save
             xrr_send_to(*host, peer.netid, XrrMsgType::SESSION_RESET, writer.buf);
+            // It leaves on its own; what it sent before would land in the loaded world if its
+            // link outlasts the load.
+            host->net.get_player_manager()->begin_report_discard(peer.netid);
 
             Msg("[xrRazom] on_host_save_load: SESSION_RESET (no data) sent to '%s' (netid=%llu)",
                 nick.c_str(), peer.netid);

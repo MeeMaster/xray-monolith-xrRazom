@@ -148,6 +148,7 @@ void xrr_handle_peer_npc_hit(XrrUp& up)
             if (shell->isActive())
             {
                 const u16 elem = (wire.bone == u16(-1)) ? 0 : wire.bone;
+                if (!xrr_bone_in_range(up.conn, shell->PKinematics(), elem, "PEER_NPC_HIT")) return;
                 Fvector zero; zero.set(0.f, 0.f, 0.f);
                 shell->applyHit(zero, wire.dir, wire.impulse, elem, ALife::eHitTypeStrike);
             }

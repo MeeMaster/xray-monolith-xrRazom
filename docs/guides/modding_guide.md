@@ -1534,7 +1534,11 @@ An event is **not state**:
 - not delivered to a player who is still joining;
 - not delivered to a player whose level change discards the queue behind it;
 - not delivered to its own sender — run your local half yourself, at the send
-  site.
+  site;
+- not delivered when a peer sends it from `on_game_load` after a host save
+  load †: the host drops everything that peer sends until its world is ready,
+  and `on_game_load` runs before that. Send from `actor_on_first_update`
+  instead.
 
 Anything that must still be true after a rejoin belongs in peer vars, the
 `m_data` manifest, per-item mdata, or pstor (§5) — not in an event.

@@ -9,6 +9,7 @@
 #include "../net/xrr_phase.h"
 #include "../net/xrr_transport.h"
 #include "../player/xrr_player_sync.h"
+#include "../sync/xrr_corpse_sync.h"
 #include "../sync/xrr_item_facts_host.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_mirror_map.h"
@@ -105,6 +106,22 @@ class CCC_XrrTestForgeSender : public IConsole_Command
 public:
     CCC_XrrTestForgeSender(LPCSTR name) : IConsole_Command(name) {};
     virtual void Execute(LPCSTR args) { xrr_test_forge_sender_cmd(args); }
+    virtual void Save(IWriter*) {}
+};
+
+class CCC_XrrTestCorpseGrab : public IConsole_Command
+{
+public:
+    CCC_XrrTestCorpseGrab(LPCSTR name) : IConsole_Command(name) {};
+    virtual void Execute(LPCSTR args) { xrr_test_corpse_grab_cmd(args); }
+    virtual void Save(IWriter*) {}
+};
+
+class CCC_XrrTestSendPeerLive : public IConsole_Command
+{
+public:
+    CCC_XrrTestSendPeerLive(LPCSTR name) : IConsole_Command(name) { bEmptyArgsHandled = TRUE; };
+    virtual void Execute(LPCSTR) { xrr_test_send_peer_live_cmd(); }
     virtual void Save(IWriter*) {}
 };
 
@@ -223,6 +240,8 @@ void xrr_register_console_commands()
         CMD2(CCC_XrrTestReserveId, "xrr_test_free_id", false);
         CMD1(CCC_XrrTestHoldHello, "xrr_test_hold_hello");
         CMD1(CCC_XrrTestForgeSender, "xrr_test_forge_sender");
+        CMD1(CCC_XrrTestCorpseGrab, "xrr_test_corpse_grab");
+        CMD1(CCC_XrrTestSendPeerLive, "xrr_test_send_peer_live");
         CMD1(CCC_XrrTestHoldDispatch, "xrr_test_hold_dispatch");
         CMD1(CCC_XrrTestFailSend, "xrr_test_fail_send");
         CMD1(CCC_XrrTestHoldClientReady, "xrr_test_hold_client_ready");

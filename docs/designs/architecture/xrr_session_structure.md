@@ -714,10 +714,12 @@ What stays a field beside the phase, because it is not a phase:
 - `m_game_loaded`: it has a Lua writer, a raw host write and a nested clear, and changing what it
   means is not a move.
 
-**The host's view of one peer.** `PeerInfo` gains `XrrPeerStage { Joining, Ready, LiveUnready,
-Live }`, replacing the `m_ready_peers` and `m_live_peers` sets: ready is `Ready` or `Live`, live is
-`LiveUnready` or `Live`. `LiveUnready` is a `PEER_LIVE` handled while that peer's `CLIENT_READY` is
-held (the m_data prime); it goes only with the decision of §9 item 7. The world
+**The host's view of one peer.** `PeerInfo` gains `XrrPeerStage { Joining, Ready, Live }`,
+replacing the `m_ready_peers` and `m_live_peers` sets: ready is `Ready` or `Live`, live is `Live`. A
+fourth stage, `LiveUnready` (a `PEER_LIVE` handled while that peer's `CLIENT_READY` was held), was
+removed by track H step 2 of [xrr_network_architecture.md](xrr_network_architecture.md#6-migration):
+such a `PEER_LIVE` is now held behind its `CLIENT_READY`, and one from any other `Joining` peer is
+dropped (run by `peer_live_held_with_ready.lua` and `redirect_keeps_barrier.lua`, host + one peer, not by eye †). A redirect leaves the peer `Joining`, where its `CLIENT_READY` found it. The world
 subscription and the report discard become fields of `PeerInfo` beside the stage, because each
 deliberately crosses the ready reset.
 
@@ -737,8 +739,8 @@ narrowly:
   trigger is a Lua error inside `ChangeLevel`, which nothing is known to raise;
 - one logged transition line replaces reading ten flags out of a log.
 
-It does not fix defect 4 (the boot latch is outside any phase) or the host's live-without-ready
-state, which goes only if `PEER_LIVE` is made to require `Ready`, a behaviour decision.
+It does not fix defect 4 (the boot latch is outside any phase). The host's live-without-ready
+state is gone: `PEER_LIVE` requires `Ready` (§ open item 7).
 
 Enforced by: `enter` is the only writer; the edge table is data.
 
@@ -1226,11 +1228,9 @@ stateDiagram-v2
         [*] --> Joining: HELLO accepted
         Joining --> Ready: CLIENT_READY
         Ready --> Live: PEER_LIVE
-        Joining --> LiveUnready: PEER_LIVE, CLIENT_READY held
-        LiveUnready --> Live: CLIENT_READY
-        Ready --> Joining: host transition, save load, redirect
-        Live --> Joining: host transition, save load, redirect
-        LiveUnready --> Joining: host transition, save load, redirect
+        Joining --> Joining: PEER_LIVE held behind a held CLIENT_READY, or dropped
+        Ready --> Joining: host transition, save load
+        Live --> Joining: host transition, save load
     }
     state "The host's level transition" as T {
         [*] --> Steady
@@ -1499,7 +1499,9 @@ conventions.
 5. **An illegal phase edge:** decided: logged, and an `R_ASSERT` under a console variable that
    is on by default; with the variable off the edge is logged and taken (§4.4).
 6. **The helicopter gates** (§4.1): unify with the creatures' object lifetime, or leave.
-7. **`PEER_LIVE` before `CLIENT_READY`** (the host's live-without-ready state): require `Ready`, or
-   keep and document.
+7. **`PEER_LIVE` before `CLIENT_READY`** (the host's live-without-ready state): decided, require
+   `Ready`; built as track H step 2 of [xrr_network_architecture.md](xrr_network_architecture.md#6-migration),
+   run by `peer_live_held_with_ready.lua` and `redirect_keeps_barrier.lua` (host + one peer), not
+   by eye †.
 8. **Where the suspected defects of §1.4 are tracked** until T0 fixes them:
    [code_issues_to_revalidate.md](../../plans/code_issues_to_revalidate.md) is the existing home.

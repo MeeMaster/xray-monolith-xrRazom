@@ -586,10 +586,17 @@ malformed if the handler read past its end. `dispatch_typed` skips HELLO, then r
    log once per type. Every handler takes one of the two contexts and tests neither the role, the
    session nor the sender.
 2. **That role's gates**, before the chain.
-   - Host, `CLIENT_READY` only (`host_holds_client_ready`): the report-discard test
+   - Host, `CLIENT_READY` (`host_holds_client_ready`): the report-discard test
      (`host_client_ready_passes_discard`) drops one from a peer whose reports are being discarded after a
-     save load unless it names the loaded level or `fake_start`; the host then defers it while settling or
-     before the m_data prime.
+     save load unless it names the loaded level or `fake_start`; the host then defers it behind the
+     test hold (`-xrr_test` only) or until the m_data prime is done †.
+   - Host, `PEER_LIVE` whose sender has a `CLIENT_READY` deferred
+     (`XrrHostTransition::holds_client_ready_from`): held behind it in the same list and replayed after
+     it. This runs before the discard drop below, because the held `CLIENT_READY` may be the one that
+     ends the discard †.
+   - Host, every other type: a message from a peer whose reports are being discarded is dropped, and
+     counted unless it is a stream sample (`XrrPlayerManager::drop_report`, `is_stream_sample`), so no handler checks the discard itself
+     ([the host's save load](session_lifecycle.md#the-hosts-save-load)) †.
    - Peer: the actor-state hold (`peer_holds_actor_state`, `is_actor_state_msg`), and with a boot in
      flight `LOAD_LEVEL` is held (`peer_defers_boot_msg`); `WORLD_CREATE` and `WORLD_ROWS` are held only
      behind an already-held `LOAD_LEVEL`, and otherwise run inline because the boot waits for them.

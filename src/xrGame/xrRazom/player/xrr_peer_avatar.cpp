@@ -276,6 +276,9 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
             CrPr_SetActivationStep(u32(physics_world()->StepsNum()) - num_steps);
         else
             CrPr_SetActivationStep(0);
+        // Also from M_CL_UPDATE: the pass rewinds by the largest count asked, and only this
+        // list activates an actor that asked for fewer on its own step inside the pass.
+        Level().AddActor_To_Actors4CrPr(this);
     }
     else if (mask & AI_POS)
     {
