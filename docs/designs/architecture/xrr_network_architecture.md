@@ -1482,9 +1482,9 @@ refactors that make those steps one-line changes, and each is listed under the s
    field, which bumps the protocol. All three are built and none is run by eye †; the gate and
    the live mark are run by scripted tests with host + one peer, and the lag value is not
    observable. Its step 3 is not planned.
-9. Track I: the pump leaves `CActor::UpdateCL`. Planned from a read of the tree at protocol 159,
-   not built †. Three commits: the move, the re-cut of `m_game_loaded`, then session service
-   apart from the world tick.
+9. Track I: the pump leaves `CActor::UpdateCL`. Planned from a read of the tree at protocol 159.
+   Three commits: the move, the re-cut of `m_game_loaded`, then session service apart from the
+   world tick. The first two are built, not run in-game †; the third is not built.
 
 Step 1 holds the defects a refusal turns into a loss (a refused put or sell destroys the item, a
 refused buy takes the money, a refused level request locks the other players for 15 s), but they
@@ -2061,16 +2061,40 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    frame it arrived and the host samples every NPC at one pose; the 500 ms raw-`XFORM` gate in
    `mirror/xrr_mirror_apply.cpp` still works and its stated reason no longer occurs. The teardown
    pumps stop.
-2. **`m_game_loaded` keeps one meaning.** What survives is the fact no engine flag gives: the local
+2. **`m_game_loaded` keeps one meaning.** Built, not run in-game †. What survives is the fact no
+   engine flag gives: the local
    actor's binder has run its first update in this world. The peer's `dispatch_pending`, the
    actor-state hold, `XrrMcmSync`'s notify, `send_peer_goodwill` and the Lua ChangeLevel guard need
    exactly that. It is set from Lua's first update, which keeps the two effects tied to that moment
    (the held replay, the world-entry phase). One clear is added, in `XrrNetManager::end_objects`,
    which every teardown reaches (`xrr_on_level_objects_removed` at the end of
-   `CLevel::remove_objects`); it closes the three stale windows at the source and removes the
+   `CLevel::remove_objects`, from `net_Stop` and from `Game:QuickLoad`); it closes the three stale
+   windows at the source and removes the
    `set_game_loaded(true)` in `xrr_level_on_host_save_load`. The Lua latch `_G.GameLoaded` goes
    with it: it is per VM, so under `-keep_lua` the flag is never raised again after a clear, which
-   is the only reason the save load writes true. The C++ flag is the latch; Lua reads it.
+   is the only reason the save load writes true. The C++ flag is the latch; Lua reads it
+   (`XrrNet():IsGameLoaded()`, a plain getter).
+
+   As built: the clear is the bare flag. `set_game_loaded(false)`'s resets would wipe the pending
+   join a peer's `LOAD_LEVEL` set ahead of its teardown, and the rest are done already by the early
+   clears or `reset_for_save_load`. The peer's lease pool stays with the clears that already free it
+   (`handle_load_level`'s two `set_game_loaded(false)` calls, the session end); a late first update in
+   a world the new-game branch leaves applies the stashed lease there, unchanged by this step †. `set_game_loaded(true)`
+   returns when the flag is already up, behind the write and ahead of the log line: the chain guard
+   and the registered callback both run `actor_on_first_update` in one first update, and the Lua body
+   returns at once when the flag is up, so `xrr_patch_currency.apply_late`, `activate_hud` and the
+   name timer run once per world. The binder fires that first update once per actor `net_Spawn`
+   (`bCheckStart` in vanilla `bind_stalker.script`), never on a dead actor. What the save load's
+   write did on a host was inert: `on_level_live` found the phase still `Steady`, and the rest is
+   peer-only. Now the loaded world's first update ends `SaveLoading` and releases a held `HELLO`;
+   between `end_objects` and that first update the host is not live, so a peer's `CLIENT_READY`
+   waits in the queue, which it did not before.
+
+   The session-end clears stay (`xrr_session_cleanup`'s `SetGameLoaded(false)` and
+   `reset_session_flags`'s write): a world that goes on solo after its session then reads false
+   although its first update ran. Nothing reads it there, since no role list runs and the auto-host
+   attempt latch re-arms only at the next actor `net_Spawn`, and the Lua call is what closes the
+   dispatch gate in the middle of a peer's `SESSION_RESET` batch.
 
    The three early clears stay, because each stops the live branch in the frames before the
    teardown: the two `set_game_loaded(false)` calls in `handle_load_level` (`tick_peer` recomputes

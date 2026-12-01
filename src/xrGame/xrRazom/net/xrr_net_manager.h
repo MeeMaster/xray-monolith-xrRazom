@@ -56,8 +56,9 @@ public:
 
     static XrrNetManager* get() noexcept           { return s_instance; }
 
-    // Peer: raised from Lua actor_on_first_update, never earlier from C++ (e.g. on
-    // bReady): that runs Phase B during actor load and leaves the binder unscheduled.
+    // True once the local actor's binder ran its first update in this world; end_objects
+    // drops it. Raised only from Lua actor_on_first_update: earlier (e.g. on bReady) runs
+    // Phase B during actor load and leaves the binder unscheduled.
     void set_game_loaded(bool loaded);
     bool is_game_loaded() const { return m_game_loaded; }
     int  max_players()   const { return g_xrr_max_players; }

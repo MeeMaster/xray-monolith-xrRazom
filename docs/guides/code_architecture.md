@@ -272,7 +272,11 @@ the peer's lease pool and stash, the world-seed and squad-row queues, the PDA an
 the tags, map focus, the host transition, the wounded set and its render resources. Pure session state
 is declared and ends with the session lifetime ([state lifetimes](#state-lifetimes)).
 `set_game_loaded(false)` also runs inside step 2, nested: `OnSessionEnd` calls `xrr_session_cleanup`
-(`xrr_core.script`), which calls `SetGameLoaded(false)`.
+(`xrr_core.script`), which calls `SetGameLoaded(false)`; step 3 writes it false again. A world that
+goes on after its session so has the flag down although its first update ran. Nothing reads it
+there: no role list runs, and `maybe_host_auto_start`'s attempt latch re-arms only at the next actor
+`net_Spawn` †. On a peer the Lua call is what closes the dispatch gate in the middle of a batch that
+carried `SESSION_RESET`.
 
 `request_session_reset()` defers the whole thing to the next `update()`, so
 a session never tears down in the middle of a dispatch batch. `m_peer_save_load_cooldown_ms`,
@@ -301,8 +305,10 @@ loader):
 - `end_objects()` (phase 2) runs from `xrr_on_level_objects_removed` at the end of
   `CLevel::remove_objects`, after every `CObject` is destroyed: at `net_Stop` and at a same-level quick
   load, in a solo game too. It clears the mirrors and the dummies, ends the peer world
-  (`xrr_peer_world_end`), forces the Lua session flags, runs `xrr_possession_end_objects` and
-  `xrr_monster_ability_end_objects`, then ends the objects lifetime. It is not part of a session end.
+  (`xrr_peer_world_end`), drops `m_game_loaded` (the flag alone, not `set_game_loaded(false)`, whose
+  pending-join clear would wipe the target a peer's `LOAD_LEVEL` set ahead of this teardown), forces
+  the Lua session flags, runs `xrr_possession_end_objects` and `xrr_monster_ability_end_objects`, then
+  ends the objects lifetime †. It is not part of a session end.
 - `end_session()`, [above](#end_session).
 
 ```mermaid
@@ -321,9 +327,13 @@ The peer-world flag stays set until the objects die, or un-gated vanilla `Update
 crashes. The peer's entry phase is not reset by a seam: `handle_load_level` and `handle_session_reset`
 enter the phase their teardown leaves. `handle_load_level` also keeps the two prunes only a `LOAD_LEVEL`
 needs after its `end_world`: `XrrPdaSync::invalidate_stale_stash_anchors` and
-`XrrSquadSync::invalidate_local_anchors`. The host's own transition writes `m_game_loaded = false`
-directly in `on_host_level_change`, because the host never calls `set_game_loaded(false)` for its own
-change.
+`XrrSquadSync::invalidate_local_anchors`. `m_game_loaded` means that the local actor's binder has run
+its first update in this world: Lua's `actor_on_first_update` raises it (a raise while it is up does
+nothing) and `end_objects` drops it at every teardown. Three earlier clears close the live branch in
+the frames before the teardown: the two `set_game_loaded(false)` calls in `handle_load_level`, and the
+host's raw `m_game_loaded = false` in `on_host_level_change`, because the host never calls
+`set_game_loaded(false)` for its own change. A host save load writes nothing: from its `end_objects` to
+the loaded world's first update the host is not live †.
 
 ## Outside the manager
 

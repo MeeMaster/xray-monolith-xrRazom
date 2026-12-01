@@ -221,6 +221,8 @@ void XrrNetManager::set_game_loaded(bool loaded)
 {
     bool was = m_game_loaded;
     m_game_loaded = loaded;
+    // The once-per-world effects below must not repeat on a second raise.
+    if (loaded && was) return;
     // The script VM is rebuilt per game start; re-assert the globals once the world is live.
     if (loaded) sync_lua_session_flags(true);
     // Peer world unload: the lease pool's reservations die with the world's id generator.
@@ -582,8 +584,8 @@ void XrrNetManager::update(lua_State* L)
 
     maybe_host_auto_start(L);
 
-    // m_game_loaded alone is not enough: a same-level reload's late
-    // actor_on_first_update can re-raise it after LOAD_LEVEL tore the level down.
+    // A first update late in a world LOAD_LEVEL is leaving raises m_game_loaded
+    // again, and it stays up until that teardown's end_objects.
     const bool live = m_game_loaded && xrr_world_ready();
     if (live)
         check_coop_boot_landing(L);

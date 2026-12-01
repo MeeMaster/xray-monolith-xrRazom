@@ -98,9 +98,12 @@ established.
   rename tests `is_join_complete()` on the peer and `is_ready(netid)` on the host, goodwill tests
   `m_game_loaded && g_pGameLevel && m_live_sent`, level music tests `peer_live_sent()`, the scripted
   `kill_actor` tests `JoinSettling()`. Those are four different moments of one join.
-- `m_game_loaded` has three writers with three meanings: Lua's first-update callback, a raw write
+- `m_game_loaded` had three writers with three meanings: Lua's first-update callback, a raw write
   in `on_host_level_change`, and a `false` that `end_session` reaches through a Lua callback in the
-  middle of its own teardown.
+  middle of its own teardown. It now has one meaning, the local actor's binder has run its first
+  update in this world, with a clear in `XrrNetManager::end_objects` and no write at a host save load
+  (track I step 2 in [xrr_network_architecture.md](xrr_network_architecture.md)) †; the early clears
+  and the session-end clear remain.
 
 **R4. State does not say how long it lives.** 399 statics are reset by hand-kept lists at 17 seams,
 and the lists have drifted:
@@ -298,7 +301,7 @@ reproduction before it is fixed. They are listed because most are produced by th
 | 3 | A refused `ChangeLevel` leaves the peer in a live world with its join flags, level caches and pending restore already cleared. If the `LOAD_LEVEL` came from a host transition, the host has cleared the peer's ready and live marks and no `CLIENT_READY` follows, so every later host transition and save load is refused until that peer disconnects. The trigger is narrow: `xrr_change_level` returns true unless `ChangeLevel` throws. `tests/refused_change_level.lua` sends a direct `SendLoadLevel` and does not reach it | `handle_load_level`; `xrr_level_any_peer_in_flight` | R3: the teardown runs before the branch is chosen |
 | 4 | A boot that aborts in the await-cut step or the boot hold leaves `m_coop_boot_latch` set through `end_session`; the next game whose first live tick is on `fake_start` is taken for a lost co-op boot and disconnected once | `boot_abort`, `XrrWorldEntry::reset`, `check_coop_boot_landing` | R3 |
 | 5 | The pre-game branch arms five latches before `try_start_game`, which has three silent returns and no rollback; the peer would sit at the menu muted with input locked. Whether the returns are reachable was not settled | `handle_load_level` | R3 |
-| 6 | `m_game_loaded` can stay raised at the menu after a late first update (the code's own comments say so); a `LOAD_LEVEL` handled there takes the `ChangeLevel` branch | `dispatch_typed`, `XrrNetManager::update` | R3 |
+| 6 | `m_game_loaded` can stay raised at the menu after a late first update (the code's own comments say so); a `LOAD_LEVEL` handled there takes the `ChangeLevel` branch. Closed in the code, not run: `XrrNetManager::end_objects` drops the flag at the end of every teardown, ahead of the menu | `dispatch_typed`, `XrrNetManager::update`, `XrrNetManager::end_objects` | R3 |
 | 7 | `s_pending_parts_resync` entries queued just before a session ends fire on the next session's first tick with ids from the old world | `xrr_tick_pending_parts_resync` | R4 |
 | 8 | `m_ai_broadcast` keeps its state across a session end when the Lua `OnSessionEnd` chain does not run | `end_session`, `xrr_session_cleanup` | R4 |
 | 9 | `g_peer_disguise_suspicion` keeps its last value into a solo game and the next session | `sync/xrr_disguise_sync.cpp` | R4 |

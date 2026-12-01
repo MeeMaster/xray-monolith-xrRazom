@@ -23,11 +23,12 @@ local function on_game_load()
     end
 end
 
+-- Runs twice per world, from the chain guard and from the callback: the C++ flag,
+-- down from each teardown, keeps the body once per world.
 local function actor_on_first_update()
-    if _G.GameLoaded then return end
+    if XrrNet():IsGameLoaded() then return end
     -- The dispatch-gate flip must FOLLOW the actor binder's first update — flipping
     -- earlier runs the peer's Phase-B work during the load window.
-    _G.GameLoaded = true
     XrrNet():SetGameLoaded(true)
 
     xrr_patch_currency.apply_late()
@@ -258,10 +259,8 @@ _G.xrr_restore_head_torch = xrr_restore_head_torch
 local _orig_first_update = nil
 
 local function xrr_first_update_guard(binder, delta)
-    if not _G.GameLoaded then
-        local okf, errf = pcall(actor_on_first_update)
-        if not okf then printe("![xrRazom] gate-flip raised: %s", tostring(errf)) end
-    end
+    local okf, errf = pcall(actor_on_first_update)
+    if not okf then printe("![xrRazom] gate-flip raised: %s", tostring(errf)) end
     if not (XrrSessionActive or XrrWillHost()) then return _orig_first_update(binder, delta) end
     local ok, err = pcall(_orig_first_update, binder, delta)
     if not ok then

@@ -62,8 +62,9 @@ writer and a table of legal edges
 †. What is left as `bool` latches beside it is what the phase cannot hold: `m_await_bundle`,
 `m_await_group`, `m_coop_boot_latch`, `m_pending_auto_rejoin`, `m_shroud_on` and the manager's
 `m_game_loaded`, `m_live_sent` and `m_host_directed_level_change`, each written by hand on the paths
-of `handle_load_level` (`net/xrr_rpc_join.cpp`). `m_game_loaded` has three writers with three
-meanings, and the boot latch outlives the session it reports on.
+of `handle_load_level` (`net/xrr_rpc_join.cpp`). `m_game_loaded` has one meaning, the local actor's
+binder has run its first update in this world, but several writers still close it early by hand †;
+the boot latch outlives the session it reports on.
 
 On top of the phase and the latches, the inbound path has its own layers of hold and defer:
 - the pre-gates at the top of `dispatch_typed` (`net/xrr_net_rpc.cpp`);

@@ -238,8 +238,8 @@ setting them to nil.
 **Vanilla: a global meant for other scripts must be written as `_G.<name>`.** A bare `Name = v` writes
 into the writer's module table. A reader in another file resolves `Name` through its own environment
 to `_G.Name`, which never changed. A bare write is fine only when every reader is in the same file.
-xrRazom: `_G.GameLoaded` is seeded in `xrr_core.script` and set in `xrr_callbacks.script`, both with the
-prefix.
+xrRazom: `_G.XrrSessionActive` and its sibling session globals are seeded in `xrr_core.script` with
+the prefix.
 
 **xrRazom: a Lua function that C++ calls must be exported to `_G`.** C++ finds a Lua function with
 `lua_getglobal`, which reads `_G` (`xrr_lua_call_safe` and its siblings in `core/xrr_lua_call.h`). So:
@@ -672,6 +672,9 @@ an xrRazom peer:
 The in-game test on such a path is `XrrNetManager::is_game_loaded()`, not `level.present()`:
 - C++ makes the LOAD_LEVEL decision with `is_game_loaded()` (`handle_load_level`,
   `net/xrr_rpc_join.cpp`). Lua gets only `xrr_change_level`, on the cross-level branch.
+- Lua reads the same flag with `XrrNet():IsGameLoaded()` (the `ChangeLevel` guard in
+  `xrr_patch_common.script`). It has no Lua copy: one would be per VM, and under `-keep_lua` the VM
+  outlives the world †.
 - A Lua hook that C++ may call from the pump checks `alife()` before touching the world
   (`xrr_release_level_shadows` in `xrr_net_client.script`).
 

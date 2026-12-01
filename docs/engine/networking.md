@@ -110,8 +110,10 @@ two calls, which are not equivalent:
   the wire.
 - `dispatch_pending` dispatches the rest, and only while `game_live = m_game_loaded &&
   xrr_world_ready()` holds (a ready level and a local actor not being destroyed). `m_game_loaded`
-  alone is not enough: a same-level reload's late first update can raise it after `LOAD_LEVEL` tore
-  the level down.
+  means that the local actor's binder has run its first update in this world: Lua's
+  `actor_on_first_update` raises it and `XrrNetManager::end_objects`, at the end of every
+  `CLevel::remove_objects`, drops it †. It alone is not enough: a first update late in a world that
+  `LOAD_LEVEL` is leaving raises it again, and it stays up until that teardown has destroyed the actor.
 
 So a message without `jf=1` waits, silently, until the world is built. Nothing logs the delay, so it
 reads as "the feature did not work". Most world state therefore lands only once the world is live,
@@ -139,7 +141,7 @@ path is easy to forget. In a join-flow handler write `g_pGameLevel ? Actor() : n
 **xrRazom: the peer holds the actor's state until its first update.** `dispatch_typed`
 (`net/xrr_net_rpc.cpp`) holds back the six `is_actor_state_msg` types — `JOIN_INFO_PORTIONS`,
 `INFO_PORTION_DISABLE`, `JOIN_ACTOR_PSTOR`, `PEER_PSTOR` (every sub-action), `JOIN_TASK_BULK`,
-`JOIN_PRE_COMPLETE` — in arrival order, while on a non-host `!(is_game_loaded() && g_pGameLevel)`.
+`JOIN_PRE_COMPLETE` — in arrival order, while on a non-host `!(is_game_loaded() && xrr_world_ready())`.
 `NPC_INFO_PORTION` is not held. `XrrNetManager::set_game_loaded(true)` replays them. The actor binder's first update reaches that
 call before any `actor_on_first_update` reader runs.
 

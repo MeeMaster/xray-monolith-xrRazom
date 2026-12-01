@@ -692,8 +692,10 @@ every host load:
 **The save load has its own transition phase** †. Once `xrr_host_save_load_refused` lets a named load
 through, it runs `xrr_on_host_save_load` and then `XrrHostTransition::begin_save_load`, entering
 `SaveLoading`; the loaded world's first update (`on_level_live`) or session end returns it to `Steady`.
-The order matters: `xrr_on_host_save_load` sets the game loaded itself, which would end the phase at
-once. The phase cannot outlive a load that did not happen: the console load commands
+The host's `m_game_loaded` stays up until the teardown's `XrrNetManager::end_objects` drops it, so
+from there to that first update the host is not live: a peer's `CLIENT_READY`, like every message
+that is not join-flow, waits in its queue, and a held `HELLO` waits on both the phase and the flag †. The
+phase cannot outlive a load that did not happen: the console load commands
 (`CCC_ALifeLoadFrom`, `CCC_LoadLastSave`, `console_commands.cpp`) vet the save before `M_LOAD_GAME` is
 sent, and past the gate `CLevel::ClientReceive` (`Level_network_messages.cpp`) always tears the world
 down, through a same-level `Game:QuickLoad` or otherwise `MakeReconnect`. While the phase holds, a
@@ -1164,8 +1166,11 @@ Each of these is easy to break from a module that does not own it:
   world is live ([networking.md](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)).
 - **Actor state rides the snapshot, never the join bulk.** The bulk follows `CLIENT_READY`, too late
   for the peer's first update.
-- **The dispatch gate is `_G.GameLoaded` ↔ `XrrNet():SetGameLoaded(true)`,** flipped in `xrr_callbacks`'
-  `actor_on_first_update` after the actor binder's first update.
+- **The dispatch gate is `XrrNetManager::m_game_loaded`,** raised by `XrrNet():SetGameLoaded(true)` in
+  `xrr_callbacks`' `actor_on_first_update` after the actor binder's first update, and dropped by
+  `XrrNetManager::end_objects` at every teardown †. It is the only latch: Lua asks it with
+  `XrrNet():IsGameLoaded()`, so a `-keep_lua` VM that outlives the world raises it again at the next
+  first update †.
 - **Info-portion deltas relay any to any.** Engine hooks in `inventory_owner_info.cpp` send them; the
   host re-relays to everyone but the originator (`xrr_send_any`; the rows' reach is `CONNECTED`), joining
   peers included. A remote
@@ -1428,12 +1433,6 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
   established, which paths still reach it after a swap: a `CLIENT_READY` from a `fake_start` landing,
   which `host_client_ready_passes_discard` lets through during a save load's `DETACH`, and a peer whose
   redirected or cross-level boot lands on another level than the host's.
-- † **`-keep_lua` on the host leaves `SaveLoading` set after a same-level load.** A same-level load
-  rebuilds the Lua VM (`restart_all` → `script_engine().init()`, `alife_simulator.cpp`) unless the launch
-  has `-keep_lua`. Under that developer switch the VM survives with `_G.GameLoaded` set, so
-  `actor_on_first_update` never sets game-loaded again, the phase does not end, and every later
-  `HELLO` is held. A known limit of an unsupported switch; `xrr_level_on_host_save_load` never clears
-  game-loaded for the same reason.
 - † **The host's own scripted `change_level` between a save load's commit and its teardown** would take
   the edge `SaveLoading → Transitioning`, which `XrrHostTransition::enter` does not allow: it asserts
   (`xrr_phase_log`, with `xrr_phase_assert` at its default 1), or with the switch off logs `illegal

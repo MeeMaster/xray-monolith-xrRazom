@@ -523,6 +523,8 @@ void XrrNetManager::end_objects()
     m_mirrors.clear();
     m_dummies.clear();
     xrr_peer_world_end();
+    // The flag alone: a peer's LOAD_LEVEL set the pending join this teardown must keep.
+    m_game_loaded = false;
     // Forced: a save load's proxies re-register at the old count, so update()'s
     // compare would leave the rebuilt VM on xrr_core's seed.
     sync_lua_session_flags(true);
@@ -873,10 +875,6 @@ void xrr_level_on_host_save_load(pcstr save_name)
         host->net.get_player_manager()->clear_world(peer.netid);
     }
 
-    // Never set game_loaded false here: under -keep_lua the load keeps the Lua VM, and
-    // _G.GameLoaded stops actor_on_first_update from ever setting it true again.
-    host->net.set_game_loaded(true);
-
     // Rerun once the load has restored its ids; idempotent.
     xrr_level_on_alife_load(&host->net, save_name, /*loaded_from_save=*/true);
 
@@ -1046,9 +1044,9 @@ bool xrr_host_save_load_refused(const char* save_name)
     if (save_name && xr_strlen(save_name))
     {
         xrr_on_host_save_load(save_name);
-        // After it: its own set_game_loaded(true) would end the phase at once. Past this
-        // gate the engine always tears the world down: the load commands vet the save
-        // before M_LOAD_GAME is sent, and ClientReceive then QuickLoads or reconnects.
+        // Past this gate the engine always tears the world down: the load commands vet the
+        // save before M_LOAD_GAME is sent, and ClientReceive then QuickLoads or reconnects.
+        // The loaded world's first update ends the phase.
         if (xrr_host())
             xrr_host_transition().begin_save_load();
     }

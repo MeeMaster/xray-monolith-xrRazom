@@ -1015,8 +1015,8 @@ static bool host_client_ready_passes_discard(XrrHost& host, u64 netid, XrrReader
 }
 
 // The actor snapshot lands before db.actor exists. Held in arrival order; the binder's
-// first update replays it. The world too: a late first update can leave m_game_loaded
-// raised with no actor, and the join-flow dispatch runs on every level frame.
+// first update replays it. The world too: a flag raised late stays up until end_objects,
+// after the actor is gone, and the join-flow dispatch runs on every level frame.
 static bool peer_holds_actor_state(XrrNetManager& net, XrrMsgType type, HSteamNetConnection sender,
                                    const xr_vector<u8>& raw)
 {
