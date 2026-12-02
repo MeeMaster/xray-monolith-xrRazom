@@ -71,7 +71,7 @@ function Invoke-XrrCompile {
     )
 
     if (-not $Xrr.MSBuild) {
-        throw "MSBuild not found. Install VS 2022 Build Tools (VCTools + MSVC v143 + Windows11SDK.22621), or set `$MSBuildPath in $($Xrr.LocalConfig)."
+        throw "MSBuild not found. Install VS 2026 or its Build Tools (VCTools + MSVC v145 + Windows11SDK.22621), or set `$MSBuildPath in $($Xrr.LocalConfig)."
     }
     if (-not (Test-Path -LiteralPath $Xrr.Sln)) { throw "Solution not found: $($Xrr.Sln)" }
     if (-not (Test-Path -LiteralPath (Join-Path $Xrr.Root '3rd party\gns\include\steam\steam_api.h'))) {
@@ -98,7 +98,7 @@ function Invoke-XrrCompile {
     foreach ($cfg in $Configs) {
         Write-Host "`nBuilding $cfg ..." -ForegroundColor Cyan
         & $Xrr.MSBuild $Xrr.Sln /p:Configuration=$cfg /p:WindowsTargetPlatformVersion=10.0.22621.0 `
-                       /p:PlatformToolset=v143 /m /v:m | Out-Host
+                       /p:PlatformToolset=v145 /m /v:m | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $cfg (exit $LASTEXITCODE)" }
 
         $exe = Join-Path $Xrr.BuildOut $XrrExeMap[$cfg]

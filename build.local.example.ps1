@@ -65,7 +65,7 @@
 # $Db0Cache = 'D:\xray-monolith-xrRazom\_build\_db'
 
 # ── Toolchain ────────────────────────────────────────────────────────────────
-# Empty means auto-discover via vswhere, then the usual VS 2022 install paths.
-# Pin it only if discovery picks the wrong one.
+# Empty means auto-discover via vswhere, then the usual VS 2026 install paths.
+# Pin it only if discovery picks the wrong one; it must be a VS 2026 MSBuild (v145).
 
-# $MSBuildPath = 'D:\Programs\VS2022BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe'
+# $MSBuildPath = 'D:\Programs\VS2026BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe'

@@ -70,7 +70,7 @@ One line per folder; `ls` it for the current files. The named files are the anch
 
 ## C++ conventions
 
-- **C++17, written like the file around it.** Every project builds `stdcpp17` on MSVC v143, so no C++20
+- **C++17, written like the file around it.** Every project builds `stdcpp17` on MSVC v145, so no C++20
   (`<span>`, `<format>`, concepts). Use `std::optional` or structured bindings only where the file already
   does.
 - **Engine types in signatures:** `u8`…`u64`, `f32`, `xr_vector`, `shared_str`, `LPCSTR`.

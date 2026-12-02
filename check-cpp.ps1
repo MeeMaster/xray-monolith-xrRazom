@@ -48,26 +48,25 @@ $Files = $Files | ForEach-Object {
 # (VS does not have to live on C:) or a different edition. vswhere itself is
 # always under Program Files (x86) even when the toolchain is not.
 #
-# -version pins the search to VS 2022, which is what /p:PlatformToolset=v143
-# resolves to. Without it, -latest picks the newest VS on the machine: a VS 18
-# install answers with MSVC 14.51, whose STL dropped <hash_map>/<hash_set>, and
-# every file fails in xrCore.h before the checker reaches the code under test.
+# -version pins the search to VS 2026, which is what /p:PlatformToolset=v145
+# resolves to, so the checker parses with the compiler the build uses.
 if (-not $env:VCToolsInstallDir) {
     $vcvars  = $null
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path $vswhere) {
-        $vcvars = @(& $vswhere -latest -products '*' -version '[17.0,18.0)' `
+        $vcvars = @(& $vswhere -latest -products '*' -version '[18.0,19.0)' `
                         -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
                         -find 'VC\Auxiliary\Build\vcvars64.bat')[0]
     }
     if (-not $vcvars) {
         $vcvars = @(
-            (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'),
-            (Join-Path $env:ProgramFiles        'Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat')
+            (Join-Path $env:ProgramFiles        'Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat'),
+            (Join-Path $env:ProgramFiles        'Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat')
         ) | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
     if (-not $vcvars) {
-        throw "vcvars64.bat not found. Install VS 2022 Build Tools (workload VCTools + MSVC v143 + Windows11SDK.22621)."
+        throw "vcvars64.bat not found. Install VS 2026 or its Build Tools (workload VCTools + MSVC v145 + Windows11SDK.22621)."
     }
     cmd /c "call `"$vcvars`" >nul 2>&1 && set" | ForEach-Object {
         if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] -ErrorAction SilentlyContinue }

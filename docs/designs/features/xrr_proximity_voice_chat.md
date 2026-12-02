@@ -411,7 +411,7 @@ muted").
 | VAD | per-frame speech probability from the same model | energy/spectral, cruder |
 | Extras | none | AGC, dereverb, echo canceller |
 | CPU | ~1–2 % of a core at 48 kHz | < 1 % |
-| MSVC v143 / C++17 | plain C99, compiles as C in its own static lib; the x86 intrinsic paths are `#ifdef`-guarded and optional | plain C, needs a hand `config.h` (`FLOATING_POINT`, `USE_KISS_FFT`) |
+| MSVC v145 / C++17 | plain C99, compiles as C in its own static lib; the x86 intrinsic paths are `#ifdef`-guarded and optional | plain C, needs a hand `config.h` (`FLOATING_POINT`, `USE_KISS_FFT`) |
 
 Decision: RNNoise. One library gives denoise and the VAD input, its frame size divides Opus's,
 and the quality gap matters more for a game mic than speexdsp's AGC. Vendored as

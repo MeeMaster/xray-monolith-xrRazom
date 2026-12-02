@@ -29,7 +29,7 @@ Inherited from Modded Exes:
 
 - Windows 10 version 1903 or later.
 - The latest Visual C++ Redistributables (x64). The exes are built with
-  Visual Studio 2022 and will not start without the current runtime.
+  Visual Studio 2026 (MSVC 14.51) and will not start on an older runtime.
 - A clean shader cache before the first launch with new exes (delete it
   in the Anomaly launcher once).
 
@@ -46,11 +46,10 @@ xrRazom's own:
 ### To build
 
 - **Windows** with PowerShell 5.1 (built in) and **Git**.
-- **Visual Studio 2022** or **VS 2022 Build Tools** with the C++ desktop
-  workload, including **MSVC v143** and the **Windows 11 SDK
-  (10.0.22621.0)**. The build is pinned to v143. Newer toolsets (v145 in VS 18)
-  are not supported: their STL removed headers the engine still uses.
-  `build.ps1` finds MSBuild through `vswhere`.
+- **Visual Studio 2026** or **VS 2026 Build Tools** with the C++ desktop
+  workload, including **MSVC v145** and the **Windows 11 SDK
+  (10.0.22621.0)**. The build is pinned to v145, and `build.ps1` finds the
+  VS 2026 MSBuild through `vswhere`.
 - **The Steamworks SDK**. It is Valve's and is not redistributed here.
   Downloading it needs a free Steamworks partner login.
 - **`GameNetworkingSockets.dll`** v1.5.1. Copy it from the `bin\` of an xrRazom
