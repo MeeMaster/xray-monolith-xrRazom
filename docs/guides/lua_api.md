@@ -43,6 +43,7 @@ on an exe without xrRazom guards the global itself: `if XrrNet then`.
 
 - [xrRazom Lua API](#xrrazom-lua-api)
   - [Contents](#contents)
+  - [Changes since 1.5](#changes-since-15)
   - [Changes since 1.4](#changes-since-14)
   - [Changes since 1.3](#changes-since-13)
   - [Conventions used throughout](#conventions-used-throughout)
@@ -101,6 +102,19 @@ on an exe without xrRazom guards the global itself: `if XrrNet then`.
 
 ---
 
+## Changes since 1.5
+
+What 1.6, not released yet, changes for a patch written against 1.5.
+
+**Removed** — the call fails in 1.6:
+
+| 1.5 | What to do instead |
+| --- | --- |
+| `XrrNet():SetGameLoaded(loaded)` | nothing — the engine takes the world live itself; read `XrrNet():IsGameLoaded()` or the `GameLoaded` global |
+
+**Changed:** the `GameLoaded` global is written by the engine only, never by
+Lua, and is read-only for mods; see [Conventions used throughout](#conventions-used-throughout).
+
 ## Changes since 1.4
 
 What 1.5 changes for a patch written against 1.4.
@@ -117,7 +131,6 @@ What 1.5 changes for a patch written against 1.4.
 | global `OnTeleportApply(...)` (`xrr_patch_teleport.script`) | nothing — C++ moves the local actor when a teleport applies; no Lua runs (see [Teleport](#teleport)) |
 | `XrrPda():SendPdaInfo(blob, len)` | nothing — a PDA's `info` reaches peers through item sync's `se_object` `info` key † |
 | `XrrAlife():SendFactionSet(conn, community)` | `XrrAlife():SendFactionSetTo(netid_str, community)`; `XrrPlayers():PeerNetidByConn(conn)` maps a connection to its netid † |
-| `XrrNet():SetGameLoaded(loaded)` | nothing — the engine takes the world live itself; read `XrrNet():IsGameLoaded()` |
 
 **Deprecated** — still callable in 1.5, removed in 1.6. Each predicate returns
 the value of its replacement and logs one line per script VM at its first call;
@@ -248,6 +261,15 @@ Two are functions:
 XrrIsConnected()  -- a live link to a host exists: the test before sending a request
 XrrWillHost()     -- hosting, or about to: the check for on_game_start
 ```
+
+One more plain global, `GameLoaded`, is kept for mods that poll it; the engine
+writes it and nothing else may. It is `true` from the moment the local actor's
+world opens, before any `actor_on_first_update` listener runs, in a solo game
+too, and `false` again from the moment the world starts unloading or the co-op
+session ends. In a freshly loaded script VM it is `nil` or `false` until the
+world opens, so test it as `rawget(_G, "GameLoaded") == true`.
+`XrrNet():IsGameLoaded()` turns true later: once the scheduler pass that runs
+those listeners has finished.
 
 `XrrPeering` and `XrrIsConnected()` differ once a peer's link to its host is
 gone (the host quit, crashed or ended the session): `XrrIsConnected()` is

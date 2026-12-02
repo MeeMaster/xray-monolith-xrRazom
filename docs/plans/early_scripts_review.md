@@ -54,7 +54,7 @@ Lines are counted with `git blame -w -C -C`, leaving out blank and `--` comment 
 - `xrr_patch_quests` `_G.get_speaker = mob_trade.GetTalkingNpc` replaces vanilla for every solo caller: `inventory_upgrades`, `give_reward`, `tasks_fetch`. Wrap it, and answer with the peer's NPC only while the host is serving a peer's dialog.
 - `xrr_patch_quests` `set_task_completed` / `_failed` / `_cancelled` replace vanilla without calling the original, so mod wraps are lost, in solo too. Inside `if XrrIsConnected()`, the `not XrrIsHost()` check is always true.
 - `xrr_patch_quest_drx` `run_host_meet_gen` runs `disable_all_start_game_gates()` in solo, which removes the start-game dialog option after an `on_fail`.
-- `xrr_callbacks` `xrr_first_update_guard` pcalls the whole first-update chain in solo, so errors lose their traceback. The later `fu_wrapper` already gates its pcall on `in_session`. Gone: the guard was deleted with `SetGameLoaded` (track I step 4).
+- `xrr_callbacks` `xrr_first_update_guard` pcalls the whole first-update chain in solo, so errors lose their traceback. The later `fu_wrapper` already gates its pcall on `in_session`. Fixed: track I step 4 cut it down to `guard_first_update_chain`, which pcalls the chain only in a session or about to host; solo runs it bare.
 - The same pattern of pcall wrappers that swallow vanilla errors in solo appears in `xrr_patch_common` (danger evaluator, a per-NPC hot path), `xrr_patch_effects` `run_orig`, and `xrr_patch_encyclopedia` `unlock_and_verify`.
 - `xrr_patch_anomalies` `patched_az_net_spawn` runs in solo, which in effect fixes a vanilla bug there. Either gate it or declare it a deliberate vanilla fix.
 - `xrr_patch_mines` replaces `plant_bomb` and releases the item synchronously. Vanilla plants first, then releases on a 0 s time event, and the comment in our code says the opposite.
@@ -138,7 +138,7 @@ The following had no findings: `xrr_ui_peer_faction` (strings complete in eng/ru
 - **Remaining:** `_G.xrr_quest_accept_conn` should become a netid (5 consumers).
 **Corrected:**
 - **B13.** Vanilla `arena_give_reward` *pays* the actor. The actual defect was `_capture` left stuck when the call errors, and that is fixed.
-- **`xrr_core` `SetGameLoaded(false)`.** It was *not* redundant: it closed the dispatch gate early on reset and on boot-lost. `handle_session_reset` and `check_coop_boot_landing` now do that in C++, and the call is gone.
+- **`xrr_core` `SetGameLoaded(false)`.** It was *not* redundant: it closed the dispatch gate early on reset. `handle_session_reset` now does that in C++, and the call is gone. On boot-lost no session is left to dispatch, so `check_coop_boot_landing` only clears the join target.
 
 **Kept on purpose:**
 - **Double cleanup on reset:** the inline run cleans Lua state for the rest of the dispatch batch.

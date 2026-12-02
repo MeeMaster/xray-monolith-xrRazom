@@ -62,9 +62,11 @@ writer and a table of legal edges
 †. What is left as `bool` latches beside it is what the phase cannot hold: `m_await_bundle`,
 `m_await_group`, `m_coop_boot_latch`, `m_pending_auto_rejoin`, `m_shroud_on` and the manager's
 `m_live_sent` and `m_host_directed_level_change`, each written by hand on the paths of
-`handle_load_level` (`net/xrr_rpc_join.cpp`). The manager's live state (`m_world_live`) has one owner,
-the scheduler-pass hooks, but `leave_live_world` is still called by hand from six places †; the boot
-latch outlives the session it reports on.
+`handle_load_level` (`net/xrr_rpc_join.cpp`). The manager's live state (`m_world_live`) is raised by
+the scheduler-pass hooks and lowered only by `leave_live_world`, from `end_objects` at every teardown;
+four callers lower it earlier by hand, and `reset_session_flags` lowers it at a session end, though a
+host's world goes on solo and reads not live until its next load †. The boot latch outlives the
+session it reports on.
 
 On top of the phase and the latches, the inbound path has its own layers of hold and defer:
 - the pre-gates at the top of `dispatch_typed` (`net/xrr_net_rpc.cpp`);

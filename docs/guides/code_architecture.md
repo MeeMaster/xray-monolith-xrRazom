@@ -269,8 +269,8 @@ salvage running after the session already reads inactive, or the peer's own `Xrr
 1. `send_final_peer_reports`: the last pstor, m_data and report flushes.
 2. `notify_and_close_peer_links`: `SESSION_RESET` to every peer, Lua `OnSessionEnd`, the peer's MCM
    overlay (`XrrMcmSync::end_session`), `close_session`.
-3. `reset_session_flags`: `leave_live_world` (while `m_is_host` still holds the role), the role and
-   session flags, the shroud, the world entry (`xrr_world_entry_end_session`).
+3. `reset_session_flags`: `leave_live_world` (while `m_is_host` still holds the role), the pending
+   join, the role and session flags, the shroud, the world entry (`xrr_world_entry_end_session`).
 4. `end_world("session end", "session end")`, which runs `end_level` first.
 5. `reset_session_modules`: the session steps.
 6. `reset_owned_subsystems`: the player manager, the dummies, the peer views and crow set, the link's
@@ -318,9 +318,8 @@ loader):
 - `end_objects()` (phase 2) runs from `xrr_on_level_objects_removed` at the end of
   `CLevel::remove_objects`, after every `CObject` is destroyed: at `net_Stop` and at a same-level quick
   load, in a solo game too. It clears the mirrors and the dummies, ends the peer world
-  (`xrr_peer_world_end`), sets `m_world_live` down (that alone, not `leave_live_world`, whose
-  pending-join clear would wipe the target a peer's `LOAD_LEVEL` set ahead of this teardown), forces
-  the Lua session flags, runs `xrr_possession_end_objects` and `xrr_monster_ability_end_objects`, then
+  (`xrr_peer_world_end`), takes the world down through `leave_live_world` (a no-op when an earlier
+  leave already did), forces the Lua session flags, runs `xrr_possession_end_objects` and `xrr_monster_ability_end_objects`, then
   ends the objects lifetime †. It is not part of a session end.
 - `end_session()`, [above](#end_session).
 
@@ -351,13 +350,17 @@ real-time queue's: `xrr_on_world_pass_begin` / `xrr_on_world_pass_end` wrap it i
 phase out of `Booting` and replays the held actor-state group, so every `actor_on_first_update`
 reader finds that state in place. `on_world_pass_end` raises `Live` (log line
 `set_game_loaded(true)  was=false`), re-arms `m_live_sent` and purges `PEER_LEVEL_REQUEST`; the pump
-runs live from `CLevel::OnFrame` in the same frame. Lua only reads it (`IsGameLoaded()`).
-`leave_live_world` takes the world down ahead of a teardown and ends the streams (the peer's lease pool,
-the pending join, the broadcasters, player sync): the two branches of `handle_load_level` that leave
-a live world, `on_host_level_change`, `reset_session_flags`, `handle_session_reset` and
-`check_coop_boot_landing`. Since only `net_Spawn` arms, a pass in a world being left cannot raise it
-again. A host save load writes nothing: from its `end_objects` to the loaded world's first pass the
-host is not live †. A dead actor goes live too: vanilla skips its binder's first update, the pass does
+runs live from `CLevel::OnFrame` in the same frame. Lua only reads it (`IsGameLoaded()`, and the
+`GameLoaded` global `sync_lua_session_flags` writes from `actor_state_open()` for mods that poll it).
+`leave_live_world` is the only writer of `Down` and ends the streams (the peer's lease pool, the
+broadcasters, player sync) and forces the Lua flag push, once per world: a call that finds the world down does nothing. Its
+engine-level caller is `end_objects`, at every teardown. Four callers drop it earlier, where a teardown
+is accepted but still queued and the ticks before it must find no live world: `on_host_level_change`,
+the two branches of `handle_load_level` that leave a live world (the deferred `disconnect`, a ChangeLevel
+that returned) and `handle_session_reset` (the rest of its dispatch batch). `reset_session_flags` is
+the fifth. The pending join is not the world's: `reset_session_flags`, the ChangeLevel branch and
+`check_coop_boot_landing` clear it themselves †. Since only `net_Spawn` arms, a pass in a world being
+left cannot raise it again. A host save load drops it at its `end_objects` †. A dead actor goes live too: vanilla skips its binder's first update, the pass does
 not.
 
 ## Outside the manager
@@ -441,9 +444,8 @@ hooks). One that fails the third stays in its step.
   `s_pending_removal` stay session statics cleared in `XrrPdaSync::on_session_end`.
 
 **None of the four lifetimes:** the broadcasters and player sync end with a "stream". `leave_live_world`
-keeps its own resets (the peer's lease pool, the pending join, the three broadcasters,
-`xrr_player_sync_reset`), and `xrr_level_on_host_save_load` resets the broadcasters and player sync
-directly.
+keeps its own resets (the peer's lease pool, the three broadcasters, `xrr_player_sync_reset`), once
+per world, and `xrr_level_on_host_save_load` resets the broadcasters and player sync directly.
 
 **The log line.** Each lifetime's end logs `[xrRazom] lifetime end: <lifetime> (<n> entries)`. The count
 is the number of registered wrappers, fixed per build, and `objects` prints in a solo game too. Host and

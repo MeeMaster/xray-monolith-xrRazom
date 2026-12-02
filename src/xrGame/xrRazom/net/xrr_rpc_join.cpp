@@ -693,8 +693,6 @@ static void handle_load_level(XrrDown& down)
         // crashes on reload. Execute only defers the disconnect to the event pump.
         Console->Execute("disconnect");
         mgr->leave_live_world("LOAD_LEVEL: rejoin");
-        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
-        mgr->set_host_directed_level_change(true);
         xrr_world_entry().set_boot_shape(XrrBootShape::Rejoin);
         xrr_world_entry().set_pending_auto_rejoin(true);
         xrr_world_entry().arm_coop_boot_latch();
@@ -739,6 +737,9 @@ static void handle_load_level(XrrDown& down)
             // Only after the call returned: a refused one leaves the peer
             // playing this world.
             mgr->leave_live_world("LOAD_LEVEL: ChangeLevel");
+            // change_level places the actor; a kept target would hold back the
+            // CLIENT_READY of its net_Spawn.
+            mgr->pending_join().clear();
             // No coop-boot latch: a ChangeLevel from a live world never ends at fake_start.
             xrr_world_entry().enter(XrrEntryPhase::Booting, "LOAD_LEVEL: ChangeLevel");
             // The reload keeps this world: its deltas still apply, after it.
@@ -829,6 +830,15 @@ static void handle_peer_character_select(XrrUp& up)
     u32        money   = rd.r_u32();
     u16        count   = rd.r_u16();
     if (!xrr_sent_by(up, snetid, "PEER_CHARACTER_SELECT")) return;
+
+    // The world is being replaced: its join would be cut from the old world, and its lease
+    // minted after the load freed every lease, from a generator about to die.
+    if (!xrr_host_transition().settled())
+    {
+        xrr_host_transition().defer_client_ready(up.conn, up.raw);
+        Msg("[xrRazom] PEER_CHARACTER_SELECT from peer %llu held until the world is replaced", snetid);
+        return;
+    }
 
     XrrNetManager* const mgr = &up.host.net;
 

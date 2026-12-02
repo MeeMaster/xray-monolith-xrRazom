@@ -327,7 +327,10 @@ step. The host grants the starter items a mod adds there to the avatar (`fire_pe
 
 **A peer still on the faction screen is outside the world.** A host transition sends it no
 `LOAD_LEVEL`, and a host save load keeps it connected (see [the host's save load](#the-hosts-save-load)).
-Its character select is built against whatever world the host has when it arrives.
+Its character select is built against whatever world the host has when it arrives. One that
+arrives while a host transition or save load is replacing the world (`XrrHostTransition` not
+`settled()`) is held in the deferred `CLIENT_READY` queue and replayed once the new world is live,
+so its cut and lease come from that world †.
 
 ### One ordered stream
 
@@ -551,7 +554,7 @@ redirects †. Two `fake_start` landings feed it:
   `CLIENT_READY` while a join is pending, but sends it when the actor spawned on `fake_start` with a
   different target, so the host redirects.
 - Session gone: `check_coop_boot_landing` (`net/xrr_net_manager.cpp`) consumes the co-op boot latch at
-  game-live; on `fake_start` with no connection it calls `OnCoopBootLost`
+  game-live; on `fake_start` with no connection it clears the join target † and calls `OnCoopBootLost`
   (`ui_xrr_session_lost_during_load`, cleanup, `disconnect`). `XrrWorldEntry::reset` drops the latch
   when an auto-rejoin was only queued, so a later solo new game through `fake_start` is not taken for a
   lost session. A boot that aborts after the latch was armed (`boot_abort`,
@@ -667,8 +670,10 @@ every host load:
    ahead of the `DETACH`es, so the detached peers see it leave that world. Its link is left open
    for the reset to arrive; the peer closes it, and that close drains as `(unregistered)`. Left to
    the close, the unregister would land in the loaded world, re-reserving its lease there
-   (`save_load_resets_peer.lua`, not run †). Its messages until the close are dropped as from an
-   unknown sender (`dispatch_typed`). A dead peer's connection ends at the transport's timeout; a
+   (`save_load_resets_peer.lua`, run). Its messages until the close are dropped without a line:
+   the host notes the connection (`XrrPlayerManager::note_sent_away`, kept until a new peer takes
+   the handle or the session ends), so `dispatch_typed`'s once-per-type "sender has no player
+   record" line stays for a sender the host did not send away †. A dead peer's connection ends at the transport's timeout; a
    live one that never closes keeps it, every message dropped, until the host's session end closes
    the listen socket †.
 4. It clears every peer's ready and world flags: each gets a fresh cut once the save is loaded.
@@ -698,7 +703,12 @@ every host load:
    loaded world's generator. The host's actor does not exist yet; `xrr_get_actor_pstor`
    (`xrr_core.script`) falls back to the loaded save's `game_object[0].pstor_all`, and the other
    collectors read the registry and PeerDb. A detached peer the reloaded PeerDb lacks gets
-   `SESSION_RESET` instead and is unregistered there, as in step 3 †.
+   `SESSION_RESET` instead and is unregistered there, as in step 3 †. The flush first runs
+   `drain_pending_disconnects`, so a peer whose close drained before it, whether in the frames
+   before the teardown or during the load, has no entry: `unregister_peer` drops it from the queue
+   (`XrrHostTransition::forget_save_load_notify`), and no cut and no lease are served to it
+   (`peer_drops_during_host_load.lua`). Known gap: a close the poll thread reports after the flush
+   is still served; its cut's send fails, or its lease is freed at the next frame's drain.
 
 **The save load has its own transition phase** †. Once `xrr_host_save_load_refused` lets a named load
 through, it runs `xrr_on_host_save_load` and then `XrrHostTransition::begin_save_load`, entering
@@ -1179,8 +1189,10 @@ Each of these is easy to break from a module that does not own it:
   for the peer's first update.
 - **The dispatch gate is the live world, `XrrNetManager::is_game_loaded()`.** C++ owns it: every
   local actor `net_Spawn` arms it, the first scheduler pass after that raises it (the binder's first
-  update runs inside that pass, so the gate opens behind it), and `leave_live_world` or
-  `XrrNetManager::end_objects` takes it down. The held actor-state group replays just ahead of that
+  update runs inside that pass, so the gate opens behind it), and `leave_live_world`, its only
+  lowering, takes it down: at every teardown from `XrrNetManager::end_objects`, and earlier where a
+  teardown is accepted but still queued (the host's level change, `LOAD_LEVEL`'s rejoin and ChangeLevel,
+  `SESSION_RESET`) and at a session end †. The held actor-state group replays just ahead of that
   pass. Lua only reads it (`XrrNet():IsGameLoaded()`), so a `-keep_lua` VM changes nothing.
 - **Info-portion deltas relay any to any.** Engine hooks in `inventory_owner_info.cpp` send them; the
   host re-relays to everyone but the originator (`xrr_send_any`; the rows' reach is `CONNECTED`), joining

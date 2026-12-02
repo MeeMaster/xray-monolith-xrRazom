@@ -282,18 +282,20 @@ void XrrNetManager::on_world_pass_end()
 
 void XrrNetManager::leave_live_world(pcstr why)
 {
+    // Ended once per world: end_objects after an early leave finds it down.
+    if (m_world_live == XrrWorldLive::Down) return;
     const bool was_live = is_game_loaded();
-    // The lease applies when the world opens.
+    // Only from an opened world: Opened is the lease's last seam. The stash belongs to the next world.
     if (!m_is_host && actor_state_open())
         xrr::idspace::peer_clear_lease_pool("world unload");
     m_world_live = XrrWorldLive::Down;
     Msg("[xrRazom] set_game_loaded(false)  was=%s  queue=%u  is_host=%d  (%s)",
         was_live ? "true" : "false", (u32)m_rpc.queue_size(), (int)m_is_host, why);
-    m_pending_join.clear();
     m_ai_broadcast.reset();
     m_phys_broadcast.reset();
     m_corpse_broadcast.reset();
     xrr_player_sync_reset();
+    sync_lua_session_flags(true);
 }
 
 void xrr_arm_host_menu_block()
@@ -404,6 +406,7 @@ void XrrNetManager::unregister_peer(u64 netid, lua_State* L, pcstr why)
     xrr_map_focus_on_peer_left(netid);
     m_peer_db.mark_disconnected(nick.c_str(), xrr_game_time_now_ms());
     xrr_host_transition().clear_redirects(netid);
+    xrr_host_transition().forget_save_load_notify(netid);
     xrr::idspace::host_free_lease(netid);
     // After the avatar destroy and the lease free, before remove_peer drops the nick.
     xrr_reserve_gear_ids_at_disconnect(netid);
@@ -622,8 +625,6 @@ bool XrrNetManager::service_session(lua_State* L)
 
 void XrrNetManager::tick_world(lua_State* L, bool level_frame)
 {
-    // Not from the menu: behind the solo ESC menu the level is unframed, and a session entered
-    // there would leave it so, since CMainMenu::Activate(false) re-adds it only with none.
     if (level_frame)
         maybe_host_auto_start(L);
 
@@ -837,7 +838,8 @@ void XrrNetManager::check_coop_boot_landing(lua_State* L)
     {
         Msg("! [xrRazom] co-op rejoin boot finished in fake_start with no session — "
             "the session died mid-load; returning to the main menu");
-        leave_live_world("co-op boot lost");
+        // A target this boot never reached would relocate the next boot's actor.
+        m_pending_join.clear();
         if (L) xrr_lua_call_safe(L, "OnCoopBootLost", 0);
     }
 }
@@ -853,12 +855,11 @@ void XrrNetManager::replay_deferred_client_ready(lua_State* L)
         (u32)ready_backlog.size());
     for (auto& msg : ready_backlog)
     {
-        // A departed sender would be re-marked ready.
+        // A departed sender would be re-marked ready, or served a join.
         if (m_players.netid_by_conn(msg.sender) == 0)
         {
-            Msg("[xrRazom] HOST: dropping deferred %s from stale conn=%u",
-                msg.data[0] == static_cast<u8>(XrrMsgType::CLIENT_READY) ? "CLIENT_READY" : "PEER_LIVE",
-                (u32)msg.sender);
+            Msg("[xrRazom] HOST: dropping deferred message 0x%02X from stale conn=%u",
+                (u32)msg.data[0], (u32)msg.sender);
             continue;
         }
         m_rpc.dispatch_one(L, msg.sender, msg.data);
@@ -1175,15 +1176,19 @@ void XrrNetManager::sync_lua_session_flags(bool force)
     const bool hosting = is_listening();
     const bool peering = is_peering();
     const u32  peers   = static_cast<u32>(m_dummies.ids().size());
+    // From Opened: a mod's actor_on_first_update listener must read true.
+    const bool game_loaded = actor_state_open();
     if (!force && active == m_lua_flags.active && hosting == m_lua_flags.hosting
-        && peering == m_lua_flags.peering && peers == m_lua_flags.peers)
+        && peering == m_lua_flags.peering && peers == m_lua_flags.peers
+        && game_loaded == m_lua_flags.game_loaded)
         return;
     lua_State* L = lua_state();
     if (!L) return;
-    m_lua_flags.active  = active;
-    m_lua_flags.hosting = hosting;
-    m_lua_flags.peering = peering;
-    m_lua_flags.peers   = peers;
+    m_lua_flags.active      = active;
+    m_lua_flags.hosting     = hosting;
+    m_lua_flags.peering     = peering;
+    m_lua_flags.peers       = peers;
+    m_lua_flags.game_loaded = game_loaded;
     lua_pushboolean(L, active);
     lua_setglobal(L, "XrrSessionActive");
     lua_pushboolean(L, hosting);
@@ -1194,6 +1199,8 @@ void XrrNetManager::sync_lua_session_flags(bool force)
     lua_setglobal(L, "XrrOwnsWorld");
     lua_pushinteger(L, static_cast<lua_Integer>(peers));
     lua_setglobal(L, "XrrPeerCount");
+    lua_pushboolean(L, game_loaded);
+    lua_setglobal(L, "GameLoaded");
 }
 
 void XrrNetManager::tick()
@@ -1611,6 +1618,7 @@ void XrrNetManager::reset_session_flags()
     xrr_clear_monster_ability_state();
     xrr_restore_always_active();
     leave_live_world("session end");
+    m_pending_join.clear();
     m_is_host       = false;
     m_had_peers     = false;
     m_host_directed_level_change = false;

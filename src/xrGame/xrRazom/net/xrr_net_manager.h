@@ -61,15 +61,16 @@ public:
     static XrrNetManager* get() noexcept           { return s_instance; }
 
     // The world is live: the first scheduler pass since the local actor's net_Spawn has run.
-    // Down from leave_live_world or end_objects until the next spawn's pass.
+    // Down from leave_live_world until the next spawn's pass.
     bool is_game_loaded() const { return m_world_live == XrrWorldLive::Live; }
     // Peer: this world's held actor state has replayed, so the rest of the group dispatches.
     bool actor_state_open() const { return m_world_live >= XrrWorldLive::Opened; }
     // Around the world's scheduler pass, on the thread that runs it.
     void on_world_pass_begin();
     void on_world_pass_end();
-    // Not live, and no later pass of this world goes live. Ends the per-world streams and
-    // clears the pending join, so a LOAD_LEVEL that keeps one sets it after this call.
+    // The one writer of Down: not live, and no later pass of this world goes live. Ends the
+    // per-world streams. end_objects calls it at every teardown; a caller that has accepted
+    // a teardown still queued calls it first, so the ticks before it see no live world.
     void leave_live_world(pcstr why);
     int  max_players()   const { return g_xrr_max_players; }
     // Gates only the relay of player→player hits; avatars stay locally
@@ -145,6 +146,8 @@ public:
     // Host: a peer's whole departure, from the disconnect drain or where the host itself sends
     // the peer away. Its link is left alone; its close later drains as unregistered.
     void unregister_peer(u64 netid, lua_State* L, pcstr why);
+    // Host: unregisters every peer whose link the poll thread saw close.
+    void drain_pending_disconnects(lua_State* L);
 
     // For the sends in xrr_send.h: the link to the host and the raw relay path.
     XrrLink& link() { return m_link; }
@@ -259,7 +262,6 @@ private:
     void update_host_connection_health();
     void update_peer_connection_health();
 
-    void drain_pending_disconnects(lua_State* L);
     void pull_inbound_messages();
 
     // update()'s steps, in tick order. Each role's list recomputes game_live once,
@@ -292,7 +294,8 @@ private:
     // end_session will come to undo it.
     void enter_session(bool as_host, pcstr presence_id);
     // Lua globals XrrSessionActive / XrrHosting / XrrPeerCount, cheap enough for a
-    // per-NPC-think script gate. Writes only on change; force after the VM is rebuilt.
+    // per-NPC-think script gate, and the read-only GameLoaded mods poll. Writes only on
+    // change; force after the VM is rebuilt.
     void sync_lua_session_flags(bool force = false);
 
     // end_session()'s steps, in teardown order: the reports and the peer notify
@@ -319,7 +322,11 @@ private:
 
     XrrWorldLive        m_world_live{ XrrWorldLive::Down };
     u32                 m_last_update_frame{ 0 };
-    struct { bool active{ false }; bool hosting{ false }; bool peering{ false }; u32 peers{ 0 }; } m_lua_flags;
+    struct
+    {
+        bool active{ false }; bool hosting{ false }; bool peering{ false }; u32 peers{ 0 };
+        bool game_loaded{ false };
+    } m_lua_flags;
 
     struct PendingJoinNotice
     {

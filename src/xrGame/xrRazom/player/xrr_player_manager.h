@@ -34,6 +34,11 @@ public:
 
     void reset();
 
+    // Unregistered as it was sent SESSION_RESET: what it sent before reading the reset
+    // still arrives, and is expected. Kept for the session; a new peer on the handle ends it.
+    void note_sent_away(HSteamNetConnection conn);
+    bool was_sent_away(HSteamNetConnection conn) const;
+
     struct PeerInfo
     {
         u64                 netid;
@@ -89,6 +94,7 @@ private:
     void enter(PeerInfo& info, XrrPeerStage next, pcstr why);
 
     xr_vector<PeerInfo>  m_peers;
+    xr_vector<HSteamNetConnection> m_sent_away;
 };
 
 // nullptr for a sender with no PeerDb record.

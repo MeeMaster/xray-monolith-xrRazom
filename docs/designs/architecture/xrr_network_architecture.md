@@ -2076,7 +2076,8 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    `set_game_loaded(true)` in `xrr_level_on_host_save_load`. The Lua latch `_G.GameLoaded` goes
    with it: it is per VM, so under `-keep_lua` the flag is never raised again after a clear, which
    is the only reason the save load writes true. The C++ flag is the latch; Lua reads it
-   (`XrrNet():IsGameLoaded()`, a plain getter).
+   (`XrrNet():IsGameLoaded()`, a plain getter). Step 4 brings `_G.GameLoaded` back as a mirror only
+   C++ writes, for mods that poll it.
 
    As built in this step (step 4 replaces the Lua writers named here): the clear is the bare flag. `set_game_loaded(false)`'s resets would wipe the pending
    join a peer's `LOAD_LEVEL` set ahead of its teardown, and the rest are done already by the early
@@ -2201,12 +2202,14 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    drains as `(unregistered)` (`save_load_resets_peer.lua`, run). In the `base_pass` run below no
    lease line reads `already taken AT ALIFE LOAD`, and every registered close drained within 24 ms.
 
-   Known gap: a peer whose link drops by itself during a host load stays registered until the
-   loaded world's first frame. At a save load the flush still serves it: if its close has reached the
-   poll thread, the handle is gone and the cut's first send fails (`send_failed`), so no
-   `WORLD_CREATE` and no lease; if not, it gets `WORLD_CREATE` and a lease the drain frees a frame
-   later. At a level change its transition lease is re-reserved after the host's load and freed at
-   the drain. Neither is new to this seat. Also not new, on both seats: the host takes no connection
+   A peer whose link drops by itself during a host save load is unregistered at the a-life seam:
+   `xrr_level_flush_save_load_notify` runs `drain_pending_disconnects` before it serves anything, so
+   the unregister drops its queued notify (`forget_save_load_notify`) and it is served no cut and no
+   `WORLD_CREATE` (`peer_drops_during_host_load.lua`). `send_away_without_data` already unregistered
+   at that seam. The drain runs at every host a-life load, level changes included. Known gap: a close
+   the poll thread reports after that seam waits for the next frame's drain. At a save load such a
+   peer is still served, and its lease is freed at that drain; at a level change its transition lease
+   is re-reserved after the host's load and freed there. Neither is new to this seat. Also not new, on both seats: the host takes no connection
    while it loads (no `seqFrame` runs, so `XrrLink::drain_accepts` does not either), so a joiner's
    connect can hit the transport's default 10 s connect timeout and retry †.
 4. **C++ owns "the world is live".** Built (decided: the state is derived from the engine, Lua
@@ -2237,15 +2240,20 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
    - **Live** (`on_world_pass_end`, opened): `Live`, the two `set_game_loaded(true)` log lines
      (their text kept for the tests and `log_health`), `m_live_sent = false` and the
      `PEER_LEVEL_REQUEST` purge. `CLevel::OnFrame` then runs the live tick in the same frame.
-   - **Leave** (`leave_live_world`): `Down`, the peer's lease pool when the world had opened, the
-     pending join, the three broadcasters and player sync. Called from `handle_load_level`'s two
-     branches as before, `on_host_level_change` (its raw write and hand-copied resets go),
-     `reset_session_flags` (the broadcasters now reset at every session end, also with no Lua
-     state), `handle_session_reset` behind its phase choice and ahead of Lua `OnSessionReset` (so
-     the rest of its batch finds no live world, which the Lua call used to do), and
-     `check_coop_boot_landing` ahead of `OnCoopBootLost`. `end_objects` writes `Down` alone: the
-     pending join a peer's `LOAD_LEVEL` set must survive its teardown. Disarming at every leave
-     closes the late first update in a world being left: a pass there no longer goes live.
+   - **Leave** (`leave_live_world`): the only writer of `Down`; with it, the peer's lease pool when
+     the world had opened, the three broadcasters, player sync and a forced Lua
+     flag push (`GameLoaded` drops), once per world (a call that
+     finds `Down` returns). The engine-level caller is `end_objects`, at every teardown. The early
+     callers are where a teardown is accepted but still queued: `handle_load_level`'s rejoin and
+     ChangeLevel branches, `on_host_level_change` (its raw write and hand-copied resets go) and
+     `handle_session_reset` behind its phase choice and ahead of Lua `OnSessionReset` (so the rest of
+     its batch finds no live world, which the Lua call used to do); and `reset_session_flags`. The
+     pending join belongs to the next boot, not the world: `reset_session_flags` and the ChangeLevel
+     branch clear it themselves, and `end_objects` keeps the one a peer's `LOAD_LEVEL` set. A lost
+     co-op boot does not leave early: its session already ended, so nothing dispatches, and
+     `OnCoopBootLost`'s disconnect reaches `end_objects`; `check_coop_boot_landing` clears only the
+     join target the boot never reached †. Disarming at every leave closes the late first update in a world being
+     left: a pass there no longer goes live.
    - **A leave while armed.** It disarms, where the Lua raise used to follow anyway. No caller
      reaches that window on the default seat: between the actor's `net_Spawn` and the pass only
      loading events run (the boot hold, the one load-time pump, ends before `net_Spawn`), and the
@@ -2257,11 +2265,20 @@ found, and every deadline in `run_host_frame_polls` freezes with `dwTimeGlobal` 
      that goes on with no role reads not live, as one whose session ended while live already did †.
    - **Lua keeps** `IsGameLoaded()` (read-only; the `ChangeLevel` guard). `actor_on_first_update` in
      `xrr_callbacks.script` is a plain listener (module-level, so the test runner can unregister
-     it). Deleted: `SetGameLoaded`, the `IsGameLoaded` early return, the chain guard and its
-     install. Its `pcall` protected the vanilla chain only from a throwing userdata registrant
-     (function registrants are wrapped at registration), and none exists in the repo layers or
-     the local GAMMA mods. `OnConnected`'s `GameLoaded` branch stays: a solo world started while a
-     join connects would reach it, so it is not proven dead.
+     it). Deleted: `SetGameLoaded`, the `IsGameLoaded` early return, and the chain guard's latch
+     and raise. Its `pcall` stays (`guard_first_update_chain`, in a session or about to host, as
+     before): a throwing userdata registrant or a mod's override of
+     `bind_stalker_ext.actor_on_first_update` would otherwise skip the rest of the binder's first
+     update (`fill_primary_objects`, `activate_slot`); function registrants are wrapped at
+     registration. A flag on `bind_stalker_ext` makes the wrap once per module table, so a
+     `-keep_lua` rerun of `on_game_start` does not wrap it twice. `OnConnected`'s `GameLoaded` branch
+     stays: a solo world started while a join connects would reach it, so it is not proven dead.
+   - **`_G.GameLoaded` stays for mods** (the GAMMA add-on Froschonig Server Client Tools polls
+     `rawget(_G, "GameLoaded") == true` every frame). Only C++ writes it, in
+     `sync_lua_session_flags` beside `XrrSessionActive`: `actor_state_open()`, so it is true from
+     Opened, before the first-update listeners, as the old Lua raise was, and false again at every
+     `leave_live_world`, which forces the push. A rebuilt VM reads `nil` until the forced push at
+     Opened. Solo behaves as before: the push is not session-gated.
    - **Behaviour changes.** A dead-on-load actor goes live (the vanilla binder skips the first
      update of a dead actor); the peer reports it with `PEER_LIVE … gear restore skipped (actor
      dead)`, and the join-into-death seed (`xrr_seed_join_health`) still spawns it alive. The gate

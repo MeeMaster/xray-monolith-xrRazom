@@ -65,8 +65,9 @@ frame `reports_open` holds: the join has completed, or the peer keeps its own wo
 
 `is_actor_state_msg` (`net/xrr_net_rpc.cpp`) lists `JOIN_INFO_PORTIONS`, `INFO_PORTION_DISABLE`,
 `JOIN_ACTOR_PSTOR`, every `PEER_PSTOR` sub-action, `JOIN_TASK_BULK` and `JOIN_PRE_COMPLETE`. While
-the game is not loaded, `peer_holds_actor_state` holds each of them (`XrrWorldEntry::hold_actor_state`),
-or puts it behind a deferred `LOAD_LEVEL` in the deferral. `XrrNetManager::set_game_loaded(true)` is the binder's first update. It takes the
+the world is not open, `peer_holds_actor_state` holds each of them (`XrrWorldEntry::hold_actor_state`),
+or puts it behind a deferred `LOAD_LEVEL` in the deferral. `XrrNetManager::on_world_pass_begin` opens the
+world at the start of the scheduler pass that runs the binder's first update. It takes the
 held group and dispatches it in arrival order, ahead of every `actor_on_first_update` reader. The
 restore therefore always meets a live `db.actor`. Every `LOAD_LEVEL` branch that builds a world
 leaves the game not loaded before the snapshot behind it is read (`handle_load_level`).
@@ -87,7 +88,9 @@ The peer log shows, in order:
 [xrr_test][peer] PASS peer restored from the loaded save
 ```
 
-The `replayed` line is printed after the replay loop, so it closes the group. The test's key was
+The log is from a run before the engine took the world live itself, when the replay ran inside Lua's
+raise; now it runs as the world opens, and `set_game_loaded(true)`, logged once the pass ends,
+follows the `replayed` line. The `replayed` line is printed after the replay loop, so it closes the group. The test's key was
 in the bucket the host sent (`restore → <nick>: 2 keys`), was held about 1.3 s before the first
 update, and was present on the peer afterwards. That is the step's gate, already passing. The
 comment in `handle_restore` names only the delete as the reason for baselining applied keys.
@@ -168,8 +171,8 @@ Extend `tools/xrr_test/tests/save_load_cut.lua`. An unchanged report logs nothin
 read the host's sidecar and look for the absence of a delete line:
 
 - **Arrival proof.** The peer reads its own log after the last `LOAD_LEVEL |`. It checks that
-  `SNAPSHOT_END held` comes before `set_game_loaded(true)`, that `restore: applied` comes after it,
-  and that `actor-state hold: replayed` closes the group.
+  `SNAPSHOT_END held` and `restore: applied` come in that order before `actor-state hold: replayed`,
+  which closes the group, and that `set_game_loaded(true)` follows it.
 - **A table-valued own key.** `KEY3`, a non-essential key holding a table (`{ a = 1, b = "x" }`),
   is set with `KEY1` before the save. It must be restored equal field by field. A task-id table is
   not suitable, because its own fields are deleted legitimately once the host's delivery covers

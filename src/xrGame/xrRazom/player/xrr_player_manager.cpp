@@ -27,6 +27,7 @@
 void XrrPlayerManager::add_peer(u64 netid, HSteamNetConnection conn, pcstr nickname)
 {
     m_peers.push_back({ netid, conn, nickname ? nickname : "" });
+    m_sent_away.erase(std::remove(m_sent_away.begin(), m_sent_away.end(), conn), m_sent_away.end());
 }
 
 void XrrPlayerManager::remove_peer(u64 netid)
@@ -259,6 +260,18 @@ bool XrrPlayerManager::end_report_discard(u64 netid, u32& dropped)
 void XrrPlayerManager::reset()
 {
     m_peers.clear();
+    m_sent_away.clear();
+}
+
+void XrrPlayerManager::note_sent_away(HSteamNetConnection conn)
+{
+    if (conn != k_HSteamNetConnection_Invalid && !was_sent_away(conn))
+        m_sent_away.push_back(conn);
+}
+
+bool XrrPlayerManager::was_sent_away(HSteamNetConnection conn) const
+{
+    return std::find(m_sent_away.begin(), m_sent_away.end(), conn) != m_sent_away.end();
 }
 
 PeerPlayerData* xrr_peer_data_for(XrrHost& host, u64 sender)

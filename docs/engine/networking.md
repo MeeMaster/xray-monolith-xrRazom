@@ -123,8 +123,8 @@ two calls, which are not equivalent:
   xrr_world_ready()` holds (a ready level and a local actor not being destroyed). `is_game_loaded()`
   means that the first scheduler pass since the local actor's `net_Spawn` has run, so its binder's
   first update has: `XrrNetManager::on_world_pass_end` raises it behind that pass, and
-  `leave_live_world` or `XrrNetManager::end_objects` (at the end of every `CLevel::remove_objects`)
-  takes it down. It alone is not enough: it stays up from the actor's destroy to `end_objects`.
+  `XrrNetManager::leave_live_world` takes it down, from `XrrNetManager::end_objects` (at the end of
+  every `CLevel::remove_objects`) or earlier, where a teardown is accepted but still queued †. It alone is not enough: it stays up from the actor's destroy to `end_objects`.
 
 So a message without `jf=1` waits, silently, until the world is built. Nothing logs the delay, so it
 reads as "the feature did not work". Most world state therefore lands only once the world is live,

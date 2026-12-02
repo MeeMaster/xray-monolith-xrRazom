@@ -1163,7 +1163,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         const u64 netid = host->net.get_player_manager()->netid_by_conn(sender);
         if (netid == 0)
         {
-            note_unknown_sender(type);
+            if (!host->net.get_player_manager()->was_sent_away(sender))
+                note_unknown_sender(type);
             return;
         }
         if (type == XrrMsgType::CLIENT_READY && host_holds_client_ready(*host, netid, rd, sender, raw))
