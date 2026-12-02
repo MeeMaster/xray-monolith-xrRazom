@@ -82,7 +82,8 @@ the roster, a `DETACH` peer clears its pool when the `LOAD_LEVEL` unloads its wo
 (`leave_live_world` → `peer_clear_lease_pool`) and gets a fresh lease in the notify's
 `WORLD_CREATE`, and a peer kept on the faction screen holds none: a lease is minted only into a
 `WORLD_CREATE` (`xrr_level_send_world_create`) or at `CLIENT_READY`, and both follow its character
-select.
+select, which `handle_peer_character_select` holds while the world is being replaced (until
+`XrrHostTransition::settled()`) †.
 
 **A transition's lease survives the host's world reload.** The host re-takes every leased id at the
 generator-rebuild seam, `xrr_on_alife_ids_restored` (`net/xrr_net_level_change.cpp`, through
@@ -673,6 +674,15 @@ unannounced: not yet sent to peers as a ground `ITEM_SPAWN` and with no client o
 ground parent, `xrr_on_world_item_online` adds one whose spawn was announced elsewhere
 (`spawn_announced_elsewhere`), and `xrr_on_world_item_destroy`, `xrr_on_host_alife_item_release` and
 the level's end remove it.
+
+The two deferred-fact queues, queued creation facts (`pending_creations`) and the free-standing
+re-test of a reject (`pending_rejects`), end with the world's objects, not with the level
+(`HostItemFactsObjectsState`, reset by `end_objects` after `CLevel::remove_objects`). The level ends
+first, at the save-load gate (`reset_for_save_load`) and in `on_host_level_change`, and the teardown
+that follows still fires `xrr_on_world_item_reject` for what its holders drop. Those entries die with
+the destroyed world instead of draining at the next world's first live poll as ground `ITEM_SPAWN`s
+for whatever that world holds at the ids. A session end does not end the objects: entries queued on
+its last hosted frame drain once at a later re-host in the same world, before any peer has joined †.
 
 **Peers keep their copy of a ground item across the host's offline switch.** The engine's offline
 switch destroys the object through `xrServer::Perform_destroy` (`xrServer_sls_clear.cpp`), which
