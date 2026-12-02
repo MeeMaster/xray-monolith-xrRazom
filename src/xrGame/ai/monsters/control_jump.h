@@ -115,6 +115,8 @@ public:
 	float relative_time();
 	bool in_auto_aim();
 	float get_auto_aim_factor() const { return m_auto_aim_factor; }
+	// the active jump's live flag mask (SControlJumpData::EFlags); read while jumping to name the leap variant
+	u32 get_active_flags() const { return m_data.flags.get(); }
 	Fvector get_jump_start_pos() const { return m_jump_start_pos; }
 	// xrRazom: public so a peer mirror can call it on MCE_JUMP_GROUND; the mirror
 	// doesn't tick update_frame, so vanilla's is_on_the_ground() never fires there.

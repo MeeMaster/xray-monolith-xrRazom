@@ -231,7 +231,7 @@ CUIWindow::~CUIWindow()
 
 void CUIWindow::Draw()
 {
-	PROF_EVENT("CUIWindow::Draw");
+	PROF_EVENT("CUIWindow::Draw", PROF_CAT(UI));
 	xrCriticalSectionGuard guard(csUi);
 	for (CUIWindow* W : m_ChildWndList)
 	{
@@ -251,14 +251,14 @@ void CUIWindow::Draw()
 
 void CUIWindow::Draw(float x, float y)
 {
-	PROF_EVENT("CUIWindow::Draw");
+	PROF_EVENT("CUIWindow::Draw", PROF_CAT(UI));
 	SetWndPos(Fvector2().set(x, y));
 	Draw();
 }
 
 void CUIWindow::Update()
 {
-	PROF_EVENT("CUIWindow::Update");
+	PROF_EVENT("CUIWindow::Update", PROF_CAT(UI));
 	CUIDialogWnd* TIR = CurrentGameUI() ? CurrentGameUI()->TopInputReceiver() : nullptr;
 
 	if (GetUICursor().IsVisible() || (TIR && !TIR->NeedCursor()))
@@ -329,12 +329,7 @@ void CUIWindow::DetachChild(CUIWindow* pChild)
 		return;
 
 	erase_capture_subtree(pChild);
-
-	// Keyboard capture propagates up the whole ancestor chain, so a captured child
-	// leaving the tree leaves every ancestor pointing at it; a click consumed as a
-	// mouse action never reaches CUICustomEdit::OnKeyboardAction to release it.
-	if (m_pKeyboardCapturer == pChild)
-		SetKeyboardCapture(pChild, false);
+	ReleaseKeyboardCaptureFrom(pChild);
 
 	{
 		xrCriticalSectionGuard guard(csUi);
@@ -350,6 +345,14 @@ void CUIWindow::DetachChild(CUIWindow* pChild)
     if (pChild->IsAutoDelete())
         if (std::find(m_ChildWndToDelete.begin(), m_ChildWndToDelete.end(), pChild) == m_ChildWndToDelete.end())
             m_ChildWndToDelete.push_back(pChild);
+}
+
+// SetKeyboardCapture stores, in each ancestor, the child on the path to the capturer. A detached
+// (or dying) child would otherwise stay in that chain and the next capture would message freed memory.
+void CUIWindow::ReleaseKeyboardCaptureFrom(CUIWindow* child)
+{
+	for (CUIWindow* w = this; w && w->m_pKeyboardCapturer == child; child = w, w = w->GetParent())
+		w->m_pKeyboardCapturer = NULL;
 }
 
 void CUIWindow::DetachAll()

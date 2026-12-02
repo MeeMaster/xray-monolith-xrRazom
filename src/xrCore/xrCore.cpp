@@ -28,17 +28,6 @@ namespace CPU
 
 static u32 init_counter = 0;
 
-#if XRCORE_PROFILER == PROFILER_OPTICK
-static DWORD s_prof_main_thread = 0;
-
-void xr_prof_worker_thread()
-{
-	if (GetCurrentThreadId() == s_prof_main_thread)
-		return;
-	static thread_local Optick::ThreadScope scope("X-Ray Worker Thread");
-}
-#endif
-
 //extern char g_application_path[256];
 
 //. extern xr_vector<shared_str>* LogFile;
@@ -56,7 +45,8 @@ void xrCore::_initialize(LPCSTR _ApplicationName, xrLogger::LogCallback cb, BOOL
 	if (0 == init_counter)
 	{
 #if XRCORE_PROFILER == PROFILER_OPTICK
-		s_prof_main_thread = GetCurrentThreadId();
+		// Keeps the worker wrappers from registering the main thread as a worker when it runs pool tasks before the first frame
+		::xrProfiler::MainThread();
 #endif
 #ifdef XRCORE_STATIC
 		_clear87();

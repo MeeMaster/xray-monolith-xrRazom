@@ -1,4 +1,4 @@
-# exclude all dot files except .gitignore
+# exclude dot files except repository metadata and workflow definitions
 .*
 !.gitignore
 !.gitattributes

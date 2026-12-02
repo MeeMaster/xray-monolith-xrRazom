@@ -58,6 +58,7 @@ protected:
 
 	bool IsButton(CUIWindow* st);
 	bool IsButtonDisabled(CUIWindow* st) const;
+	bool IsFrozenByModal();
 	void CreateList(xr_vector<CUITextWnd*>& lst, CUIXml& xml_doc, LPCSTR path);
 	void ShowMain();
 	void ShowNewGame();

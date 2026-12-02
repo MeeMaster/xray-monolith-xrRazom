@@ -48,8 +48,6 @@ IC bool p_sort_constants(const ref_constant& C1, const ref_constant& C2) noexcep
 
 R_constant* R_constant_table::get(LPCSTR S)
 {
-	PROF_EVENT("R_constant_table::get LPCSTR");
-
     // demonized: make shared_str and use override, str most likely already exists, faster
     shared_str s(S);
     return get(s);

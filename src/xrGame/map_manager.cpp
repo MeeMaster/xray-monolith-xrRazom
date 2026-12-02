@@ -357,7 +357,7 @@ void CMapManager::Update()
 		return;
 	m_updatedFrame = Device.dwFrame;
 
-	PROF_EVENT("Map: Update");
+	PROF_EVENT("Map: Update", PROF_CAT(UI));
 	delete_data(m_deffered_destroy_queue); //from prev frame
 
 	Locations_it it = Locations().begin();

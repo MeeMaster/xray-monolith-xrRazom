@@ -23,6 +23,7 @@
 #include "player_hud.h"
 #include "script_attachment_manager.h"
 #include "xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
+#include "UI3dStatic.h"
 
 #include "GametaskManager.h"
 #include "map_sticky_pointers.h"
@@ -132,7 +133,7 @@ CHUDManager::~CHUDManager()
 BOOL mt_ui = FALSE;
 void CHUDManager::OnFrame()
 {
-	PROF_EVENT("CHUDManager::OnFrame");
+	PROF_EVENT("CHUDManager::OnFrame", PROF_CAT(UI));
 	if (!psHUD_Flags.is(HUD_DRAW_RT2))
 		return;
 
@@ -142,7 +143,10 @@ void CHUDManager::OnFrame()
     if (!mt_ui)
     {
         if (pUIGame)
+        {
+            PROF_EVENT("UIGame::OnFrame", PROF_CAT(UI));
             pUIGame->OnFrame();
+        }
     }
 
 	PP.CameraPick();
@@ -157,7 +161,7 @@ void CHUDManager::OnFrameMT()
     if (!b_online)
         return;
 
-	PROF_EVENT("CHUDManager::OnFrameMT");
+	PROF_EVENT("CHUDManager::OnFrameMT", PROF_CAT(UI));
 
 	if (mt_TaskManager && Device.dwPrecacheFrame == 0)
 	{
@@ -231,7 +235,7 @@ void CHUDManager::Render_Last(IDSGraphManager* DM)
 void CHUDManager::Render_R1_Attachment_UI()
 {
 	for (auto att : g_pGamePersistent->AttachmentUIsToRender)
-		att->RenderUI();
+		att->RenderUI(false);
 
 	g_pGamePersistent->AttachmentUIsToRender.clear_not_free();
 }
@@ -284,7 +288,7 @@ extern ENGINE_API BOOL bShowPauseString;
 //отрисовка элементов интерфейса
 void CHUDManager::RenderUI()
 {
-	PROF_EVENT("CHUDManager::RenderUI");
+	PROF_EVENT("CHUDManager::RenderUI", PROF_CAT(UI));
 	if (!psHUD_Flags.is(HUD_DRAW_RT2))
 		return;
 
@@ -292,6 +296,7 @@ void CHUDManager::RenderUI()
 
 	if (true /*|| psHUD_Flags.is(HUD_DRAW | HUD_DRAW_RT)*/)
 	{
+		CUI3dStatic::PrepareAtlas();
 		HitMarker.Render();
 		xrr_render_hud();	// xrRazom: co-op tags, wounded prompt and chat
 		m_hold_progress.Render();

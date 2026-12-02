@@ -3,6 +3,13 @@
 
 #include "ModelPool.h"
 
+// The spawn prefetch thread creates and releases models while the main thread does the same. These two
+// flags describe the call in progress, so each thread needs its own; and the pool, the registry and the
+// delete queue are guarded by PoolLock (they were shared without one, which corrupted them now and then
+// and crashed the game when the pool was emptied at quit).
+static thread_local BOOL t_force_discard = FALSE;
+static thread_local BOOL t_allow_children_duplicate = TRUE;
+
 #ifndef _EDITOR
 #include "../../xrEngine/IGame_Persistent.h"
 #include "../../xrEngine/fmesh.h"
@@ -26,11 +33,6 @@
     #include "SkeletonAnimated.h"
 	#include "IGame_Persistent.h"
 #endif
-
-// Both describe the call stack of the thread that set them, and a visual's children
-// load and destruct on that same thread.
-static thread_local BOOL bForceDiscard = FALSE;
-static thread_local BOOL bAllowChildrenDuplicate = TRUE;
 
 dxRender_Visual* CModelPool::Instance_Create(u32 type)
 {
@@ -290,6 +292,7 @@ dxRender_Visual* CModelPool::Instance_Find(LPCSTR N)
 
 dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert)
 {
+	PROF_EVENT("CModelPool::Create", PROF_CAT(Streaming));
 #ifdef _EDITOR
 	if (!name||!name[0])	return 0;
 #endif
@@ -323,10 +326,10 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 	if (0 == Base)
 	{
 		// 2. If not found
-		bAllowChildrenDuplicate = FALSE;
+		t_allow_children_duplicate = FALSE;
 		if (data) Base = Instance_Load(low_name, data, TRUE);
 		else Base = Instance_Load(low_name, TRUE, assert);
-		bAllowChildrenDuplicate = TRUE;
+		t_allow_children_duplicate = TRUE;
 		if (!Base)
 		{
 			// If not found and assert is false, return nullptr
@@ -359,7 +362,7 @@ dxRender_Visual* CModelPool::CreateChild(LPCSTR name, IReader* data)
 		else Base = Instance_Load(low_name,FALSE);
 	}
 
-	dxRender_Visual* Model = bAllowChildrenDuplicate ? Instance_Duplicate(Base) : Base;
+	dxRender_Visual* Model = t_allow_children_duplicate ? Instance_Duplicate(Base) : Base;
 	return Model;
 }
 
@@ -370,7 +373,7 @@ void CModelPool::DeleteInternal(dxRender_Visual* & V, BOOL bDiscard)
 	VERIFY(!g_bRendering);
 	if (!V) return;
 	V->Depart();
-	if (bDiscard || bForceDiscard)
+	if (bDiscard || t_force_discard)
 	{
 		Discard(V, TRUE);
 	}
@@ -391,9 +394,13 @@ void CModelPool::DeleteInternal(dxRender_Visual* & V, BOOL bDiscard)
 			xr_vector<IRenderVisual*>* children = V->get_children();
 			if (children)
 				for (auto* child : *children)
+                {
 					child->ResetShaderTexture();
+                }
 			else
+            {
 				V->ResetShaderTexture();
+            }
 
 			xrCriticalSectionGuard g(PoolLock);
 			Pool.insert(mk_pair(name, V));
@@ -509,10 +516,10 @@ void CModelPool::Discard(dxRender_Visual* & V, BOOL b_complete)
 		}
 		if (base)
 		{
-			bForceDiscard = TRUE;
+			t_force_discard = TRUE;
 			base->Release();
 			xr_delete(base);
-			bForceDiscard = FALSE;
+			t_force_discard = FALSE;
 		}
 	}
 	// Registered or not (special type of visual / particles / etc.), the instance goes
@@ -543,7 +550,7 @@ void CModelPool::Prefetch_One(LPCSTR N, bool assert)
 		Delete(V,FALSE);
 }
 
-bool CModelPool::Exists(LPCSTR N)
+bool CModelPool::Exists(LPCSTR N, bool no_prefetch)
 {
 	string_path low_name;
 	VERIFY(xr_strlen(N) < sizeof(low_name));
@@ -564,6 +571,7 @@ bool CModelPool::Exists(LPCSTR N)
 		return true;
 
 	// Prefetch model
+    if (no_prefetch) return false;
 	dxRender_Visual* V = Create(N, 0, false);
 	if (V) 
 	{

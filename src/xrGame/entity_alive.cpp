@@ -212,7 +212,7 @@ void CEntityAlive::reload(LPCSTR section)
 
 void CEntityAlive::shedule_Update(u32 dt)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(GameLogic));
 	inherited::shedule_Update(dt);
 
 	// xrRazom: health is streamed from the owner; local decay would drain it apart

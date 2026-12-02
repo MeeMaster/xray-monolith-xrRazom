@@ -64,8 +64,7 @@ void CInventoryBox::OnEvent(NET_Packet& P, u16 type)
 			P.r_u16(id);
 			CObject* itm = Level().Objects.net_Find(id);
 			const xr_vector<u16>::iterator it = std::find(m_items.begin(), m_items.end(), id);
-			// xrRazom: a release can reject an item whose spawn SPAWN_ANTIFREEZE still
-			// holds; that spawn is skipped once its CSE is gone. As in CAI_Stalker::OnEvent.
+			// The item's client spawn may still be deferred by spawn antifreeze.
 			if (!itm || it == m_items.end())
 				break;
 			m_items.erase(it);

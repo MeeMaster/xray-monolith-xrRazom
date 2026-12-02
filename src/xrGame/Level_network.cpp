@@ -20,6 +20,7 @@
 #include "ui/UIPdaWnd.h"
 #include "GamePersistent.h"
 #include "../xrNetServer/NET_AuthCheck.h"
+#include "script_attachment_manager.h"
 #include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 
@@ -33,7 +34,7 @@ extern bool g_b_ClearGameCaptions;
 
 void CLevel::remove_objects()
 {
-	PROF_EVENT("remove_objects");
+	PROF_EVENT("remove_objects", PROF_CAT(Scene));
 	if (!IsGameTypeSingle()) Msg("CLevel::remove_objects - Start");
 	BOOL b_stored = psDeviceFlags.test(rsDisableObjectsAsCrows);
 
@@ -76,6 +77,7 @@ void CLevel::remove_objects()
 		}
 	}
 
+	delete_data(m_script_attachments);
 	BulletManager().Clear();
 	ph_commander().clear();
 	ph_commander_scripts().clear();
@@ -336,7 +338,7 @@ void CLevel::Send(NET_Packet& P, u32 dwFlags, u32 dwTimeout)
 
 void CLevel::net_Update()
 {
-	PROF_EVENT("net_Update");
+	PROF_EVENT("net_Update", PROF_CAT(Network));
 	if (game_configured)
 	{
 		// If we have enought bandwidth - replicate client data on to server
