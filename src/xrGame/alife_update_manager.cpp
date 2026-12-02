@@ -22,6 +22,7 @@
 #include "restriction_space.h"
 #include "profiler.h"
 #include "mt_config.h"
+#include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 
 using namespace ALife;
@@ -472,7 +473,8 @@ void CALifeUpdateManager::teleport_object(ALife::_OBJECT_ID id, GameGraph::_GRAP
 
 	CSE_ALifeMonsterAbstract* monster_abstract = smart_cast<CSE_ALifeMonsterAbstract*>(object);
 	// teleport the whole online squad along with its member
-	if (object->m_bOnline && monster_abstract && monster_abstract->m_group_id != 0xffff)
+	// xrRazom: a peer's squads are the host's; its teleports move one object
+	if (!xrr_peer_world() && object->m_bOnline && monster_abstract && monster_abstract->m_group_id != 0xffff)
 	{
 		CSE_ALifeOnlineOfflineGroup* group = smart_cast<CSE_ALifeOnlineOfflineGroup*>(objects().object(monster_abstract->m_group_id, true));
 		if (group && group->m_bOnline)
@@ -491,7 +493,8 @@ void CALifeUpdateManager::teleport_object(ALife::_OBJECT_ID id, GameGraph::_GRAP
 	if (object->m_bOnline)
 		switch_offline(object);
 	// a squad member is registered via its group's graph point, not individually
-	if (monster_abstract && monster_abstract->m_group_id != 0xffff)
+	// xrRazom: except on a peer, where squad members stay registered on their own
+	if (monster_abstract && monster_abstract->m_group_id != 0xffff && !xrr_peer_world())
 		object->m_tGraphID = game_vertex_id;
 	else
 		graph().change(object, object->m_tGraphID, game_vertex_id);
