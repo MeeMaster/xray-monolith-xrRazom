@@ -214,8 +214,17 @@ function on_game_start()
         end
     end)
 
+    -- Non-nil for a row the vanilla renderers can't serve off the CSE.
+    local function host_avatar_row(index)
+        return _host_list and avatar_entry_obj(_host_list[index])
+    end
+
     pda.coc_rankings_can_show = function(index)
-        if XrrOwnsWorld then return _orig_coc_can_show(index) end
+        if XrrOwnsWorld then
+            -- aaaa_script_fixes_mp's wrapper drops rows that fail IsStalker, which an avatar does
+            if host_avatar_row(index) then return not has_alife_info("ui_pda_hide") end
+            return _orig_coc_can_show(index)
+        end
         if index == pda.get_rankings_array_size() + 1 then
             -- Actor's forced slot: hidden until the host reply lands.
             if not _ranking_got_reply then return false end
@@ -223,11 +232,6 @@ function on_game_start()
             return true
         end
         return index <= _ranking_count
-    end
-
-    -- Non-nil for a row the vanilla renderers can't serve off the CSE.
-    local function host_avatar_row(index)
-        return _host_list and avatar_entry_obj(_host_list[index])
     end
 
     pda.coc_rankings_set_name = function(index)
