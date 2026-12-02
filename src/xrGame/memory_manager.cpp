@@ -384,7 +384,8 @@ void CMemoryManager::make_object_visible_somewhen(const CEntityAlive* enemy, con
 		return;
 
 	MemorySpace::CVisibleObject* obj = visual().visible_object(enemy);
-	VERIFY(obj);
+	if (!obj) // the call above adds nothing for a destroying enemy
+		return;
 	obj->m_object_params = taken.m_object_params;
 	obj->m_level_time = taken.m_level_time;
 	obj->m_last_level_time = taken.m_last_level_time;

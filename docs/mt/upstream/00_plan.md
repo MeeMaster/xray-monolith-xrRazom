@@ -152,7 +152,7 @@ run in-game):
 | No `#include "../actor.cpp"` | `ui/UIMotionIcon.cpp` | `8f0b48544` |
 | Negative stagger factor clamped | `CActor::lock_accel_from_monster_hit` (`Actor.h`) | `0fbaa748c` |
 | Best-item cache cleared on drop | `ai_stalker_fire.cpp` | `46937320f` |
-| Null guards | `CWeapon::UpdateXForm` (`9a008ec94`), `Torch.cpp` detach (`26d061aac`), `xr_time.cpp` (`8385f8992`), `map_location.cpp` (`fefa0a6e8`), poltergeist `Actor()` checks (`53c875c4c`), `client_spawn_manager.cpp` `no_warning` (`5857c05f8`) | as listed |
+| Null guards | `CWeapon::UpdateXForm` (`9a008ec94`), `Torch.cpp` detach (`26d061aac`), `CMemoryManager::make_object_visible_somewhen` †, `xr_time.cpp` (`8385f8992`), `map_location.cpp` (`fefa0a6e8`), poltergeist `Actor()` checks (`53c875c4c`), `client_spawn_manager.cpp` `no_warning` (`5857c05f8`) | as listed |
 
 ## 6. Release document template — `NN_<release>.md`
 
