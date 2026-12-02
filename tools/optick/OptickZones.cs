@@ -173,7 +173,8 @@ public static class OptickZones
             {
                 int i = stack[stack.Count - 1];
                 stack.RemoveAt(stack.Count - 1);
-                string l = th == "X-Ray Worker Thread" ? evs[stack.Count > 0 ? stack[0] : i].Name
+                bool pool = th.StartsWith("PPL Worker") || th.StartsWith("Secondary Task");
+                string l = pool ? evs[stack.Count > 0 ? stack[0] : i].Name
                          : th == "Main Thread" ? "Main: " + evs[stack.Count > 1 ? stack[1] : i].Name : th;
                 string k = l + "\t" + evs[i].Name;
                 Add(self, k, evs[i].E - evs[i].S - child[i]);

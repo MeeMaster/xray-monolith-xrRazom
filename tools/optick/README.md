@@ -13,8 +13,8 @@ python -I tools\optick\optick_capture.py 10 <captures>\peer.opt 3 31318 <other-p
 ```
 
 - It sends the GUI's start and stop messages, then reads the stream until its end marker. It prints
-  the thread table: one "X-Ray Worker Thread" record per pool thread is the healthy shape
-  (`docs/engine/build-configs.md`, "Optick threads in ProfiledDX11").
+  the thread table: one record per pool thread, named "PPL Worker N" or "Secondary Task N", is the
+  healthy shape (`docs/engine/profiling.md`, "Optick threads in ProfiledDX11").
 - Each game takes the first free port from 31318. It serves one client, so close the GUI's
   connection first.
 - A 10 s capture is about 1.3–2 GB raw; sending it takes 10–15 s locally and over a minute on the LAN.
