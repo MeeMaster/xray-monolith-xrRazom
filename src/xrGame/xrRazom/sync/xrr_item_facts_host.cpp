@@ -66,13 +66,20 @@ struct HostItemFactsLevelState
     // A window, not a per-id mark: quest families remove by id from inside vanilla
     // Lua, so only WHEN the consume happens is known.
     u32 consume_window_until = 0;
-    xr_vector<PendingCreation> pending_creations;
-    xr_vector<PendingReject> pending_rejects;
     // Ground items peers were sent: their copy outlives the host's offline switch.
     xr_set<u16> announced_ground;
     u32 taken_parented_lines = 0;
 };
 static XrrPerLevel<HostItemFactsLevelState> s_host_level;
+
+// Objects, not Level: the level ends before the teardown, whose rejects would
+// otherwise drain into the next world under ids it may reuse.
+struct HostItemFactsObjectsState
+{
+    xr_vector<PendingCreation> pending_creations;
+    xr_vector<PendingReject> pending_rejects;
+};
+static XrrPerObjects<HostItemFactsObjectsState> s_host_objects;
 
 static constexpr u32 SUPPRESS_TTL_MS = 2000;
 
@@ -502,7 +509,7 @@ void xrr_put_back_item_to_sender(const XrrItemSnapshot& snap, u32 sender_conn, p
 static bool creation_queued(u16 item_id)
 {
     if (xrr_creation_rows_pending(item_id)) return true;
-    for (const auto& creation : s_host_level->pending_creations)
+    for (const auto& creation : s_host_objects->pending_creations)
         if (creation.id == item_id) return true;
     return false;
 }
@@ -659,7 +666,7 @@ static void state_held_item_removal(XrrHost& host, u16 item_id, u16 parent_id)
     if (parent_dying(parent_id)) return;
 
     // Peers never heard of a still-queued creation: drop it and send no remove.
-    xr_vector<PendingCreation>& creations = s_host_level->pending_creations;
+    xr_vector<PendingCreation>& creations = s_host_objects->pending_creations;
     for (auto it = creations.begin(); it != creations.end(); ++it)
         if (it->id == item_id) { creations.erase(it); return; }
 
@@ -691,7 +698,7 @@ void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
         && xrr_classify_holder(parent_id).cls == XrrHolderClass::Player)
         return;
 
-    s_host_level->pending_rejects.push_back({ { item_id, Device.dwFrame, Device.dwFrame + 1 } });
+    s_host_objects->pending_rejects.push_back({ { item_id, Device.dwFrame, Device.dwFrame + 1 } });
 }
 
 // Only for what the rows don't carry (an unsaved ground item): peers hold the rest.
@@ -799,7 +806,7 @@ void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id)
     if (rec && rec->can_save() && xrr_classify_holder(parent_id).cls != XrrHolderClass::Player)
         return;
 
-    s_host_level->pending_creations.push_back({ { item_id, Device.dwFrame,
+    s_host_objects->pending_creations.push_back({ { item_id, Device.dwFrame,
                                                   Device.dwFrame + XRR_CREATION_PARENT_WAIT_FRAMES },
                                                 parent_id });
 }
@@ -807,7 +814,7 @@ void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id)
 u32 xrr_creations_pending_for_parent(u16 parent_id)
 {
     u32 count = xrr_creation_rows_pending_in(parent_id);
-    for (const auto& creation : s_host_level->pending_creations)
+    for (const auto& creation : s_host_objects->pending_creations)
         if (creation.parent_id == parent_id && creation.queued == Device.dwFrame) ++count;
     return count;
 }
@@ -815,7 +822,7 @@ u32 xrr_creations_pending_for_parent(u16 parent_id)
 bool xrr_has_pending_creations(u16 parent_id)
 {
     if (xrr_creation_rows_pending_in(parent_id)) return true;
-    for (const auto& creation : s_host_level->pending_creations)
+    for (const auto& creation : s_host_objects->pending_creations)
         if (creation.parent_id == parent_id) return true;
     return false;
 }
@@ -934,7 +941,7 @@ static bool apply_pending_creation(XrrHost* host, PendingCreation& creation, boo
 // first, under the parent it was made in.
 static void emit_queued_creation_before_take(XrrHost& host, CSE_Abstract* se)
 {
-    xr_vector<PendingCreation>& creations = s_host_level->pending_creations;
+    xr_vector<PendingCreation>& creations = s_host_objects->pending_creations;
     for (auto it = creations.begin(); it != creations.end(); ++it)
     {
         if (it->id != se->ID) continue;
@@ -985,10 +992,10 @@ void xrr_item_facts_host_tick(XrrHost& host_ref)
     // Without a level the queues still drain and pop the ledger; only the sends go.
     XrrHost* host = g_pGameLevel ? &host_ref : nullptr;
 
-    xrr_drain_deferred(s_host_level->pending_creations, "ItemSpawn(creation)",
+    xrr_drain_deferred(s_host_objects->pending_creations, "ItemSpawn(creation)",
         [host](PendingCreation& creation, bool last) { return apply_pending_creation(host, creation, last); });
 
-    xrr_drain_deferred(s_host_level->pending_rejects, "ItemSpawn(reject)",
+    xrr_drain_deferred(s_host_objects->pending_rejects, "ItemSpawn(reject)",
         [host](PendingReject& reject, bool /*last*/)
     {
         // Not the registry: the enqueue admitted unsaved items too.

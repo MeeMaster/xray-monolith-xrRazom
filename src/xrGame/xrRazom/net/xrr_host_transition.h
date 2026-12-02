@@ -59,8 +59,9 @@ struct XrrHostTransition
     // Skips the next alife load's PeerDb sidecar reload after a transition with peers.
     bool consume_peerdb_keep_live() { const bool keep = m_peerdb_keep_live; m_peerdb_keep_live = false; return keep; }
 
-    // CLIENT_READY held while the item m_data prime is pending, and a PEER_LIVE held
-    // behind its sender's; replayed together, in arrival order.
+    // CLIENT_READY held while the item m_data prime is pending, a PEER_LIVE held behind
+    // its sender's, and a PEER_CHARACTER_SELECT held while the world is replaced; replayed
+    // together, in arrival order, once the world is live.
     void defer_client_ready(HSteamNetConnection conn, const xr_vector<u8>& raw);
     bool take_deferred_client_ready(xr_vector<XrrRawMessage>& out);
     bool has_deferred_client_ready() const { return !m_deferred_client_ready.empty(); }
@@ -77,6 +78,8 @@ struct XrrHostTransition
 
     void queue_save_load_notify(XrrPendingSaveLoadNotify&& notify);
     void clear_save_load_notify() { m_save_load_notify.clear(); }
+    // A peer gone before the load finished must not be served a cut and a lease.
+    void forget_save_load_notify(u64 netid);
 
     // Takes the whole queue, so a failure part-way leaves nothing to replay.
     bool take_save_load_notify(xr_vector<XrrPendingSaveLoadNotify>& out);

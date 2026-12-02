@@ -61,14 +61,12 @@ extern bool b_shniaganeed_pp;
 
 CMainMenu* MainMenu() { return (CMainMenu*)g_pGamePersistent->m_pMainMenu; };
 
-// xrRazom: first peer joined while the host sits in the menu; only the "mm_activate2" pause needs undoing.
-// Activate() left the level in seqFrame, and CRegistrator::Add does not dedupe; a second Add
-// runs CLevel::OnFrame twice per frame, which crashes the bullet manager.
+// xrRazom: the first peer joined; with one, CanBePaused refuses every new pause, so any pause left
+// standing (menu, pause key, dialog) goes. The pause only: an open menu stays open.
 void xrr_net_unpause_for_multiplayer()
 {
-    auto* mm = static_cast<CMainMenu*>(g_pGamePersistent->m_pMainMenu);
-    if (!mm || !mm->IsActive() || !g_pGameLevel) return;
-    Device.Pause(FALSE, TRUE, FALSE, "xrr_peer_connected");
+    if (!g_pGameLevel) return;
+    Device.Pause(FALSE, TRUE, TRUE, "xrr_peer_connected");
 }
 //----------------------------------------------------------------------------------
 #define INIT_MSGBOX(_box, _template)	{ _box = xr_new<CUIMessageBoxEx>(); _box->InitMessageBox(_template);}
@@ -237,9 +235,12 @@ void CMainMenu::Activate(bool bActivate)
 				Device.Pause(TRUE, TRUE, FALSE, "mm_activate2");
 		}
 
+		// xrRazom: remembered, since the session state can change while the menu is open, and
+		// CRegistrator::Add does not dedupe (a second entry runs CLevel::OnFrame twice a frame).
+		m_Flags.set(flLevelFrameRemoved, g_pGameLevel && b_is_single && !xrr_active);
 		if (g_pGameLevel)
 		{
-			if (b_is_single && !xrr_active)
+			if (m_Flags.test(flLevelFrameRemoved))
 			{
 				Device.seqFrame.Remove(g_pGameLevel);
 			}
@@ -278,12 +279,13 @@ void CMainMenu::Activate(bool bActivate)
 		CleanInternals();
 		if (g_pGameLevel)
 		{
-			if (b_is_single && !xrr_active)
+			if (m_Flags.test(flLevelFrameRemoved))  // xrRazom
 			{
 				Device.seqFrame.Add(g_pGameLevel);
 			}
 			Device.seqRender.Add(g_pGameLevel);
 		};
+		m_Flags.set(flLevelFrameRemoved, FALSE);  // xrRazom
 		if (m_Flags.test(flRestoreConsole))
 			Console->Show();
 
@@ -518,9 +520,8 @@ void CMainMenu::OnFrame()
 	}
 	CDialogHolder::OnFrame();
 
-	// xrRazom: menu-time network pump; IsActive() stays true behind Options / MCM / the faction
-	// screen. Not with a ready level: it stays in seqFrame and its XrrNetManager::update covers tick().
-	if (IsActive() && (!g_pGameLevel || !g_pGameLevel->bReady))
+	// xrRazom: IsActive() stays true behind Options / MCM / the faction screen
+	if (IsActive())
 		xrr_menu_tick();
 
 	//screenshot stuff
@@ -531,7 +532,7 @@ void CMainMenu::OnFrame()
 
 		if (g_pGameLevel && m_Flags.test(flActive))
 		{
-			if (!xrr_session_active())  // xrRazom
+			if (m_Flags.test(flLevelFrameRemoved))  // xrRazom
 				Device.seqFrame.Remove(g_pGameLevel);
 			Device.seqRender.Remove(g_pGameLevel);
 		};
@@ -581,9 +582,9 @@ void CMainMenu::Screenshot(IRender_interface::ScreenshotMode mode, LPCSTR name)
 		xr_strcpy(m_screenshot_name, name);
 		if (g_pGameLevel && m_Flags.test(flActive))
 		{
-			// xrRazom: in a session Activate() leaves the level in seqFrame, so adding it for the
+			// xrRazom: Activate() may have left the level in seqFrame; adding it again for the
 			// thumbnail frame would register it twice.
-			if (!xrr_session_active())
+			if (m_Flags.test(flLevelFrameRemoved))
 				Device.seqFrame.Add(g_pGameLevel);
 			Device.seqRender.Add(g_pGameLevel);
 		};

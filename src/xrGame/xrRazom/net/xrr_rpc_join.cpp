@@ -692,9 +692,7 @@ static void handle_load_level(XrrDown& down)
         // No ChangeLevel: its autosave captures stale xrRazom state that
         // crashes on reload. Execute only defers the disconnect to the event pump.
         Console->Execute("disconnect");
-        mgr->set_game_loaded(false);
-        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
-        mgr->set_host_directed_level_change(true);
+        mgr->leave_live_world("LOAD_LEVEL: rejoin");
         xrr_world_entry().set_boot_shape(XrrBootShape::Rejoin);
         xrr_world_entry().set_pending_auto_rejoin(true);
         xrr_world_entry().arm_coop_boot_latch();
@@ -738,7 +736,10 @@ static void handle_load_level(XrrDown& down)
         {
             // Only after the call returned: a refused one leaves the peer
             // playing this world.
-            mgr->set_game_loaded(false);
+            mgr->leave_live_world("LOAD_LEVEL: ChangeLevel");
+            // change_level places the actor; a kept target would hold back the
+            // CLIENT_READY of its net_Spawn.
+            mgr->pending_join().clear();
             // No coop-boot latch: a ChangeLevel from a live world never ends at fake_start.
             xrr_world_entry().enter(XrrEntryPhase::Booting, "LOAD_LEVEL: ChangeLevel");
             // The reload keeps this world: its deltas still apply, after it.
@@ -829,6 +830,15 @@ static void handle_peer_character_select(XrrUp& up)
     u32        money   = rd.r_u32();
     u16        count   = rd.r_u16();
     if (!xrr_sent_by(up, snetid, "PEER_CHARACTER_SELECT")) return;
+
+    // The world is being replaced: its join would be cut from the old world, and its lease
+    // minted after the load freed every lease, from a generator about to die.
+    if (!xrr_host_transition().settled())
+    {
+        xrr_host_transition().defer_client_ready(up.conn, up.raw);
+        Msg("[xrRazom] PEER_CHARACTER_SELECT from peer %llu held until the world is replaced", snetid);
+        return;
+    }
 
     XrrNetManager* const mgr = &up.host.net;
 
@@ -1202,10 +1212,11 @@ static void handle_client_ready(XrrUp& up)
     Msg("[xrRazom] HOST: sent JOIN_BULK_COMPLETE to peer %llu", snetid);
 }
 
-// Ends Phase A and marks the join complete; it is itself held behind the peer's first update.
+// Ends Phase A and marks the join complete; held with the actor state, it replays behind
+// the first update's phase edge and ahead of the binder's first update.
 static void handle_join_pre_complete(XrrDown& down)
 {
-    Msg("[xrRazom] JOIN_PRE_COMPLETE received  game_loaded=%d  level=%s",
+    Msg("[xrRazom] JOIN_PRE_COMPLETE received  live=%d  level=%s",
         (int)down.peer.net.is_game_loaded(),
         g_pGameLevel ? Level().name().c_str() : "none");
     XrrWorldEntry& entry = xrr_world_entry();

@@ -756,8 +756,8 @@ void xrr_apply_npc_state_bulk(XrrDown& down)
         apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health, stamp_ms);
 
         // Only UpdateCL moves the XFORM from the deque, and it does not run for a dormant
-        // mirror or one stuck after a level transition (stale m_dwCurrentTime). Pushing
-        // raw position onto an UpdateCL-driven mirror twitches it one frame ahead of the lerp.
+        // mirror or one stuck after a level transition (stale m_dwCurrentTime); on any other
+        // mirror its UpdateCL, behind the pump, overwrites a raw push before the frame draws.
         const u32  now_dev = Device.dwTimeGlobal;
         // For a mirror only UpdateCL stamps m_dwCurrentTime: shedule_Update returns before its stamp.
         const bool updatecl_stale = (now_dev < mon->m_dwCurrentTime)          // garbage/unset stamp

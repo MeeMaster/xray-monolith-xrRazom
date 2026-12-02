@@ -1031,8 +1031,6 @@ void xrr_player_inventory_send_now(XrrPeer& peer)
 
 void xrr_player_quickslots_poll(XrrPeer& peer)
 {
-    if (!peer.net.is_game_loaded()) return;
-
     auto& st = s_player_sync;
 
     if (!st.quick_slots_baseline_valid)

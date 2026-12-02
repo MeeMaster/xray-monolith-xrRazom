@@ -3,10 +3,15 @@
 -- the peer's flush at the DETACH LOAD_LEVEL. Back in the loaded world the host's
 -- record must hold KEY1 and not KEY2. The host's log shows the gate: this load's
 -- "reports from the discarded timeline were dropped" line for the peer counts at least
--- 1, normally exactly 1, the flush (stream samples are dropped uncounted).
+-- 1, normally exactly 1, the flush (stream samples are dropped uncounted). After the load no
+-- leased id may be logged "already taken AT ALIFE LOAD".
+-- The peer's pstor report leaves on a 5 s tick; KEY2 is set just after one, so the next
+-- is seconds behind the host's load and only the flush can carry it.
 local LOADING = "save_load_cut: loading with KEY2 unreported"   -- host log
+local TICKED  = "[xrRazom][PeerPstor] report(tick): "           -- peer log
 local KEY1  = "xrr_t_cut_1"        -- peer actor pstor, in the save
 local KEY2  = "xrr_t_cut_2"        -- peer actor pstor, set after the save
+local TICK  = "xrr_t_cut_tick"     -- peer actor pstor, set after the save so a tick reports it
 local PHASE = "xrr_test_phase"     -- host-only marker, "saved" inside the test save
 local STEP  = "xrr_test_step"      -- peer -> host: "key1" / "key2"
 local GO    = "xrr_test_go"        -- host -> peer: "1" = set KEY2 now
@@ -48,6 +53,49 @@ local function discarded_reports(t, netid)
     return count
 end
 
+-- Leased ids re-taken against the loaded world since this test's load. The [possess] gear-id
+-- lines of the same text come from the fixture's own records.
+local function lost_leases_since_load(t)
+    flush()
+    t.wait(1)
+    local file = io.open(getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log"), "r")
+    if not file then return nil end
+    local count
+    for line in file:lines() do
+        if line:find(LOADING, 1, true) then
+            count = 0
+        elseif count and line:find("[xrRazom][idspace] lease id ", 1, true)
+               and line:find("already taken AT ALIFE LOAD", 1, true) then
+            count = count + 1
+        end
+    end
+    file:close()
+    return count
+end
+
+local function log_path()
+    return getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log")
+end
+
+local function log_size()
+    local file = io.open(log_path(), "r")
+    if not file then return 0 end
+    local size = file:seek("end")
+    file:close()
+    return size
+end
+
+-- flush() only asks the logger thread: a line shows up a tick or so after it was logged.
+local function log_since(offset)
+    flush()
+    local file = io.open(log_path(), "r")
+    if not file then return "" end
+    file:seek("set", offset)
+    local text = file:read("*a") or ""
+    file:close()
+    return text
+end
+
 local function read_sidecar(save)
     local file = io.open(getFS():update_path("$game_saves$", "") .. save .. ".xrr_peers", "rb")
     if not file then return nil end
@@ -86,6 +134,8 @@ return {
         -- on the wire, has been handled.
         local dropped = discarded_reports(t, netid)
         t.check((dropped or 0) >= 1, "the gate dropped the peer's discarded-timeline reports", tostring(dropped) .. " dropped")
+        local lost = lost_leases_since_load(t)
+        t.check(lost == 0, "no leased id lost at the load", tostring(lost) .. " lines")
         t.cmd("save " .. SAVE_AFTER)
         local data = read_sidecar(SAVE_AFTER)
         t.check(data ~= nil, "post-load sidecar readable", SAVE_AFTER .. ".xrr_peers")
@@ -107,6 +157,12 @@ return {
             save_var(db.actor, KEY1, "a")
             players:SetPeerVar(STEP, "key1")
             t.wait_until(function() return players:GetPeerVar(GO) == "1" end, 120, "the host's save")
+            flush()
+            t.wait(1)
+            local offset = log_size()
+            save_var(db.actor, TICK, "1")
+            t.wait_until(function() return log_since(offset):find(TICKED, 1, true) ~= nil end, 15,
+                         "the report tick carrying " .. TICK)
             save_var(db.actor, KEY2, "b")
             players:SetPeerVar(STEP, "key2")
             t.wait(1e6)   -- the host loads; this VM dies with the DETACH
@@ -118,6 +174,7 @@ return {
             or string.format("KEY1=%s KEY2=%s", tostring(v1), tostring(v2))
         t.check(verdict == "ok", "peer restored from the loaded save", verdict)
         save_var(db.actor, KEY1, nil)
+        save_var(db.actor, TICK, nil)
         players:SetPeerVar(DONE, verdict)
         t.wait(3)
     end,

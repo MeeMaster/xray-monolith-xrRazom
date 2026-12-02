@@ -18,14 +18,21 @@ void xrr_register_console_commands();
 // Display only; never gates compatibility.
 pcstr xrr_mod_version();
 
-// Call once per frame.
-void xrr_tick(lua_State* L);
+// From CLevel::OnFrame, paused frames included.
+void xrr_tick();
 
-// From CMainMenu::OnFrame while no level is ready; must not depend on Lua.
+// From CMainMenu::OnFrame while the menu is active. It runs behind CLevel::OnFrame in
+// seqFrame, so it pumps only a frame whose level is absent or unframed (the solo ESC menu).
 void xrr_menu_tick();
 
 // Local player actor only.
 void xrr_on_local_actor_net_spawned();
+
+// Around each scheduler pass that runs the real-time queue, on its thread: the main thread
+// in CGamePersistent::OnFrame, GameThread under mt_schedulerRT. Not session-gated: the
+// local actor's world goes live behind the first pass after its net_Spawn, solo too.
+void xrr_on_world_pass_begin();
+void xrr_on_world_pass_end();
 
 void xrr_script_register(lua_State* L);
 
@@ -51,7 +58,7 @@ void xrr_on_level_change_holder(CSE_ALifeObject* holder, const Fvector& stood_at
 // as offline children so add_online brings it up with the actor.
 void xrr_apply_join_world();
 
-// Un-pauses the device timer only.
+// Releases any device pause, timer and sound, while a level exists.
 void xrr_net_unpause_for_multiplayer();
 
 // Poll every frame from game_loaded; while true, do not show the "Press Any Key"

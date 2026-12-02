@@ -52,7 +52,7 @@ the dispatcher's half of that; its other tracks follow, corrected.
 | Module state | **399 mutable file-scope statics in 79 of 118 `.cpp` files**, 58 function-local statics | comment-stripping scanner with brace tracking |
 | Lifecycle seams | at least 17 (session end, two level-teardown phases, `set_game_loaded(false)`, host level change, host save load, peer `LOAD_LEVEL`, peer `SESSION_RESET`, a-life load, disconnect, …) | read from `net/xrr_net_manager.cpp`, `net/xrr_net_level_change.cpp`, `net/xrr_rpc_join.cpp` |
 | Reset functions | about 62, in 9 naming forms, run as 93 steps across the seams; 37 calls in `reset_session_modules`, 17 in `clear_level_sync_state`, **14 modules in both** | ordered bodies read in full |
-| Frame ticks | 33 module ticks in `run_frame_polls`: by where they can have work, 12 host-only, 12 peer-only, 9 both; **about 69 co-op calls per frame in a solo game**, each returning on its own guard † | ordered body of `XrrNetManager::update`, every writer of every drained queue traced; solo reaches it because Lua `actor_on_first_update` calls `SetGameLoaded(true)` with no session test |
+| Frame ticks | 33 module ticks in `run_frame_polls`: by where they can have work, 12 host-only, 12 peer-only, 9 both; **about 69 co-op calls per frame in a solo game**, each returning on its own guard † | ordered body of `XrrNetManager::update`, every writer of every drained queue traced; solo reached it while Lua `actor_on_first_update` raised the live flag with no session test. Since then the polls run only under a host or peer role, so a solo game runs none of them |
 | Peer world-entry latches | 10 progression bools give 1,024 combinations; **15 are intended**, about 6 are one-tick transients, 3 are unintended † | every writer and reader traced per boot shape |
 | "The peer is in the world" predicates | about 18 distinct ones | §1.2 R3 |
 | Lua role tests | 396 lines in 88 of 116 scripts name one of nine session predicates; about 11 scripts decide the role when they install, the rest on every call | `grep -rnE 'XrrIsHost\(|XrrIsClient\(|XrrIsConnected\(|XrrIsHosted\(|XrrWillHost\(|XrrSessionActive|XrrHosting|XrrPeerCount|XrrPeerWorldOrphaned'` |
@@ -98,9 +98,12 @@ established.
   rename tests `is_join_complete()` on the peer and `is_ready(netid)` on the host, goodwill tests
   `m_game_loaded && g_pGameLevel && m_live_sent`, level music tests `peer_live_sent()`, the scripted
   `kill_actor` tests `JoinSettling()`. Those are four different moments of one join.
-- `m_game_loaded` has three writers with three meanings: Lua's first-update callback, a raw write
+- `m_game_loaded` had three writers with three meanings: Lua's first-update callback, a raw write
   in `on_host_level_change`, and a `false` that `end_session` reaches through a Lua callback in the
-  middle of its own teardown.
+  middle of its own teardown. It now has one meaning, the local actor's binder has run its first
+  update in this world, with a clear in `XrrNetManager::end_objects` and no write at a host save load
+  (track I step 2 in [xrr_network_architecture.md](xrr_network_architecture.md)) †; the early clears
+  and the session-end clear remain.
 
 **R4. State does not say how long it lives.** 399 statics are reset by hand-kept lists at 17 seams,
 and the lists have drifted:
@@ -181,10 +184,11 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A["CActor::UpdateCL"] --> B["xrr_tick: manager exists"]
-    B --> C["update(): no session test"]
-    C --> D["service_session_lifecycle, pull_inbound_messages,<br/>dispatch_pending_join, shroud_reconcile, maybe_host_auto_start"]
-    D --> E{"m_game_loaded && g_pGameLevel"}
+    A["CLevel::OnFrame"] --> B["xrr_tick: manager exists"]
+    B --> C["update(L, true): no session test<br/>(the solo ESC menu: xrr_menu_tick, update(L, false))"]
+    C --> D["service_session: service_session_lifecycle,<br/>pull_inbound_messages, dispatch_pending_join"]
+    D --> D2["tick_world: maybe_host_auto_start"]
+    D2 --> E{"level frame && m_game_loaded && xrr_world_ready()"}
     E -->|"true in solo"| F["3 replay steps, restore tick, PEER_LIVE test,<br/>dispatch_pending, 6 mirror drains, vehicle, mounted gun"]
     F --> G["run_frame_polls: 30 module ticks,<br/>each returns on its own guard"]
     G --> H["6 role steps, PDA, squad, connection health"]
@@ -298,7 +302,7 @@ reproduction before it is fixed. They are listed because most are produced by th
 | 3 | A refused `ChangeLevel` leaves the peer in a live world with its join flags, level caches and pending restore already cleared. If the `LOAD_LEVEL` came from a host transition, the host has cleared the peer's ready and live marks and no `CLIENT_READY` follows, so every later host transition and save load is refused until that peer disconnects. The trigger is narrow: `xrr_change_level` returns true unless `ChangeLevel` throws. `tests/refused_change_level.lua` sends a direct `SendLoadLevel` and does not reach it | `handle_load_level`; `xrr_level_any_peer_in_flight` | R3: the teardown runs before the branch is chosen |
 | 4 | A boot that aborts in the await-cut step or the boot hold leaves `m_coop_boot_latch` set through `end_session`; the next game whose first live tick is on `fake_start` is taken for a lost co-op boot and disconnected once | `boot_abort`, `XrrWorldEntry::reset`, `check_coop_boot_landing` | R3 |
 | 5 | The pre-game branch arms five latches before `try_start_game`, which has three silent returns and no rollback; the peer would sit at the menu muted with input locked. Whether the returns are reachable was not settled | `handle_load_level` | R3 |
-| 6 | `m_game_loaded` can stay raised at the menu after a late first update (the code's own comments say so); a `LOAD_LEVEL` handled there takes the `ChangeLevel` branch | `dispatch_typed`, `XrrNetManager::update` | R3 |
+| 6 | `m_game_loaded` can stay raised at the menu after a late first update (the code's own comments say so); a `LOAD_LEVEL` handled there takes the `ChangeLevel` branch. Closed in the code, not run: `XrrNetManager::end_objects` drops the flag at the end of every teardown, ahead of the menu | `dispatch_typed`, `XrrNetManager::update`, `XrrNetManager::end_objects` | R3 |
 | 7 | `s_pending_parts_resync` entries queued just before a session ends fire on the next session's first tick with ids from the old world | `xrr_tick_pending_parts_resync` | R4 |
 | 8 | `m_ai_broadcast` keeps its state across a session end when the Lua `OnSessionEnd` chain does not run | `end_session`, `xrr_session_cleanup` | R4 |
 | 9 | `g_peer_disguise_suspicion` keeps its last value into a solo game and the next session | `sync/xrr_disguise_sync.cpp` | R4 |
@@ -611,8 +615,9 @@ cannot †:
   work) and from main-menu UI handlers through the `EndSession` bind (`xrr_menu.script`,
   `xrr_ui_peer_faction.script`). Everything else asks with `request_session_reset()`, which waits
   for the next `update()`.
-- A session starts from the prologue of `update()` (`maybe_host_auto_start`, the Steam join) or
-  from the menu's connect binds; no context is held there.
+- A session starts from `update()` ahead of any role work (the Steam join in `service_session`,
+  `maybe_host_auto_start` at the top of `tick_world`) or from the menu's connect binds; no context
+  is held there.
 
 So no hook, tick, handler or in-game bind ends a session under a caller that holds a context. The
 invariant is to be checked on `end_session`: the tick lists and `dispatch_one` count their depth,

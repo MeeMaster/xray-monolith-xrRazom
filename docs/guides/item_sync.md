@@ -73,21 +73,27 @@ connection, never from the payload's netid (a mismatch is logged, `using the sen
 clamps the count to `LEASE_INITIAL`, and `host_mint_into_lease` caps it at the host's free ids (`short
 grant`).
 
-A lease is freed when its peer disconnects and when the session ends. The host never revokes an id
-from the peer's pool: `ID_LEASE_GRANT` carries a count and ids, with no revoke.
+A lease is freed when its peer disconnects, at a host save load and when the session ends. The host
+never revokes an id from the peer's pool: `ID_LEASE_GRANT` carries a count and ids, with no revoke.
 
-**The lease survives a host world reload.** The host re-takes every leased id at the generator-rebuild
-seam, `xrr_on_alife_ids_restored` (`net/xrr_net_level_change.cpp`, through
+**A host save load frees every lease** (`reset_for_save_load`, `net/xrr_net_level_change.cpp`), while
+the generator being left is still alive †. Each is superseded: a peer sent `SESSION_RESET` has left
+the roster, a `DETACH` peer clears its pool when the `LOAD_LEVEL` unloads its world
+(`leave_live_world` → `peer_clear_lease_pool`) and gets a fresh lease in the notify's
+`WORLD_CREATE`, and a peer kept on the faction screen holds none: a lease is minted only into a
+`WORLD_CREATE` (`xrr_level_send_world_create`) or at `CLIENT_READY`, and both follow its character
+select, which `handle_peer_character_select` holds while the world is being replaced (until
+`XrrHostTransition::settled()`) †.
+
+**A transition's lease survives the host's world reload.** The host re-takes every leased id at the
+generator-rebuild seam, `xrr_on_alife_ids_restored` (`net/xrr_net_level_change.cpp`, through
 `host_reserve_lease_records_after_load`). It is called from `CALifeStorageManager::load` right after
 every saved entity's id is re-taken and before `registry().load` and the `on_register()` pass, and from
 `CALifeUpdateManager::new_game` after `spawn_new_objects()`. At that instant the generator holds
-exactly the saved entities, and no fresh mint has run yet.
-- **On a transition no leased id can be lost.** The transition's lease was minted inline from the
-  world being left, and that world's save was written while those ids were reserved, so no saved
-  entity sits on one.
-- **On a save load a loss is harmless.** The save-load notify's `WORLD_CREATE` frees the lease and
-  mints a new one from the new generator (`xrr_level_flush_save_load_notify` → level send →
-  `host_mint_lease_inline`), and the peer's old pool dies with its world.
+exactly the saved entities, and no fresh mint has run yet. No leased id can be lost there: the
+transition's lease was minted inline from the world being left, and that world's save was written
+while those ids were reserved, so no saved entity sits on one. A save load reaches the seam with no
+lease left to re-take.
 
 A lost id is logged (see [Logs](#logs-and-debugging)). `host_audit_lease_records("alife load")`,
 called from `xrr_on_alife_load`, checks afterwards that every leased id is still reserved.
@@ -104,7 +110,7 @@ entry: an id already in `reserved` counts as held; a bolt is skipped while `bolt
 alone; otherwise the id is taken (`PerformIDgen`) and marked. Keys above 0xFFFF are skipped.
 
 The seams, in the order a session meets them:
-1. **Disconnect** (the disconnect loop in `net/xrr_net_manager.cpp`): the avatar is destroyed
+1. **Disconnect** (`XrrNetManager::unregister_peer`, `net/xrr_net_manager.cpp`): the avatar is destroyed
    (`xrr_proxy_release`), `mark_disconnected` stamps `last_seen`, the lease is freed, then
    `xrr_reserve_gear_ids_at_disconnect` re-takes the recorded ids, and only then is the peer removed.
    The re-take runs after the lease free so a recorded id drawn from the pool is kept, and before
@@ -668,6 +674,15 @@ unannounced: not yet sent to peers as a ground `ITEM_SPAWN` and with no client o
 ground parent, `xrr_on_world_item_online` adds one whose spawn was announced elsewhere
 (`spawn_announced_elsewhere`), and `xrr_on_world_item_destroy`, `xrr_on_host_alife_item_release` and
 the level's end remove it.
+
+The two deferred-fact queues, queued creation facts (`pending_creations`) and the free-standing
+re-test of a reject (`pending_rejects`), end with the world's objects, not with the level
+(`HostItemFactsObjectsState`, reset by `end_objects` after `CLevel::remove_objects`). The level ends
+first, at the save-load gate (`reset_for_save_load`) and in `on_host_level_change`, and the teardown
+that follows still fires `xrr_on_world_item_reject` for what its holders drop. Those entries die with
+the destroyed world instead of draining at the next world's first live poll as ground `ITEM_SPAWN`s
+for whatever that world holds at the ids. A session end does not end the objects: entries queued on
+its last hosted frame drain once at a later re-host in the same world, before any peer has joined †.
 
 **Peers keep their copy of a ground item across the host's offline switch.** The engine's offline
 switch destroys the object through `xrServer::Perform_destroy` (`xrServer_sls_clear.cpp`), which
@@ -1466,7 +1481,8 @@ Host:
   growth.
 - `re-reserved N leased id(s) after alife load (M lost to the loaded world)`, after up to 8
   `lease id … already taken AT ALIFE LOAD — occupant …` lines (`host_reserve_lease_records_after_load`).
-  On a transition M must be 0. `lease id … is NOT reserved` comes from the audit.
+  On a transition M must be 0; a save load prints neither, its leases freed before the load.
+  `lease id … is NOT reserved` comes from the audit.
 - `gear serve: N served (M newly marked), K minted`, and `gear serve: recorded id … re-keyed to …` for
   each re-keyed entry.
 - `skipped at floor`: a peer whose gear ids were not reserved at load.

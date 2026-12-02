@@ -55,7 +55,7 @@ The regression passes are suite files too, one command each:
 ```
 
 Neither pass holds the host-only tests (`gamma_dao_regen`, `new_game_ends_session`,
-`join_refused_in_world`),
+`join_refused_in_world`, `solo_load_no_session`, `menu_level_frame`),
 the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budget`,
 `devtools_profile`, `gamma_coop_profile`), the three-player `reach_unification_3p`,
 `fanout_one_peer_fails_3p` and `send_buffer_full_fanout_3p` (not run †), `forced_task_mixed_ready_3p`, `stash_remove_two_peers_3p`,
@@ -63,9 +63,10 @@ the probes (`aim_point_offset`, `is_enemy_cost`, `pda_ranking`, `npc_stream_budg
 `stash_spot_survives_transition`, `drop_answer_across_transition`, `drop_before_ready`, `credits_parked_during_load` and
 `progress_flush_at_level_change` (not run †) and `redirect_keeps_barrier` (they end on Jupiter), the host + peer `corpse_drag_bone` (the refusal it looks for is logged once per connection), the host + peer
 `peer_live_held_with_ready` (it changes level twice, beside `peer_transition_latch`), `save_load_discards_items`, `stale_requests_after_save_load`,
-`drop_promoted_row` and `money_reported_at_once`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the host + peer `send_buffer_full` (not run †;
-its peer is dropped and rejoins twice, `reloads`, so it may sit mid-world as `corpse_join` does), the host + peer `row_flags_join` (it sets state in solo, before the peer
-joins, so it runs alone or first in a suite), the host + peer `drop_on_death` (the peer dies and quits
+`drop_promoted_row` and `money_reported_at_once`, `peer_save_gate_identity`, `pstor_first_report` and `pstor_partial_report` (not run †), the tests under
+[Pump seat and world entry](#pump-seat-and-world-entry), the host + peer `send_buffer_full` (not run †;
+its peer is dropped and rejoins twice, `reloads`, so it may sit mid-world as `corpse_join` does), the host + peer `row_flags_join` and `join_behind_esc_menu` (they set state in solo,
+before the peer joins, so they run alone or first in a suite), the host + peer `drop_on_death` (the peer dies and quits
 itself, so it ends the launch), the four tests of the `player_singletons` suite
 (`-Suite player_singletons -Peer`),
 or `repl`; run the others with `-Test`. `base_pass` runs `drop_refused_by_host` and `drop_routed` after
@@ -132,6 +133,32 @@ The tests run like this:
 - Test files are copied into the run folder's `suite\` and loaded at their turn.
   Only a world's first loads at the first actor update, so a test with file-scope
   code goes first in its world.
+
+## Pump seat and world entry
+
+Run each alone with `-Test`; none is in a suite (each needs solo, reloads its world, takes
+an extra argument or a third player). The runnable ones have run on base Anomaly with every role
+on one PC. The defect each one fails on:
+
+| test | command | fails when |
+| --- | --- | --- |
+| `join_behind_pause` | `-Peer` | a host paused by script (`device():pause`), not by the menu, does not accept the first peer or keeps its pause; a pause nothing lifts shows as a stall, not a `FAIL` |
+| `join_behind_esc_menu_3p` | `-Peer -Peer2 peer2` | the second peer, joining behind the host's open menu with the first live, is held or the host's clock stops again |
+| `deferred_load_level_replay` | `-Peer` | the host's redirect, landing while the peer's ChangeLevel boot to a third level (Pripyat) is in flight, is not deferred and replayed after that world's first update; the peer refuses the host's transition first, so it ends on Jupiter (a redirect slower than the boot's tail is handled live and fails the run) |
+| `late_first_update_deltas` | `-Peer` | an actor info delta reaching a peer that left and is rejoining before its binder's first update is lost or applied out of order (the window is hit by spread, not pinned), or the held state does not replay ahead of the first-update listeners, or the rejoined world does not go live once behind them |
+| `late_first_update_deltas` | `-Peer -ExtraArgs "-xrr_no_xrr_first_update"` | as above with xrRazom's own `actor_on_first_update` listener unregistered in every world (the runner does it at `on_game_load`): the world must go live and the hold replay without it |
+| `keep_lua_first_update` | not runnable | `-keep_lua` reruns every script's `on_game_start` in the kept VM, and xrRazom's patches wrap vanilla functions there without a wrap-once guard: `xrr_patch_meet` saves its own wrapper as the original and the first save load dies on a Lua stack overflow. Vanilla's `on_game_start`s wrap nothing; xrRazom's unguarded wraps are too many to fix here |
+| `peer_drops_during_host_load` | `-Peer` | the peer leaves as the host loads (a save load, then 3 s into a level change), and the host does not unregister it between the old world's end and the new one going live, serves it a cut or `WORLD_CREATE` after the save load, or holds no peer, two, or one that never goes live again; ends on Jupiter |
+| `world_live_window` | `-Peer` | across a host save load and a host level change, on either side, the old world does not go down before the next goes live, a world goes live twice, or first-update Lua does not read `GameLoaded` true and `IsGameLoaded()` false; ends on Jupiter |
+| `first_update_chain_guard` | `-Peer -ExtraArgs "-xrr_throw_first_update"` | a throw at the end of the `actor_on_first_update` dispatch, in a session, is not caught and logged by xrRazom's chain guard, or the binder's first update does not run to its end (`afterFirstUpdate`); the switch makes the runner raise once per world |
+| `menu_level_frame` | (host only) | a session that ends while the ESC menu is open leaves the level registered twice in `seqFrame` once the menu closes: `CLevel::OnFrame` runs twice a frame |
+
+`save_load_resets_peer`: host save load with a peer the save does not know: the peer is
+unregistered before the load, no leased id is lost at an alife load in the whole launch, and none
+of its in-flight messages is logged as from an unknown sender.
+
+Each command is `.\test.ps1 -Test tools\xrr_test\tests\<test>.lua` plus the column. The
+Steam-overlay join from a solo ESC menu needs Steam and has no test.
 
 ## Two peers
 

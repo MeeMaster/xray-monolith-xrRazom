@@ -124,7 +124,8 @@ survives one frame is sent. Each extra message costs every receiver a `ChangeVis
 The outfit swap cannot split across frames. `CScriptGameObject::MoveItemToSlot` and `MakeItemActive`
 queue the ruck event for the old item and the slot event for the new one in one call, and
 `CLevel::ProcessGameEvents` applies both in one pass, so no poll runs between them. That the poll
-(`CActor::UpdateCL`) never runs inside that pass is from the call structure, not from a run. †
+(`xrr_tick`, later in `CLevel::OnFrame`) never runs inside that pass is from the call structure, not
+from a run. †
 
 **Decision: accept the transients, and count them.** The 100 ms cap does not merge them: the first
 state of a pair still goes out at once. If a row sends more than the table says, send only a sample

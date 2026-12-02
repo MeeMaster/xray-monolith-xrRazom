@@ -23,16 +23,11 @@ local function on_game_load()
     end
 end
 
-local function actor_on_first_update()
-    if _G.GameLoaded then return end
-    -- The dispatch-gate flip must FOLLOW the actor binder's first update — flipping
-    -- earlier runs the peer's Phase-B work during the load window.
-    _G.GameLoaded = true
-    XrrNet():SetGameLoaded(true)
-
+-- Module-level: the test runner's -xrr_no_xrr_first_update unregisters it.
+function actor_on_first_update()
     xrr_patch_currency.apply_late()
 
-    -- WillHost: the host's socket opens off CActor::UpdateCL, possibly after this.
+    -- WillHost: the host's socket opens off the level's frame tick, possibly after this.
     if not (XrrSessionActive or XrrWillHost()) then return end
     xrr_peer_hud.activate_hud()
 
@@ -253,19 +248,18 @@ end
 
 _G.xrr_restore_head_torch = xrr_restore_head_torch
 
--- Backstop for userdata registrants and bind_stalker_ext's own body. The gate flip
--- runs FIRST: a third-party callback can abort the chain in a way pcall cannot catch.
-local _orig_first_update = nil
-
-local function xrr_first_update_guard(binder, delta)
-    if not _G.GameLoaded then
-        local okf, errf = pcall(actor_on_first_update)
-        if not okf then printe("![xrRazom] gate-flip raised: %s", tostring(errf)) end
-    end
-    if not (XrrSessionActive or XrrWillHost()) then return _orig_first_update(binder, delta) end
-    local ok, err = pcall(_orig_first_update, binder, delta)
-    if not ok then
-        printe("![xrRazom] actor_on_first_update chain raised: %s", tostring(err))
+-- bind_stalker calls this with no pcall: a throw from a userdata registrant or a mod's
+-- override would skip the rest of the binder's first update (fill_primary_objects, activate_slot).
+local function guard_first_update_chain()
+    if bind_stalker_ext.__xrr_chain_guarded then return end  -- -keep_lua reruns on_game_start
+    bind_stalker_ext.__xrr_chain_guarded = true
+    local chain = bind_stalker_ext.actor_on_first_update
+    bind_stalker_ext.actor_on_first_update = function(binder, delta)
+        if not (XrrSessionActive or XrrWillHost()) then return chain(binder, delta) end
+        local ok, err = pcall(chain, binder, delta)
+        if not ok then
+            printe("![xrRazom] actor_on_first_update chain raised: %s", tostring(err))
+        end
     end
 end
 
@@ -316,13 +310,7 @@ function on_game_start()
 
     xrr_travel_settings_authority.apply()
 
-    if bind_stalker_ext.actor_on_first_update and not _orig_first_update then
-        _orig_first_update                      = bind_stalker_ext.actor_on_first_update
-        bind_stalker_ext.actor_on_first_update  = xrr_first_update_guard
-        log("[xrRazom] actor_on_first_update chain guard installed (gate-flip backstop active)")
-    elseif not bind_stalker_ext.actor_on_first_update then
-        printe("![xrRazom] actor_on_first_update chain guard FAILED — bind_stalker_ext.actor_on_first_update missing")
-    end
+    guard_first_update_chain()
 
     wrap_item_use_gate()
 

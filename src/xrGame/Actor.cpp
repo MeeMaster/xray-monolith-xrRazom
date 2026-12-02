@@ -34,7 +34,6 @@
 #include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_player.h"  // xrRazom
-#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_social.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_vehicles.h"  // xrRazom
 #include "ActorAnimation.h"
@@ -1137,8 +1136,6 @@ float CActor::currentFOV()
 
 void CActor::UpdateCL()
 {
-	xrr_tick(ai().script_engine().lua());  // xrRazom: main-thread dispatch pump
-
 	PROF_EVENT("CActor UpdateCL");
 	if (g_Alive() && Level().CurrentViewEntity() == this)
 	{

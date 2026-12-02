@@ -20,7 +20,7 @@ local function patch_change_level_guard()
     _G.ChangeLevel = function(pos, lvid, gvid, angle, anim)
         local suppress = _G.XrrSuppressTransitionNotice
         _G.XrrSuppressTransitionNotice = nil
-        if XrrPeering and not _G.GameLoaded then
+        if XrrPeering and not XrrNet():IsGameLoaded() then
             log("[xrRazom] Suppressed vanilla ChangeLevel during co-op join")
             return
         end

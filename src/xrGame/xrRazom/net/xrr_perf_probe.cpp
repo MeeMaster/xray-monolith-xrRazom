@@ -178,8 +178,7 @@ void xrr_probe_frame()
     const bool first    = (probe.last_frame == 0);
     const bool paused   = Device.Paused();
     const bool constfps = psDeviceFlags.test(rsConstantFPS);   // dt forced to 33, not a real frame
-    // update() is skipped on paused frames while dwFrame advances, so a gap > 1
-    // is a resume whose dt is a fake spike.
+    // A gap > 1 is frames that ran no update() (a load), so its dt is a fake spike.
     const bool gap_skip = first || (gap > 1);
     const bool load_frame = (dt > LOAD_FRAME_MS);
 

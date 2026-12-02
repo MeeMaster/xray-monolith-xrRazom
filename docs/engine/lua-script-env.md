@@ -112,10 +112,13 @@ log) and `axr_main.script` load more often than there are world entries. Count a
 count world entries only.
 
 **Vanilla: the `-keep_lua` command-line flag is the only exception.** `restart_all` returns early
-when it is set, and then `on_game_start` does run again into the same VM. Several `xrr_patch_*.script`
+when it is set, and then `on_game_start` does run again into the same VM. Some `xrr_patch_*.script`
 files guard their `apply()` (the function that installs the file's monkey-patch) with an `_applied`
-one-shot flag. That guard matters only under `-keep_lua`. In a normal run it never skips anything, and
-it does no harm.
+one-shot flag; in a normal run it never skips anything. Most do not, and they wrap again in the kept
+VM. Known gap: `-keep_lua` is unusable with xrRazom. `xrr_patch_meet.on_game_start` stores its own
+wrapper as the "original" (eight `_orig_*` captures), so the first NPC meet update after a save load
+recurses until the Lua stack overflows (`keep_lua_first_update` dies there); `xrr_patch_effects` stacks
+a second copy of each of its `xr_effects` and `level` wraps, and the other unguarded files likewise.
 
 **Vanilla (modded exes): the Lua debugger is built into the VM only under `lua_debug 1`.**
 `CScriptStorage::reinit` (`script_storage.cpp`) reads the `lua_debug` console variable and only then
@@ -238,8 +241,8 @@ setting them to nil.
 **Vanilla: a global meant for other scripts must be written as `_G.<name>`.** A bare `Name = v` writes
 into the writer's module table. A reader in another file resolves `Name` through its own environment
 to `_G.Name`, which never changed. A bare write is fine only when every reader is in the same file.
-xrRazom: `_G.GameLoaded` is seeded in `xrr_core.script` and set in `xrr_callbacks.script`, both with the
-prefix.
+xrRazom: `_G.XrrSessionActive` and its sibling session globals are seeded in `xrr_core.script` with
+the prefix.
 
 **xrRazom: a Lua function that C++ calls must be exported to `_G`.** C++ finds a Lua function with
 `lua_getglobal`, which reads `_G` (`xrr_lua_call_safe` and its siblings in `core/xrr_lua_call.h`). So:
@@ -639,8 +642,9 @@ binder; the cause is not pinned. Wrap the plain module function the binder calls
 false in solo play and on a peer. The host's listen socket opens late:
 1. `on_game_start` runs at VM build, during the level load.
 2. The socket opens in `XrrNetManager::maybe_host_auto_start` (`net/xrr_net_manager.cpp`), which
-   `XrrNetManager::update` calls from the actor's `UpdateCL`. It waits for `g_pGameLevel->bReady` and a
-   live `Actor()`, and never runs on `fake_start` (the placeholder level a boot can pass through).
+   `XrrNetManager::update` calls from `CLevel::OnFrame`. It waits for `xrr_world_ready()` (a ready
+   level and a local actor not being destroyed) and an unpaused device, and never runs on `fake_start`
+   (the placeholder level a boot can pass through) †.
 3. The socket then stays open across level changes: only `XrrNetManager::end_session` closes it. So
    on later world entries `XrrHosting` is already true at `on_game_start`.
 
@@ -671,6 +675,9 @@ an xrRazom peer:
 The in-game test on such a path is `XrrNetManager::is_game_loaded()`, not `level.present()`:
 - C++ makes the LOAD_LEVEL decision with `is_game_loaded()` (`handle_load_level`,
   `net/xrr_rpc_join.cpp`). Lua gets only `xrr_change_level`, on the cross-level branch.
+- Lua reads the same state with `XrrNet():IsGameLoaded()` (the `ChangeLevel` guard in
+  `xrr_patch_common.script`) and never writes it: C++ raises it behind the scheduler pass that runs the
+  actor binder's first update, so it is still false inside `actor_on_first_update`.
 - A Lua hook that C++ may call from the pump checks `alife()` before touching the world
   (`xrr_release_level_shadows` in `xrr_net_client.script`).
 

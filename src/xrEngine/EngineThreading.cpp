@@ -10,6 +10,7 @@
 #include "Irenderable.h"
 #include "../../Include/xrRender/Kinematics.h"
 #include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
+#include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
 #include <unordered_set>
 
 // xrRazom: must cover the peer crow wedge (XRR_PEER_CROW_*): a crowed NPC without bones
@@ -257,7 +258,9 @@ void XRay::Engine::GameThread()
 			PROF_EVENT("Sheduler Deferred");
             if (mt_SchedulerRT)
             {
+                xrr_on_world_pass_begin();  // xrRazom
                 ::Engine.Sheduler.Update();
+                xrr_on_world_pass_end();  // xrRazom
             }
             else
             {

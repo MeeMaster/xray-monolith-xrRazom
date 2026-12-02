@@ -47,12 +47,13 @@ end
 
 function OnConnected(state)
     local role = state and "host" or "client"
+    local game_loaded = XrrNet():IsGameLoaded()
     printf("[xrRazom] OnConnected | role=%s level=%s GameLoaded=%s",
-        role, tostring(level.present()), tostring(GameLoaded))
+        role, tostring(level.present()), tostring(game_loaded))
     -- Only a host connects inside a world: C++ refuses a client's join while any level is up.
     if state then
         news_manager.send_tip(db.actor, game.translate_string("st_xrr_connected_as_host"), nil, "nano", 20000)
-    elseif not GameLoaded then
+    elseif not game_loaded then
         log("[xrRazom] OnConnected | client pre-game: awaiting host level info")
     else
         log("[xrRazom] OnConnected | WARNING: GameLoaded=true but no level — dialog skipped")

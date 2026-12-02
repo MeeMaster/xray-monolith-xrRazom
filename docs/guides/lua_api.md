@@ -43,6 +43,7 @@ on an exe without xrRazom guards the global itself: `if XrrNet then`.
 
 - [xrRazom Lua API](#xrrazom-lua-api)
   - [Contents](#contents)
+  - [Changes since 1.5](#changes-since-15)
   - [Changes since 1.4](#changes-since-14)
   - [Changes since 1.3](#changes-since-13)
   - [Conventions used throughout](#conventions-used-throughout)
@@ -100,6 +101,19 @@ on an exe without xrRazom guards the global itself: `if XrrNet then`.
   - [Writing a mod against this API](#writing-a-mod-against-this-api)
 
 ---
+
+## Changes since 1.5
+
+What 1.6, not released yet, changes for a patch written against 1.5.
+
+**Removed** — the call fails in 1.6:
+
+| 1.5 | What to do instead |
+| --- | --- |
+| `XrrNet():SetGameLoaded(loaded)` | nothing — the engine takes the world live itself; read `XrrNet():IsGameLoaded()` or the `GameLoaded` global |
+
+**Changed:** the `GameLoaded` global is written by the engine only, never by
+Lua, and is read-only for mods; see [Conventions used throughout](#conventions-used-throughout).
 
 ## Changes since 1.4
 
@@ -236,7 +250,7 @@ current — free to read on any hot path, never assign them:
 ```lua
 XrrSessionActive  -- any session is up, hosting or joined
 XrrHosting        -- this machine is hosting, with or without peers yet
-XrrPeerCount      -- other players' avatars on this machine (on the host: joined peers)
+XrrPeerCount      -- other players' avatars spawned on this machine (on the host: not the roster; a joining peer counts once its avatar spawns)
 XrrPeering        -- this world is a peer's: its creatures are the host's, until the level unloads
 XrrOwnsWorld      -- not XrrPeering: hosting, or solo
 ```
@@ -247,6 +261,15 @@ Two are functions:
 XrrIsConnected()  -- a live link to a host exists: the test before sending a request
 XrrWillHost()     -- hosting, or about to: the check for on_game_start
 ```
+
+One more plain global, `GameLoaded`, is kept for mods that poll it; the engine
+writes it and nothing else may. It is `true` from the moment the local actor's
+world opens, before any `actor_on_first_update` listener runs, in a solo game
+too, and `false` again from the moment the world starts unloading or the co-op
+session ends. In a freshly loaded script VM it is `nil` or `false` until the
+world opens, so test it as `rawget(_G, "GameLoaded") == true`.
+`XrrNet():IsGameLoaded()` turns true later: once the scheduler pass that runs
+those listeners has finished.
 
 `XrrPeering` and `XrrIsConnected()` differ once a peer's link to its host is
 gone (the host quit, crashed or ended the session): `XrrIsConnected()` is
@@ -290,8 +313,8 @@ the socket once the level is ready, off the `xrr_host_session` / `xrr_host_steam
 | --- | --- | --- | --- |
 | `Connect(input)` | `string` | — | Join by direct IP. `input` is `"IP:PORT"` or `"IP/port=PORT"`; the port defaults to 27015, and an input without a `.` is ignored — a Steam join arrives through the Steam overlay, not this call. Refused while any level is loaded: it opens no link, logs `join_host_lan refused: a world is loaded`, and the player gets a tip to join from the main menu. May throw — the menu wraps it in `pcall`. Check `IsConnected()` afterwards; a connect in flight raises the `ConsumeShowConnecting` edge. |
 | `EndSession()` | — | — | Tear the session down. |
-| `Update()` | — | — | Drives one manager tick. **Only for menu contexts** where the normal in-game update loop isn't running (`ui_main_menu`, the peer-faction dialog). Do not call from gameplay code. |
-| `SetGameLoaded(loaded)` | `bool` | — | Tell the manager the level is live (`true`, from `actor_on_first_update` in `xrr_callbacks`) or gone (`false`). Opens the peer's held join messages and the per-tick join steps, and re-asserts the five session globals (`XrrSessionActive`, `XrrHosting`, `XrrPeerCount`, `XrrPeering`, `XrrOwnsWorld`). Auto-host does not wait on it. |
+| `Update()` | — | — | Drives the manager tick the main menu runs: session service and the per-role steps that need no live world. Does nothing while a level is ready or in a frame the manager already ticked, and the engine already ticks it every frame in game and while the main menu is open, so a call is never needed. Do not call from gameplay code. |
+| `IsGameLoaded()` | — | `bool` | True once the world is live: the engine sets it right after the scheduler pass that runs the local actor's first update, in a solo game too. False inside `actor_on_first_update` itself, and again from the moment the world starts unloading or the co-op session ends; a world that goes on solo after its session stays false until the next load. |
 | `ConsumePendingAutoRejoin()` | — | `bool` | Read-and-clear edge: a rejoin was requested. |
 | `ConsumeShowConnecting()` | — | `bool` | Read-and-clear edge: raise the "Connecting…" dialog. |
 | `SetPendingError(msg)` | `string` | — | Post an error for the menu watchdog to display. |

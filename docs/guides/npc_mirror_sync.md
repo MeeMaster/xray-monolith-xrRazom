@@ -225,10 +225,10 @@ that buffer are in [NPC refresh and interpolation](../engine/mirror-npcs.md#npc-
 
   A mirror spawned by a level transition can carry the processing flag without being updated, so the
   stale test is needed beside the flag.
-- **Why only then:** the dispatch pump runs inside `CActor::UpdateCL`, in the middle of the object
-  update pass ([networking.md](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)). A raw
-  write to a mirror that `UpdateCL` drives is drawn for one frame and then snaps back to the
-  interpolated pose: a visible twitch.
+- **Why only then:** a mirror that `UpdateCL` drives takes its pose from the interpolation, so a raw
+  write to it is overwritten before the frame draws: the dispatch pump runs in `CLevel::OnFrame`, ahead
+  of the object update pass ([networking.md](../engine/networking.md#the-inbound-queue-and-the-dispatch-pumps)) †.
+  The raw write matters only where no `UpdateCL` will move the mirror.
 - **The capsule follows the drawn pose.** Launcher rounds, props and the actor hit a creature's capsule,
   which only the AI path step a mirror skips would move
   ([physics.md](../engine/physics.md#physics)); without a follow it stays where

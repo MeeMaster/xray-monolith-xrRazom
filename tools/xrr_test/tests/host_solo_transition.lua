@@ -20,6 +20,7 @@ local LIVE         = "-> Live (world ready)"
 local LEVEL_END    = "[xrRazom] lifetime end: level ("
 local SYNC_RESET   = "[xrRazom][player-sync] reset"
 local ARRIVED      = "[xrRazom] set_game_loaded(true)"
+local RAISED       = "[xrRazom] set_game_loaded(true)  was=false"
 local SOLO_LOADED  = "on_host_save_load: no peers"
 
 local function obj(id) return id and level.object_by_id(id) end
@@ -251,6 +252,8 @@ return {
             t.check(level_ends >= 1, "the solo level change ended the host's level", level_ends .. " lines")
             local level_resets = count_between(lines, level_at, arrived, SYNC_RESET)
             t.check(level_resets >= 1, "the solo level change reset player sync", level_resets .. " lines")
+            t.check(count_after(lines, level_at, RAISED) == 1, "the level change's world went live once",
+                    count_after(lines, level_at, RAISED) .. " lines")
             host_join_checks(t, players, nick, level_at, "level")
             host_world_round(t, players, nick, "level")
             -- Saved with the peer in, so the loaded record is this session's.
@@ -269,6 +272,8 @@ return {
         -- The reset runs ahead of the no-peer line, which closes the branch.
         local load_resets = count_between(lines, load_at, first_index_after(lines, load_at, SOLO_LOADED), SYNC_RESET)
         t.check(load_resets >= 1, "the solo save load reset player sync", load_resets .. " lines")
+        t.check(count_after(lines, load_at, RAISED) == 1, "the save load's world went live once",
+                count_after(lines, load_at, RAISED) .. " lines")
         host_join_checks(t, players, nick, load_at, "load")
         host_world_round(t, players, nick, "load")
     end,
