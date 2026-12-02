@@ -248,6 +248,21 @@ end
 
 _G.xrr_restore_head_torch = xrr_restore_head_torch
 
+-- bind_stalker calls this with no pcall: a throw from a userdata registrant or a mod's
+-- override would skip the rest of the binder's first update (fill_primary_objects, activate_slot).
+local function guard_first_update_chain()
+    if bind_stalker_ext.__xrr_chain_guarded then return end  -- -keep_lua reruns on_game_start
+    bind_stalker_ext.__xrr_chain_guarded = true
+    local chain = bind_stalker_ext.actor_on_first_update
+    bind_stalker_ext.actor_on_first_update = function(binder, delta)
+        if not (XrrSessionActive or XrrWillHost()) then return chain(binder, delta) end
+        local ok, err = pcall(chain, binder, delta)
+        if not ok then
+            printe("![xrRazom] actor_on_first_update chain raised: %s", tostring(err))
+        end
+    end
+end
+
 -- The host refuses a peer's save or load silently while this rule is off.
 local function peer_save_load_allowed(what)
     if xrr_travel_settings_authority.session_rule("allow_peer_save_load") then return true end
@@ -294,6 +309,8 @@ function on_game_start()
     xrr_mcm_authority.apply()
 
     xrr_travel_settings_authority.apply()
+
+    guard_first_update_chain()
 
     wrap_item_use_gate()
 
