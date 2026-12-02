@@ -662,4 +662,17 @@ function on_game_start()
             out("xrRazom's actor_on_first_update listener unregistered")
         end)
     end
+    -- -xrr_throw_first_update raises once per world at the end of the actor_on_first_update
+    -- dispatch, every listener run: inside the binder's first-update chain, past its last listener.
+    if command_line():find("-xrr_throw_first_update", 1, true) then
+        RegisterScriptCallback("on_game_load", function()
+            local send = _G.SendScriptCallback
+            _G.SendScriptCallback = function(name, ...)
+                if name ~= "actor_on_first_update" then return send(name, ...) end
+                send(name, ...)
+                _G.SendScriptCallback = send
+                error("xrr_test: thrown at the end of the first-update dispatch")
+            end
+        end)
+    end
 end

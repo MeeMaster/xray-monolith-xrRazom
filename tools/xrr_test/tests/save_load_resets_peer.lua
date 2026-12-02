@@ -1,13 +1,15 @@
 -- Host + peer: the host loads a save with no record for the peer, which gets SESSION_RESET.
 -- The host unregisters it there, in the world being left, not at its link's close, which lands
 -- in the loaded world: "Peer disconnected" and the lease free precede "Loading objects...".
--- The peer then rejoins with a new character. Reloading the save the world started from rarely
--- makes a lease id collide, so the line order is the regression check; the count of
--- "already taken AT ALIFE LOAD" lines is a weaker second one.
+-- The peer then rejoins with a new character. Run alone with -Test, so the whole host log is this
+-- launch's: it must hold no lease line "already taken AT ALIFE LOAD". After the load's mark the
+-- reset peer's in-flight messages must not be logged as from a sender with no record, nor the peer
+-- be served a save-load WORLD_CREATE.
 local SAVE    = "29"
 local LOADING = "save_load_resets_peer: loading " .. SAVE .. " to reset peer "   -- host log, then the netid
 local WAITING = "save_load_resets_peer: waiting for the reset"                      -- peer log
 local STEP    = "xrr_t_slr_step"   -- peer -> host: "waiting"; the loaded save drops the record holding it
+local LOST_LEASE = "[xrRazom][idspace] lease id "   -- the [possess] gear-id lines of the same text are the fixture's
 
 local function obj(id) return id and level.object_by_id(id) end
 
@@ -96,8 +98,12 @@ local function host_checks(t, lines, from)
     t.check(freed_at ~= nil and load_at ~= nil and freed_at < load_at,
             "its lease was freed before the load's objects",
             string.format("freed line %s, Loading objects line %s", tostring(freed_at), tostring(load_at)))
-    local taken = count_between(lines, from, rejoin_at, "already taken AT ALIFE LOAD", of_peer)
-    t.check(taken == 0, "no id of its lease re-reserved against the loaded world", taken .. " lines")
+    local lost = count_between(lines, 0, nil, LOST_LEASE, "already taken AT ALIFE LOAD")
+    t.check(lost == 0, "no leased id lost at an alife load in this launch", lost .. " lines")
+    local unknown = count_between(lines, from, nil, "dropped: sender has no player record")
+    t.check(unknown == 0, "no message from the reset peer logged as from an unknown sender", unknown .. " lines")
+    local served = count_between(lines, from, nil, "save-load notify: WORLD_CREATE sent to '", "(netid=" .. netid .. ")")
+    t.check(served == 0, "the reset peer is not served the loaded world", served .. " lines")
     t.log(string.format("lease re-reserve lines in the load: %d; unregistered drains after it: %d",
                         count_between(lines, from, rejoin_at, "[xrRazom][idspace] lease: re-reserved"),
                         count_between(lines, from, rejoin_at, "(unregistered)")))

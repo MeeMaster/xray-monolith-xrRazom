@@ -3,7 +3,8 @@
 -- the peer's flush at the DETACH LOAD_LEVEL. Back in the loaded world the host's
 -- record must hold KEY1 and not KEY2. The host's log shows the gate: this load's
 -- "reports from the discarded timeline were dropped" line for the peer counts at least
--- 1, normally exactly 1, the flush (stream samples are dropped uncounted).
+-- 1, normally exactly 1, the flush (stream samples are dropped uncounted). After the load no
+-- leased id may be logged "already taken AT ALIFE LOAD".
 -- The peer's pstor report leaves on a 5 s tick; KEY2 is set just after one, so the next
 -- is seconds behind the host's load and only the flush can carry it.
 local LOADING = "save_load_cut: loading with KEY2 unreported"   -- host log
@@ -46,6 +47,26 @@ local function discarded_reports(t, netid)
             count = nil
         elseif not count and line:find(ended, 1, true) then
             count = tonumber(line:match("(%d+) reports from the discarded timeline were dropped"))
+        end
+    end
+    file:close()
+    return count
+end
+
+-- Leased ids re-taken against the loaded world since this test's load. The [possess] gear-id
+-- lines of the same text come from the fixture's own records.
+local function lost_leases_since_load(t)
+    flush()
+    t.wait(1)
+    local file = io.open(getFS():update_path("$logs$", "xray_" .. (os.getenv("USERNAME") or user_name()) .. ".log"), "r")
+    if not file then return nil end
+    local count
+    for line in file:lines() do
+        if line:find(LOADING, 1, true) then
+            count = 0
+        elseif count and line:find("[xrRazom][idspace] lease id ", 1, true)
+               and line:find("already taken AT ALIFE LOAD", 1, true) then
+            count = count + 1
         end
     end
     file:close()
@@ -113,6 +134,8 @@ return {
         -- on the wire, has been handled.
         local dropped = discarded_reports(t, netid)
         t.check((dropped or 0) >= 1, "the gate dropped the peer's discarded-timeline reports", tostring(dropped) .. " dropped")
+        local lost = lost_leases_since_load(t)
+        t.check(lost == 0, "no leased id lost at the load", tostring(lost) .. " lines")
         t.cmd("save " .. SAVE_AFTER)
         local data = read_sidecar(SAVE_AFTER)
         t.check(data ~= nil, "post-load sidecar readable", SAVE_AFTER .. ".xrr_peers")

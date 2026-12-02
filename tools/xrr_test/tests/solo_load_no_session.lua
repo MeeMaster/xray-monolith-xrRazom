@@ -9,6 +9,8 @@ local LOADS = 2
 
 local LOADING = "[xrr_test][host] solo_load_no_session: loading "
 local LISTENS = { "[xrRazom] LAN listen socket on port", "[xrRazom] Listen socket on virtual port" }
+local RAISED  = "[xrRazom] set_game_loaded(true)  was="
+local LOWERED = "[xrRazom] set_game_loaded(false)  was=true"
 
 -- flush() only asks the logger thread; the wait lets it write before the read. The
 -- file is named for the Windows user at startup; user_name() can change later.
@@ -66,6 +68,23 @@ local function world_checks(t, lines, at, label)
         if text and not known[text] then errors[#errors + 1] = lines[i] end
     end
     t.check(listens == 0, label .. ": no listen socket opened", listens .. " lines")
+    t.check(XrrNet():IsGameLoaded() == true and rawget(_G, "GameLoaded") == true, label .. ": the world is live",
+            string.format("IsGameLoaded=%s GameLoaded=%s", tostring(XrrNet():IsGameLoaded()), tostring(rawget(_G, "GameLoaded"))))
+    -- The old world may have gone down before the mark: the first load follows the session's end.
+    local last_raise = 0
+    for i = 1, at do
+        if lines[i]:find(RAISED, 1, true) then last_raise = i end
+    end
+    local raises, lowered = 0, false
+    for i = last_raise + 1, #lines do
+        if lines[i]:find(RAISED, 1, true) then
+            if raises == 0 and i > at then t.check(lowered, label .. ": the old world went down before the loaded one went live") end
+            raises = raises + 1
+        elseif lines[i]:find(LOWERED, 1, true) then
+            lowered = true
+        end
+    end
+    t.check(raises == 1, label .. ": one set_game_loaded(true) for the loaded world", raises .. " lines")
     t.check(#errors == 0, label .. ": no xrRazom error line the fixture's load did not log",
             #errors .. " lines, first: " .. tostring(errors[1]))
 end
