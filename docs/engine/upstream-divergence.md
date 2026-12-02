@@ -1,7 +1,7 @@
 # Engine divergence from upstream
 
-Every engine change that runs without a co-op session, measured against upstream MT `871e24912`
-(release 2026.10.11). The kinds — co-op hook, engine fix, engine feature, and the stricter format
+Every engine change that runs without a co-op session, measured against upstream MT `707ca7680`
+(release 2026.11.27). The kinds — co-op hook, engine fix, engine feature, and the stricter format
 rule — are defined in [CONTRIBUTING.md, Engine edits](../../CONTRIBUTING.md#engine-edits). Gated co-op hooks are not listed;
 everything ungated is, so this page is both the record of what solo play does differently and the
 checklist for an upstream merge.
@@ -79,25 +79,21 @@ Correct with no co-op at all; each is portable to upstream as-is.
 | X4 | Use-after-free of four cached best-item pointers after a drop | `CAI_Stalker::OnItemDrop` (`ai_stalker_fire.cpp`); `46937320f` |
 | X5 | Dangling dialog in the main-menu render list | `CUIDialogWnd::~CUIDialogWnd` (`UIDialogWnd.cpp`), `CDialogHolder::CleanInternals` (`UIDialogHolder.cpp`); `bae7a52a3` |
 | X6 | Tutorial sequencer forwarded input to a receiver cached at start | `CUISequencer` `ForwardTarget` (`UIGameTutorial.cpp`), `~CLevel` (`Level.cpp`), `start_tutorial` (`level_script.cpp`); `059b4ab01` |
-| X7 | A detached child kept keyboard capture | `CUIWindow::DetachChild` (`ui/UIWindow.cpp`); `1b081e0fe` |
 | X8 | Release `R_ASSERT(attached_objects().empty())` when a torch's parent dies first | `CTorch::net_Destroy` (`Torch.cpp`); `26d061aac` (medium confidence) |
 | X9 | Null deref when a weapon owner has no kinematics | `CWeapon::UpdateXForm` (`Weapon.cpp`); `9a008ec94` |
 | X10 | Crash on hybrid-GPU gamma when `GetContainingOutput` fails | `CGammaControl::Update` (`xr_effgamma.cpp`); `f4f1c5d87` |
-| X11 | Null deref on a trade or reject event for a vanished object | `CAI_Trader::OnEvent` (`ai_trader.cpp`); `97f29d5c8` |
 | X12 | `erase(end())` and null deref on a reject for an unknown item | `CInventoryBox::OnEvent` (`InventoryBox.cpp`); `ea1ce7f19` |
 | X13 | Dangling car `Owner` after the driver is relcased | `CCar::net_Relcase` (`Car.cpp`); `e230ced38` (medium confidence) |
 | X14 | Over-read of malformed event packets; destroy cascades overrunning the 16 KB pack (large-stash crash) | `NET_Event::import`, `NET_Queue::insert` (`NET_Queue.h`), `CLevel::ClientReceive` `M_EVENT_PACK` (`Level_network_messages.cpp`), `xrServer::Process_event_destroy` (`xrServer_process_event_destroy.cpp`); `17577c849` |
 | X15 | Path strings freed while level-load readers held them (now leaked, a few bytes per level change) | `FS_Path::_set` (`LocatorAPI_defs.cpp`); `8c21404f6` |
-| X16 | Null derefs: script file list `Size()`, `__game_time` with no level, uninitialised `CUIMap::hoveredMap` | `fs_registrator_script.cpp`, `xr_time.cpp`, `ui/UIMap.h`; `0c1fcdb4f`, `8385f8992`, `fee04c037` |
-| X17 | Optick builds registered a scope per pool task (Optick UAF); empty in shipping builds | `PROF_WORKER_THREAD` (`profiler.h`); `b69d32dcd` |
+| X16 | Null derefs: `__game_time` with no level, uninitialised `CUIMap::hoveredMap` | `xr_time.cpp`, `ui/UIMap.h`; `8385f8992`, `fee04c037` |
+| X17 | Upstream removed `PROF_WORKER_THREAD` but still calls it from six files; it is defined as `xrProfiler::RegisterWorker()` in Optick builds and empty otherwise | `profiler.h`; merge of 2026.11.27 |
 | X18 | A negative `DamageStaggerTimeFactor` wrapped to a huge lock time | `CBaseMonster::HitEntity` → `CActor::lock_accel_from_monster_hit` (`base_monster_feel.cpp`); `0fbaa748c` |
 | X19 | Mass set on an active body never reached ODE | `CPHElement::setMass` (`PHElement.cpp`); `4b1c6f38a` (medium confidence) |
 | X20 | `start` accepted while a quit was queued | `start` command (`xr_ioc_cmd.cpp`); `bf3e15315` |
 | X21 | `clear()` logged a Lua error per pending key despite `no_warning` | `CClientSpawnManager::remove` (`client_spawn_manager.cpp`); `5857c05f8` |
 | X22 | hud_adjust zoom and scope suppression applied to every rebuilt weapon, not the one in hand (3DSS) | `CWeapon::HudAdjustTargetsThis` (`Weapon.cpp`); `4527af13b` |
-| X23 | Windowed `rsAlwaysActive` load ended in a pause nothing released | `CRenderDevice::End` (`device.cpp`); `9bd968234` |
 | X24 | Map locations updated twice a frame when the save dialog double-pushed its delegate | `CMapManager::Update` (`map_manager.cpp`); `5592e77ac` |
-| X25 | Hit-redirect fields uninitialised; the bias setter reset them | `CEnemyManager` ctor, `set_visible_enemy_bias` (`enemy_manager.cpp`); `8f0b48544` |
 | X26 | A click elsewhere left an edit box uncommitted | `CDialogHolder::IR_UIOnKeyboardPress` (`UIDialogHolder.cpp`); `dcacad3ac` (medium confidence) |
 | X27 | A dead actor's sight turned a poltergeist into a crow | `CPoltergeist::UpdateCL` (`poltergeist.cpp`); `53c875c4c` (medium confidence) |
 | X28 | An NPC-held flare or flashlight could attach to the player HUD | `CFlare::OnStateSwitch` (`flare.cpp`), `CFlashlight::OnStateSwitch`; `5e2d602e5` (low confidence) |

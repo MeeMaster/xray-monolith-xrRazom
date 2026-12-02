@@ -53,10 +53,11 @@ join.** `CRenderDevice::on_idle` (`device.cpp`) runs a frame in this order:
    2. the deferred scheduler (`Sheduler.UpdateDeferred` and `UpdateFinalize`; skipped while paused),
       that is every normal-queue object's `shedule_Scale` and `shedule_Update`, and the Lua they call;
    3. every `Device.seqParallel` callback;
-   4. the start of the Lua GC task;
-   5. `seqFrameMT`: the physics step, `CLevel::net_Update` (`NET_processor`) and the sound processor.
+   4. `seqFrameMT`: the physics step, `CLevel::net_Update` (`NET_processor`) and the sound processor;
+   5. the start of the Lua GC task, on another pool thread.
 
-   The GC task therefore overlaps `seqFrameMT`.
+   The GC task starts after `seqFrameMT`, since physics contact callbacks there can enter Lua (upstream
+   since 2026.11.27; it used to start before and overlap it).
 7. Main thread, at the same time: `seqRender` and Present.
 8. `secondary_tasks.wait()` joins every worker before the next frame starts.
 
@@ -118,8 +119,9 @@ The real-time queue ticks every frame. Its members register with `Register(obj, 
 other `CObject` are in the deferred queue, so their `shedule_Update` and the Lua it calls run on the
 worker. One chain that does: `CAI_Stalker::shedule_Update` / `CAI_Trader::shedule_Update` →
 `CInventory::Update` (`Inventory.cpp`) → `_G.CActor_OnChangedSlot` → the `actor_on_changed_slot` callback
-(repo-root `callbacks_gameobject.script`). Despite the names it fires for every inventory owner; the
-actor's own call comes from `CActor::UpdateCL`, on the main thread.
+(repo-root `callbacks_gameobject.script`). Since 2026.11.27 it fires only for an owner of class
+`CActor`, so no longer for NPCs but still for every peer avatar; the actor's own call comes from
+`CActor::UpdateCL`, on the main thread.
 
 **Vanilla: the deferred queue runs one bounded batch per frame.** `CSheduler::ProcessStep` takes due
 items off the heap under `ItemsLock`, up to `scheduler_batch_size` (256). It runs them outside the lock
@@ -243,7 +245,7 @@ the `bridge/` headers that a worker can reach.
 `CLevel::net_Update`, on `seqFrameMT`, reaches no xrRazom hook in Anomaly's single-player game type:
 `SendUpdatesToAll` returns at once, and no `net_Export` or `UPDATE_Read` has xrRazom code. `CLevel::ClientSend`
 exports every `net_Relevant()` object, mirrors and avatars included, so a hook added there or in any
-object's `net_Export`, `net_Relevant` or `UPDATE_Read` would run beside the Lua GC task.
+object's `net_Export`, `net_Relevant` or `UPDATE_Read` would run on `GameThread` during the render.
 
 **xrRazom: Lua is entered from `GameThread` too.** `xrr_on_alife_npc_online` writes the creature's row
 with `Spawn_Write`, whose `STATE_Write` is Lua for script-derived server classes, and bakes each offline
@@ -265,7 +267,7 @@ therefore under the worker rules.
 - A hook on a worker may read session state and registries, and it may send. If main-thread code
   iterates a container the hook writes (the frame polls, the host broadcasts), that container must be
   a queue the main thread drains, or be locked.
-- Nothing on `seqRender`, `seqFrameMT` or the bones thread may enter Lua: the Lua GC task overlaps them.
+- Nothing on `seqRender` or the bones thread may enter Lua: the Lua GC task overlaps them.
 - Add no function-static scratch to a send path. `XrrNetManager::ready_conns` already returns one
   static vector to both main-thread and `GameThread` senders; that is safe only because the two never
   send at the same time.

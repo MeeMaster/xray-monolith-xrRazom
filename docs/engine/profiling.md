@@ -16,7 +16,7 @@ build. Each fact names the file and function it describes, so you can re-check i
 
 - [The frame profiler](#the-frame-profiler) — `rs_stats`, what it measures, why its timers read 0,
   extending it.
-- [Optick threads in ProfiledDX11](#optick-threads-in-profileddx11) — why a pool thread registers
+- [Optick threads in ProfiledDX11](#optick-threads-in-profileddx11) — a pool thread registers
   once for its life, not per task.
 
 ## The frame profiler
@@ -58,27 +58,15 @@ time from `Device.dwTimeDelta`, not `fTimeDelta`, which is smoothed and hides sp
 **Vanilla: the `PROF_*` macros (`src/xrCore/profiler.h`) reach Optick only where `XRCORE_PROFILER` is
 defined.** That is `ProfiledDX11`, and the engine projects of `VerifiedDX11` (`xrRazom.vcxproj` defines it in
 `ProfiledDX11` alone); elsewhere they compile to nothing. `engine.sln` builds xrPhysics as plain Release in
-`ProfiledDX11`, so a capture has no zones from inside it. `PROF_THREAD` is a scoped
-`Optick::ThreadScope`: it registers the thread and unregisters it when the scope ends.
+`ProfiledDX11`, so a capture has no zones from inside it.
 
-**MT upstream registered task bodies per task**: `{ PROF_THREAD("X-Ray PPL Thread") }` in eight PPL
-tasks, a scope that ends at once, and `PROF_THREAD("Secondary Task 1/1.1/2/3")` in the four
-`EngineThreading.cpp` task functions, which `Device.secondary_tasks` runs on pool threads. In Optick 1.4
-(`optick_core.cpp`) a per-task scope breaks a capture:
-1. During a capture `Core::UnRegisterThread` only marks the record dead (`isAlive = false`). The
-   thread's `Core::storage` still points at it, and `Event::Start` checks nothing but that pointer, so
-   the thread keeps appending events.
-2. On stop, `ThreadEntry::Activate(OFF)` skips dead records, so those pointers survive. `DumpFrames`
-   then serializes buffers the workers are still appending to, with no lock between them.
-3. `CleanupThreadsAndFibers` frees the dead records after the dump; the next event on that worker
-   writes into freed memory.
-
-Observed on `develop-mt`: one capture arrived intact, then 13 s later the game crashed in
-`Optick::Event::Start` under `PreRenderThread`, on a freed "Secondary Task" record.
-
-**xrRazom: a task body calls `PROF_WORKER_THREAD()`** (`xr_prof_worker_thread` in `xrCore.cpp`): one
-`static thread_local` scope named "X-Ray Worker Thread", so each pool thread has one live record,
-unregistered at thread exit. It skips the main thread, recorded at `xrCore::_initialize`, because a
-`task_group::wait()` there can run a task inline. One pool thread runs every kind of task, so the task's
-name is a `PROF_EVENT` on the timeline, not a thread name. `PROF_THREAD` stays for a thread whose whole
-body is the scope (`thread_spawn` in `_math.cpp`, the logger).
+**A thread is registered once, for its life** (`xrProfiler::RegisterThread` in `profiler.h`, upstream
+since 2026.11.27). `PROF_THREAD(name)` names the calling thread unless it already has a name, and the
+thread-local record unregisters it at thread exit; a repeated name gets a number. `RegisterWorker`
+names a pool thread "PPL Worker N"; the `_thread_types.h` task wrappers call it, and so does
+`PROF_WORKER_THREAD()`, which upstream removed but six of its files still call (X17 in
+[upstream-divergence.md](upstream-divergence.md)). The four `EngineThreading.cpp` task functions call
+`PROF_THREAD("Secondary Task N")`, which names a pool thread only if nothing named it first; the task
+itself shows as a `PROF_EVENT`. A per-task `Optick::ThreadScope`, which upstream used before, frees
+the thread's record during a capture while the thread still writes to it (Optick 1.4,
+`Core::UnRegisterThread` / `CleanupThreadsAndFibers`), and crashed `Optick::Event::Start`.

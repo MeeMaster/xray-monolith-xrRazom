@@ -30,7 +30,7 @@ release's doc and in `known_defects.md`; what to do with them is the user's call
 
 2026.7.6 → 9.12 ran as seven batches on one branch, `upstream/modded-exes-2026.9.12` (B6 paired
 8.16 with 8.17, whose `b07fff623` reverts 8.16's slaxml change), docs `01`–`07`. 2026.10.11 followed
-as one merge, doc `08`. `git bisect --first-parent` walks the merge commits if a regression needs
+as one merge, doc `08`. 2026.11.9 → 11.27 (five releases) is one merge recorded as 11.27, doc `09`. `git bisect --first-parent` walks the merge commits if a regression needs
 locating.
 
 ## 3. Mechanics per merge
@@ -51,7 +51,9 @@ git merge-base --is-ancestor <tag> HEAD && git merge-base --is-ancestor <MT targ
 git switch develop-mt && git merge --ff-only upstream/modded-exes-<release>
 ```
 
-Both ancestry checks must pass: that is the literal meaning of "based on".
+Both ancestry checks must pass: that is the literal meaning of "based on". From 2026.11.27 upstream
+releases from `dev-mt`, and the tag can sit a README-only commit past the MT head; then the MT target
+alone is checked, and the release doc names the tag's extra commit.
 
 ## 4. Conflicts — standing resolutions
 
@@ -69,6 +71,9 @@ then carries upstream's changelog for the release doc.
   `if (pA != Actor()) return;`, and the jump / fall test lives in `CPseudoGigant::actor_dodges_stomp`,
   shared with the peer's no-mirror fallback in `xrr_apply_monster_ability_effect`
   (`net/xrr_rpc_monster_ability.cpp`) ([`02_2026.7.13.md`](02_2026.7.13.md)).
+- `CModelPool` (`Layers/xrRender/ModelPool.{cpp,h}`): ours whole, plus upstream's additions that
+  do not lock. Upstream's own `PoolLock` (2026.11.27) takes its two locks in opposite orders in
+  `Discard` and `Instance_Register` ([`09_2026.11.27.md`](09_2026.11.27.md)).
 - `SPAWN_VERSION` (`xrServerEntities/xrServer_Objects.h`): upstream's value, unchanged. The
   modular-scope byte is a trailing field of `CSE_ALifeItemWeapon::STATE_Write`, read whenever bytes
   remain (row S1 of [upstream-divergence.md](../../engine/upstream-divergence.md#formats)); keep it
@@ -128,7 +133,7 @@ then carries upstream's changelog for the release doc.
     regression never crashes, and a peer standing near the host never shows it.
 15. Write `NN_<release>.md` (§6) before the next merge starts.
 
-**Vanilla fixes we carry that upstream MT lacks** (checked against `871e24912`, 2026.10.11; † = not
+**Vanilla fixes we carry that upstream MT lacks** (checked against `707ca7680`, 2026.11.27; † = not
 run in-game):
 
 | Fix | Function (file) | Commit |
@@ -138,20 +143,16 @@ run in-game):
 | Event pack flushed before 16 KB on a parent destroy | `append_packed` (`xrServer_process_event_destroy.cpp`) | `17577c849` |
 | A mis-framed event pack is rejected | `NET_Event::import` (`xrGame/NET_Queue.h`) | `17577c849` |
 | A dialog unregisters from the main-menu holder too | `CUIDialogWnd::~CUIDialogWnd`, `CDialogHolder` (`ui/UIDialogWnd.cpp`, `UIDialogHolder.cpp`) | `bae7a52a3` |
-| Detach releases keyboard capture | `CUIWindow::DetachChild` (`ui/UIWindow.cpp`) | `1b081e0fe` |
 | Gamma ramp on another adapter's monitor | `GetContainingOutput` failure path (`Layers/xrRender/xr_effgamma.cpp`) | `f4f1c5d87` |
-| `Size()` of a missing folder's list | `FS_file_list::Size` (`fs_registrator_script.cpp`) | `0c1fcdb4f` |
 | Sequencer forward target resolved live † (no MT run recorded) | `CUISequencer` (`ui/UIGameTutorial.cpp`), `CInput::ReceiverBelow` (`xrEngine/Xr_input.cpp`) | `059b4ab01` |
 | Edit box commits on an outside click | `CDialogHolder` mouse path, `CUIWindow::GetKeyboardFocus` | `dcacad3ac` |
-| Load-end pause with always-active | `xrEngine/device.cpp` | `9bd968234` |
 | `start` refused while a quit is queued † | `CCC_Start` (`xrEngine/xr_ioc_cmd.cpp`) | `bf3e15315` |
-| Hit-redirect fields initialised | `CEnemyManager::CEnemyManager` (`enemy_manager.cpp`) | `8f0b48544` |
 | Modular scope index persisted | `CSE_ALifeItemWeapon::STATE_Read` / `STATE_Write`, `CWeapon::net_Spawn` | `af1ec8f78` |
 | Script no-file cache as a set | `CScriptEngine` (`xrServerEntities/script_engine.*`) | `b99d05f98` |
 | No `#include "../actor.cpp"` | `ui/UIMotionIcon.cpp` | `8f0b48544` |
 | Negative stagger factor clamped | `CActor::lock_accel_from_monster_hit` (`Actor.h`) | `0fbaa748c` |
 | Best-item cache cleared on drop | `ai_stalker_fire.cpp` | `46937320f` |
-| Null guards | `CWeapon::UpdateXForm` (`9a008ec94`), `Torch.cpp` detach (`26d061aac`), `ai_trader.cpp` (`97f29d5c8`), `xr_time.cpp` (`8385f8992`), `map_location.cpp` (`fefa0a6e8`), poltergeist `Actor()` checks (`53c875c4c`), `client_spawn_manager.cpp` `no_warning` (`5857c05f8`) | as listed |
+| Null guards | `CWeapon::UpdateXForm` (`9a008ec94`), `Torch.cpp` detach (`26d061aac`), `xr_time.cpp` (`8385f8992`), `map_location.cpp` (`fefa0a6e8`), poltergeist `Actor()` checks (`53c875c4c`), `client_spawn_manager.cpp` `no_warning` (`5857c05f8`) | as listed |
 
 ## 6. Release document template — `NN_<release>.md`
 

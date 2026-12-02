@@ -63,12 +63,12 @@ name elsewhere (`OnKeyboard`'s Q key calls `self:OnMessageQuitWin()`). When you 
 `CUIScriptWnd` class, re-register, per instance, each patched method that the base's `InitCallBacks`
 registers.
 
-**Vanilla, fixed here: detaching a child that holds keyboard capture released only the mouse.**
-`CUIWindow::SetKeyboardCapture` sets the capturer on every ancestor up to the dialog. Vanilla
-`CUIWindow::DetachChild` released the mouse capture but not the keyboard one, so destroying a focused
-edit box left every ancestor pointing at freed memory, and the next key event crashed. It is reachable
-in plain Anomaly: type into an options input box, then click another options tab (`Reset_opt` clears
-the scroll list). `DetachChild` (`ui/UIWindow.cpp`) now also releases the keyboard capture.
+**Vanilla, fixed upstream in 2026.11.27: detaching a child that holds keyboard capture released only
+the mouse.** `CUIWindow::SetKeyboardCapture` sets the capturer on every ancestor up to the dialog.
+Before the fix, destroying a focused edit box left every ancestor pointing at freed memory, and the
+next key event crashed (type into an options input box, then click another options tab).
+`CUIWindow::DetachChild` (`ui/UIWindow.cpp`) now calls `ReleaseKeyboardCaptureFrom`, which clears the
+capturer up the ancestor chain.
 
 **Vanilla, fixed here: a click a button consumes never reached the focused edit box.**
 `CDialogHolder::IR_UIOnKeyboardPress` (`UIDialogHolder.cpp`) dispatches a mouse click as a mouse action
