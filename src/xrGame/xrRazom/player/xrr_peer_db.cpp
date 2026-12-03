@@ -4,6 +4,7 @@
 #include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_peer_mdata.h"
 #include "../sync/xrr_possession.h"
+#include "../sync/xrr_item_se_data.h"
 #include "../core/xrr_item_wire.h"
 #include "../ai/xrr_ai_flags.h"
 #include "inventory_space.h"
@@ -199,6 +200,10 @@ void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
     if (xrr_section_is_untracked(item.section.c_str())) return;
     PeerInventoryItem stored = item;
     stored.peer_item_id = peer_item_id;
+    // A respawn's ADDs go out before the peer's m_data prime.
+    const auto prior = pd->inventory.find(peer_item_id);
+    if (prior != pd->inventory.end() && prior->second.section == item.section)
+        xrr_se_blob_keep_mdata(stored.se_data_blob, prior->second.se_data_blob);
     pd->inventory[peer_item_id] = std::move(stored);
 }
 
@@ -224,14 +229,21 @@ void XrrPeerDb::on_item_mutate(pcstr nickname, u32 peer_item_id,
     if (field_mask & INV_F_GL_GRENADES)    dst.gl_grenades    = diff.gl_grenades;
     if (field_mask & INV_F_ADDON_STATE)
     {
-        dst.addon_state = diff.addon_state;
-        dst.scope_index = diff.scope_index;
+        dst.addon_state   = diff.addon_state;
+        dst.scope_index   = diff.scope_index;
+        dst.scope_section = diff.scope_section;
     }
     if (field_mask & INV_F_SLOT)           dst.slot           = diff.slot;
     if (field_mask & INV_F_PLACE)          dst.place          = diff.place;
     if (field_mask & INV_F_REMAINING_USES) dst.remaining_uses = diff.remaining_uses;
     if (field_mask & INV_F_UPGRADES)       dst.upgrades       = diff.upgrades;
-    if (field_mask & INV_F_SE_DATA)        dst.se_data_blob   = diff.se_data_blob;
+    // An empty field states nothing; a clear arrives as a blob with the m_data pair.
+    if ((field_mask & INV_F_SE_DATA) && !diff.se_data_blob.empty())
+    {
+        xr_vector<u8> blob = diff.se_data_blob;
+        xrr_se_blob_keep_mdata(blob, dst.se_data_blob);
+        dst.se_data_blob = std::move(blob);
+    }
 }
 
 void XrrPeerDb::clear()
@@ -247,7 +259,7 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // Fields since v12 are appended to the per-peer record, so an older record reads
 // as a prefix. Exceptions: v14 replaced v12's single mdata blob with a per-key
 // map; v16 dropped the torch section; v18 moved the fire and GL mode into the items.
-static const u32 XRR_PEERS_VERSION        = 19;
+static const u32 XRR_PEERS_VERSION        = 20;
 static const u32 XRR_PEERS_VERSION_MIN    = 12;   // v1.3
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 // A trailer after the records, not a version bump: every loader stops after `count` records,
@@ -351,6 +363,7 @@ void XrrPeerDb::save(pcstr save_name, u16 host_car, u8 host_seat) const
             file->w_u8(item.scope_index);   // v15
             file->w_u8(item.fire_mode);     // v18
             file->w_u8(item.gl_mode);
+            file->w_stringZ(item.scope_section.c_str());   // v20
         }
 
         file->w_s32(pd.reputation);
@@ -578,6 +591,9 @@ void XrrPeerDb::load(pcstr save_name)
                 item.fire_mode = file->r_u8();
                 item.gl_mode   = file->r_u8();
             }
+            // Older records have no section, so their index stands.
+            if (version >= 20)
+                file->r_stringZ(item.scope_section);
             // Filtered only after the full read: records carry no length prefix.
             if (xrr_section_is_untracked(item.section.c_str()))
             {
