@@ -184,9 +184,11 @@ replaces a running trial (`cancel_join_trial`), at the menu too. Behind the solo
 the level out of `seqFrame`, the menu's pump reads the Steam join and services the trial †. An existing
 session's moves never join: the fresh rejoin and the DETACH rebuild keep the link, and the auto-rejoin
 and the test runner's reconnect run at the menu. `tests/join_trial_keeps_world.lua` † drives a trial
-whose connect fails, with nothing listening at the address. The in-game ESC menu offers no Connect
-(`modxml_xrr_main_menu.script` adds it to the main-menu lists only), so a trial starts from the Steam
-overlay, or from `Connect` in the console or a script.
+whose connect fails, with nothing listening at the address. A trial starts from the Steam overlay,
+from `Connect` in a script, or from the solo ESC menu's Connect †: `modxml_xrr_main_menu.script` adds
+the button to `menu_main_single` as well as the main-menu lists, and `xrr_menu.script`'s `OnMsgYes`,
+with a level present, closes the menu after `Connect` instead of reading `IsConnected()` as a bad
+address. The dead actor's menu (`menu_main_single_dead`) offers none.
 
 **A world started under a peer session ends it.** The connecting box takes the menu's mouse and keys
 (`CDialogHolder::IR_UIOnKeyboardPress` serves only the top dialog), but not the console
@@ -1319,10 +1321,11 @@ in the ruck: `Take` auto-slots an item, and the restore's un-slot step undoes th
 - **The menu's network pump is C++** (`CMainMenu::OnFrame` → `xrr_menu_tick`), not a Lua `Update` wrap:
   a Lua wrap stops whenever a sub-dialog hides the menu. The polls stay in Lua because they drive
   Lua-owned message boxes.
-- **No connect button in the in-game menu lists;** connecting is a main-menu action. A join from a
-  loaded world is refused, not handled by disconnecting the world first: that would discard unsaved
-  progress, and a world joined in place becomes half a peer world (saves and level changers forwarded
-  to the host, and a cross-level `LOAD_LEVEL` that builds the peer's world from the solo autosave).
+- **A join from a loaded world is a trial, never a join in place,** and never a disconnect before the
+  host has answered. Disconnecting first would discard the world on a failed join, and a world joined
+  in place becomes half a peer world (saves and level changers forwarded to the host, and a
+  cross-level `LOAD_LEVEL` that builds the peer's world from the solo autosave). The solo ESC menu's
+  Connect therefore only starts a trial and returns to the world.
 
 **Join**
 - **The peer never waits at the main menu, only on the loading screen.** A menu wait looks broken, and
