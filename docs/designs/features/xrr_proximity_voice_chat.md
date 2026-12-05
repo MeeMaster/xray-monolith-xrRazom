@@ -1,521 +1,741 @@
-# Proximity voice chat
+# Voice chat: proximity, radio, interference
 
-**Status: design of record, not started.** Grounded on `develop` @ 500ea9e40 (2026-09-19).
-Three stages, each shipped and tested in-game on its own; a fourth item (NPCs hear players)
-is sketched only far enough to show the first three don't block it.
+**Status: proposed, not started.** Revised 2026-12-05 against `develop-mt` and corrected after
+an adversarial review of the same date. Nothing here has run in-game, so every behavioural
+claim about the finished feature is †. Engine facts were read from source.
 
-1. Proximity voice, push-to-talk: mic → Opus → GNS → decode → jitter buffer → positional
-   playback at the speaker's body, distance falloff, geometry occlusion, PTT bind, settings,
-   per-player mute.
-2. Mouth movement: a talking body plays the head track NPCs use when they speak.
-3. Noise suppression and open mic (voice activity detection).
+What the finished feature includes:
 
-## 0. Premises the code corrected
+- proximity voice heard from the speaker's avatar, with the avatar's mouth moving;
+- a talking icon on each player's party-panel slot and nameplate, and the local mic state;
+- push-to-talk or open mic, a mic mute toggle, device, volume and range settings, per-player mute;
+- noise suppression;
+- a radio path: a voice too quiet to hear directly is heard as a radio transmission;
+- radio interference: static and dropouts in a radiation field, near electric anomalies and
+  during an emission.
 
-The design prompt carried four assumptions the tree disagrees with. The design below is built on
-what the code does.
+Six stages, each built and tested in-game on its own (§10). Host NPCs hearing players is
+sketched in §9 only far enough to show the stages do not block it.
 
-- **There is one binary, and one OpenAL.** `xrSound`, `xrGame`, `xrRazom` and `OpenAL-new` are
-  all `StaticLibrary` projects (`xrSound.vcxproj:32`, `xrGame.vcxproj:32`,
-  `xrRazom/xrRazom.vcxproj:32`, `OpenAL-new.vcxproj:33`); the only `Application` is `xrEngine`
-  (`xrEngine.vcxproj:88`), which links `OpenAL32.lib` (`xrEngine.vcxproj:318`) once, for the
-  whole image. A voice module in `xrRazom` calling `al*`/`alc*` directly does **not** get a
-  second copy of the library: it calls the same OpenAL-soft, in the same device and context
-  `xrSound` opened. The "second copy" premise was false, so option (b) (own device + context)
-  has no reason to exist and option (a) (an xrSound interface) can shrink to one counter. The
-  `soft_oal.dll` in the install `bin` is a base-Anomaly leftover the build never references.
-- **The unreliable path is already its own stream.** Per `docs/designs/architecture/xrr_gns_lane_separation.md`
-  §2, unreliable messages ride a second, unordered stream independent of the reliable FIFO.
-  Voice shares only bandwidth and the 4 MB send buffer (`xrr_net_sockets.cpp:11`) with
-  `ALIFE_NPC_STATE_BULK`; there is no head-of-line to separate. Lanes stay unbuilt (§6 of that
-  doc).
-- **Capture enumeration does not exist.** `ALDeviceList` enumerates render devices only
-  (`OpenALDeviceList.cpp:107-115`, `ALC_ALL_DEVICES_SPECIFIER`); nothing in the tree calls
-  `alcCaptureOpenDevice` or reads `ALC_CAPTURE_DEVICE_SPECIFIER` (grep of `src/` outside
-  `3rd party`). The vendored OpenAL-soft is 1.23.1 (`OpenAL-new/version.h:2`) with WASAPI,
-  DirectSound and WinMM backends compiled in (`OpenAL-new/config.h:47,50,53`), so capture is
-  available; the enumeration is ours to write.
-- **`CActor::IR_OnKeyboardPress` is the wrong home for a hold-to-talk bind.** The press path
-  returns before its switch while an NPC dialog is open (`ActorInput.cpp:50`, `IsTalking()`),
-  and the release path runs its switch only while `g_Alive()` (`ActorInput.cpp:323`), so a
-  player who dies, or opens a dialog, while holding the key would never deliver the release
-  and would stay transmitting. The tag and chat binds live there (`ActorInput.cpp:181-190`)
-  because they are single-shot toggles; PTT needs both edges and a safety net (§3.5).
+## 1. Facts the design stands on
 
-## 1. Decisions
+**Sound**
+
+- One image, one OpenAL. `xrSound`, `xrGame`, `xrRazom` and `OpenAL-new` are `StaticLibrary`
+  projects linked into `xrEngine`; the vendored OpenAL-soft is 1.23.1 with the WASAPI,
+  DirectSound and WinMM backends, so capture and its resampling are compiled in. Nothing in the
+  tree calls `alcCaptureOpenDevice`, and `ALDeviceList::Enumerate` lists render devices only.
+- `xrRazom.vcxproj` has no OpenAL include directory and no `AL_LIBTYPE_STATIC`; without the
+  define `al.h` declares the functions `dllimport`. Both go into xrRazom's own project.
+- **The engine takes every AL source.** `CSoundRender_CoreA::_initialize` creates targets until
+  it reaches `psSoundTargets` (`snd_targets`, default 1024) or `alGenSources` fails, and
+  `switch_device` re-creates the same count in the new context. A foreign `alGenSources` fails
+  unless sources are reserved.
+- The sound update is not on the main tick. `_SoundProcessor::OnFrame` is registered on
+  `seqFrameMT`, which `XRay::Engine::GameThread` processes; `CRenderDevice::on_idle` launches
+  that task after `FrameMove` and joins it before the frame ends
+  ([threads-timing.md](../../engine/threads-timing.md)). `xrr_tick` runs from `CLevel::OnFrame`,
+  inside `FrameMove`. So `al*` calls on the voice module's own sources never overlap the emitter
+  update or `get_occlusion`'s other callers. xrSound has no lock; OpenAL-soft serialises `al*`
+  per context, and the context is process-global.
+- `CSoundRender_CoreA::switch_device` creates the new context, makes it current and destroys the
+  old one, which invalidates every AL name a foreign owner holds. Two triggers: the pending
+  flags the WASAPI notification client raises, acted on in `CSoundRender_Core::update`, and the
+  `snd_device` console command (`CCC_soundDevice::Execute`). `snd_restart` does not touch the
+  context. No generation counter or callback exists.
+- EFX is initialised (`_initialize`, `LoadEffect`: one EAX reverb on one aux slot); contexts get
+  the default two sends per source. `slot` keeps a stale name when EFX init fails in a new
+  context. No filter is created anywhere and emitters apply no low-pass for occlusion.
+- Emitter gain has two attenuation stages. `CSoundRender_Emitter::update_culling` computes a
+  linear `(max − dist) / (max − min)`, × `psSoundVEffects × psSoundVFactor`, × the lerped
+  `get_occlusion`, × fade. On top of that, xrSound never calls `alDistanceModel`, so OpenAL's
+  default inverse-clamped model applies with the parameters
+  `CSoundRender_TargetA::fill_parameters` sets (`AL_REFERENCE_DISTANCE`, `AL_MAX_DISTANCE`,
+  `AL_ROLLOFF_FACTOR = psSoundRolloff`). The audible level is the product of both.
+- `CSoundRender_Core::get_occlusion` is close to binary: any hit on the level's collision
+  geometry returns the one constant `psSoundOcclusionScale`; graded material factors come only
+  from a level's sound-occlusion model where it has one. The ray end is jittered within the
+  given radius, so the value flips near openings; emitters smooth it with `volume_lerp`.
+- A target that underruns is stopped by OpenAL and the engine re-plays it
+  (`CSoundRender_TargetA::update`). `alSourcePlay` on a playing source restarts its queue.
+- xrSound plays `.ogg` sources only; `CSound_stream_interface` is empty. There is no supported
+  way to feed it PCM.
+
+**Network**
+
+- A table row is `XRR_MSG(name, jf, dir, reach, scope, short_name)` (`net/xrr_msg_table.h`).
+  Reliability is the call site's choice; lanes do not exist. `reach` `NONE` is for a type the
+  host never fans out ([code_architecture.md](../../guides/code_architecture.md), "Adding a
+  message"). A new row changes the HELLO message-table fingerprint, so a build without it is
+  refused at the handshake; no protocol bump. A payload change does not move the fingerprint.
+- Unreliable sends (`net/xrr_send.h`): `xrr_send_unreliable(XrrPeer&, …)` to the host;
+  `xrr_send_to_conn_unreliable(conn, type, payload)` builds a new packet from a payload;
+  `xrr_relay_unreliable` forwards a received packet as it is, with `link().send_raw`, to
+  everyone but the originator. No relay in the tree filters per listener, and out-stats are
+  keyed by type, not by connection.
+- `XrrNetManager::service_session` pulls inbound messages every frame, but
+  `XrrRpcDispatcher::dispatch_pending` runs only while the world is live, so a backlog
+  accumulates across a save hitch or a load and is dispatched in one frame. `PLAYER_STATE`
+  (coalesced) and `JOIN_PRE_COMPLETE` are dispatched ahead of the time budget; everything else
+  can be deferred. Each queued message carries its receive time (`XrrRawMessage::recv_ms`).
+- `add_send_opts` (`net/xrr_net_sockets.cpp`) sets a 16 MB send buffer and a 256 KiB/s–4 MiB/s
+  send rate. An unreliable message that fragments is lost whole if one fragment drops;
+  `XRR_BULK_CHUNK_BYTES` (1100) is the one-packet size the AI stream keeps to.
+- The frame polls run only while the world is live, and not at all during a level load. A live
+  co-op session does not pause on alt-tab.
+- Every player is on the host's level ([session_lifecycle.md](../../guides/session_lifecycle.md),
+  "Moving the party"). A joining peer sits behind a load screen while the others play.
+- The lobby is the host plus up to four peers (`xrr_max_players` 1..4). A netid is stable
+  across a rejoin.
+- `peer_nickname` is filled on the host only. A peer learns a nick from the avatar's
+  `CInventoryOwner::Name()`. On a peer the host's avatar is keyed by the host's own wire id,
+  not 0 (`xrr_proxy_host_avatar_host_id`).
+- Per-module leave hooks run from `XrrNetManager::release_player_dummy`
+  (`xrr_wounded_on_peer_left` and others).
+- `XrrMcmSync::overlay_number` returns 0 for a path that was never pushed. `xrr_wounded.cpp`
+  reads a session rule safely: the host reads its own variable, a peer reads the overlay only
+  once it has arrived.
+
+**Input and UI**
+
+- `CActor::IR_OnKeyboardPress` returns early while `IsTalking()`, and
+  `CActor::IR_OnKeyboardRelease` runs its switch only while alive. `CLevel::IR_OnKeyboardPress`
+  / `IR_OnKeyboardRelease` see every key first, before the `level_input` script functors and
+  the UI receivers, the chat edit box among them.
+- `CInput::iGetAsyncKeyState` gives the physical key state per tick; `get_action_dik(action)`
+  returns the primary binding only, and takes an index for the secondary. Opening the console
+  releases every held key through `IR_OnDeactivate`.
+- The two existing binds, tag and chat, are listed in a solo game's controls too, and are
+  recorded as an accepted divergence (row E11 of
+  [upstream-divergence.md](../../engine/upstream-divergence.md)).
+- The party panel (`xrr_peer_hud.script`, `UIPeerList`) has one slot per remote player whose
+  avatar exists: portrait, name, health. Its window is an `XrrTickWnd`, a C++ `CUIWindow` whose
+  children update in C++ every frame and which calls Lua every 500 ms. `Repaint` fills slots in
+  order of the players shown, peer indices shift when a player leaves, and it returns early
+  with `xrr_show_players_hp` off. On the host the panel exists only once a peer's avatar has
+  spawned (`refresh_party`).
+- Nameplates (`xrr_render_nameplates`) draw in the render slot for an on-screen, living avatar.
+  Render-slot code must not enter Lua.
+- No chat command exists; `ChatBox:Send` hands the raw text to `xrr_chat_send`. A nick may
+  contain spaces.
+- "Dead" for a mod-safe test is `AlreadyDie()`, not `g_Alive()`: a mod writing absolute health
+  can leave a downed player below zero for a tick (`owner_grants_rescue`, `xrr_wounded.cpp`).
+
+**Mouth**
+
+- `head_names` holds `head_idle_0` and `head_talk_0` only. NPCs pick the talk clip in
+  `CStalkerAnimationManager::assign_head_animation`. `CActor::g_SetAnimation` resolves
+  `head_idle_0` once per visual, falls back to it when nothing chose a head motion, and plays
+  the head part on its own cycle; a full-body motion overrides all three parts. An avatar's
+  `g_SetAnimation` runs from `shedule_Update`, which can be on the `GameThread` task. An outfit
+  change calls `ChangeVisual`, and `CActor::OnChangeVisual` rebuilds the motion ids. Whether
+  `head_talk_0` resolves on the hero skeleton is †.
+
+**Environment**
+
+- `CCustomZone::Power(dist, radius)` is the zone's hit power at a distance, zero outside its
+  effective radius; base radiation fields have `max_start_power` 0.011–0.061
+  (`zone_field_radioactive.ltx`). `CActorCondition::GetInjuriousMaterialDamage()` is the
+  radioactive-ground term and `GetZoneMaxPower(infl_rad)` the scale the HUD divides it by.
+- The HUD's own value (`CUIHudStatesWnd::get_zone_cur_power`) is the maximum of the scaled
+  ground term and the unscaled zone power, two scales in one number, and for electric zones it
+  is zero until the player is inside the anomaly. It is not used.
+- `Level().hud_zones_list` is a `Feel::Touch` list owned by `CLevel`; such a list asserts
+  without a level and cannot be held across levels.
+- Zones are online on peers and tick there
+  ([world_sync_objects.md](../../guides/world_sync_objects.md), "Anomaly zones").
+- The "electronics aura" near electric anomalies is not base game or engine: it is the GAMMA
+  Dynamic Anomalies Overhaul's script global `pda_glitch_value`.
+- Emission and psi-storm state is Lua; the host sends `EMISSION` on the start and end edges,
+  and the message carries both (`core/xrr_emission_wire.h`).
+
+## 2. Decisions
 
 | Area | Decision | Reason |
 |---|---|---|
-| OpenAL ownership (A) | **(c)** The voice module in `xrRazom` uses the `xrSound` device/context directly; the one engine-side addition is a *device generation* counter on the sound core, bumped wherever the context is recreated, so voice sources are rebuilt after a hot-swap. | One process image, one OpenAL (§0). `set_master_volume` already calls `alListenerf` from the main thread (`device.cpp:117,133`, `xrr_net_manager.cpp:490,508`) against the global current context; voice sources are ordinary AL sources under the same listener, so master volume applies by construction and effects volume is a multiplier we read (`Sound.h:34-35`). |
-| Threading (B) | **No new thread.** Capture drain, encode, send, decode and AL buffer feed all run on the main tick inside `XrrNetManager::update` → `run_host_frame_polls` / `run_peer_frame_polls` (`net/xrr_net_manager.cpp`). OpenAL-soft's own capture and mixer threads provide the real-time edges; ours only has to keep queues deep enough for one slow frame. | The sound thread runs in lockstep *during render* (`device.cpp:502-560`) and is idle throughout `FrameMove`, so main-tick `al*` calls never race `switch_device` (`SoundRender_CoreA.cpp:298`) or the emitter targets. A voice thread would need a mutex against code we don't own and a hand-off for every main-thread lookup (objects, registry, settings) it needs anyway. Voice touches no Lua at all, which is the `engine-mt-thread-lua-race` rule satisfied trivially. |
-| Wire and relay (C) | One row, `PLAYER_VOICE`, unreliable. Peer → host via `xrr_send_unreliable(peer, …)`; host forwards the received bytes per listener with `xrr_send_to_conn_unreliable` after a distance test, never decoding. Budget-exempt in `dispatch_pending` like `PLAYER_STATE`, but never coalesced. | The reliable any↔any helper `xrr_send_any` (`net/xrr_send.h`) is the wrong shape three times over: reliable, un-filtered, and relayed to joining peers. Per-listener filtering is the whole point, so the relay is a loop in the handler over existing primitives; no new manager method, no generalisation. |
-| Falloff and occlusion (D) | The emitter's own pipeline, copied: linear `(max − d) / (max − min)` gain (`SoundRender_Emitter_FSM.cpp:360-362`) × effects volume × `get_occlusion` lerped (`:375-377`), written to `AL_GAIN`, with `AL_REFERENCE_DISTANCE` / `AL_MAX_DISTANCE` / `AL_ROLLOFF_FACTOR` set exactly as `CSoundRender_TargetA::fill_parameters` does (`SoundRender_TargetA.cpp:166-181`). `max` is the host's `xrr_voice_range`, which is also the host's culling radius. | A voice at 20 m should sound like an NPC line at 20 m. Copying the emitter formula gives that for free and keeps the two attenuation stages (manual gain + OpenAL's distance model) identical to vanilla instead of inventing a third. |
-| Codec / capture / transport | Given: libopus; OpenAL-soft capture; no Steam voice; no `xrSound` emitters. | The emitter path only plays `.ogg` sources (`SoundRender_Source_loader.cpp`), confirmed. |
-| Mouth (F) | A `virtual MotionID xrr_head_motion()` hook on `CActor` next to the two existing ones (`Actor.h:307,316`); the avatar returns `head_talk_0` while its speaker is talking. Signal = local decoder state, no wire traffic. | `head_talk_0` lives in the base `stalker_animation.omf` the avatar's `stalker_hero_1.ogf` loads, and the avatar's head part is already driven per tick (`ActorAnimation.cpp:841-846`). |
-| Denoise / VAD (G) | RNNoise; its per-frame VAD probability drives the gate with hysteresis and a hangover. speexdsp not vendored. | 48 kHz / 10 ms frames map 2:1 onto Opus 20 ms frames; one library, stronger denoise. Revisit only if echo cancellation becomes a requirement. |
-| Vendoring (H) | libopus (and later RNNoise) as `StaticLibrary` projects under `src/3rd party/`, referenced from `xrEngine.vcxproj` the way `libogg_static` is (`xrEngine.vcxproj:1102`). No DLL. | Every project in the solution is static; a DLL would be the first and would need the `$XrrRuntimeFiles` list (`lib/xrr-common.ps1:70`) and the release zips touched. |
-| Mute | Session-only, keyed by netid, stored in the voice module; not in `XrrPeerDb`. | The peer DB is host-only and world-scoped (`xrr_peer_db.h:58`, `xrr_nameplates.cpp:128-129`); mute is a per-listener preference that exists on every machine. |
+| OpenAL ownership | The voice module in `xrRazom` owns its AL sources and buffers in xrSound's context. Three engine additions on the sound core: eight reserved sources, a device generation counter, the reverb slot accessor. | xrSound cannot play PCM, and a second context has nothing to offer in a one-OpenAL image. Without the reservation there is no source to get; the counter is the only reliable signal that AL names died. |
+| Threading | No new thread. Capture drain, denoise, encode, send, decode, radio processing and buffer feed run on the main tick. | Main-tick `al*` is safe by frame structure (§1); OpenAL-soft's capture and mixer threads are the real-time edges. The cost is frame-quantised jitter on three hops, which the playback buffer is sized for (§4.3). |
+| Wire | One row, `PLAYER_VOICE`, unreliable, reach `NONE`. Peer → host; the host validates the packet and forwards the received bytes to the listeners it chooses. Dispatched ahead of the budget, dropped by age. | The host chooses the listeners of each packet, so no fan-out by reach is wanted; forwarding the bytes as received needs a one-connection raw forward the tree lacks (§4.1). |
+| Direct path | The emitter's gain copied: linear falloff × effects volume × lerped `get_occlusion`, with the same three AL distance parameters. | A voice at 20 m sounds like an NPC line at 20 m, with no third attenuation model. |
+| Radio path | A second, listener-relative source per speaker carrying the same speech after a software radio chain. The path switches, with hysteresis and a short crossfade, on the direct voice's real level (§7.2). | One rule covers distance, walls and a missing avatar: what is too quiet to hear directly arrives by radio. A steady blend of the two sources would comb-filter: they cannot be kept sample-aligned. |
+| Radio processing | Software, on the decoded PCM, not EFX. | Per 20 ms frame it is two biquads, a `tanh` and a noise generator. EFX objects die with the context on every device switch, the static would need a noise asset xrRazom does not ship, and interference is a multiply in software. |
+| Interference input | One stateless zone query four times a second, no Lua and no HUD value; an emission flag latched in C++ from the existing `EMISSION` edges. | The DAO glitch value exists only with that mod and only in Lua; the HUD's value mixes scales and misses electric zones (§1). |
+| Talker UI | A self-updating C++ icon on each party-panel slot, plus a nameplate marker. No separate list. | The panel already shows every remote player with an avatar; its Lua repaint is too slow for speech, so the icon updates in C++. |
+| Mouth | A `virtual MotionID xrr_head_motion()` on `CActor` beside `xrr_full_body_motion`; the avatar returns `head_talk_0` while its speaker is talking. No wire traffic. | The head part is already driven per tick with an idle fallback; the hook has the shape of the existing ones. |
+| Noise suppression and open mic | RNNoise; its speech probability drives the open-mic gate. | 48 kHz / 10 ms frames divide Opus's 20 ms; one library gives denoise and the gate signal. Open mic without a gate is not offered, so it lands with denoise. |
+| Vendoring | libopus and RNNoise as `StaticLibrary` projects under `src/3rd party/`, built like `OpenAL-new` (`MultiThreadedDLL`), from pinned release tarballs, with their licence texts. | Every project in the solution is static; nothing new lands in `bin`. RNNoise's weights are generated and absent from its git tree. |
+| Mute | Session-only, keyed by netid, in the voice module, on every machine. | `XrrPeerDb` is host-only and world-scoped; mute is a listener's preference. |
 
-## 2. Architecture
+Not included: echo cancellation (open mic assumes headphones, said in the option text),
+automatic gain control, per-player volume, a mic level meter, a separate radio key (decided
+against, §11), a loudness meter on the talking icon.
 
-### 2.1 Pipeline
+## 3. Architecture
 
 ```
- sender (any machine)                          host                          listener (any machine)
- ┌────────────────────┐                ┌──────────────────┐          ┌───────────────────────────┐
- │ alcCaptureSamples  │  PLAYER_VOICE  │ handler:         │ per conn │ handler: verify, reorder, │
- │ 48 kHz mono s16    │ ─unreliable──▶ │  verify sender   │ ───────▶ │ opus_decode (+PLC)        │
- │ RMS → loudness     │  to host       │  range test per  │  same    │ AL source at head bone    │
- │ opus_encode 20 ms  │                │  listener, fwd   │  bytes   │ gain = emitter formula    │
- │ 2 frames / packet  │                │  raw (no decode) │          │ ≥ 4 × 20 ms queued        │
- └────────────────────┘                └──────────────────┘          └───────────────────────────┘
+ speaker                                  host                         listener
+ capture 48 kHz mono                      PLAYER_VOICE handler         PLAYER_VOICE handler
+ [denoise + gate]        PLAYER_VOICE     drop by age, validate,       drop by age, validate,
+ loudness, interference  ─unreliable──▶   verify sender, rate cap      reorder, opus_decode (+PLC)
+ opus_encode 20 ms                        per chosen listener:   ───▶  ├─ direct source at the head bone
+ 2 frames per packet                      forward the raw bytes        └─ radio source, listener-relative
+                                                                            (band-pass, clip, noise)
 ```
 
-The host is a sender and a listener like any peer; its own packets skip the network and go
-straight to the per-listener forward loop. The local player is never a source on its own
-machine.
+The host is a speaker and a listener like any peer. One function, `relay(speaker, raw, origin)`,
+serves both a packet received from a peer and the host's own: it forwards to the chosen
+listeners and, unless the host is the speaker, plays the packet locally. The host never decodes
+in order to forward. The local player is never a source on its own machine.
 
-### 2.2 Where it runs
+`xrr_voice_tick()` is called from `run_host_frame_polls` and `run_peer_frame_polls`. Per tick:
 
-One call, `xrr_voice_tick()`, added to `XrrNetManager::run_host_frame_polls` and `run_peer_frame_polls`
-(`net/xrr_net_manager.cpp`) next to the other per-frame polls. It:
+1. If `Sound->device_generation()` moved, drop every AL name and rebuild sources and buffers.
+2. Reconcile the transmit state (§4.4); open or close the capture device; poll its connection.
+3. Drain capture into a PCM ring; per complete 20 ms frame: denoise and gate (stage 3), measure
+   loudness, encode. Send when two frames are ready (cap six).
+4. Per remote speaker: end the utterance if no packet came for 300 ms; decode in order into AL
+   buffers up to the target depth; re-play a source that underran; update position and gains;
+   stop the sources when the utterance has drained.
 
-1. Reconciles PTT (§3.5), opens/closes the capture device lazily.
-2. Drains capture: `alcGetIntegerv(ALC_CAPTURE_SAMPLES)` → `alcCaptureSamples` into a PCM
-   ring; encodes every complete 20 ms frame; sends a packet when ≥ 2 frames are ready (cap 6).
-3. Per remote speaker: pulls packets from its reorder queue, decodes into AL buffers until the
-   source holds ≥ 4 queued buffers; decodes a PLC frame instead when the queue is below 2 and
-   no packet is available; updates position, gain, occlusion; stops the source once the
-   end-of-utterance flag has drained or 500 ms pass without a packet.
-4. Rebuilds every source if `Sound->device_generation()` changed (§2.3).
+The polls do not run during a level load, so voice pauses on a loading machine; on resume
+everything in the capture ring is discarded.
 
-Inbound packets reach the handler through `dispatch_pending` on the same tick, so decode
-happens at most one frame after arrival. What is *not* on this path: level loads.
-`update()` does not run from the loading pump (`pump_join_flow` does, `xrr_net_manager.h:148`),
-so voice pauses for the duration of a load on that machine. The capture ring holds one second
-(`alcCaptureOpenDevice` buffer argument, `alc.h:235`); on resume anything older than 200 ms is
-discarded so a stall never replays stale speech.
-
-### 2.3 Device hot-swap
-
-`switch_device` (`SoundRender_CoreA.cpp:298-366`) is the only context-recreating path in a
-running game. It is *requested* from the WASAPI notification thread, which only sets a flag
-(`NotificationClient.cpp:75,81`), and *executed* inside `CSoundRender_Core::update`
-(`SoundRender_Core_Processor.cpp:27-36`), i.e. on the sound thread while the main thread
-renders, or on the main thread when the secondary thread missed its slot (`device.cpp:564-571`).
-It destroys the old context after making the new one current (`:349-351`), which invalidates
-every AL name the voice module holds. Engine edit, behaviour-neutral:
-
-- `CSoundRender_Core`: `u32 m_device_generation` incremented next to `alcMakeContextCurrent`
-  in `_initialize` (`SoundRender_CoreA.cpp:422`) and `switch_device` (`:349`), and in `_clear`
-  (`:531`).
-- `CSound_manager_interface`: `virtual u32 device_generation() = 0` (`Sound.h`, beside
-  `listener_position` at `:433`).
-
-The voice tick compares the counter and regenerates sources and buffers when it moved. No
-`xrr_*` guard needed: a counter increment is not a behaviour. Stale AL names between the swap
-and the next tick are harmless because the two never overlap (lockstep, §1 B). Note the
-notification client ignores capture devices (`NotificationClient.cpp:72`, `eRender` only);
-capture-device loss is handled by the voice module itself (§3.4).
-
-### 2.4 Module layout (all under `src/xrGame/xrRazom/sync/`)
+Module, under `src/xrGame/xrRazom/sync/`:
 
 | File | Owns |
 |---|---|
-| `xrr_voice.h` | Wire constants, `xrr_voice_tick`, `xrr_voice_send_*`, mute API, `xrr_voice_is_talking(u16 id)` for stage 2 |
-| `xrr_voice_capture.cpp` | Capture device, PCM ring, Opus encoder, loudness, PTT/VAD state, packetiser, `xrr_voice_send_packet` (the writer, `xrr_voice_*` naming per the protocol rules) |
-| `xrr_voice_play.cpp` | Per-speaker decoder + reorder queue + AL source; head-bone position; gain; occlusion; talking state; device-generation rebuild |
-| `xrr_voice_relay.cpp` (host half of the handler) | Sender verification, range test, forward loop |
+| `xrr_voice.h` | Wire constants, `xrr_voice_tick`, the lifecycle hooks, mute, the read-only talker state the UI and the mouth use |
+| `xrr_voice_capture.cpp` | Capture device, PCM ring, encoder, loudness, transmit state, denoise and gate, the writer |
+| `xrr_voice_play.cpp` | Per-speaker decoder, reorder queue, the two sources, gains, device-generation rebuild |
+| `xrr_voice_relay.cpp` | Validation, sender check, rate cap, listener loop |
+| `xrr_voice_radio.cpp` | The radio chain and the interference inputs (stages 4–5) |
+| `ui/xrr_voice_icon.cpp` | `XrrVoiceIcon`, the party-panel icon |
 
-Reader: one `case XrrMsgType::PLAYER_VOICE` in `xrr_dispatch_player_sync_msg`
-(`xrr_rpc_player_sync.cpp:1332-1357`) calling `xrr_voice_apply_wire(rd, sender, raw)`, which
-relays on the host and plays everywhere. No Lua handler: nothing here needs the script side.
+No Lua handler, and no Lua on any per-frame voice path.
 
-## 3. Stage 1: proximity voice, push-to-talk
+### 3.1 Sound core additions (engine feature)
 
-### 3.1 Wire row
+All three are what a foreign owner of AL sources needs and are correct with no co-op session,
+so they are ungated, in their own commit, with a row in
+[upstream-divergence.md](../../engine/upstream-divergence.md).
 
-`net/xrr_msg_table.h`, Player-sync section, after `PLAYER_CHAT` (`:133`):
+- **Reserved sources.** `_initialize` stops creating targets eight short of the device's source
+  limit (`ALC_MONO_SOURCES`), so eight stay free in the first context and in every one
+  `switch_device` builds: two per remote speaker.
+- **Device generation.** A `u32` on `CSoundRender_Core` incremented wherever a context is made
+  current or destroyed (`_initialize`, `switch_device`, `_clear`), exposed as
+  `CSound_manager_interface::device_generation()`.
+- **Reverb slot.** `CSound_manager_interface::reverb_slot()`, implemented in
+  `CSoundRender_CoreA`: the aux slot while EFX is supported in the current context, else
+  `u32(-1)`. It must test the support flag, not the stored name.
+
+The notification client ignores capture devices; the voice module handles capture loss itself
+(§4.3).
+
+## 4. Stage 1: proximity voice, push-to-talk, talker UI
+
+### 4.1 Wire
+
+`net/xrr_msg_table.h`, player-sync section:
 
 ```
-XRR_MSG( PLAYER_VOICE, 0, "VOICE" )  // any↔any, unreliable: Opus frames; host forwards raw, range-culled per listener
+XRR_MSG( PLAYER_VOICE, 0, ANY, NONE, LEVEL, "PLAYER_VOICE" )  // Opus frames; host forwards the raw bytes per listener
 ```
-
-Payload (`XrrWriter`, no type byte):
 
 | Field | Type | Meaning |
 |---|---|---|
-| `speaker_netid` | u64 | Sender's snetid; **0 = host** (the `PLAYER_CHAT` convention, `xrr_chat.cpp:88`). Host drops a peer packet whose netid ≠ `netid_by_conn(sender)`. |
+| `speaker_netid` | u64 | 0 = host, as chat sends it. The host refuses a peer packet through `xrr_sent_by`. A peer maps 0 to the host avatar's registry key before the avatar lookup and the mute table. |
 | `seq` | u16 | Per-speaker packet counter, wraps |
-| `flags` | u8 | bit0 = end of utterance (PTT released / VAD closed); bit1 = reserved for in-band FEC; rest 0 |
-| `loudness` | u8 | RMS of the packet's PCM before encode, dBFS mapped: 0 = silence, 255 = 0 dBFS. Read by the host without decoding (relay decisions, NPC hearing) and by receivers (mouth, indicator). |
+| `flags` | u8 | bit0 = end of utterance; bit1 reserved for in-band FEC |
+| `loudness` | u8 | RMS of the packet's PCM, dBFS mapped, 0 = silence. Read without decoding by the UI, the mouth and §9. |
+| `interference` | u8 | The speaker's own interference level (§8). Sent as 0 until stage 5, so that stage changes no payload. |
 | `frame_count` | u8 | 1..6 |
 | `frame_count ×` `{ u8 len; u8 data[len] }` | | Opus, 48 kHz mono, 20 ms each |
 
-Opus encoder: `OPUS_APPLICATION_VOIP`, 24 kbit/s constrained VBR, complexity 5, DTX off (PTT/VAD
-gate instead), FEC off in stage 1 (PLC covers single-packet loss; the flag bit is reserved so
-enabling FEC later is a payload-compatible change).
+Encoder: `OPUS_APPLICATION_VOIP`, 24 kbit/s constrained VBR, complexity 5, DTX and FEC off;
+with two frames in a packet, in-band FEC would recover half of a lost packet at best. The
+nominal two-frame packet is about 135 B and the six-frame cap about 440 B, under
+`XRR_BULK_CHUNK_BYTES`.
 
-Size: header 13 B; a 20 ms frame at 24 kbit/s is ~60 B, so the nominal 2-frame packet is
-~135 B and the 6-frame cap is ~440 B, both well under the ~1200 B relay ceiling the AI stream
-already respects (`xrr_ai_broadcast.h:7`) and GNS's 512 KB message limit
-(`steamnetworkingtypes.h:826`).
+Validation, on the host before forwarding and again on every listener before decoding:
+`frame_count` in 1..6, every `len` at least 1, the frames end exactly at the packet's end, the
+whole packet no larger than 600 B. A packet that fails is dropped. The host also caps each
+sender at 60 packets a second and drops the excess; voice is exempt from the dispatch budget,
+so without a cap a flood is unbounded main-thread work multiplied by the listener count.
 
-Protocol: adding the row needs no `XRR_PROTOCOL_VERSION` bump (table fingerprint). Nothing else
-in stages 1–3 changes an existing message or `HELLO`, so no bump anywhere.
+Dispatch: in `dispatch_pending`, a pass beside the `JOIN_PRE_COMPLETE` one handles every
+`PLAYER_VOICE` ahead of the budget; a deferred voice packet would be a gap. That pass drops a
+packet that waited more than 300 ms in the queue (`recv_ms`), on the host and on peers, so the
+backlog a hitch or a load builds up is never played or forwarded as live speech.
 
-### 3.2 Bandwidth budget
+Sending: writer `xrr_voice_send_packet` in `xrr_voice_capture.cpp`, unreliable with
+`no_nagle`. Reader cases in `xrr_dispatch_player_sync_up` / `_down` calling
+`handle_player_voice`. Forwarding needs one addition to `net/xrr_send.*`: a raw unreliable
+send of a received packet to one connection, the single-listener form of
+`xrr_relay_unreliable`. The voice module counts forwards per listener itself and prints them
+with `xrr_rpc_stats`, since the dispatcher's out-stats are per type.
 
-Per active speaker, per direction: 25 packets/s × (135 B + ~48 B UDP/IP/GNS) ≈ 4.6 kB/s
-(≈ 37 kbit/s). Lobby is host + up to 4 peers (`xrr_max_players` 1..4,
-`core/xrr_console_commands.cpp`).
+### 4.2 Relay and lifecycle
 
-| Case | Rate |
-|---|---|
-| Peer downlink, everyone else talking, all in range | 4 × 4.6 ≈ 18 kB/s |
-| Host uplink, worst case (4 peers talking to 3 others each + host to 4) | 16 × 4.6 ≈ 74 kB/s |
-| For scale: `ALIFE_NPC_STATE_BULK` per peer at its ceiling | 1200 B × 60 Hz = 72 kB/s |
+Host, per packet: for every other player that `is_live`, resolve both avatars
+(`dummies().avatar_id` → `Level().Objects.net_Find`, the host's own actor for the host) and
+forward when both exist, neither is being destroyed and the distance is within the voice range.
+Stage 4 changes the test (§7.1).
 
-So a fully talking lobby costs the host about one extra peer's worth of AI stream, and range
-culling only lowers it. GNS's send-rate clamp is unset here (`xrr_net_sockets.cpp` sets only
-`SendBufferSize`); the default `SendRateMax` is 0 = no limit (`steamnetworkingtypes.h:1178`).
-No lane, no shaping; the budget is the whole answer.
+- Joining peer: not live, so nothing is forwarded to it and it produces nothing.
+- Level transition: lookups fail on the host and packets drop; a peer's dispatch is gated until
+  it is live again, and the age drop discards what queued meanwhile.
+- **A stream ends without its last packet.** No packet for 300 ms ends the utterance: the
+  sources drain and stop, the talking state clears. This covers a disconnect, a lost
+  end-of-utterance packet and a transition.
+- **A stream restarts.** A `seq` that arrives after a second of silence starts a new stream
+  whatever its value: decoder reset, reorder queue cleared. Within a stream, a packet older
+  than the last decoded one is dropped.
+- **A player leaves.** `xrr_voice_on_peer_left(netid)` from `release_player_dummy`, beside the
+  other modules' hooks, on both roles: that speaker's decoder, sources and mute entry go. A
+  rejoining player keeps its netid, so stale stream state would otherwise swallow its packets.
+- A dead player does not talk, on either path: the transmit state is forced off while the
+  local actor `AlreadyDie()` (§4.4). A dead player still hears. A downed player is alive and
+  talks.
+- Session end and application exit: `xrr_voice_end_session()` in `reset_session_modules` and
+  from `xrr_net_global_shutdown`: capture closed, sources and buffers deleted, decoders freed.
 
-### 3.3 Relay, join phases, transitions, death, levels
+Bandwidth, per active speaker and direction: 25 packets/s × (135 B + ~48 B of headers) ≈
+4.6 kB/s. A peer's downlink with four others talking is ≈ 18 kB/s; the host's uplink with all
+five talking to everyone is ≈ 73 kB/s, far under the 4 MiB/s send-rate ceiling.
 
-Host handler, per packet: verify `speaker_netid`; for every other peer in
-`XrrPlayerManager::peers()` that `is_live` (`xrr_player_manager.h:54`), resolve both avatars
-(`dummies().avatar_id(netid)` → `Level().Objects.net_Find`, `player/xrr_player_dummy_registry.h`;
-the host's own actor for the host) and forward when both objects exist, neither
-`getDestroy()`, and the distance is ≤ `xrr_voice_range`. Forward = `xrr_send_to_conn_unreliable`
-(`net/xrr_send.h`) with the payload slice of `raw`. The host's own voice takes the same
-loop with the network hop skipped.
-
-- **Joining peer (Phase A/B):** not `is_live`, no avatar object on the host yet → never
-  forwarded, never produced (the peer's `update()` is gated on `game_live`,
-  `xrr_net_manager.cpp:575`). Nothing to hold, nothing to replay.
-- **Level transition:** the party moves together (`xrr_host_transition.h`). During the load
-  the host's objects are gone, `net_Find` fails, packets drop; peers' handlers are gated behind
-  `game_live`, and the watermark drop discards anything queued before `LOAD_LEVEL`
-  (`xrr_net_rpc.cpp:1030-1045`). A receiver additionally ignores packets more than 8 seq behind
-  the newest seen from that speaker, so a queued backlog released at gate-open decodes only its
-  tail. Voice resumes by itself; no session state to rebuild.
-- **Dead speaker or listener:** voice is not gameplay; the dead keep talking and hearing.
-  A ragdolled avatar still has `bip01_head`, so the source stays on the body.
-- **Different level:** only transiently, during a transition, and covered above. The host never
-  forwards between machines whose avatars it cannot both find.
-- **Session end:** `xrr_voice_reset()` from `end_session`'s reset list
-  (`xrr_net_manager.cpp:1524`): close capture, delete sources, drop decoders.
-
-Dispatch: `PLAYER_VOICE` joins the budget-exempt pass (`xrr_net_rpc.cpp:1166-1190`,
-where `PLAYER_STATE` and `JOIN_PRE_COMPLETE` are handled before the 4 ms budget) but is
-**not** coalesced (pass 1 keeps only the last `PLAYER_STATE` per sender; voice must keep every
-packet). This is the one edit to the dispatcher.
-
-### 3.4 Playback
-
-Per remote speaker (max 4): `opus_decoder_create(48000, 1)`, one AL source, 6 × 20 ms buffers,
-a reorder queue of ≤ 4 packets sorted by seq. Policy:
-
-- **Jitter:** target ≥ 4 buffers (80 ms) queued in AL; the per-tick refill adds every frame
-  the reorder queue can supply in order. The AL queue *is* the jitter buffer; there is no
-  second PCM buffer.
-- **Loss:** a gap of one packet waits one tick for the straggler, then decodes PLC
-  (`opus_decode(dec, NULL, 0, …)`) for the missing frames. Gaps > 2 packets are treated as a
-  restart: decoder reset, queue flushed.
-- **Reorder:** a packet older than the last decoded seq is dropped.
-- **Latency estimate, mouth to ear:** capture frame period ≤ 16 ms + packetisation 40 ms +
-  network one-way ~30 ms (+ one host tick) + AL target 80 ms + feed period ≤ 16 ms + mixer
-  ~20 ms ≈ **200 ms at 60 fps**, ~300 ms on a 30 fps GAMMA host. Acceptable for co-op; the AL
-  target is the knob if testers want it tighter.
-
-Source parameters (each tick while playing):
-
-- Position: `XFORM × LL_GetTransform(bip01_head)` as `xrr_nameplates.cpp:63-70` does, with the
-  bone id cached per object (`:44-58`); fallback `Position() + 1.6 m` if no visual. Written as
-  `AL_POSITION` with the engine's z-flip (`SoundRender_TargetA.cpp:172-173`).
-- `AL_REFERENCE_DISTANCE = 2 m`, `AL_MAX_DISTANCE = range`, `AL_ROLLOFF_FACTOR = psSoundRolloff`
-  (`SoundRender_TargetA.cpp:166-181`).
-- `AL_GAIN = voice_volume × psSoundVEffects × psSoundVFactor × att × occ`, where `att` is the
-  emitter's linear falloff (`SoundRender_Emitter_FSM.cpp:360-362`) and `occ` is
-  `Sound->get_occlusion(pos, 0.2f, occluder)` (`Sound.h:430`) lerped exactly like `:375-377`,
-  with a per-speaker `Fvector occluder[3]` cache. `get_occlusion` first tests the cached triangle
-  and only then fires one nearest-hit ray against `geom_MODEL`
-  (`SoundRender_Core_Processor.cpp:258+`); every emitter already pays this per frame, so four
-  speakers at 20 Hz (every third tick, lerped) is noise. It is safe from the main tick because
-  the shared collider (`geom_DB`) is only used by the sound thread during render (lockstep).
-  `get_occlusion_to` (`Sound.h:429`, `geom_SOM`) is the *AI-hearing* variant used by
-  `SoundEvent_Register` and is reserved for §6.
-- Master volume: `alListenerf(AL_GAIN)` (`SoundRender_CoreA.cpp:515`) covers all sources,
-  including the hold-shroud mute (`xrr_net_manager.cpp:490`). Nothing to do.
-- Muffling: gain only, as vanilla emitters (they apply no low-pass). An EFX low-pass send is a
-  later refinement, not stage 1.
+### 4.3 Capture and playback
 
 Capture: `alcCaptureOpenDevice(name_or_NULL, 48000, AL_FORMAT_MONO16, 48000)`, opened on the
-first PTT press of a session (or session start with open mic), closed at session end or when
-`xrr_voice_device` changes; on an `alcGetError` on the device the module closes it and retries
-every 2 s. Device names for the option come from `alcGetString(NULL,
-ALC_CAPTURE_DEVICE_SPECIFIER)` (`alc.h:151`), a NUL-separated list like the render one
-`ALDeviceList::Enumerate` walks (`OpenALDeviceList.cpp:84-105`).
+first transmission of a session, closed at session end or when the device setting changes.
+A lost device raises no error from `alcCaptureSamples`; the tick polls
+`alcGetIntegerv(device, ALC_CONNECTED)`, closes a disconnected device and retries every 2 s.
+A full capture ring drops the newest samples, so after any stall the ring's content is
+discarded whole. Device names come from `alcGetString(NULL, ALC_CAPTURE_DEVICE_SPECIFIER)`.
 
-### 3.5 Input
+Per remote speaker: one Opus decoder, a reorder queue of four packets, AL buffers for 300 ms.
 
-- Bind: `kXRR_VOICE_PTT` in `xr_level_controller.h` (next to `:115-116`) and the row
-  `{"xrr_voice_ptt", kXRR_VOICE_PTT, _sp}` (next to `xr_level_controller.cpp:121-122`);
-  `<command id="kb_xrr_voice_ptt" exe="xrr_voice_ptt"/>` in `KB_GROUP`
-  (`modxml_xrr_options.script:106-111`). Unbound by default.
-- Edges: two guarded lines in `CLevel`, not `CActor` (§0): at the top of
-  `CLevel::IR_OnKeyboardPress` after the precache check (`Level_input.cpp:162-163`) and of
-  `IR_OnKeyboardRelease` after `bReady` (`:575`):
-  `if (get_binded_action(key) == kXRR_VOICE_PTT) xrr_voice_ptt(true / false);` with no
-  `return`, so every vanilla path below is untouched. Placed above the script functors and UI
-  receivers because those swallow keys (`:187-192`, `:285`, `:592-594`) and a swallowed release
-  is a stuck mic. Mouse buttons arrive through the same functions (`:93,98`).
-- Safety net: the voice tick also reads `pInput->iGetAsyncKeyState(get_action_dik(kXRR_VOICE_PTT))`
-  (`xr_level_controller.h:172`; mouse DIKs handled at `xr_input.cpp:418-420`) and forces
-  release when the key is physically up, or when the console or main menu is active. Whatever
-  edge the UI ate, transmission stops within a frame.
-- Bridge: `void xrr_voice_ptt(bool down);` in `xrr_engine_bridge.h` beside `xrr_chat_toggle_input`
-  (`:1245-1248`). No-op without an active session or with `xrr_voice_enable` off, so the vanilla
-  key path is byte-identical (the compare against an unbound action never matches anyway).
+- **Depth.** The AL queue is the jitter buffer. Its target is not fixed: a packet waits up to
+  one frame on the speaker, one on the host and one on the listener, so the target is
+  `80 ms + measured arrival jitter + two local frame times`, clamped to 80–240 ms and
+  re-evaluated per utterance.
+- **Underrun.** A source OpenAL stopped on an empty queue is re-played once buffers are queued
+  again, as `CSoundRender_TargetA::update` does for a target.
+- **Loss.** A missing packet waits one tick, then PLC frames stand in. More than three
+  consecutive missing frames reset the decoder; audio already queued is kept.
+- **Backlog and drift.** When the queue is more than two frames over target, one frame is
+  dropped. That also absorbs the difference between the speaker's capture clock and the
+  listener's output clock.
+- Latency, mouth to ear: about 270 ms at 60 fps, more on a 30 fps host †. OpenAL's own
+  mix-ahead is part of it and is the device's setting, not the module's.
 
-### 3.6 Settings and strings
+Direct source, each tick while playing:
 
-Console variables (`core/xrr_settings.h`, registered in `core/xrr_console_commands.cpp`;
-bools are `CCC_XrrMask` per the header's rule at `xrr_settings.h:17-19`):
+- Position: the avatar's `bip01_head` transform, the bone id cached per object as nameplates
+  do; `Position() + 1.6 m` without a visual. Written with the engine's z-flip.
+- `AL_REFERENCE_DISTANCE` 2 m, `AL_MAX_DISTANCE` = range, `AL_ROLLOFF_FACTOR` = `psSoundRolloff`.
+- `AL_GAIN = voice_volume × psSoundVEffects × psSoundVFactor × lin × occ`: `lin` the emitter's
+  linear falloff, `occ` its lerped `get_occlusion` with a per-speaker occluder cache, the ray
+  every third tick.
+- Doppler off (`AL_DOPPLER_FACTOR` 0 on the source †): a walking speaker's voice must not
+  shift in pitch.
+- Reverb: the direct source sends to the engine's reverb slot on send 0,
+  `alSource3i(source, AL_AUXILIARY_SEND_FILTER, slot, 0, AL_FILTER_NULL)`, exactly as
+  `CSoundRender_TargetA::render` does for an emitter, so a voice in a tunnel rings like an NPC
+  line there. The slot comes from `Sound->reverb_slot()` and is re-read on every source
+  rebuild; without one the source sends to `AL_EFFECTSLOT_NULL`.
+
+### 4.4 Input
+
+- Bind `kXRR_VOICE_PTT` (`xr_level_controller.h/.cpp`, `{"xrr_voice_ptt", kXRR_VOICE_PTT, _sp}`)
+  and `<command id="kb_xrr_voice_ptt" exe="xrr_voice_ptt"/>` in `KB_GROUP`
+  (`modxml_xrr_options.script`). Like tag and chat, the row shows in a solo game's controls;
+  the E11 row of upstream-divergence.md is extended in the same commit.
+- Edges in `CLevel::IR_OnKeyboardPress` and `IR_OnKeyboardRelease`, above the script functors
+  and UI receivers, with no `return`: `if (action == kXRR_VOICE_PTT) xrr_voice_ptt(down);`
+  declared in `bridge/xrr_bridge_player.h`. A no-op without a session or with voice disabled.
+- **Typing.** A press is ignored while a text field has the keyboard, and one gaining it ends a
+  transmission in progress: the talk key's letter is being typed. Binds firing while the chat
+  box or an input dialog is open is a known defect of every bind, not of voice, and is
+  investigated on its own; the voice keys use whatever test that work settles on and add no
+  guard of their own. Stage 1 depends on it.
+- **Inventory, PDA, dialogs.** Transmission continues; talking while looting is the point of
+  taking the edge in `CLevel`. The console releases every held key itself.
+- Safety net: the tick reads the physical state of both bindings of the action
+  (`get_action_dik(action, 0)` and `(action, 1)`) and forces release when neither is down, or
+  when the main menu is active. Whatever edge was swallowed, transmission stops within a frame.
+- The same reconcile blocks transmission, in push-to-talk and open mic alike, while the local
+  actor `AlreadyDie()`; the last packet carries the end-of-utterance flag.
+
+### 4.5 Talker UI
+
+A speaker is *talking* while its source plays and the newest `loudness` is above a threshold,
+held 150 ms. The voice module keeps, per speaker, that flag and the path (direct or radio),
+written on the main tick.
+
+**Party panel.** The talking state is shown on the party panel (`xrr_peer_hud.script`). The
+panel's Lua repaint runs every 500 ms and cannot follow speech, so the icon is a C++ widget
+that updates itself, the way `XrrTickWnd` exists to avoid a per-frame Lua `Update`:
+
+- `XrrVoiceIcon` (`ui/xrr_voice_icon.cpp`), a `CUIStatic` subclass exported to Lua beside
+  `XrrTickWnd`. Its `Update()` reads the voice state for the player it is bound to and sets its
+  own texture, colour and visibility. No Lua runs per frame. `Update` runs with the HUD or on
+  the `GameThread` task, both after the main tick wrote the state.
+- `UIPeerList:InitControls` creates one per slot, attached to `slot.base` with `AttachChild`
+  and auto-delete so the window owns it †, placed on the portrait's top-right corner from
+  `slot.icon`'s own rectangle, so it follows a HUD restyle as the rest of the slot does †.
+- `UIPeerList:Repaint` binds it by netid, `slot.voice:SetPeer(netid_string)`, from
+  `GetPeerNetidAt`, only when the slot's player changed. A peer index would point at another
+  player for up to a repaint after someone leaves.
+- One more instance in self mode, a child of the panel's `dialog` placed under the bottom slot,
+  shows the local mic state. The panel has no slot for the local player.
+
+| State | Icon | Colour |
+|---|---|---|
+| Heard directly | speaker | white |
+| Heard on the radio | radio | the chat's nick amber |
+| Talking, muted by the local player | crossed speaker | the panel's dead-state grey |
+| Local player transmitting | microphone | green |
+| Local mic muted (stage 3) | crossed microphone | the panel's wounded red |
+
+- The icon shows while the speaker is talking and through the 150 ms hangover.
+- During interference (stage 5) the radio icon's alpha flickers with the level.
+- The local icon is absent while idle; the muted state stays for as long as the mic is muted.
+- The dead and wounded tints of the slot are unchanged.
+
+Limits:
+
+- A slot exists only for a player whose avatar exists on this machine. A speaker heard by
+  radio with no avatar here has no slot and is not identified; with every player on one level
+  that is a transient state.
+- The slots, and their icons with them, are hidden by `xrr_show_players_hp` off or a hidden
+  HUD.
+- The local mic icon must show whenever the HUD is shown in a session. `Repaint` therefore
+  sets its visibility before its early return for `xrr_show_players_hp`. On the host the panel
+  does not exist before the first peer's avatar spawns; there is nobody to talk to then.
+
+**Nameplate marker**, in `xrr_render_nameplates`: the same icon to the left of a talking
+avatar's nick, the crossed speaker for as long as that player is muted. It follows the
+nameplate's own rules, so it is absent with nameplates off or for a dead avatar. It reads the
+same voice state, plain C++, in the render slot.
+
+The icons are five white glyphs in one texture, tinted by colour; the art is a placeholder
+until drawn.
+
+### 4.6 Settings, mute, strings
 
 | Variable | Kind | Default | Where |
 |---|---|---|---|
-| `xrr_voice_enable` | mask `XRR_SET_VOICE_ENABLE` | on | Player page |
-| `xrr_voice_device` | token list (a `CCC_Token` subclass shaped like `CCC_soundDevice`, `xr_ioc_cmd.cpp:795-830`, tokens from the capture specifier) | "" = default | Player page, `ob.list` with a `content` functor as `ui_options_modded_exes.script:10-19` builds `snd_device`'s |
-| `xrr_voice_volume` | `CCC_Integer` 0..100 | 100 | Player page, `ob.track` step 5 |
-| `xrr_voice_range` | `CCC_Integer` 5..100 (m) | 30 | Session-rules page (host); pushed to peers as `options/xrrazom/xrr_session/voice_range` by `push_session_rules` (`xrr_travel_settings_authority.script:45-52`), read in C++ via `XrrMcmSync::overlay_number` (`xrr_mcm_sync.h:64`) with the local variable as fallback, the `gather_radius` pattern (`xrr_group_action.script:25-30`) |
+| `xrr_voice_enable` | `CCC_XrrMask` | on | Player page |
+| `xrr_voice_device` | a string variable holding the device name, with a token list for the options, as `CCC_soundDevice` does | empty = default device | Player page; a `list` row whose `content` functor is assigned after building, as `ui_options_modded_exes.script` does for `snd_device` |
+| `xrr_voice_volume` | `CCC_Integer` 0..100 | 100 | Player page |
+| `xrr_voice_range` | `CCC_Integer` 5..100 m | 30 | Session page; a `SESSION_RULES` entry |
 
-Per-player mute: chat commands `/mute <nick>` and `/unmute <nick>` in the chat box, one
-Lua → C++ call (`XrrNet():VoiceMute(nick, bool)`) that resolves the nick through the avatar's
-`CInventoryOwner::Name()` (the peer-side source nameplates use, `xrr_nameplates.cpp:126-132`)
-to a netid and drops that speaker's packets at the receiver. Session-scoped. A "muted" suffix
-on that avatar's nameplate; a "talking" marker on any avatar whose source is playing, read from
-the voice module at render time (plain C++ state, no Lua, so the render-thread rule holds).
+- A saved device that no longer exists falls back to the default device. OpenAL returns device
+  names in UTF-8 and the options and `user.ltx` are cp1251 in practice, so a non-ASCII name
+  needs conversion both ways †.
+- The range is read in C++ the way `xrr_wounded.cpp` reads its rules: the host reads its own
+  variable; a peer reads the overlay once it has arrived, its own variable before. A bare
+  `overlay_number` would read 0 m before the first push.
 
-Strings, all three locales (`configs/text/{eng,rus,ukr}/ui_xrrazom.xml`; rus/ukr are
-cp1251 and are spliced, not edited, per `docs/engine/config-loading.md`, dxml and XML loading), following
-the caption convention at `ui_xrrazom.xml:134`:
+Mute: `/mute <nick>` and `/unmute <nick>`, recognised at the top of `xrr_chat_send` so a command
+never goes on the wire. The rest of the line is the nick. It resolves to a netid through the
+avatars' names, so a player with no avatar here cannot be muted. A muted speaker's packets are
+dropped at the receiver.
 
-- `kb_xrr_voice_ptt`
-- `ui_mm_xrrazom_xrr_player_voice_enable` (+`_desc`), `…_voice_device`, `…_voice_volume`
-- `ui_mm_xrrazom_xrr_session_voice_range` (+`_desc`)
-- `st_xrr_voice_muted`, `st_xrr_voice_unmuted`, `st_xrr_voice_no_such_player`
+Strings in eng, rus and ukr (`ui_xrrazom.xml`, the cp1251 tables spliced, not edited):
+`kb_xrr_voice_ptt`, the option captions and descriptions, `st_xrr_voice_muted`,
+`st_xrr_voice_unmuted`, `st_xrr_voice_no_such_player`.
 
-### 3.7 Files
+Options layout. Player page, a voice group in this order: enable, microphone (list), voice
+volume, radio volume (stage 4), open mic (stage 3), noise suppression (stage 3). Session page:
+voice range, radio (stage 4), interference (stage 5); locked on peers like the other session
+rules. Controls: talk (hold) and mute microphone (toggle, stage 3) in the mod's keybind group.
 
-Add: `sync/xrr_voice.h`, `sync/xrr_voice_capture.cpp`, `sync/xrr_voice_play.cpp`,
-`sync/xrr_voice_relay.cpp`; `src/3rd party/opus/` (source + `opus.vcxproj`); the four locale
-blocks.
+### 4.7 Files
 
-Change (engine, each with its guard):
+Add: the module files (§3), `src/3rd party/opus/` with its vcxproj and licence, the HUD icon
+texture.
 
-| File | Edit | Guard / why vanilla is unchanged |
+| File | Edit | Class |
 |---|---|---|
-| `xrSound/Sound.h`, `SoundRender_Core.h`, `SoundRender_CoreA.cpp:349,422,531` | device generation counter + accessor | counter only |
-| `xrGame/xr_level_controller.h/.cpp` | bind row | unbound by default |
-| `xrGame/Level_input.cpp:163,575` | two PTT edge calls | action compare + session no-op inside the bridge |
-| `xrRazom/core/xrr_console_commands.cpp` | four registrations | settings only |
+| `xrSound/Sound.h`, `SoundRender_Core.h`, `SoundRender_CoreA.h/.cpp` | reserved sources, device generation, reverb slot accessor | engine feature, own commit, divergence row |
+| `xrGame/xr_level_controller.h/.cpp` | bind row | ungated, shows in solo; E11 divergence row extended |
+| `xrGame/Level_input.cpp` | two edge calls | co-op hook; the bridge function gates |
 | `xrRazom/bridge/xrr_bridge_player.h` | `xrr_voice_ptt` | |
-| `xrRazom/core/xrr_settings.h/.cpp` | flags, externs, defaults | |
-| `xrRazom/net/xrr_msg_table.h:133` | the row | |
-| `xrRazom/net/xrr_rpc_player_sync.cpp:1353` | dispatch case | |
-| `xrRazom/net/xrr_net_rpc.cpp:1166-1190` | budget-exempt, never coalesced | dispatcher-internal |
-| `xrRazom/net/xrr_net_manager.cpp:831,1524` | `xrr_voice_tick()`, `xrr_voice_reset()` | inside the session tick |
-| `xrRazom/xrRazom.vcxproj:133` | `+ 3rd party\OpenAL-new\include; 3rd party\opus\include` | |
-| `xrEngine/xrEngine.vcxproj:1102` area, `src/engine.sln` | `ProjectReference` to `opus.vcxproj`, sln rows | |
-| `xrRazom/gamedata/scripts/modxml_xrr_options.script`, `xrr_travel_settings_authority.script`, `xrr_chat.script` | options, range push, `/mute` | Lua: options page + keybind + one thin call |
+| `xrRazom/core/xrr_settings.*`, `xrr_console_commands.cpp` | flags, variables | |
+| `xrRazom/net/xrr_msg_table.h`, `xrr_rpc_player_sync.cpp`, `xrr_net_rpc.cpp` | row, reader cases, exempt pass with the age drop | |
+| `xrRazom/net/xrr_send.*` | raw unreliable forward to one connection | |
+| `xrRazom/net/xrr_net_manager.cpp` | tick in both poll lists; end-session, peer-left and shutdown calls | |
+| `xrRazom/ui/xrr_nameplates.cpp` | marker | |
+| `xrr_peer_hud.script` | one `XrrVoiceIcon` per slot and one for the local mic; `Repaint` reordered | Lua binds it at repaint only |
+| `xrRazom/sync/xrr_chat.cpp` | `/mute` | |
+| `xrRazom/xrRazom.vcxproj` | OpenAL and opus include paths, `AL_LIBTYPE_STATIC` | |
+| `xrEngine/xrEngine.vcxproj`, `src/engine.sln` | opus project reference | divergence row for the vendored library |
+| `modxml_xrr_options.script`, `xrr_travel_settings_authority.script` | options, keybind, range rule | |
 
-`lib/xrr-stage.ps1` / `-pack` / `-deploy`: untouched. The exe carries opus statically; nothing
-new lands in `bin`.
+### 4.8 Test gates
 
-### 3.8 Test gates (host + one peer, both transport modes)
+Host and one peer unless stated.
 
-1. Peer holds PTT and talks: host hears it from the peer avatar's head; the source follows
-   the avatar as it walks; nameplate shows the talking marker.
-2. Host talks: peer hears it from the host's avatar.
-3. Walk apart past `xrr_voice_range`: silence; `xrr_rpc_stats` on the host shows the forward
-   count dropping for that listener. Walk back: voice returns without re-pressing.
-4. Speaker behind a wall: audibly quieter, no cut-out.
-5. Windows default output device changed mid-session: the engine switches
-   (`SOUND: Switched to device` in the log) and voice continues within a second.
-6. Master volume, effects volume and `xrr_voice_volume` each scale the voice.
-7. `/mute nick` silences that speaker only; `/unmute` restores.
-8. Speaker dies mid-hold, opens the inventory mid-hold, opens the console mid-hold: the
-   transmission stops within a frame each time (listener hears silence, sender's RPC out stats
-   stop).
-9. Party level transition while someone talks: voice resumes on the new level without any
-   re-press or reconnect.
-10. Solo game with the same build: no capture device opened (no OpenAL capture log line), no
-    `[xrRazom]` voice lines, options page renders.
-11. `xrr_rpc_stats` per speaker ≈ 25 packets/s, ≈ 130–140 B each.
-12. Peer at 15 fps (frame limiter): audio on the host has no gaps; listener at 15 fps hears
-    the host with occasional PLC but no restart.
+1. Peer holds the key and talks: the host hears it from the avatar's head, the source follows
+   the avatar, the icon on the peer's panel slot and the nameplate marker appear and clear,
+   and the peer sees its own microphone icon. On GAMMA's restyled companion panel the icon
+   still sits on the portrait.
+2. Host talks: the peer hears it from the host's avatar.
+3. Walk apart past the range: silence, and the voice module's forward count for that listener
+   stops. Walk back: voice returns without a new press.
+4. Speaker behind a wall: quieter, no cut-out.
+5. Change the Windows default output device mid-session, and change `snd_device` from the
+   options: voice continues within a second each time.
+6. Master volume, effects volume and `xrr_voice_volume` each scale the voice. A speaker in a
+   tunnel or hall has the room's reverb, as an NPC line there does, and keeps it after a device
+   switch.
+7. `/mute nick` silences that speaker only and shows the crossed icon; `/unmute` restores. A
+   nick with a space works.
+8. Speaker dies mid-hold, opens the console mid-hold: transmission stops within a frame each
+   time. Opening the inventory or the PDA mid-hold does not stop it. A dead player pressing the
+   key sends nothing and still hears the others; a downed player talks.
+9. With the talk key bound to a letter, typing that letter in the chat box transmits nothing;
+   opening the chat box mid-hold ends the transmission.
+10. The talk key on the secondary binding holds a transmission as the primary does.
+11. Level transition while someone talks: voice resumes on the new level without a re-press,
+    and nothing said during the load is played afterwards.
+12. The host saves while a peer talks: the hitch is a short gap, not delayed speech.
+13. A speaker disconnects mid-word: its voice, icon and mouth stop within half a second. It
+    rejoins and talks: it is heard at once.
+14. Solo game on the same build: no capture device opened, no voice log lines.
+15. A machine at 15 fps as speaker and as listener: no gaps as speaker, occasional PLC but no
+    restart as listener.
+16. Unplug and replug a USB mic mid-session: capture recovers.
+17. Three players: A talks, B in range hears, C out of range does not, and the forward counters
+    show one forward per packet. This is the first per-listener relay in the tree.
+18. With `snd_targets` at its maximum and a busy scene, voice still gets its sources.
 
-## 4. Stage 2: mouth movement
+## 5. Stage 2: mouth movement
 
-NPCs pick `head_talk_0` over `head_idle_0` while their sound player has an active sound
-(`stalker_animation_head.cpp:27-47`, names at `stalker_animation_names.cpp:115-118`). The
-avatar is actor-based, so it goes through `CActor::g_SetAnimation`, which resolves `head_idle_0`
-once per skeleton (`ActorAnimation.cpp:254`), falls back to it when nothing else chose a head
-motion (`:807-808`), and plays the head part on its own `PlayCycle` (`:841-846`).
+- `Actor.h`: `virtual MotionID xrr_head_motion() { return MotionID(); }` beside
+  `xrr_full_body_motion`.
+- `CActor::g_SetAnimation`: `if (!M_head) M_head = xrr_head_motion();` before the idle
+  fallback. The base returns invalid, so the local player's path is unchanged. A full-body
+  motion still wins.
+- `CXrrPeerAvatar::xrr_head_motion()` returns the talk clip while the voice module reports its
+  speaker talking. The clip id is resolved with `ID_Cycle_Safe("head_talk_0")` in an
+  `OnChangeVisual` override, so an outfit change refreshes it; a missing clip is logged once.
+- The talking flag is one atomic word per speaker: `g_SetAnimation` can run on the
+  `GameThread` task.
+- The mouth follows speech on both paths: a player heard by radio who is in view still moves
+  their mouth.
 
-Grounding (subagent scan, verified against the loader): neither of xrRazom's own OMFs
-(`meshes/actors/modded_stalker_animations/xrr_proxy_player.omf`, `xrr_wounded.omf`) contains a
-head clip, but that is irrelevant: `[xrr_avatar]` inherits `[actor]`'s visual
-(`mod_system_xrr_proxy.ltx:8-11`), `stalker_hero_1.ogf` references `stalker_animation.omf`,
-which contains both `head_idle_0` and `head_talk_0`, and the loader adds the
-`modded_stalker_animations\*.omf` files *on top* of that base set
-(`Layers/xrRender/SkeletonAnimated.cpp:836-851`). The XRMPE animation replacer in
-`3rd party mods/` ships its own `stalker_animation.omf` that also carries both names. The
-avatar's head part is therefore driven, and the clip is present.
+Gates: each side sees the other's mouth move while they talk and stop about 150 ms after; the
+mouth still moves after the speaker changes outfit; the local player's own view is untouched;
+talking during a gesture keeps the gesture; the log line for a missing clip does not appear on
+the base game, with the XRMPE and xAGNA animation packs, or on GAMMA.
 
-Design:
+## 6. Stage 3: noise suppression, open mic, mic toggle
 
-- `Actor.h`, beside `:307` and `:316`: `virtual MotionID xrr_head_motion() { return MotionID(); }`.
-- `ActorAnimation.cpp:807`: `if (!M_head) M_head = xrr_head_motion();` before the existing
-  idle fallback. The real player's base implementation returns invalid, so the vanilla line runs
-  unchanged; this is the same guard shape as the two existing hooks. A full-body gesture still
-  wins (`:472` sets all three parts), which is right: you don't lip-flap through a guitar solo.
-- `CXrrPeerAvatar::xrr_head_motion()` (`xrr_peer_avatar.h:193-200` area): returns
-  `m_head_talk` while `xrr_voice_is_talking(ID())`, where `m_head_talk` is
-  `ID_Cycle_Safe("head_talk_0")` resolved once at visual load with a log line if it is missing.
-- Talking signal: local decoder state, no wire traffic. "Talking" = the speaker's AL source is
-  playing **and** the newest packet's `loudness` ≥ 20/255, held for a 150 ms hangover so the
-  head doesn't flicker between words. The same flag drives the nameplate marker from stage 1.
-- Covers all three views the goal lists: the host's body on peers, each peer's avatar on the
-  host, and each peer's avatar on the other peers, because all of them are `CXrrPeerAvatar`.
+RNNoise over speexdsp: an RNN model that handles keyboards and fans, a per-frame speech
+probability from the same pass, 480-sample frames that divide Opus's. speexdsp's one advantage
+is an echo canceller, which is out of scope. Vendored as `src/3rd party/rnnoise/`.
 
-Test gates: peer sees the host's mouth move while the host talks and stop ~150 ms after; host
-sees the peer's; the local player's own view is untouched; talking during a PEER_ANIM gesture
-keeps the gesture; a muted speaker's mouth still moves (mute is playback, not receipt;
-decide in testing whether that is wanted; the cheap alternative is to gate the flag on "not
-muted").
+Per 10 ms frame: denoise in place, take the speech probability `p`.
 
-## 5. Stage 3: noise suppression and open mic
+- The gate opens when `p > 0.6` on two consecutive frames and closes when `p < 0.3` for a
+  400 ms hangover. The packet that closes it carries the end-of-utterance flag.
+- Open mic transmits while the gate is open. Push-to-talk ignores the gate. Denoise runs in
+  both modes.
+- The typing and death rules of §4.4 apply to open mic as they do to the key.
 
-### 5.1 Library choice
+Mic toggle: `kXRR_VOICE_MUTE`, a second bind, routed through `CLevel::IR_OnKeyboardPress` like
+the hold key so it works while dead or in a dialog, and ignored while a text field has the
+keyboard. It flips a session-scoped *mic muted* state that blocks transmission in either mode;
+the local mic icon shows it. In push-to-talk the hold key does not clear it.
 
-| | RNNoise | speexdsp preprocessor |
+| Variable | Kind | Default |
 |---|---|---|
-| Licence | BSD-3 | BSD-3 |
-| Size | ~10 C files; the weights table is the bulk (a few hundred KB compiled) | ~15 C files, tiny |
-| Sample rate | 48 kHz only, 10 ms (480-sample) float frames | any; 48 kHz with 960-sample frames |
-| Fit with Opus 20 ms | exact 2:1 | exact 1:1 |
-| Denoise quality | RNN, strong on non-stationary noise (keyboards, fans) | classical MMSE, weaker on non-stationary noise |
-| VAD | per-frame speech probability from the same model | energy/spectral, cruder |
-| Extras | none | AGC, dereverb, echo canceller |
-| CPU | ~1–2 % of a core at 48 kHz | < 1 % |
-| MSVC v145 / C++17 | plain C99, compiles as C in its own static lib; the x86 intrinsic paths are `#ifdef`-guarded and optional | plain C, needs a hand `config.h` (`FLOATING_POINT`, `USE_KISS_FFT`) |
+| `xrr_voice_open_mic` | `CCC_XrrMask` | off (push-to-talk) |
+| `xrr_voice_denoise` | `CCC_XrrMask` | on |
 
-Decision: RNNoise. One library gives denoise and the VAD input, its frame size divides Opus's,
-and the quality gap matters more for a game mic than speexdsp's AGC. Vendored as
-`src/3rd party/rnnoise/` with a `StaticLibrary` vcxproj like opus (§3.7). speexdsp is the
-fallback only if echo cancellation is ever required (its AEC is the one thing RNNoise lacks).
+Strings: `kb_xrr_voice_mute`, the two captions and descriptions; the open-mic description says
+it assumes headphones.
 
-### 5.2 Gate
+Gates: typing beside the mic does not open the gate; speech opens it within about 100 ms and
+it closes about 400 ms after the last word; toggling denoise is audible on the listener; the
+toggle silences an open mic and the local mic icon shows it; with denoise on, the voice tick
+stays under 0.5 ms per frame on the host (Optick, `ProfiledDX11`).
 
-Per 10 ms RNNoise frame: denoise in place, take `p = vad probability`. Gate state machine:
+## 7. Stage 4: radio
 
-- **Open** when `p > 0.6` on 2 consecutive frames (20 ms attack).
-- **Close** when `p < 0.3` for the whole **hangover** of 400 ms after the last open frame.
-- Loudness byte stays RMS of the (denoised) PCM; the mouth in stage 2 follows it unchanged.
-  The end-of-utterance flag (stage 1 `flags` bit0) is set on the packet that closes the gate,
-  so receivers stop the source promptly instead of waiting the 500 ms timeout.
-- Open mic transmits only while the gate is open (plus hangover); PTT mode ignores the VAD and
-  keeps its edges. Denoise runs in both modes when `xrr_voice_denoise` is on.
+### 7.1 Who receives
 
-Settings: `xrr_voice_open_mic` (mask, default off), `xrr_voice_denoise` (mask, default on).
-Strings: `…_voice_open_mic` (+`_desc`), `…_voice_denoise` (+`_desc`), all three locales.
+A session rule, `voice_radio`, backed by `xrr_voice_radio` (`CCC_XrrMask`, default on). With it
+on, the host forwards every packet to every live listener, with no range test, and also when
+an avatar does not resolve. With it off, the stage-1 range test stands. The bandwidth worst
+case of §4.2 becomes the ordinary case of a lobby where everyone talks; the figures do not
+change.
 
-### 5.3 Headphones
+The listener, not the host, decides how each packet is heard.
 
-There is no echo cancellation. Open mic on speakers feeds the other players back to
-themselves. This is stated in the option's hover text (`…_voice_open_mic_desc`: "assumes
-headphones; on speakers other players will hear themselves") and logged once when open mic
-activates in a session. No modal, no detection: the user is told and decides.
+### 7.2 Choosing the path
 
-Test gates: typing on a keyboard beside the mic does not open the gate; speech opens it within
-~100 ms and closes ~400 ms after the last word; A/B of `xrr_voice_denoise` is audible on the
-listener; `xrr::update` cost with denoise on stays under 0.5 ms per frame on the host (Optick
-`ProfiledDX11`, `docs/engine/build-configs.md`).
-
-## 6. Follow-up: host NPCs hear players
-
-`IGame_Level::SoundEvent_Register` (`IGame_Level.cpp:264-326`) needs a `ref_sound_data_ptr` with
-live feedback and queues delegates that `SoundEvent_Dispatch` (`:330-345`) turns into
-`Feel::Sound::feel_sound_new(who, type, user_data, position, power)` (`Feel_Sound.h:10`). The
-sibling is a host-only free function in the voice module, not a change to `IGame_Level`:
+`d` is the level the listener hears the direct voice at, before the volume settings: all three
+attenuation stages of §1 multiplied.
 
 ```
-void xrr_voice_npc_hear(CObject* who, const Fvector& pos, float power);   // host, ≤ 4 Hz per speaker
+d = lin × inv × occ
+lin = (range − dist) / (range − 2)                       the emitter's linear falloff
+inv = 2 / (2 + psSoundRolloff × (dist − 2)), dist ≥ 2    OpenAL's inverse-clamped model
+occ = the lerped get_occlusion value
 ```
 
-It repeats the register loop with the values it already has: `g_SpatialSpace->q_box`
-(`:292`) over `STYPE_REACTTOSOUND` within `xrr_voice_range`, per hit
-`Power = (1 − dist/range) × power × get_occlusion_to(hit, pos)` (`:311-315`), then calls
-`feel_sound_new(who, SOUND_TYPE_MONSTER_TALKING, nullptr, pos, Power)` directly.
-`SOUND_TYPE_MONSTER_TALKING` is `ai_sounds.h:61`; a null `user_data` is checked before use
-(`sound_memory_manager.cpp:140-141`). `who` is the speaker's avatar (or the host actor), which
-monster AI already treats as a player via `xrr_player_dummy_ids` (`player/xrr_player_dummy_registry.h`).
-`power` = `loudness / 255`, from the packet header the host reads without decoding, throttled to
-one call per 250 ms per speaker. Stages 1–3 leave every input in place: the host has position,
-loudness and object identity for every speaker at relay time.
+The path is a two-state switch with hysteresis, not a blend:
 
-## 7. Risks and unknowns
+- direct → radio when `d` stays below 0.12 for 300 ms;
+- radio → direct when `d` stays above 0.20 for 300 ms;
+- each switch crossfades the two sources over 200 ms;
+- no avatar for the speaker: radio.
 
-| # | Unknown | How to settle |
-|---|---|---|
-| 1 | OpenAL-soft WASAPI capture behaviour when the default mic is unplugged or changed (the engine's notification client ignores `eCapture`, `NotificationClient.cpp:72`). | Stage 1 test: unplug/replug a USB mic mid-session; the 2 s reopen loop must recover. If WASAPI holds a dead handle silently, add `eCapture` to the notification client as a second flag. |
-| 2 | Main-thread `al*` relies on OpenAL-soft's process-global current context (no `alcSetThreadContext` user in the tree, grep). | `R_ASSERT(alcGetCurrentContext())` once per voice tick in debug; the existing main-thread `set_master_volume` calls are the precedent. |
-| 3 | `head_talk_0` resolves on the hero skeleton through the additive loader. | `ID_Cycle_Safe` + log at avatar spawn (stage 2 first gate). |
-| 4 | Real mouth-to-ear latency vs the ~200 ms estimate. | Two-machine clap test with the log timestamps; tune the AL target (80 ms) down if headroom exists. |
-| 5 | Opus/RNNoise build flags: CRT must match `MultiThreadedDLL` (`xrRazom.vcxproj:209`); opus needs `OPUS_BUILD`, `USE_ALLOCA`, fixed-point off. | First `check-cpp` + one full build the user triggers; link errors show up immediately. |
-| 6 | Stale `Level().Objects.net_Find` results during transitions. | Every lookup checks `getDestroy()`; the handler drops rather than plays. |
-| 7 | Backlog burst at the peer's `game_live` gate opening. | Covered by the "8 seq behind newest" drop; verify with the 15 fps gate (test 12). |
-| 8 | Whether a muted speaker's mouth should move (§4). | Decide in testing; both are one-line changes. |
-| 9 | GNS relay path (Steam Datagram Relay) packet-size ceiling for unreliable, quoted as ~1200 B in `xrr_ai_broadcast.h:7`. | 6-frame cap is ~440 B; nothing to do unless the bitrate is raised past 48 kbit/s. |
+With the default 30 m range in the open, 0.12 falls near 12 m and 0.20 near 9 m. A wall
+multiplies `d` by the one occlusion constant, which pulls the switch in to about 7 m; walls are
+not graded, so a thin partition and a bunker wall behave alike on a level without a
+sound-occlusion model. The thresholds are tuned in testing: they are where direct speech stops
+being intelligible, not where it becomes inaudible.
 
-## 8. Grounding notes (answers to the design prompt, by section)
+The two sources are never meant to play together for longer than the crossfade. They cannot be
+sample-aligned: the direct source goes through HRTF, which delays each ear, and a restart of a
+playing source replays its queue. The radio source is fed only from the moment it is needed and
+starts with the frames of that moment.
 
-**A. OpenAL ownership.** Static lib, one image, one OpenAL (§0). `switch_device` runs on the
-thread that executes `CSoundRender_Core::update`: the secondary `mt_Thread` when `mtSound` is
-set (default on, `defines.cpp:13-15`; `x_ray.cpp:1396`), else the main thread; either way
-inside the render phase of the lockstep (`device.cpp:502-571`). The WASAPI callback thread only
-raises flags (`NotificationClient.cpp:69-89`). `al*` callers today: `SoundRender_CoreA.cpp`,
-`SoundRender_TargetA.cpp`, `OpenALDeviceList.cpp` (grep), plus the main-thread
-`set_master_volume` calls above; nothing ever makes another context current. Volume: master =
-listener gain (automatic); effects = `psSoundVEffects × psSoundVFactor` (`Sound.h:34-35`,
-`xr_ioc_cmd.cpp:1129`), multiplied in. Capture enumeration: absent (§0).
+### 7.3 Radio chain
 
-**B. Threading.** Inbound is polled by `XrrLink`'s thread for callbacks (`xrr_link.h:147-149`)
-but *received* and drained on the main tick (`pull_inbound_messages`,
-`xrr_net_manager.cpp:392-432`; `dispatch_pending` at `:589`). Decision and reasons in §1;
-jitter/loss/reorder policy in §3.4.
+On each decoded 20 ms frame, into the radio source's buffer:
 
-**C. Wire and relay.** Row, payload, framing, budget in §3.1–3.2; relay and lifecycle in §3.3.
-Unreliable sends used (`net/xrr_send.h`): `xrr_send_unreliable(peer, …)` and
-`xrr_send_to_conn_unreliable`. `xrr_send_any` untouched.
+1. Band-pass 300–3000 Hz: a high-pass and a low-pass biquad.
+2. Drive and `tanh` soft clip, then gain make-up.
+3. Add band-limited noise at a low floor.
+4. A short noise burst on the first frame the radio carries and on the last: the squelch.
 
-**D. Spatialisation.** Lookup: speaker netid → `XrrNetManager::dummies().avatar_id(netid)` on
-either side (`u16(-1)` when unknown); netid 0 on a peer → the host avatar via
-`xrr_proxy_host_avatar_host_id` (`xrr_peer_proxy.cpp:711-715`); then `Level().Objects.net_Find`.
-Occlusion cost and cadence, falloff choice: §3.4.
+State per speaker: two biquads and a noise generator, reset when the radio path starts. PLC
+frames go through the chain like decoded ones, so the filter state stays continuous. The radio
+source is listener-relative (`AL_SOURCE_RELATIVE`, position zero, rolloff 0), with no reverb
+send and no doppler, gain `voice_volume × radio_volume × psSoundVEffects × psSoundVFactor`
+times the crossfade weight. Static is heard only while someone transmits. The chain does not
+run while the path is direct.
 
-**E. Input and settings.** §3.5, §3.6. The `IsTalking()` / `g_Alive()` gates that rule out
-`CActor` are `ActorInput.cpp:50` and `:323`.
+Settings: session rule `voice_radio`; player `xrr_voice_radio_volume` (0..100, default 80).
 
-**F. Mouth.** §4.
+Gates: walking away from a talking player, the voice switches to the radio while it is still
+intelligible, with no silent stretch before the switch and no audible doubling longer than the
+crossfade; walking back reverses it; standing at the switch distance, or beside a doorway, the
+path does not chatter; a speaker behind a wall switches to radio closer than one in the open;
+the panel icon switches with the path; `voice_radio` off restores stage-1 silence past the
+range; a three-player run where one listener is near and one far hears direct and radio at
+once; a speaker whose peer is behind its load screen is neither heard by it nor broken for the
+others.
 
-**G. Denoise/VAD.** §5.
+## 8. Stage 5: radio interference
 
-**H. Vendoring.** Static, referenced from `xrEngine.vcxproj` like `libogg_static`
-(`:1102`; sln rows at `engine.sln:92-98`, `3rd party` folder pattern at `:21`). The only DLL
-path in the deploy scripts is the hand-maintained `$XrrRuntimeFiles` list
-(`lib/xrr-common.ps1:70`, consumed at `xrr-stage.ps1:44-50`, `xrr-gamma.ps1:145-150`,
-mirrored by `xrr-deploy.ps1:102-108`); it stays as it is.
+An interference level `i` in 0..1, computed on each machine for its own player, 4 times a
+second:
+
+```
+i = max( radiation, electric, emission )
+```
+
+Radiation and electric come from one stateless pass:
+`Level().ObjectSpace.GetNearest(list, actor position, 15 m, nullptr)`, then every
+`CCustomZone` in the list by hit type. Nothing is held between passes, so there is no list to
+own across a level change. Whether the query returns a large field whose centre is further
+than 15 m is † and decides the radius.
+
+- `radiation` = the larger of two terms on one scale: the ground term
+  `GetInjuriousMaterialDamage() / GetZoneMaxPower(infl_rad)`, and for each zone with
+  `eHitTypeRadiation`, `Power(dist, radius) / GetZoneMaxPower(infl_rad)`; clamped to 1.
+- `electric` = `1 − dist / 15` to the nearest zone with `eHitTypeShock`, from
+  `CalcDistanceTo`. Mod-replaced electric zones that report another hit type are missed †.
+- `emission` = 1 while a C++ flag latched from the `EMISSION` start and end edges is set, on
+  the host where it sends them and on a peer where it applies them. An edge-latched flag has no
+  edge for a save loaded mid-emission or a peer joining during one; where it is seeded then is
+  †.
+
+A listener applies `max(own i, the packet's interference byte)`: static comes from either end
+of the link. Effect on the radio chain only; the direct voice is untouched:
+
+- noise level rises with `i`;
+- the band narrows;
+- dropouts: frames attenuated at random, more often and longer as `i` rises;
+- at `i` near 1 (an emission) speech is barely intelligible.
+
+Session rule `voice_interference`, backed by `xrr_voice_interference` (`CCC_XrrMask`, default
+on).
+
+Gates: standing in a radiation field, on radioactive ground, or within a few metres of an
+electric anomaly, adds audible static to incoming radio and to that player's outgoing radio as
+heard by a clean listener, graded with the field's strength and never jumping to full on weak
+ground; moving out clears it within a second; an emission degrades all radio and it recovers
+at the end; direct voice next to an anomaly is clean; on GAMMA with Dynamic Anomalies Overhaul
+the electric input still triggers.
+
+## 9. Follow-up: host NPCs hear players
+
+`IGame_Level::SoundEvent_Register` needs a `ref_sound` with live feedback, which voice does not
+have. A host-only function in the voice module repeats its loop with the values the relay
+already holds: a `g_SpatialSpace` box query over `STYPE_REACTTOSOUND` within the voice range,
+power from distance, the packet's `loudness` and `get_occlusion_to`, then
+`feel_sound_new(who, SOUND_TYPE_MONSTER_TALKING, nullptr, pos, power)`, throttled per speaker.
+`get_occlusion_to` is otherwise called on the `GameThread` task, so the call site must be
+checked against it. Radio does not change this: NPCs hear the speaker's position, not the
+listeners'.
+
+## 10. Plan
+
+| Stage | Delivers | Engine edits | Depends on |
+|---|---|---|---|
+| 0 | libopus vendored and linking; the three sound-core additions | reserved sources, device generation, reverb slot (engine feature, own commit) | — |
+| 1 | Proximity voice, push-to-talk, party-panel talking icons, nameplate marker, settings, mute | bind, two input edges | 0 |
+| 2 | Mouth | `xrr_head_motion` hook | 1 |
+| 3 | RNNoise, open mic, mic toggle | second bind | 1 |
+| 4 | Radio path | none | 1 |
+| 5 | Interference | none | 4 |
+
+Stages 2, 3 and 4 are independent of one another. No stage changes the payload of an earlier
+one. Each stage is its own commit set after its gates pass in-game; stages 1 and 4 also need
+the three-player run and a GAMMA run. The guide for the shipped mechanism (`docs/guides/`) is
+written with stage 1 and extended per stage.
+
+## 11. Decisions and unknowns
+
+Decided:
+
+1. **One talk key.** Everything said goes to whoever cannot hear it directly; no separate
+   radio key.
+2. **Dead players** do not talk and still hear.
+3. **Reverb.** The direct voice goes through the engine's reverb, the radio does not.
+4. **Talker UI** lives on the party panel, not in a separate list.
+5. **Inventory and PDA** do not interrupt a transmission.
+
+This design's picks, open to change:
+
+1. **Downed players** talk and hear.
+2. **Default binds.** Both unbound, as the tag and chat binds are
+   ([hosting_guide.md](../../guides/hosting_guide.md)); voice then does nothing until a key is
+   chosen. Shipping a default for the hold key is the alternative.
+3. **A muted speaker's mouth and icon.** The mouth still moves; the panel slot and the
+   nameplate show the crossed speaker in grey, so the listener sees who is talking unheard.
+
+Unknowns, each settled by the named gate:
+
+| Unknown | Settled by |
+|---|---|
+| `ALC_CONNECTED` on a capture device after an unplug | Stage 1 gate 16; if it stays connected, add capture to the notification client |
+| The test for "a text field has the keyboard" | The separate investigation of binds firing during chat and dialogs; then gate 9 |
+| Ownership of a Lua-created `XrrVoiceIcon` | Read how `XrrTickWnd`'s children are attached; no leak across `refresh_party` cycles |
+| Per-source `AL_DOPPLER_FACTOR` in the vendored OpenAL-soft | Read `al/source.cpp` at stage 1 |
+| Device names with non-ASCII characters | Stage 1, a Cyrillic-named microphone |
+| `head_talk_0` on the hero skeleton and under animation packs | Stage 2 log line |
+| Real latency and the buffer target's range | Two-machine clap test at stage 1 |
+| The switch thresholds, and a doubled voice during the crossfade | Stage 4 gates |
+| Whether `GetNearest` returns large radiation fields | Stage 5, standing at a field's edge |
+| Zone hit types under GAMMA anomaly mods | Stage 5 GAMMA gate |
+| Where the emission flag is seeded on a mid-emission load or join | Read the emission join seed in `sync/xrr_join_sync` before stage 5 |
+| Opus and RNNoise build flags against the solution's CRT | Stage 0 build |
