@@ -140,6 +140,16 @@ struct PendingMove : XrrDeferred
     shared_str       section;   // the item's when queued, or when its entity first shows
 };
 
+// A state for a copy whose spawn packet was built before the state reached the CSE.
+// Replayed in arrival order once the client object exists.
+struct PendingState : XrrDeferred
+{
+    shared_str        section;
+    u16               field_mask;
+    PeerInventoryItem diff;
+};
+static constexpr u32 STATE_WAIT_FRAMES = 120;
+
 // A ground spawn whose id claim waits. No deadline: a Wait is an occupant on its way
 // out, and a newer fact for the id ends the entry.
 struct PendingGroundSpawn
@@ -156,6 +166,7 @@ struct PeerItemFactsLevelState
     xr_vector<PendingParentedSpawn> pending_parented;
     xr_vector<PendingGroundSpawn>   pending_ground;
     xr_vector<PendingMove>          pending_moves;
+    xr_vector<PendingState>         pending_states;
     XrrParkWaitLog                  ground_wait_log;
     u32 move_defer_lines   = 0;
     u32 move_unknown_lines = 0;
@@ -234,6 +245,13 @@ static void forget_fixup(u16 id)
         it = (it->id == id) ? fixups.erase(it) : it + 1;
 }
 
+static void forget_queued_states(u16 id)
+{
+    xr_vector<PendingState>& states = s_peer_level->pending_states;
+    for (auto it = states.begin(); it != states.end(); )
+        it = (it->id == id) ? states.erase(it) : it + 1;
+}
+
 // setXYZ(o_Angle) as net_Spawn does, so there is no quaternion to mis-convert.
 static bool pose_shell(u16 id, const Fvector& pos, const Fvector& angle)
 {
@@ -300,7 +318,9 @@ static CSE_Abstract* spawn_copy(const XrrItemSnapshot& snap, const Fvector& pos,
         Msg("![xrRazom] ItemSpawn: id=%u sec=%s parent=%u not claimed here (refused) — not spawned",
             u32(snap.item_id), snap.section.c_str(), u32(parent_id));
     if (claim != XrrIdClaim::Claimed) return nullptr;
-    return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id, snap.item_id);
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id, snap.item_id);
+    if (se) forget_queued_states(static_cast<u16>(se->ID));
+    return se;
 }
 
 static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement& pl, bool& waits)
@@ -423,7 +443,11 @@ static u16 place_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement
             "a second one", snap.section.c_str(), snap.item_id);
         return u16(-1);
     }
-    if (out == LinkOutcome::Linked) return snap.item_id;
+    if (out == LinkOutcome::Linked)
+    {
+        forget_queued_states(snap.item_id);
+        return snap.item_id;
+    }
 
     return spawn_ground_copy(snap, pl, waits);
 }
@@ -517,6 +541,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     {
         if (held->ID_Parent == parent.id)
         {
+            forget_queued_states(item_id);
             xrr_defer_child_props(item_id, snap, parent.id, parent.holder.live != nullptr);
             refresh_if_container(parent.id);
             return true;
@@ -533,6 +558,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
             return true;
         }
 
+        forget_queued_states(item_id);
         xrr_defer_child_props(item_id, snap, parent.id, parent.holder.live != nullptr);
         refresh_if_container(from);
         refresh_if_container(parent.id);
@@ -764,17 +790,57 @@ static u32 s_state_applied = 0;
 static u32 s_state_refused = 0;
 static u32 s_state_parked  = 0;   // merged into a not-yet-materialised spawn
 static u32 s_state_held    = 0;   // kept with a parked creation row; its replay counts again
-static u32 s_state_unloaded = 0;
+static u32 s_state_queued  = 0;   // replayed once the client spawn lands
 static u32 s_state_lines   = 0;
-static u32 s_unloaded_lines = 0;
+static u32 s_queued_lines  = 0;
 
-// Only the CSE takes the state then; client-only fields are lost.
+// The engine built the spawn packet at the online edge, so the client object comes up
+// without a state written to the CSE since.
 static bool online_without_client(u16 id, CSE_Abstract* se)
 {
     const auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (!dyn || !dyn->m_bOnline) return false;
     CObject* obj = Level().Objects.net_Find(id);
     return !obj || obj->getDestroy();
+}
+
+// Before applying a new state once the copy is no longer awaiting a client spawn:
+// replay queued states onto a live object first so they never land over the newer
+// fact, or discard them if the entity is offline, released, or wears another section.
+static void flush_queued_states(u16 id, CSE_Abstract* se)
+{
+    xr_vector<PendingState>& states = s_peer_level->pending_states;
+    if (states.empty()) return;
+
+    CObject* obj = (se && g_pGameLevel) ? Level().Objects.net_Find(id) : nullptr;
+    const bool live = obj && !obj->getDestroy();
+
+    for (auto it = states.begin(); it != states.end(); )
+    {
+        if (it->id != id) { ++it; continue; }
+        if (live && se->s_name == it->section)
+            xrr_apply_item_state(it->id, it->field_mask, it->diff);
+        it = states.erase(it);
+    }
+}
+
+static void apply_queued_states()
+{
+    xrr_drain_deferred(s_peer_level->pending_states, "item-state", [](PendingState& pending, bool)
+    {
+        CSE_Abstract* se = fact_entity(pending.id);
+        if (!se || se->s_name != pending.section) return true;
+        if (CObject* obj = Level().Objects.net_Find(pending.id); obj && !obj->getDestroy())
+        {
+            xrr_apply_item_state(pending.id, pending.field_mask, pending.diff);
+            return true;
+        }
+        // Gone offline: the CSE already holds the state.
+        if (!online_without_client(pending.id, se)) return true;
+        if (xrr_client_spawn_queued(pending.id))
+            pending.deadline = Device.dwFrame + STATE_WAIT_FRAMES;
+        return false;
+    });
 }
 
 // A parented park of another section than the entity at the id is the id's next tenant,
@@ -937,6 +1003,7 @@ void xrr_handle_item_remove(XrrDown& down)
     xrr_intent_clear_inflight(item_id);
 
     forget_parked_move(item_id);
+    forget_queued_states(item_id);
     xrr::creationrows::peer_forget(item_id);
     XrrPdaSync::forget_stash_object(item_id);
     drop_parked_spawn(item_id);
@@ -1016,6 +1083,12 @@ void xrr_handle_item_state(XrrReader& rd)
         xrr_queue_client_flags(item_id, diff.attached ? XRR_ROW_ATTACHED : 0,
                                diff.attached ? 0 : XRR_ROW_ATTACHED);
 
+    // If the copy is no longer awaiting a client spawn, flush any states queued for it
+    // before this fact lands so an older replay never overwrites it.
+    if (!s_peer_level->pending_states.empty())
+        if (CSE_Abstract* pre = fact_entity(item_id); !online_without_client(item_id, pre))
+            flush_queued_states(item_id, pre);
+
     // Never re-parents: parentage is the verb's alone.
     bool applied = xrr_apply_item_state(item_id, field_mask, diff);
     // A parented spawn parked over the entity lands later with its own snapshot, which
@@ -1029,19 +1102,24 @@ void xrr_handle_item_state(XrrReader& rd)
     CSE_Abstract* se = fact_entity(item_id);
     refresh_if_container(se ? se->ID_Parent : u16(-1));
 
-    // SE_DATA lands on the CSE and ATTACHED has its own queue: neither is lost.
-    const bool unloaded = applied && !parked
-        && (field_mask & ~u16(INV_F_SE_DATA | INV_F_ATTACHED)) != 0
+    // SE_DATA lands on the CSE and ATTACHED has its own queue: neither needs a client replay.
+    const u16 replay_mask = field_mask & ~u16(INV_F_SE_DATA | INV_F_ATTACHED);
+    const bool queued = applied && !parked && replay_mask
         && online_without_client(item_id, se);
-    if (unloaded) ++s_state_unloaded;
+    if (queued)
+    {
+        ++s_state_queued;
+        s_peer_level->pending_states.push_back(
+            { { item_id, Device.dwFrame, Device.dwFrame + STATE_WAIT_FRAMES }, se->s_name, replay_mask, diff });
+    }
 
-    if (!applied || (unloaded ? xrr_log_budget(s_unloaded_lines, 40)
-                              : xrr_log_budget(s_state_lines, 40)))
+    if (!applied || (queued ? xrr_log_budget(s_queued_lines, 40)
+                            : xrr_log_budget(s_state_lines, 40)))
         Msg("[xrRazom][diag] ItemState id=%u mask=0x%03X sec=%s parent=%u -> %s",
             item_id, field_mask,
             se ? se->s_name.c_str() : "<none>",
             se ? se->ID_Parent : u16(-1),
-            parked ? "merged into a parked spawn" : unloaded ? "applied, no client object"
+            parked ? "merged into a parked spawn" : queued ? "applied, queued for the client spawn"
                    : applied ? "applied" : "refused");
 }
 
@@ -1064,12 +1142,12 @@ static void print_link_census(const char* reason)
 static void print_state_census(const char* reason)
 {
     if (s_state_applied || s_state_refused || s_state_held)
-        Msg("[xrRazom][diag] item-state census (%s): applied=%u (parked=%u, no client object=%u) "
-            "held=%u refused=%u", reason, s_state_applied, s_state_parked, s_state_unloaded,
+        Msg("[xrRazom][diag] item-state census (%s): applied=%u (parked=%u, queued for client spawn=%u) "
+            "held=%u refused=%u", reason, s_state_applied, s_state_parked, s_state_queued,
             s_state_held, s_state_refused);
 
-    s_state_applied = s_state_refused = s_state_parked = s_state_held = s_state_unloaded = 0;
-    s_state_lines = s_unloaded_lines = 0;
+    s_state_applied = s_state_refused = s_state_parked = s_state_held = s_state_queued = 0;
+    s_state_lines = s_queued_lines = 0;
 }
 
 void xrr_item_facts_peer_tick()
@@ -1150,6 +1228,8 @@ void xrr_item_facts_peer_tick()
             pending.id, pending.dest, Device.dwFrame - pending.queued, se ? se->ID_Parent : u16(-1));
         return true;
     });
+
+    apply_queued_states();
 
     // CPhysicItem::net_Spawn builds the shell after the net_Spawn seam fires, so the
     // first tick with a shell is the earliest a pin can act.
