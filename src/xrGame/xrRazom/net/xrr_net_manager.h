@@ -16,6 +16,8 @@
 #include "../core/xrr_roles.h"
 
 struct lua_State;
+class CUIWindow;
+class CUIMessageBoxEx;
 struct XrrItemSnapshot;
 struct XrrNewsPart;
 
@@ -301,6 +303,21 @@ private:
     // MCM_AUTHORITY) ends them and drops to the menu, where the trial link becomes the
     // session's. addr_port null = Steam. True = a trial started.
     bool start_join_trial(pcstr route, u64 host_steam64, u16 virtual_port, pcstr addr_port);
+    // A world still loading, or a join to the host already joined: logged, tipped, no trial.
+    bool join_trial_refused(pcstr route, u64 host_steam64, pcstr addr_port);
+    // A Steam join from inside a world asks first, as the ESC menu's Connect does in Lua;
+    // the trial starts only on Yes. The world's unload drops an unanswered question.
+    void ask_join_from_world(u64 host_steam64, u16 virtual_port);
+    void drop_join_question();
+    void xr_stdcall on_join_question_yes(CUIWindow*, void*);
+    void xr_stdcall on_join_question_no(CUIWindow*, void*);
+    struct JoinQuestion
+    {
+        u64 host_steam64{ 0 };
+        u16 virtual_port{ 0 };
+    };
+    JoinQuestion        m_join_question;
+    CUIMessageBoxEx*    m_join_question_box{ nullptr };
     void service_join_trial();
     // A newer join, or the world's unload, ends a running trial; the host sees that link close.
     void cancel_join_trial(pcstr why);

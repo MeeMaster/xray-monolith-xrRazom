@@ -532,6 +532,7 @@ void XrrNetManager::end_objects()
     // the one leaving; its own disconnect lands here.
     if (!m_join_trial.accepted)
         cancel_join_trial("the world it was asked from is unloading");
+    drop_join_question();
 
     const size_t dummies = m_dummies.ids().size();
     m_mirrors.clear();

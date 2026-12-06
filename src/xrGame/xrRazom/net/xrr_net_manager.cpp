@@ -83,6 +83,7 @@
 #include "xrEngine/xr_ioconsole.h"
 #include "../core/xrr_buf.h"
 #include "../player/xrr_player_roster.h"
+#include "ui/UIMessageBoxEx.h"
 #include <steam/isteamfriends.h>
 #include <algorithm>
 #include <random>
@@ -204,7 +205,10 @@ XrrNetManager::XrrNetManager()
     xrr_settings_apply_all();
 }
 
-XrrNetManager::~XrrNetManager() = default;
+XrrNetManager::~XrrNetManager()
+{
+    xr_delete(m_join_question_box);
+}
 
 u64 XrrNetManager::get_my_snetid() const
 {
@@ -749,7 +753,7 @@ static void xrr_join_trial_failed_tip(pcstr token)
     xrr_join_trial_tip(text);
 }
 
-bool XrrNetManager::start_join_trial(pcstr route, u64 host_steam64, u16 virtual_port, pcstr addr_port)
+bool XrrNetManager::join_trial_refused(pcstr route, u64 host_steam64, pcstr addr_port)
 {
     // The world the acceptance ends must be one the player can see and leave: not a load
     // screen, and not a peer boot that has not gone live. Not is_game_loaded() alone: an
@@ -758,7 +762,7 @@ bool XrrNetManager::start_join_trial(pcstr route, u64 host_steam64, u16 virtual_
     {
         Msg("![xrRazom] %s refused: the world is still loading — no link opened", route);
         xrr_join_trial_tip(*CStringTable().translate("st_xrr_join_world_loading"));
-        return false;
+        return true;
     }
     // The host ignores a second HELLO from an id it knows: no close, no answer to end a trial.
     const bool lan = addr_port != nullptr;
@@ -766,8 +770,56 @@ bool XrrNetManager::start_join_trial(pcstr route, u64 host_steam64, u16 virtual_
     {
         Msg("[xrRazom] %s ignored: already in that host's session (%s)", route,
             lan ? addr_port : "the same steam64");
-        return false;
+        return true;
     }
+    return false;
+}
+
+void XrrNetManager::ask_join_from_world(u64 host_steam64, u16 virtual_port)
+{
+    if (join_trial_refused("Steam join", host_steam64, nullptr))
+        return;
+    if (!m_join_question_box)
+    {
+        m_join_question_box = xr_new<CUIMessageBoxEx>();
+        m_join_question_box->InitMessageBox("message_box_yes_no");
+        m_join_question_box->func_on_ok = CUIWndCallback::void_function(this, &XrrNetManager::on_join_question_yes);
+        m_join_question_box->func_on_no = CUIWndCallback::void_function(this, &XrrNetManager::on_join_question_no);
+    }
+    // A second invitation while the box is up takes the question over.
+    m_join_question = { host_steam64, virtual_port };
+    m_join_question_box->SetText(*CStringTable().translate("st_xrr_join_trial_confirm"));
+    m_join_question_box->ShowDialog(true);
+    Msg("[xrRazom] Steam join from inside the world (steam64=%llu): asking first", host_steam64);
+}
+
+void XrrNetManager::on_join_question_yes(CUIWindow*, void*)
+{
+    const JoinQuestion q = m_join_question;
+    m_join_question = {};
+    if (q.host_steam64)
+        start_join_trial("Steam join", q.host_steam64, q.virtual_port, nullptr);
+}
+
+void XrrNetManager::on_join_question_no(CUIWindow*, void*)
+{
+    if (m_join_question.host_steam64)
+        Msg("[xrRazom] Steam join declined (steam64=%llu)", m_join_question.host_steam64);
+    m_join_question = {};
+}
+
+void XrrNetManager::drop_join_question()
+{
+    if (m_join_question_box && m_join_question_box->IsShown())
+        m_join_question_box->HideDialog();
+    m_join_question = {};
+}
+
+bool XrrNetManager::start_join_trial(pcstr route, u64 host_steam64, u16 virtual_port, pcstr addr_port)
+{
+    if (join_trial_refused(route, host_steam64, addr_port))
+        return false;
+    const bool lan = addr_port != nullptr;
     cancel_join_trial("superseded by a new join");
 
     if (lan ? xrr::transport::mode() == xrr::transport::Mode::None : !xrr::transport::has_p2p())
@@ -829,10 +881,9 @@ void XrrNetManager::service_join_trial()
 
     if (!m_join_trial.accepted)
     {
-        // answer_hello sends nothing before it accepts but HELLO_MODS_DIFF, and a rejection
-        // is a close; XrrMcmSync::send_snapshot is the first message of an accepted join.
-        // Only an unreliable send can overtake it, and that is dropped. Pulled one at a time:
-        // what follows stays queued on the connection, for receive_peer once it is adopted.
+        // MCM_AUTHORITY is the first message of an accepted join; anything earlier is an
+        // unreliable send, dropped. Pulled one at a time, so what follows stays queued on the
+        // connection for receive_peer once it is adopted.
         SteamNetworkingMessage_t* msg = nullptr;
         while (!m_join_trial.accepted && m_link.receive_trial(&msg, 1) == 1)
         {
@@ -892,7 +943,7 @@ bool XrrNetManager::service_session_lifecycle(lua_State* L)
 
     const u64 sid = m_link.take_steam_join();
     if (sid && g_pGameLevel)
-        start_join_trial("Steam overlay join", sid, 0, nullptr);
+        ask_join_from_world(sid, 0);
     else if (sid)
     {
         if (m_is_host || m_link.is_peer_connected())
@@ -1606,7 +1657,7 @@ bool XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
 {
     if (g_pGameLevel)
     {
-        start_join_trial("join_host", host_steam64, virtual_port, nullptr);
+        ask_join_from_world(host_steam64, virtual_port);
         return false;
     }
     cancel_join_trial("superseded by a join from the menu");

@@ -198,7 +198,9 @@ the button to `menu_main_single` as well as the main-menu lists. With a level pr
 progress is lost, and the session this world hosts or joins ends), then calls `Connect`, which
 returns whether a join is under way. The menu closes only when a trial started; otherwise the
 invalid-address box shows. The dead actor's menu (`menu_main_single_dead`) offers none. A Steam
-overlay join asks nothing: the overlay's Join Game is already a deliberate act.
+overlay join from a world asks the same question from C++ †: `XrrNetManager::ask_join_from_world`
+shows a `CUIMessageBoxEx` yes/no box and parks the host; `on_join_question_yes` starts the trial, and
+`end_objects` drops an unanswered question with the world.
 
 **A world started under a peer session ends it.** The connecting box takes the menu's mouse and keys
 (`CDialogHolder::IR_UIOnKeyboardPress` serves only the top dialog), but not the console
