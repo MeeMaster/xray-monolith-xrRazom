@@ -10,6 +10,9 @@ static constexpr int32 XRR_NET_SEND_BUFFER_BYTES = 16 * 1024 * 1024;
 static constexpr int32 XRR_NET_SEND_RATE_MIN = 256 * 1024;
 static constexpr int32 XRR_NET_SEND_RATE_MAX = 4 * 1024 * 1024;
 
+// "a.b.c.d:port" as an IPv4-mapped address. False for anything else.
+bool xrr_parse_ip_addr(pcstr addr_port, SteamNetworkingIPAddr& out);
+
 class XrrServer
 {
 public:
@@ -50,6 +53,8 @@ public:
     HSteamNetConnection connection() const { return m_connection.load(std::memory_order_relaxed); }
     // True for the one caller that swaps `conn` out: the loss hand-off's single writer.
     bool release(HSteamNetConnection conn) { return m_connection.compare_exchange_strong(conn, k_HSteamNetConnection_Invalid); }
+    // Takes over a connection another client opened (XrrLink::adopt_trial).
+    void adopt(HSteamNetConnection conn) { m_connection.store(conn); }
 
 private:
     std::atomic<HSteamNetConnection> m_connection{ k_HSteamNetConnection_Invalid };

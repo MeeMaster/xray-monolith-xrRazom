@@ -11,7 +11,7 @@
 
 // Session & lifecycle
 XRR_MSG( HELLO,                   0, UP,   NONE,      LEVEL, "HELLO"         )  // protocol version, identity, config fingerprint
-XRR_MSG( HELLO_MODS_DIFF,         0, DOWN, NONE,      LEVEL, "MODS_DIFF"     )  // host → rejected peer: config manifest, so its log names the mismatch
+XRR_MSG( HELLO_MODS_DIFF,         0, DOWN, NONE,      LEVEL, "MODS_DIFF"     )  // host → rejected peer: config manifest or world fingerprint, so its log names the mismatch
 XRR_MSG( PEER_CHARACTER_SELECT,   0, UP,   NONE,      LEVEL, "PEER_CHAR_SELECT" )  // peer → host: chosen faction, money, loadout
 XRR_MSG( SHOW_START,              1, DOWN, NONE,      LEVEL, "SHOW_START"    )  // initial join only: set target level + show faction UI
 XRR_MSG( LOAD_LEVEL,              1, DOWN, NONE,      LEVEL, "LOAD_LEVEL"    )  // host → peer: the destination; a DETACH is this alone

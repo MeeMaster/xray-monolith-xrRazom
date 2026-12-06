@@ -16,6 +16,8 @@
 #include "../core/xrr_roles.h"
 
 struct lua_State;
+class CUIWindow;
+class CUIMessageBoxEx;
 struct XrrItemSnapshot;
 struct XrrNewsPart;
 
@@ -79,11 +81,13 @@ public:
     void set_draw_player_marks(bool marks);
 
     void start_host(u16 virtual_port = 0);
-    // True = a session was entered.
+    // True = a session was entered. With a world loaded neither enters one: they start a
+    // join trial (start_join_trial) and return false.
     bool join_host(u64 host_steam64, u16 virtual_port = 0);
     void start_host_lan(u16 port = 27015);
     bool join_host_lan(pcstr addr_port);
-    void connect(pcstr input);
+    // True = a join is under way: a session entered, or with a world loaded a join trial.
+    bool connect(pcstr input);
 
     // Fires OnConnected(true) once hosting. Falls back to LAN when Steam isn't up.
     // Returns 0 = failed (no session entered), 1 = LAN, 2 = Steam.
@@ -293,6 +297,40 @@ private:
     // Only once the link is up: a failed connect must arm none of it, since no
     // end_session will come to undo it.
     void enter_session(bool as_host, pcstr presence_id);
+
+    // A join asked for from inside a world. The world, and any session it hosts or joins,
+    // stays as it is while the trial link handshakes; only the host's acceptance (its first
+    // MCM_AUTHORITY) ends them and drops to the menu, where the trial link becomes the
+    // session's. addr_port null = Steam. True = a trial started.
+    bool start_join_trial(pcstr route, u64 host_steam64, u16 virtual_port, pcstr addr_port);
+    // A world still loading, or a join to the host already joined: logged, tipped, no trial.
+    bool join_trial_refused(pcstr route, u64 host_steam64, pcstr addr_port);
+    // A Steam join from inside a world asks first, as the ESC menu's Connect does in Lua;
+    // the trial starts only on Yes. The world's unload drops an unanswered question.
+    void ask_join_from_world(u64 host_steam64, u16 virtual_port);
+    void drop_join_question();
+    void xr_stdcall on_join_question_yes(CUIWindow*, void*);
+    void xr_stdcall on_join_question_no(CUIWindow*, void*);
+    struct JoinQuestion
+    {
+        u64 host_steam64{ 0 };
+        u16 virtual_port{ 0 };
+    };
+    JoinQuestion        m_join_question;
+    CUIMessageBoxEx*    m_join_question_box{ nullptr };
+    void service_join_trial();
+    // A newer join, or the world's unload, ends a running trial; the host sees that link close.
+    void cancel_join_trial(pcstr why);
+    // reason: the host's close token, or the transport's text.
+    void fail_join_trial(const xr_string& reason);
+    struct JoinTrial
+    {
+        bool          active{ false };
+        bool          accepted{ false };
+        u32           deadline_ms{ 0 };   // GetTickCount() clock; until accepted
+        XrrRawMessage acceptance;         // the MCM_AUTHORITY, first in the session's queue
+    };
+    JoinTrial           m_join_trial;
     // Lua globals XrrSessionActive / XrrHosting / XrrPeerCount, cheap enough for a
     // per-NPC-think script gate, and the read-only GameLoaded mods poll. Writes only on
     // change; force after the VM is rebuilt.

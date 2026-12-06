@@ -527,6 +527,13 @@ void XrrNetManager::end_world(pcstr level_reason, pcstr world_reason)
 // QuickLoad (which never reaches net_Stop); idempotent across both.
 void XrrNetManager::end_objects()
 {
+    // An unanswered join trial belongs to the world going away: a later acceptance would end
+    // whatever stands then (a loaded save, the next level, a new game). An accepted trial is
+    // the one leaving; its own disconnect lands here.
+    if (!m_join_trial.accepted)
+        cancel_join_trial("the world it was asked from is unloading");
+    drop_join_question();
+
     const size_t dummies = m_dummies.ids().size();
     m_mirrors.clear();
     m_dummies.clear();

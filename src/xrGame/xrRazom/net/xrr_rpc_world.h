@@ -35,6 +35,11 @@ void xrr_news_origins_clear();
 // A share scope is open, no suppress scope inside it, and peers are connected.
 bool xrr_news_share_scope_open();
 
+// The local actor's AddGameNews, plus the sound through xr_sound.set_sound_play. No actor
+// or no texture = nothing.
+void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
+                           int delay, int show_time, int type, LPCSTR sound);
+
 // Interactables, doors, radio
 
 void xrr_world_send_interact(u16 obj_id, u8 type, bool state);
