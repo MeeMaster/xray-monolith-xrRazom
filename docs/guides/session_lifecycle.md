@@ -153,42 +153,52 @@ join (overlay Join Game or a cold-start `+connect`, in `service_session_lifecycl
 - The world must be ready (`xrr_world_ready()`), and in a session also live (`is_game_loaded()`, which
   an ended session takes down for the rest of a world that carries on solo); on a load screen or in a
   peer boot not yet live it logs `<route> refused: the world is still loading` and opens nothing. A
-  Steam join to the host this peer is already in is only logged: the host ignores a second `HELLO`
-  from an id it knows, so nothing would ever end that trial.
+  join to the host this peer is already in is only logged, by Steam id (`XrrLink::host_steam64`) or,
+  in a LAN session, by address (`XrrLink::is_host_address`): the host ignores a second `HELLO` from an
+  id it knows, so nothing would ever end that trial †.
 - Otherwise `XrrLink::start_trial_steam` / `start_trial_lan` open a second client, `m_trial`, that no
   predicate reads. Its `HELLO` goes out from the poll thread as usual, carrying the id the session will
   have (Steam or LAN), whatever a hosting session's `m_is_lan` says. The host runs its ordinary
   [HELLO checks](#connect-the-hello-checks); it cannot tell a trial from a menu join.
-- `service_join_trial`, at the top of `service_session_lifecycle`, reads only the trial link and holds
-  what arrives. `HELLO_MODS_DIFF` is handled inline as on the session link. The host sends nothing
-  before it accepts, and rejects by closing with a token, so the first message held (the MCM snapshot)
-  *is* the acceptance.
+- `service_join_trial`, at the top of `service_session_lifecycle`, reads only the trial link, one
+  message at a time. `HELLO_MODS_DIFF` is handled inline as on the session link. The host sends
+  nothing else before it accepts, and rejects by closing with a token; the acceptance is the first
+  `MCM_AUTHORITY` (`XrrMcmSync::send_snapshot`, the first message `answer_hello` sends an accepted
+  join). Only an unreliable send can overtake it, and such a message is dropped. The `MCM_AUTHORITY` is
+  kept; everything after it stays queued on the connection.
 - A close (`XrrLink::take_trial_lost`, which salvages a diff still in the dead connection), a failed
-  connect, or 60 s with no message (`XRR_JOIN_TRIAL_MS`, which covers a `HELLO` the host holds while its
-  world is replaced) ends the trial and nothing else: the world, and any session it hosts or is a peer
-  in, carries on. So does reaching the menu before an answer: an acceptance must not end a world
-  started since. `XrrLink::clear_handoff` (a session's end) keeps a trial's `HELLO` that is still
+  connect, or 60 s with no acceptance (`XRR_JOIN_TRIAL_MS`, which covers a `HELLO` the host holds while
+  its world is replaced) ends the trial and nothing else: the world, and any session it hosts or is a
+  peer in, carries on. So does the world's unload before an answer (`XrrNetManager::end_objects`: a
+  save load, a level change, a new game, or the menu's disconnect): an acceptance must not end a world
+  started since †. `XrrLink::clear_handoff` (a session's end) keeps a trial's `HELLO` that is still
   waiting for the poll thread.
 - On the acceptance it ends this process's own session if there is one (its peers get
   `SESSION_RESET`; its own host sees it leave), then `Console->Execute("disconnect")`. Once the menu's
   pump finds no level, `XrrLink::adopt_trial` moves the handle into `m_client` and latches the trial's
-  LAN flag, `enter_session` runs, the held messages are enqueued in arrival order, and
-  `arm_show_connecting` raises the box: from here it is a join from the menu, a plain boot.
+  LAN flag, `enter_session` runs, the `MCM_AUTHORITY` is enqueued, `receive_peer` drains the rest in
+  order with their receive times, and `arm_show_connecting` raises the box: from here it is a join
+  from the menu, a plain boot.
 - `adopt_trial` sets `m_client` before it releases `m_trial`, and the close callback tries `m_trial`
   first, so a close racing the hand-off lands on exactly one of them.
 - A loss after the acceptance has no world to tip in: it goes to `m_pending_error` for the menu.
 
-`OnJoinTrial(stage, reason)` (`xrr_net_client.script`) tips `connecting`, `failed` (with the token
-translated; the world is kept) and `refused`; the acceptance itself raises nothing. A newer join
-replaces a running trial (`cancel_join_trial`), at the menu too. Behind the solo ESC menu, which takes
+The trial's tips are raised in C++, through `xrr_receive_game_news` (`net/xrr_rpc_world.cpp`), styled
+as `news_manager.send_tip` would: connecting (`st_xrr_join_trial_connecting`), failed
+(`st_xrr_join_trial_failed` with the token translated; the world is kept) and refused
+(`st_xrr_join_world_loading`); the acceptance itself raises nothing. A mod that overrides `send_tip`
+does not restyle them. A newer join replaces a running trial (`cancel_join_trial`), at the menu too. Behind the solo ESC menu, which takes
 the level out of `seqFrame`, the menu's pump reads the Steam join and services the trial †. An existing
 session's moves never join: the fresh rejoin and the DETACH rebuild keep the link, and the auto-rejoin
 and the test runner's reconnect run at the menu. `tests/join_trial_keeps_world.lua` † drives a trial
 whose connect fails, with nothing listening at the address. A trial starts from the Steam overlay,
 from `Connect` in a script, or from the solo ESC menu's Connect †: `modxml_xrr_main_menu.script` adds
-the button to `menu_main_single` as well as the main-menu lists, and `xrr_menu.script`'s `OnMsgYes`,
-with a level present, closes the menu after `Connect` instead of reading `IsConnected()` as a bad
-address. The dead actor's menu (`menu_main_single_dead`) offers none.
+the button to `menu_main_single` as well as the main-menu lists. With a level present,
+`xrr_menu.script`'s `OnMsgYes` first asks for confirmation (`st_xrr_join_trial_confirm`: unsaved
+progress is lost, and the session this world hosts or joins ends), then calls `Connect`, which
+returns whether a join is under way. The menu closes only when a trial started; otherwise the
+invalid-address box shows. The dead actor's menu (`menu_main_single_dead`) offers none. A Steam
+overlay join asks nothing: the overlay's Join Game is already a deliberate act.
 
 **A world started under a peer session ends it.** The connecting box takes the menu's mouse and keys
 (`CDialogHolder::IR_UIOnKeyboardPress` serves only the top dialog), but not the console
@@ -255,10 +265,16 @@ Each `xrr_rewrites\*.ltx` folds in by name and the crc of its parsed ini (`xrr_c
 `net/xrr_net_handshake.cpp`), so line endings and comments do not count.
 
 **A config mismatch names the files.** On a mismatch the host logs a diff and sends its manifest back
-as `HELLO_MODS_DIFF` (`u8 waived` + the manifest), lingering so the message flushes before the close. It
+as `HELLO_MODS_DIFF` (a `u8` kind + the manifest), lingering so the message flushes before the close. It
 sends the same when `xrr_skip_mod_check` waives the check, without closing. The peer handles that
 message inline too and logs the same diff, headed "host rejected the join" or "host WAIVED the mod
 check".
+
+**A world mismatch names both fingerprints.** The host sends the same message with the world kind and
+its spawn fingerprint in place of a manifest, and lingers as for a config rejection. The peer logs
+"host rejected the join: world … mismatch (here=… host=…)". Each install's own breakdown (the all.spawn
+header crc, spawn points, levels) is its `spawn fingerprint:` line at boot. The kinds are `XRR_DIFF_*`
+in `net/xrr_net_handshake.cpp` †.
 
 The manifest comes from the ini loader's own record of each file it opened
 (`CInifile::record_loaded_file`, `src/xrCore/Xr_ini.cpp`), called from `CInifile::Load` and
@@ -1250,9 +1266,10 @@ left out.
 | `menu: 12 methods installed on ui_main_menu.main_menu` / `menu: injected btn_multiplayer into …` | both | The menu patch is in (the install line once per Lua VM) |
 | `config fingerprint: … (N files in manifest)` | both, at startup | Compare the file counts of two installs |
 | `join trial (<route>): handshaking from inside the world (…)` | joiner | A join from a loaded world opened a trial link; nothing in the world changed † |
-| `join trial: the host accepted (N message(s) held) — leaving this world` / `join trial: at the main menu — the trial link is now the session's (N held)` | joiner | The acceptance, and the hand-off to the session at the menu † |
+| `join trial: the host accepted — leaving this world` / `join trial: at the main menu — the trial link is now the session's` | joiner | The acceptance (the first `MCM_AUTHORITY`), and the hand-off to the session at the menu † |
+| `join trial: message type N ahead of the acceptance dropped` | joiner | An unreliable message overtook the `MCM_AUTHORITY`; harmless † |
 | `join trial failed (<reason>): the world is kept` / `…: after the host accepted, the world already left` | joiner | The trial ended on a close, a failed connect or the 60 s limit † |
-| `join trial: cancelled — the world it was asked from is gone` / `join trial: superseded by a new join (<route>)` | joiner | The player reached the menu before an answer, or asked for another join † |
+| `join trial cancelled: the world it was asked from is unloading` / `join trial cancelled: superseded by …` | joiner | The world unloaded before an answer (a save load, a level change, the menu), or the player asked for another join † |
 | `<route> refused: the world is still loading — no link opened` | joiner | A join on a load screen or in a peer boot not yet live |
 | `HELLO accepted: peer_id=… nick=…` / `HELLO rejected: …` | host | The handshake verdict and which check failed |
 | `HELLO held: conn=… — <reason>` / `HELLO released: conn=… — …` | host | A joiner waited for a live world nothing was replacing, and when it was answered or dropped † |
@@ -1325,7 +1342,10 @@ in the ruck: `Take` auto-slots an item, and the restore's un-slot step undoes th
   host has answered. Disconnecting first would discard the world on a failed join, and a world joined
   in place becomes half a peer world (saves and level changers forwarded to the host, and a
   cross-level `LOAD_LEVEL` that builds the peer's world from the solo autosave). The solo ESC menu's
-  Connect therefore only starts a trial and returns to the world.
+  Connect therefore only starts a trial and returns to the world, after a confirmation, because an
+  acceptance discards unsaved progress and ends the session this world is in. An autosave on the
+  acceptance was the alternative, but a save during the hand-off is a riskier moment than a question
+  before it.
 
 **Join**
 - **The peer never waits at the main menu, only on the loading screen.** A menu wait looks broken, and
@@ -1480,11 +1500,14 @@ during the hold is no leak: the peer's clock is the host's. The shroud is derive
 
 **Defects and risks**
 - **A join refused on a load screen shows nothing.** `start_join_trial` refuses while the world is not
-  live, but `OnJoinTrial` has no `db.actor` to tip, so only the log line records it.
+  live, but there is no actor to tip (`xrr_receive_game_news` returns without one), so only the log
+  line records it.
 - † **The join trial's acceptance is the point of no return.** Past it the world is gone; a join that
   then fails (the host quits during the boot, the link drops during the cut) ends at the main menu with
-  the reason, and unsaved progress in the world that was left is lost. A save loaded in game while a
-  trial waits is the world an acceptance leaves: the load passes no menu frame to cancel it.
+  the reason, and unsaved progress in the world that was left is lost. The ESC menu warns of it before
+  the trial starts; a Steam overlay join does not.
+- **A join from the ESC menu that starts nothing says "invalid address"** whatever the cause: a
+  malformed address, but also a LAN join to the host this world is already in, or no transport.
 - **`register_player_dummy` is not idempotent** on rejoin or respawn.
 - † **A connect that starts during a long host load can time out.** The host accepts connections on its
   main thread, so a connect begun while the host is on a load screen can hit the transport's

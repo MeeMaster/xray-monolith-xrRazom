@@ -80,7 +80,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "string_table.h"
 #include "xrEngine/x_ray.h"
-#include "../../../xrEngine/xr_ioconsole.h"
+#include "xrEngine/xr_ioconsole.h"
 #include "../core/xrr_buf.h"
 #include "../player/xrr_player_roster.h"
 #include <steam/isteamfriends.h>
@@ -733,63 +733,72 @@ void XrrNetManager::tick_peer(XrrPeer& peer, lua_State* L, bool live)
 // world is being replaced, which it holds for as long as that takes.
 static constexpr u32 XRR_JOIN_TRIAL_MS = 60000;
 
-static void xrr_join_trial_notify(lua_State* L, pcstr stage, pcstr reason)
+// The tip news_manager.send_tip(actor, text, nil, "nano", 20000) would raise ("nano" has no
+// tips_icons row, so its icon is the default), without a round trip through Lua.
+static void xrr_join_trial_tip(pcstr text)
 {
-    if (!L) return;
-    lua_pushstring(L, stage);
-    lua_pushstring(L, reason);
-    xrr_lua_call_safe(L, "OnJoinTrial", 2);
+    xrr_receive_game_news(*CStringTable().translate("st_tip"), text, "ui_iconsTotal_grouping",
+                          0, 20000, 0, "pda_tips");
 }
 
-void XrrNetManager::start_join_trial(pcstr route, u64 host_steam64, u16 virtual_port, pcstr addr_port)
+static void xrr_join_trial_failed_tip(pcstr token)
 {
-    lua_State* const L = lua_state();
+    string512 text;
+    xr_sprintf(text, *CStringTable().translate("st_xrr_join_trial_failed"),
+               *CStringTable().translate(token));
+    xrr_join_trial_tip(text);
+}
+
+bool XrrNetManager::start_join_trial(pcstr route, u64 host_steam64, u16 virtual_port, pcstr addr_port)
+{
     // The world the acceptance ends must be one the player can see and leave: not a load
     // screen, and not a peer boot that has not gone live. Not is_game_loaded() alone: an
     // ended session takes it down for the rest of a world that carries on solo.
     if (!xrr_world_ready() || (is_session_active() && !is_game_loaded()))
     {
         Msg("![xrRazom] %s refused: the world is still loading — no link opened", route);
-        xrr_join_trial_notify(L, "refused", "");
-        return;
+        xrr_join_trial_tip(*CStringTable().translate("st_xrr_join_world_loading"));
+        return false;
     }
     // The host ignores a second HELLO from an id it knows: no close, no answer to end a trial.
-    if (!addr_port && host_steam64 == m_link.host_steam64())
-    {
-        Msg("[xrRazom] %s ignored: already in that host's session (steam64=%llu)", route, host_steam64);
-        return;
-    }
-    cancel_join_trial(route);
-
     const bool lan = addr_port != nullptr;
+    if (lan ? m_link.is_host_address(addr_port) : host_steam64 == m_link.host_steam64())
+    {
+        Msg("[xrRazom] %s ignored: already in that host's session (%s)", route,
+            lan ? addr_port : "the same steam64");
+        return false;
+    }
+    cancel_join_trial("superseded by a new join");
+
     if (lan ? xrr::transport::mode() == xrr::transport::Mode::None : !xrr::transport::has_p2p())
     {
         Msg("![xrRazom] %s: no %s transport this run — no link opened", route, lan ? "LAN" : "P2P");
-        xrr_join_trial_notify(L, "failed", "ui_xrr_connection_failed");
-        return;
+        xrr_join_trial_failed_tip("ui_xrr_connection_failed");
+        return false;
     }
     if (!(lan ? m_link.start_trial_lan(addr_port) : m_link.start_trial_steam(host_steam64, virtual_port)))
     {
-        xrr_join_trial_notify(L, "failed", "ui_xrr_connection_failed");
-        return;
+        xrr_join_trial_failed_tip("ui_xrr_connection_failed");
+        return false;
     }
 
     m_join_trial.active      = true;
     m_join_trial.deadline_ms = GetTickCount() + XRR_JOIN_TRIAL_MS;
     Msg("[xrRazom] join trial (%s): handshaking from inside the world (%s) — it stays as it is "
         "until the host accepts", route, Level().name().c_str());
-    xrr_join_trial_notify(L, "connecting", "");
+    xrr_join_trial_tip(*CStringTable().translate("st_xrr_join_trial_connecting"));
+    return true;
 }
 
-void XrrNetManager::cancel_join_trial(pcstr route)
+void XrrNetManager::cancel_join_trial(pcstr why)
 {
     if (!m_join_trial.active) return;
-    Msg("[xrRazom] join trial: superseded by a new join (%s)", route);
-    m_link.close_trial("join trial superseded");
+    Msg("[xrRazom] join trial cancelled: %s", why);
+    m_link.close_trial("join trial cancelled");
     m_join_trial = {};
 }
 
-void XrrNetManager::fail_join_trial(lua_State* L, const xr_string& reason)
+void XrrNetManager::fail_join_trial(const xr_string& reason)
 {
     const pcstr token = 0 == strncmp(reason.c_str(), "ui_xrr_", 7) ? reason.c_str()
                                                                     : "ui_xrr_connection_failed";
@@ -800,23 +809,13 @@ void XrrNetManager::fail_join_trial(lua_State* L, const xr_string& reason)
     if (m_join_trial.accepted)
         m_pending_error = token;
     else
-        xrr_join_trial_notify(L, "failed", token);
+        xrr_join_trial_failed_tip(token);
     m_join_trial = {};
 }
 
-void XrrNetManager::service_join_trial(lua_State* L)
+void XrrNetManager::service_join_trial()
 {
     if (!m_join_trial.active) return;
-
-    // Back at the menu unanswered: the world it was asked from is gone, and an acceptance
-    // must not end one started since.
-    if (!m_join_trial.accepted && !g_pGameLevel)
-    {
-        Msg("[xrRazom] join trial: cancelled — the world it was asked from is gone");
-        m_link.close_trial("join trial cancelled");
-        m_join_trial = {};
-        return;
-    }
 
     xr_string reason;
     xr_vector<xr_vector<u8>> salvaged;
@@ -824,45 +823,43 @@ void XrrNetManager::service_join_trial(lua_State* L)
     {
         for (const xr_vector<u8>& raw : salvaged)
             xrr_peer_msg_handled_inline(raw.data(), (u32)raw.size());
-        fail_join_trial(L, reason);
+        fail_join_trial(reason);
         return;
-    }
-
-    for (;;)
-    {
-        SteamNetworkingMessage_t* msgs[64];
-        const int count = m_link.receive_trial(msgs, 64);
-        for (int i = 0; i < count; ++i)
-        {
-            const auto* data = static_cast<const u8*>(msgs[i]->m_pData);
-            const u32   size = static_cast<u32>(msgs[i]->m_cbSize);
-            if (size && !xrr_peer_msg_handled_inline(data, size))
-            {
-                XrrRawMessage held{ msgs[i]->m_conn };
-                held.data.assign(data, data + size);
-                held.recv_ms = transport_recv_ms(msgs[i]);
-                m_join_trial.held.push_back(std::move(held));
-            }
-            msgs[i]->Release();
-        }
-        if (count < 64) break;
     }
 
     if (!m_join_trial.accepted)
     {
-        // The host sends nothing before it accepts: a rejection is a close.
-        if (m_join_trial.held.empty())
+        // answer_hello sends nothing before it accepts but HELLO_MODS_DIFF, and a rejection
+        // is a close; XrrMcmSync::send_snapshot is the first message of an accepted join.
+        // Only an unreliable send can overtake it, and that is dropped. Pulled one at a time:
+        // what follows stays queued on the connection, for receive_peer once it is adopted.
+        SteamNetworkingMessage_t* msg = nullptr;
+        while (!m_join_trial.accepted && m_link.receive_trial(&msg, 1) == 1)
+        {
+            const auto* data = static_cast<const u8*>(msg->m_pData);
+            const u32   size = static_cast<u32>(msg->m_cbSize);
+            if (size && static_cast<XrrMsgType>(data[0]) == XrrMsgType::MCM_AUTHORITY)
+            {
+                m_join_trial.acceptance        = XrrRawMessage{ msg->m_conn };
+                m_join_trial.acceptance.data.assign(data, data + size);
+                m_join_trial.acceptance.recv_ms = transport_recv_ms(msg);
+                m_join_trial.accepted          = true;
+            }
+            else if (size && !xrr_peer_msg_handled_inline(data, size))
+                Msg("[xrRazom] join trial: message type %u ahead of the acceptance dropped", u32(data[0]));
+            msg->Release();
+        }
+
+        if (!m_join_trial.accepted)
         {
             if (static_cast<s32>(GetTickCount() - m_join_trial.deadline_ms) >= 0)
             {
                 m_link.close_trial("join trial timed out");
-                fail_join_trial(L, "the host did not answer in time");
+                fail_join_trial("the host did not answer in time");
             }
             return;
         }
-        m_join_trial.accepted = true;
-        Msg("[xrRazom] join trial: the host accepted (%u message(s) held) — leaving this world",
-            (u32)m_join_trial.held.size());
+        Msg("[xrRazom] join trial: the host accepted — leaving this world");
         // Our own peers are sent home, or our own host is left, while the world still stands.
         if (is_session_active())
             end_session();
@@ -875,12 +872,12 @@ void XrrNetManager::service_join_trial(lua_State* L)
     if (g_pGameLevel) return;
     if (!m_link.adopt_trial()) return;   // lost in the hand-off: the next tick reports it
 
-    Msg("[xrRazom] join trial: at the main menu — the trial link is now the session's (%u held)",
-        (u32)m_join_trial.held.size());
+    Msg("[xrRazom] join trial: at the main menu — the trial link is now the session's");
     enter_session(/*as_host=*/false, m_link.is_lan() ? "ui_xrr_presence_joined_lan"
                                                       : "ui_xrr_presence_joined");
-    for (const XrrRawMessage& msg : m_join_trial.held)
-        m_rpc.enqueue(msg.sender, msg.data.data(), (u32)msg.data.size(), msg.recv_ms);
+    // Ahead of everything receive_peer pulls from the same connection.
+    const XrrRawMessage& acc = m_join_trial.acceptance;
+    m_rpc.enqueue(acc.sender, acc.data.data(), (u32)acc.data.size(), acc.recv_ms);
     m_join_trial = {};
     xrr_world_entry().arm_show_connecting();
 }
@@ -891,7 +888,7 @@ bool XrrNetManager::service_session_lifecycle(lua_State* L)
     drain_pending_disconnects(L);
 
     // Ahead of the session drains below: an acceptance can end this process's session.
-    service_join_trial(L);
+    service_join_trial();
 
     const u64 sid = m_link.take_steam_join();
     if (sid && g_pGameLevel)
@@ -1612,7 +1609,7 @@ bool XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
         start_join_trial("join_host", host_steam64, virtual_port, nullptr);
         return false;
     }
-    cancel_join_trial("join_host");
+    cancel_join_trial("superseded by a join from the menu");
     if (!xrr::transport::has_p2p())
     {
         Msg("![xrRazom] join_host: P2P unavailable in current transport (mode=%d) — use join_host_lan",
@@ -1649,7 +1646,7 @@ bool XrrNetManager::join_host_lan(pcstr addr_port)
         start_join_trial("join_host_lan", 0, 0, addr_port);
         return false;
     }
-    cancel_join_trial("join_host_lan");
+    cancel_join_trial("superseded by a join from the menu");
     if (xrr::transport::mode() == xrr::transport::Mode::None)
     {
         Msg("![xrRazom] join_host_lan: no transport available — co-op disabled this run");
@@ -1832,11 +1829,11 @@ void XrrNetManager::reset_owned_subsystems()
     m_rpc.flush();
 }
 
-void XrrNetManager::connect(pcstr input)
+bool XrrNetManager::connect(pcstr input)
 {
     // Direct IP only; SteamID joins come through the overlay into join_host.
     if (!strchr(input, '.'))
-        return;
+        return false;
 
     // CUIMessageBox::GetHost() reformats "IP:PORT" as "IP/port=PORT".
     char buf[64];
@@ -1849,5 +1846,10 @@ void XrrNetManager::connect(pcstr input)
     if (!strchr(buf, ':'))
         xr_strcat(buf, sizeof(buf), ":27015");
     if (join_host_lan(buf))
+    {
         xrr_world_entry().arm_show_connecting();
+        return true;
+    }
+    // In a world, join_host_lan never enters a session; it starts a trial or refuses.
+    return m_join_trial.active;
 }

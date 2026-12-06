@@ -408,6 +408,9 @@
 	<string id="st_xrr_join_trial_failed">
 		<text>xrRazom: не удалось присоединиться - %s\nВаша игра продолжается</text>
 	</string>
+	<string id="st_xrr_join_trial_confirm">
+		<text>Присоединиться к этой сессии?\nКогда хост примет вас, вы покинете этот мир: несохранённый прогресс будет потерян, а все игроки вашей сессии будут отключены.</text>
+	</string>
 	<string id="st_xrr_host_steam_active">
 		<text>xrRazom: кооперативный хостинг через Steam активен\nДрузья могут присоединиться через оверлей Steam</text>
 	</string>

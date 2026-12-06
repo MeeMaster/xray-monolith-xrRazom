@@ -60,23 +60,6 @@ function OnConnected(state)
     end
 end
 
--- A join asked for from inside a world (XrrNetManager::start_join_trial). stage:
--- "connecting", "failed" (reason: a string-table token; the world is kept) or "refused"
--- (the world is still loading). The host's acceptance raises nothing: the world just ends.
--- No actor on a load screen: the log line is all that remains.
-function OnJoinTrial(stage, reason)
-    if not db.actor then return end
-    local text
-    if stage == "connecting" then
-        text = game.translate_string("st_xrr_join_trial_connecting")
-    elseif stage == "failed" then
-        text = string.format(game.translate_string("st_xrr_join_trial_failed"), game.translate_string(reason))
-    else
-        text = game.translate_string("st_xrr_join_world_loading")
-    end
-    news_manager.send_tip(db.actor, text, nil, "nano", 20000)
-end
-
 function OnHostAutoStarted(mode, port)
     -- Deferred: a tip during the intro animation is suppressed by the PDA.
     CreateTimeEvent("xrr", "xrr_host_notify", 5, function()
@@ -815,7 +798,6 @@ end
 
 _G.OnConnected              = OnConnected
 _G.OnHostAutoStarted        = OnHostAutoStarted
-_G.OnJoinTrial              = OnJoinTrial
 _G.xrr_change_level         = xrr_change_level
 _G.xrr_release_level_shadows = xrr_release_level_shadows
 _G.OnPeerGiftReceived       = OnPeerGiftReceived

@@ -41,6 +41,8 @@ public:
     HSteamNetConnection host_conn() const { return m_client.connection(); }
     // 0 without a link, or for a LAN host.
     u64  host_steam64() const;
+    // A LAN session's host is at addr_port ("ip:port").
+    bool is_host_address(pcstr addr_port) const;
 
     // Main-thread drains
     void drain_accepts(bool hosting);

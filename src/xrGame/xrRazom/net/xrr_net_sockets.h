@@ -10,6 +10,9 @@ static constexpr int32 XRR_NET_SEND_BUFFER_BYTES = 16 * 1024 * 1024;
 static constexpr int32 XRR_NET_SEND_RATE_MIN = 256 * 1024;
 static constexpr int32 XRR_NET_SEND_RATE_MAX = 4 * 1024 * 1024;
 
+// "a.b.c.d:port" as an IPv4-mapped address. False for anything else.
+bool xrr_parse_ip_addr(pcstr addr_port, SteamNetworkingIPAddr& out);
+
 class XrrServer
 {
 public:

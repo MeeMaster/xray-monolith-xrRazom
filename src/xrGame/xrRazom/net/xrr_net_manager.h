@@ -84,7 +84,8 @@ public:
     bool join_host(u64 host_steam64, u16 virtual_port = 0);
     void start_host_lan(u16 port = 27015);
     bool join_host_lan(pcstr addr_port);
-    void connect(pcstr input);
+    // True = a join is under way: a session entered, or with a world loaded a join trial.
+    bool connect(pcstr input);
 
     // Fires OnConnected(true) once hosting. Falls back to LAN when Steam isn't up.
     // Returns 0 = failed (no session entered), 1 = LAN, 2 = Steam.
@@ -296,21 +297,21 @@ private:
     void enter_session(bool as_host, pcstr presence_id);
 
     // A join asked for from inside a world. The world, and any session it hosts or joins,
-    // stays as it is while the trial link handshakes; only the host's first message after
-    // HELLO (its acceptance) ends them and drops to the menu, where the trial link becomes
-    // the session's. addr_port null = Steam.
-    void start_join_trial(pcstr route, u64 host_steam64, u16 virtual_port, pcstr addr_port);
-    void service_join_trial(lua_State* L);
-    // A newer join replaces a running trial; the host sees that link close.
-    void cancel_join_trial(pcstr route);
+    // stays as it is while the trial link handshakes; only the host's acceptance (its first
+    // MCM_AUTHORITY) ends them and drops to the menu, where the trial link becomes the
+    // session's. addr_port null = Steam. True = a trial started.
+    bool start_join_trial(pcstr route, u64 host_steam64, u16 virtual_port, pcstr addr_port);
+    void service_join_trial();
+    // A newer join, or the world's unload, ends a running trial; the host sees that link close.
+    void cancel_join_trial(pcstr why);
     // reason: the host's close token, or the transport's text.
-    void fail_join_trial(lua_State* L, const xr_string& reason);
+    void fail_join_trial(const xr_string& reason);
     struct JoinTrial
     {
-        bool                     active{ false };
-        bool                     accepted{ false };
-        u32                      deadline_ms{ 0 };   // GetTickCount() clock; until accepted
-        xr_vector<XrrRawMessage> held;               // the host's messages, for the session
+        bool          active{ false };
+        bool          accepted{ false };
+        u32           deadline_ms{ 0 };   // GetTickCount() clock; until accepted
+        XrrRawMessage acceptance;         // the MCM_AUTHORITY, first in the session's queue
     };
     JoinTrial           m_join_trial;
     // Lua globals XrrSessionActive / XrrHosting / XrrPeerCount, cheap enough for a

@@ -38,6 +38,27 @@ local function clear_connecting(menu)
     menu.mbox_mode = 0
 end
 
+-- Connect returns true once a join is under way: at the menu a session entered, in a world
+-- a join trial. In a world the menu closes so the trial's tips show there; nothing started
+-- (a bad address, the host already joined) keeps the menu up with the box.
+local function xrr_connect(menu, input)
+    local gm = XrrNet()
+    local ok, started = pcall(gm.Connect, gm, input)
+    if not ok then
+        printf("![xrRazom] Connect threw: %s", tostring(started))
+        gm:SetPendingError(tostring(started))
+        return
+    end
+    if not started then
+        menu.xrr_msg_box:InitMessageBox("message_box_ok")
+        menu.xrr_msg_box:SetText(game.translate_string("ui_xrr_invalid_address"))
+        menu.xrr_msg_box:ShowDialog(true)
+    elseif level.present() then
+        exec_console_cmd("main_menu off")
+    end
+    -- At the menu, Update raises "Connecting..." on the ConsumeShowConnecting edge.
+end
+
 -- luabind resolves method names through the class rep on every call, so
 -- assigning after the class is defined reaches existing and future instances.
 
@@ -99,8 +120,15 @@ local function install_methods()
         end
     end
 
-    -- Mode 4 is the direct-IP box; the base copy owns 0/1/2.
+    -- Mode 4 is the direct-IP box, mode 6 the join confirmation in a world; the base copy
+    -- owns 0/1/2.
     cls.OnMsgYes = function(self, ...)
+        if self.mbox_mode == 6 then
+            self.mbox_mode = 0
+            local input = self.xrr_join_input
+            self.xrr_join_input = nil
+            return xrr_connect(self, input)
+        end
         if self.mbox_mode ~= 4 then return orig_msg_yes(self, ...) end
 
         local input = self.message_box:GetHost()
@@ -108,30 +136,21 @@ local function install_methods()
         if input == "" then input = "127.0.0.1" end
         -- GetHost() reformats "IP:PORT" as "IP/port=PORT" — store the typed form.
         xrr_store_ip(self.message_box:GetRemember() and (input:gsub("/port=", ":")) or "")
-
-        local gm = XrrNet()
-        local ok, err = pcall(gm.Connect, gm, input)
-        self.message_box:Show(false)
         self.mbox_mode = 0
-        if not ok then
-            printf("![xrRazom] Connect threw: %s", tostring(err))
-            gm:SetPendingError(tostring(err))
-            return
-        end
 
-        -- From the ESC menu, Connect opened a join trial: IsConnected() stays false
-        -- until the host accepts, and the trial's tips show in the world.
+        -- In a world, an accepted join leaves it: unsaved progress is lost and the session
+        -- this world hosts or joins ends. The box has already hidden itself.
         if level.present() then
-            exec_console_cmd("main_menu off")
+            self.xrr_join_input = input
+            self.message_box:InitMessageBox("message_box_yes_no")
+            self.message_box:SetText(game.translate_string("st_xrr_join_trial_confirm"))
+            self.message_box:ShowDialog(true)
+            self.mbox_mode = 6
             return
         end
 
-        if not gm:IsConnected() then
-            self.xrr_msg_box:InitMessageBox("message_box_ok")
-            self.xrr_msg_box:SetText(game.translate_string("ui_xrr_invalid_address"))
-            self.xrr_msg_box:ShowDialog(true)
-        end
-        -- Connect in flight; Update raises the dialog on the ConsumeShowConnecting edge.
+        self.message_box:Show(false)
+        xrr_connect(self, input)
     end
 
     cls.OnButton_multiplayer_clicked = function(self)

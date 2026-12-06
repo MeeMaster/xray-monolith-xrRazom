@@ -21,7 +21,16 @@
 // Bump on any change to an existing message's payload, to which objects a message
 // carries, or to HELLO's own shape. The message set needs no bump: HELLO's
 // message-table fingerprint covers it.
-static constexpr u8 XRR_PROTOCOL_VERSION = 160;
+static constexpr u8 XRR_PROTOCOL_VERSION = 161;
+
+// HELLO_MODS_DIFF's leading byte: which check the host is reporting. The config
+// kinds carry the host's manifest, the world kind the host's spawn fingerprint.
+enum : u8
+{
+    XRR_DIFF_CONFIG_REJECTED = 0,
+    XRR_DIFF_CONFIG_WAIVED   = 1,
+    XRR_DIFF_WORLD_REJECTED  = 2,
+};
 
 // Display version only; nothing rejects on it.
 static constexpr pcstr XRR_MOD_VERSION = "1.5";
@@ -433,7 +442,21 @@ void xrr_on_mods_diff_received(const xr_vector<u8>& raw)
     if (raw.size() <= 1)
         return;
     XrrReader rd(raw.data() + 1, raw.size() - 1);
-    const u8 waived = rd.r_u8();
+    const u8 kind = rd.r_u8();
+    if (kind == XRR_DIFF_WORLD_REJECTED)
+    {
+        const u32 host_spawn = rd.r_u32();
+        if (!rd.good())
+        {
+            Msg("![xrRazom] HELLO_MODS_DIFF: malformed world fingerprint");
+            return;
+        }
+        Msg("![xrRazom] host rejected the join: world (all.spawn, spawn overlays/packs, game.ltx levels) "
+            "mismatch (here=%08x host=%08x) — compare the 'spawn fingerprint:' line in both logs",
+            xrr_local_spawn_fingerprint(), host_spawn);
+        return;
+    }
+    const bool waived = kind == XRR_DIFF_CONFIG_WAIVED;
     xr_vector<XrrCfgFileEntry> host_manifest;
     if (!xrr_read_config_manifest(rd, host_manifest) || !rd.good())
     {
@@ -520,7 +543,7 @@ static void answer_hello(lua_State* L, HSteamNetConnection conn,
         xrr_log_config_manifest_diff(peer_manifest, "peer");
 
         XrrWriter writer;
-        writer.w_u8(waived ? 1 : 0);
+        writer.w_u8(waived ? XRR_DIFF_CONFIG_WAIVED : XRR_DIFF_CONFIG_REJECTED);
         xrr_write_config_manifest(writer);
         xrr_send_to_conn(conn, XrrMsgType::HELLO_MODS_DIFF, writer.buf);
         if (!waived)
@@ -549,8 +572,13 @@ static void answer_hello(lua_State* L, HSteamNetConnection conn,
     {
         Msg("[xrRazom] HELLO rejected: world (all.spawn, spawn overlays/packs, game.ltx levels) mismatch (peer=%08x host=%08x)",
             spawn_hash, host_spawn);
+        XrrWriter writer;
+        writer.w_u8(XRR_DIFF_WORLD_REJECTED);
+        writer.w_u32(host_spawn);
+        xrr_send_to_conn(conn, XrrMsgType::HELLO_MODS_DIFF, writer.buf);
+        // Linger so the fingerprint flushes before the connection dies.
         mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_world_mismatch");
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_world_mismatch", false);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_world_mismatch", true);
         return;
     }
 

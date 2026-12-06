@@ -409,6 +409,9 @@
 	<string id="st_xrr_join_trial_failed">
 		<text>xrRazom: could not join - %s\nYour game continues</text>
 	</string>
+	<string id="st_xrr_join_trial_confirm">
+		<text>Join this session?\nOnce the host accepts, you leave this world: unsaved progress is lost, and anyone in your session is disconnected.</text>
+	</string>
 	<string id="st_xrr_host_steam_active">
 		<text>xrRazom: Steam co-op hosting active\nFriends can join via the Steam overlay</text>
 	</string>

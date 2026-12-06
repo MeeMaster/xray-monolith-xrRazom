@@ -241,6 +241,38 @@ u64 XrrLink::host_steam64() const
     return info.m_identityRemote.GetSteamID64();
 }
 
+bool XrrLink::is_host_address(pcstr addr_port) const
+{
+    SteamNetConnectionInfo_t info;
+    SteamNetworkingIPAddr    addr;
+    if (!m_is_lan || !m_client.is_connected() || !xrr_parse_ip_addr(addr_port, addr)
+        || !SteamNetworkingSockets()->GetConnectionInfo(m_client.connection(), &info))
+        return false;
+    return addr == info.m_addrRemote;
+}
+
+// Everything still queued on a closed connection, then the handle itself.
+static void drain_and_close(HSteamNetConnection conn, xr_vector<xr_vector<u8>>& out)
+{
+    for (;;)
+    {
+        SteamNetworkingMessage_t* msgs[16];
+        const int count = SteamNetworkingSockets()->ReceiveMessagesOnConnection(conn, msgs, 16);
+        if (count <= 0) break;
+        for (int i = 0; i < count; ++i)
+        {
+            if (msgs[i]->m_cbSize > 0)
+            {
+                const auto* data = static_cast<const u8*>(msgs[i]->m_pData);
+                out.emplace_back();
+                out.back().assign(data, data + msgs[i]->m_cbSize);
+            }
+            msgs[i]->Release();
+        }
+    }
+    SteamNetworkingSockets()->CloseConnection(conn, 0, nullptr, false);
+}
+
 // Join trial
 
 bool XrrLink::start_trial_steam(u64 host_steam64, u16 virtual_port)
@@ -285,24 +317,7 @@ bool XrrLink::take_trial_lost(xr_string& out_reason, xr_vector<xr_vector<u8>>& s
         return false;
     out_reason = m_trial_close_reason;
     m_trial_close_reason[0] = 0;
-
-    for (;;)
-    {
-        SteamNetworkingMessage_t* msgs[16];
-        const int count = SteamNetworkingSockets()->ReceiveMessagesOnConnection(conn, msgs, 16);
-        if (count <= 0) break;
-        for (int i = 0; i < count; ++i)
-        {
-            if (msgs[i]->m_cbSize > 0)
-            {
-                const auto* data = static_cast<const u8*>(msgs[i]->m_pData);
-                salvaged.emplace_back();
-                salvaged.back().assign(data, data + msgs[i]->m_cbSize);
-            }
-            msgs[i]->Release();
-        }
-    }
-    SteamNetworkingSockets()->CloseConnection(conn, 0, nullptr, false);
+    drain_and_close(conn, salvaged);
     return true;
 }
 
@@ -447,24 +462,7 @@ void XrrLink::drain_lost_connection(xr_vector<xr_vector<u8>>& out)
         m_pending_lost_conn.exchange(k_HSteamNetConnection_Invalid));
     if (conn == k_HSteamNetConnection_Invalid)
         return;
-
-    for (;;)
-    {
-        SteamNetworkingMessage_t* msgs[16];
-        const int count = SteamNetworkingSockets()->ReceiveMessagesOnConnection(conn, msgs, 16);
-        if (count <= 0) break;
-        for (int i = 0; i < count; ++i)
-        {
-            if (msgs[i]->m_cbSize > 0)
-            {
-                const auto* data = static_cast<const u8*>(msgs[i]->m_pData);
-                out.emplace_back();
-                out.back().assign(data, data + msgs[i]->m_cbSize);
-            }
-            msgs[i]->Release();
-        }
-    }
-    SteamNetworkingSockets()->CloseConnection(conn, 0, nullptr, false);
+    drain_and_close(conn, out);
 }
 
 void XrrLink::clear_handoff()

@@ -175,8 +175,9 @@ with xrRazom's method defined, they open the direct-IP box.
 - `inject_button` on `on_xml_read`: for `ui\ui_mm_main.xml` and `ui\ui_mm_main_16.xml`, it inserts
   `btn_multiplayer` into `menu_main`, `menu_main_last_save` and the solo ESC menu's `menu_main_single`
   before `btn_quit` (appended if absent), skipping a list that already has one. From the ESC menu,
-  `OnMsgYes` starts a join trial and closes the menu (`main_menu off`) instead of waiting on
-  `IsConnected()`, which stays false until the host accepts †;
+  `OnMsgYes` reuses `msg_box` for a `message_box_yes_no` confirmation (mode 6; `CUIMessageBoxEx`
+  hides itself before it forwards the click, so it can be shown again from the handler). On Yes it
+  calls `Connect`, and closes the menu (`main_menu off`) only if a join trial started †;
 - `xrr_menu.on_main_menu_init` on `main_menu_on_init`: `install_methods` assigns 12 methods on the class
   once per Lua VM, then the patched methods are re-registered on the instance (see
   [Script windows](#script-windows)).

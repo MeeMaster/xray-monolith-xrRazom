@@ -58,7 +58,7 @@ bool XrrServer::open_listen_socket_ip(u16 port,
 
 // SteamNetworkingIPAddr::ParseString is not inlined in the Steamworks SDK and
 // has no import lib entry.
-static bool parse_ip_addr(pcstr addr_port, SteamNetworkingIPAddr& out)
+bool xrr_parse_ip_addr(pcstr addr_port, SteamNetworkingIPAddr& out)
 {
     out.Clear();
     char  ip_str[64] = {};
@@ -99,7 +99,7 @@ bool XrrClient::connect_ip(pcstr addr_port,
                             PFN_SteamNetConnectionStatusChanged /*callback*/)
 {
     SteamNetworkingIPAddr addr;
-    if (!parse_ip_addr(addr_port, addr))
+    if (!xrr_parse_ip_addr(addr_port, addr))
         return false;
 
     SteamNetworkingConfigValue_t opts[1 + XRR_NET_SEND_OPTS];
