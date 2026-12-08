@@ -83,6 +83,8 @@ u32 lvInterpSteps = 0;
 #ifdef SPAWN_ANTIFREEZE
 BOOL spawn_antifreeze = TRUE;
 BOOL spawn_antifreeze_debug = FALSE;
+// Microseconds ProcessSpawnEvents may spend per frame; 0 spawns the whole queue at once (upstream)
+int spawn_antifreeze_budget = 3000;
 static HANDLE prefetch_thread_signal;
 // set by the prefetch thread when it has left, so the level can wait for it before freeing what it uses
 static HANDLE prefetch_thread_done = nullptr;
@@ -692,8 +694,36 @@ void CLevel::ProcessSpawnEvents()
         }
 	}
 
-	for (const auto& E : events_to_process)
+	CTimer budget_timer;
+	budget_timer.Start();
+	const float budget_sec = float(spawn_antifreeze_budget) / 1000000.f;
+
+	for (auto it = events_to_process.begin(); it != events_to_process.end(); ++it)
 	{
+		// Over budget: the rest waits for the next frame, ahead of what arrived meanwhile. At least
+		// one spawn runs per frame, and the queue is sorted parents first, so a child never runs
+		// before a parent that was cut off.
+		if (budget_sec > 0.f && it != events_to_process.begin() && budget_timer.GetElapsed_sec() >= budget_sec)
+		{
+			if (spawn_antifreeze_debug) Msg("[ProcessSpawnEvents] budget spent, %d spawns deferred", int(events_to_process.end() - it));
+
+			auto data = make_intrusive<ProcessNetPacket>();
+			NET_Packet& P = data->P;
+			xrSRWLockGuard g(prefetch_lock);
+			for (auto rest = it; rest != events_to_process.end(); ++rest)
+			{
+				rest->implication(P);
+				u16 parent_id;
+				shared_str section;
+				auto waiting = spawn_events_data_copy.find(GetSpawnInfo(P, parent_id, section));
+				if (waiting != spawn_events_data_copy.end())
+					spawn_events_data->insert(*waiting);
+			}
+			spawn_events->queue.insert(spawn_events->queue.begin(), it, events_to_process.end());
+			break;
+		}
+
+		const auto& E = *it;
 		auto data = make_intrusive<ProcessNetPacket>();
 		u16 ID, dest, type;
 		NET_Packet& P = data->P;

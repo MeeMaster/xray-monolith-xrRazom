@@ -433,6 +433,14 @@ prompt's key press, or `CGamePersistent::OnFrame` once no intro is pending), so 
 order. A load screen left registered across a reconnect is stopped by that `OnFrame` line in the
 new load's first frame, after `LoadBegin`, and the whole load then spawns under the antifreeze.
 
+**Engine feature: the antifreeze spawns on a per-frame budget.** The prefetch thread hands its whole
+batch back at once, and upstream's `CLevel::ProcessSpawnEvents` runs every `cl_Process_Spawn` in it in
+one frame, so a squad switching online (each member and its whole inventory) is one hitch. Here it
+stops once `spawn_antifreeze_budget` microseconds are spent (at least one spawn a frame) and puts the
+rest back at the front of `spawn_events`, with their `spawn_events_data` entries so `SpawnQueued` still
+sees them. The queue is sorted parentless first, so a deferred parent's children are deferred too. `0`
+drains the whole queue as upstream does; the setting can change mid-game. †
+
 **xrRazom: the peer's load screen outlives the load; frames and workers run behind it.**
 `xrr_should_hold_load()` (`net/xrr_net_level_change.cpp`) is the first statement of
 `CGamePersistent::game_loaded`. While it returns true, `m_intro_event` stays bound, so
