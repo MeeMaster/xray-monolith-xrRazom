@@ -928,7 +928,10 @@ level is online on both machines and authority needs no handoff.
 rolls its own table. With peers, the host replaces `bind_anomaly_field.dyn_anomalies_update` with
 `dyn_update_peer_aware` (`xrr_patch_anomalies.script`): vanilla's 15 m "don't switch a zone on top of the
 player" window is measured from the nearest player, avatars included. A zone skipped that way waits for
-the next emission on every machine.
+the next emission on every machine. An id in the table whose object is no longer an anomaly (a released
+zone's id reused) is dropped with `![xrRazom][AnomalySync] dyn anomaly id … not a zone`; vanilla would
+call `enable_anomaly` on it, which faults in `CScriptGameObject::EnableAnomaly` and leaves busy hands.
+What releases such a zone is not known.
 
 **Zone layers: `ANOMALY_ZONES_SYNC`** (World). Only the anomaly-field binder layers, `u16 count, {u16 id,
 u8 layer}`, from Lua `xrr_collect_anomaly_zone_states` through `xrr_world_send_anomaly_zones_sync`. The
