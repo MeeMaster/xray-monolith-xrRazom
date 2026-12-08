@@ -227,7 +227,12 @@ local function dyn_update_peer_aware()
     local skipped = 0
     for id, state in pairs(level_anomalies) do
         local obj = level.object_by_id(id)
-        if obj and xrr_patch_common.nearest_player_dist_sqr(obj:position()) > DYN_SAFE_DIST_SQR then
+        -- A released zone's id can be reused by another object; enable_anomaly on it faults.
+        if obj and not IsAnomaly(obj) then
+            printf("![xrRazom][AnomalySync] dyn anomaly id %s is now '%s', not a zone — dropped from the table",
+                id, obj:section())
+            level_anomalies[id] = nil
+        elseif obj and xrr_patch_common.nearest_player_dist_sqr(obj:position()) > DYN_SAFE_DIST_SQR then
             obj:enable_anomaly()
             if state == false then
                 obj:disable_anomaly()
