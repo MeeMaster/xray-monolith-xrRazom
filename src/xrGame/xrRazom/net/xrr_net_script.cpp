@@ -593,6 +593,16 @@ static bool lua_players_is_peer_wounded_at(XrrPlayersFacade* players, u32 idx_1b
     return netid != 0 && xrr_wounded_is_netid(netid);
 }
 
+static bool lua_players_script_rescue(XrrPlayersFacade*, pcstr player, pcstr name)
+{
+    if (player && xr_strcmp(player, "local") == 0)
+        return xrr_wounded_script_rescue(0, name);
+    const u64 target = xrr_str_to_u64(player);
+    return target && xrr_wounded_script_rescue(target, name);
+}
+
+static u32 lua_players_rescue_hold_ms(XrrPlayersFacade*) { return xrr_wounded_rescue_hold_ms(); }
+
 static bool lua_players_is_local_wounded(XrrPlayersFacade*) { return xrr_wounded_local(); }
 static bool lua_players_rescue_key_down(XrrPlayersFacade*)  { return xrr_wounded_rescue_key_down(); }
 static void lua_players_rescue_key_up(XrrPlayersFacade*)    { xrr_wounded_rescue_key_up(); }
@@ -1308,6 +1318,8 @@ void xrr_script_register(lua_State* L)
             .def("IsLocalWounded",               &lua_players_is_local_wounded)
             .def("RescueKeyDown",                &lua_players_rescue_key_down)
             .def("RescueKeyUp",                  &lua_players_rescue_key_up)
+            .def("RequestScriptedRescue",        &lua_players_script_rescue)
+            .def("GetRescueHoldMs",              &lua_players_rescue_hold_ms)
             .def("RescueEnabled",                &lua_players_rescue_enabled)
             .def("RescueNeedsMedkit",            &lua_players_rescue_needs_medkit)
             .def("GetPeerOutfitAt",              &lua_players_get_peer_outfit_at)
