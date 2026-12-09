@@ -1,5 +1,6 @@
 #include "pch_script.h"
 #include "GameObject.h"
+#include "spawn_probe.h"
 //#include "../Include/xrRender/RenderVisual.h"
 #include "../Include/xrRender/RenderVisual.h"
 #include "../xrphysics/PhysicsShell.h"
@@ -273,6 +274,9 @@ void VisualCallback(IKinematics* tpKinematics);
 
 BOOL CGameObject::net_Spawn(CSE_Abstract* DC)
 {
+	CSpawnProbeLap probe(g_spawn_probe.active && DC && g_spawn_probe.id == ((CSE_Abstract*)DC)->ID);
+	if (probe.on())
+		g_spawn_probe.active = false; // nested spawns are not this object
 	VERIFY(!m_spawned);
 	m_spawned = true;
 	m_spawn_time = Device.dwFrame;
@@ -302,6 +306,8 @@ BOOL CGameObject::net_Spawn(CSE_Abstract* DC)
 			SpatialComponent->spatial.type |= STYPE_OBSTACLE;
 		}
 	}
+
+	g_spawn_probe.visual += probe.lap();
 
 	// Naming
 	cName_set(E->s_name);
@@ -390,13 +396,18 @@ BOOL CGameObject::net_Spawn(CSE_Abstract* DC)
 			SpatialComponent->spatial.type = (SpatialComponent->spatial.type | STYPE_VISIBLEFORAI) ^ STYPE_VISIBLEFORAI;
 	}
 
+	g_spawn_probe.setup += probe.lap();
 	reload(*cNameSect());
+	g_spawn_probe.reload += probe.lap();
 	if (!g_dedicated_server)
 		CScriptBinder::reload(*cNameSect());
+	g_spawn_probe.binder_reload += probe.lap();
 
 	reinit();
+	g_spawn_probe.reinit += probe.lap();
 	if (!g_dedicated_server)
 		CScriptBinder::reinit();
+	g_spawn_probe.binder_reinit += probe.lap();
 #ifdef DEBUG
 	if(ph_dbg_draw_mask1.test(ph_m1_DbgTrackObject)&&stricmp(PH_DBG_ObjectTrackName(),*cName())==0)
 	{
@@ -467,11 +478,14 @@ BOOL CGameObject::net_Spawn(CSE_Abstract* DC)
 			}
 		}
 	}
+	g_spawn_probe.setup += probe.lap();
 	inherited::net_Spawn(DC);
+	g_spawn_probe.base += probe.lap();
 
 	m_bObjectRemoved = false;
 
 	spawn_supplies();
+	g_spawn_probe.supplies += probe.lap();
 #ifdef DEBUG
 	if(ph_dbg_draw_mask1.test(ph_m1_DbgTrackObject)&&stricmp(PH_DBG_ObjectTrackName(),*cName())==0)
 	{
@@ -485,7 +499,12 @@ BOOL CGameObject::net_Spawn(CSE_Abstract* DC)
 	{
 		funct(this->lua_game_object());
 	}
-	return (CScriptBinder::net_Spawn(DC));
+	g_spawn_probe.hooks += probe.lap();
+	const BOOL binder_ret = CScriptBinder::net_Spawn(DC);
+	g_spawn_probe.binder_net_spawn += probe.lap();
+	if (probe.on())
+		g_spawn_probe.game_object = probe.total();
+	return (binder_ret);
 #endif
 
 #ifdef DEBUG

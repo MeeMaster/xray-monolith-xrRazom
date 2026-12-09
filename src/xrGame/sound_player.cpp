@@ -20,6 +20,7 @@
 #include "profiler.h"
 #include "sound_collection_storage.h"
 #include "object_broker.h"
+#include "spawn_probe.h"
 #include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_creatures.h"  // xrRazom
 
@@ -75,6 +76,7 @@ u32 CSoundPlayer::add(LPCSTR prefix, u32 max_count, ESoundTypes type, u32 priori
 	if (m_sounds.end() != I)
 		return (0);
 
+	const u64 probe_t0 = g_spawn_probe_us > 0 ? CPU::QPC() : 0;
 	CSoundCollectionParamsFull sound_params;
 	sound_params.m_priority = priority;
 	sound_params.m_synchro_mask = mask;
@@ -90,6 +92,11 @@ u32 CSoundPlayer::add(LPCSTR prefix, u32 max_count, ESoundTypes type, u32 priori
 	VERIFY(pair.first == (CSoundCollectionParams&)sound_params);
 	VERIFY(pair.second);
 	m_sounds.insert(std::make_pair(internal_type, std::make_pair(sound_params, pair.second)));
+	if (probe_t0)
+	{
+		g_sound_add_probe.add_ticks += CPU::QPC() - probe_t0;
+		++g_sound_add_probe.calls;
+	}
 	return (pair.second->m_sounds.size());
 }
 

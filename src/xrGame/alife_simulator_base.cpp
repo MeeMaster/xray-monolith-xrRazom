@@ -13,6 +13,7 @@
 #include "xrRazom/bridge/xrr_bridge_items.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 #include "alife_time_manager.h"
+#include "alife_switch_probe.h"
 #include "alife_spawn_registry.h"
 #include "alife_object_registry.h"
 #include "alife_graph_registry.h"
@@ -103,8 +104,10 @@ CSE_Abstract* CALifeSimulatorBase::spawn_item(LPCSTR section, const Fvector& pos
                                               GameGraph::_GRAPH_ID game_vertex_id, u16 parent_id, bool registration,
                                               u16 xrr_requested_id)
 {
+	CAlifeProbeTimer probe;
 	CSE_Abstract* abstract = F_entity_Create(section);
 	R_ASSERT3(abstract, "Cannot find item with section", section);
+	const u32 entity_us = probe.lap();
 
 	abstract->s_name = section;
 	//.	abstract->s_gameid			= u8(GAME_SINGLE);
@@ -139,15 +142,21 @@ CSE_Abstract* CALifeSimulatorBase::spawn_item(LPCSTR section, const Fvector& pos
 	dynamic_object->m_tGraphID = game_vertex_id;
 	dynamic_object->m_tSpawnID = u16(-1);
 
+	const u32 setup_us = probe.lap();
 	if (registration)
 	{
 		register_object(dynamic_object, true);
 		// xrRazom: the only creation seam that can see an OFFLINE parent (Process_spawn covers online ones).
 		xrr_on_item_created_in_parent(dynamic_object->ID, parent_id);
 	}
+	const u32 register_us = probe.lap();
 
 	dynamic_object->spawn_supplies();
+	const u32 supplies_us = probe.lap();
 	dynamic_object->on_spawn();
+	if (probe.over())
+		Msg("[alife-probe] spawn_item [%s] id=%u parent=%u: %u us = entity %u + setup %u + register %u + supplies %u + on_spawn %u",
+			section, u32(abstract->ID), u32(parent_id), probe.us(), entity_us, setup_us, register_us, supplies_us, probe.lap());
 
 	//	Msg							("LSS : SPAWN : [%s],[%s], level %s",*dynamic_object->s_name,dynamic_object->name_replace(),*ai().game_graph().header().level(ai().game_graph().vertex(dynamic_object->m_tGraphID)->level_id()).name());
 	return (dynamic_object);

@@ -24,6 +24,7 @@
 #include "mt_config.h"
 #include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_session.h"  // xrRazom
+#include "alife_switch_probe.h"
 
 using namespace ALife;
 #ifdef	ENGINE_LUA_ALIFE_UPDAGE_MANAGER_CALLBACKS
@@ -97,7 +98,10 @@ void CALifeUpdateManager::update_switch()
 
 	START_PROFILE("ALife/switch", PROF_CAT(AI))
 		;
+		CAlifeProbeTimer probe;
 		graph().level().update(CSwitchPredicate(this), Device.dwPrecacheFrame > 0);
+		if (probe.over())
+			Msg("[alife-probe] switch walk: %u us (frame %u)", probe.us(), Device.dwFrame);
 	STOP_PROFILE
 }
 

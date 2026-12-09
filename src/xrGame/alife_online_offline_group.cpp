@@ -21,6 +21,7 @@
 #include "alife_monster_detail_path_manager.h"
 #include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
+#include "alife_switch_probe.h"
 
 #pragma warning(push)
 #pragma warning(disable:4995)
@@ -355,14 +356,22 @@ void CSE_ALifeOnlineOfflineGroup::switch_online()
 
 	R_ASSERT(!m_bOnline);
 	m_bOnline = true;
+	CAlifeProbeTimer probe;
+	u32 switched = 0;
 
 	MEMBERS::iterator I = m_members.begin();
 	MEMBERS::iterator E = m_members.end();
 	for (; I != E; ++I)
 	{
 		if ((*I).second->m_bOnline == false)
+		{
 			alife().add_online((*I).second, false);
+			++switched;
+		}
 	}
+
+	if (probe.over())
+		Msg("[alife-probe] squad online [%s][%d]: %u members in %u us", name_replace(), ID, switched, probe.us());
 
 	alife().scheduled().remove(this);
 	alife().graph().remove(this, m_tGraphID, false);

@@ -1,0 +1,307 @@
+--[[
+xrr_spawn_probe — Lua side of the spawn timing probe (diagnostic, off by default).
+
+With the console value spawn_probe_us above 0, every NPC's binder net_spawn, reinit and
+first update is timed, split into the script callbacks mods register (attributed to the
+script that defined the function) and the vanilla steps of xr_motivator's net_spawn.
+A region at or above spawn_probe_us microseconds logs one [spawn-lua] line; every
+SUMMARY_EVERY net_spawns a running total per script is logged.
+
+Callbacks are timed only at the top level: a callback sent from inside another callback
+counts toward the outer one's script. "rest" is time inside the binder method that no
+callback or step covers (the method's own body, and wrappers inside ours).
+
+Scripted server creates (alife_create) are timed the same way as "create" regions: the
+server callbacks they fire (server_entity_on_register, se_stalker_on_spawn) by script,
+plus smart register_npc. The engine's [alife-probe] spawn_item line splits the C++
+side of the same create.
+]]
+
+local SUMMARY_EVERY = 8
+local MIN_LISTED_US = 50
+
+local intercepts            -- axr_main's callback table, an upvalue of make_callback
+local orig_make_callback
+local region                -- the region being timed, or nil
+local cb_depth = 0
+local pending_first_update = {}
+local totals = {}           -- key -> { us, n }
+local sound_totals = {}     -- sound_theme section -> { us, n, exist_n }
+local spawns_since_summary = 0
+local installed = false
+
+local function threshold_us()
+    return get_console():get_integer("spawn_probe_us")
+end
+
+local function script_of(fn)
+    local info = debug.getinfo(fn, "S")
+    local src = info and info.short_src or "?"
+    return src:match("([^\\/]+)%.script$") or src
+end
+
+local function add(key, us)
+    local r = region
+    r.parts[key] = (r.parts[key] or 0) + us
+    local t = totals[r.kind .. " " .. key]
+    if not t then
+        t = { us = 0, n = 0 }
+        totals[r.kind .. " " .. key] = t
+    end
+    t.us = t.us + us
+    t.n = t.n + 1
+end
+
+-- axr_main.make_callback with each registered function timed; swapped in only while a
+-- region runs, so nothing else pays for it.
+local function timed_make_callback(name, ...)
+    if cb_depth > 0 or not intercepts[name] then
+        return orig_make_callback(name, ...)
+    end
+    cb_depth = cb_depth + 1
+    for f in spairs(intercepts[name], sort_func_values_ascend) do
+        local fn = type(f) == "function" and f or f[name]
+        if fn then
+            local t = profile_timer()
+            t:start()
+            if fn == f then fn(...) else fn(f, ...) end
+            t:stop()
+            add(name .. ": " .. script_of(fn), t:time())
+        end
+    end
+    cb_depth = cb_depth - 1
+end
+
+local function log_region(r, total_us)
+    local list = {}
+    local covered = 0
+    for key, us in pairs(r.parts) do
+        list[#list + 1] = { key, us }
+        covered = covered + us
+    end
+    table.sort(list, function(a, b) return a[2] > b[2] end)
+
+    local out, small, small_n = {}, 0, 0
+    for _, e in ipairs(list) do
+        if e[2] >= MIN_LISTED_US then
+            out[#out + 1] = string.format("%s %d", e[1], e[2])
+        else
+            small, small_n = small + e[2], small_n + 1
+        end
+    end
+    if small_n > 0 then
+        out[#out + 1] = string.format("%d more %d", small_n, small)
+    end
+    out[#out + 1] = string.format("rest %d", math.max(0, total_us - covered))
+    if r.note then out[#out + 1] = r.note end
+    -- Anomaly's printf substitutes %s only: format here, pass the finished line through.
+    printf("%s", string.format("[spawn-lua] %s [%s] id=%s: %d us | %s",
+        r.kind, r.section, r.id, total_us, table.concat(out, ", ")))
+end
+
+local function log_summary()
+    local list = {}
+    for key, t in pairs(totals) do
+        list[#list + 1] = { key, t.us, t.n }
+    end
+    table.sort(list, function(a, b) return a[2] > b[2] end)
+    local out = {}
+    for i = 1, math.min(15, #list) do
+        local e = list[i]
+        out[#out + 1] = string.format("%s %d us / %d = %d", e[1], e[2], e[3], e[2] / e[3])
+    end
+    printf("[spawn-lua] totals (sum / calls = avg): %s", table.concat(out, "; "))
+
+    list = {}
+    for section, s in pairs(sound_totals) do
+        list[#list + 1] = { section, s.us, s.n, s.exist_n }
+    end
+    table.sort(list, function(a, b) return a[2] > b[2] end)
+    out = {}
+    for i = 1, math.min(12, #list) do
+        local e = list[i]
+        out[#out + 1] = string.format("%s %d us / %d = %d (%.1f exist)", e[1], e[2], e[3], e[2] / e[3], e[4] / e[3])
+    end
+    printf("[spawn-lua] sound themes (sum / npcs = avg, FS exist calls per npc): %s", table.concat(out, "; "))
+end
+
+-- Runs fn(...) as a timed region when the probe is on and no region is running.
+-- id may be nil: the region then takes the id of the server object fn returns.
+local function run_region(kind, section, id, fn, ...)
+    local limit = threshold_us()
+    if limit <= 0 or region then
+        return fn(...)
+    end
+    region = { kind = kind, section = section, id = id, parts = {} }
+    if intercepts then axr_main.make_callback = timed_make_callback end
+
+    local t = profile_timer()
+    t:start()
+    local ok, ret = pcall(fn, ...)
+    t:stop()
+
+    if intercepts then axr_main.make_callback = orig_make_callback end
+    cb_depth = 0
+    local r = region
+    region = nil
+    if not ok then
+        error(ret, 0)
+    end
+
+    r.id = r.id or (ret and ret.id) or "?"
+    local total_us = t:time()
+    if total_us >= limit then
+        log_region(r, total_us)
+    end
+    if kind == "net_spawn" then
+        spawns_since_summary = spawns_since_summary + 1
+        if spawns_since_summary >= SUMMARY_EVERY then
+            spawns_since_summary = 0
+            log_summary()
+        end
+    end
+    return ret
+end
+
+-- sound_theme.init_npc_sound as vanilla runs it, but timing each theme's init_npc and
+-- counting the getFS():exist probes it makes (getFS is swapped for a counting proxy
+-- for the duration).
+local function timed_init_npc_sound(npc)
+    -- Through _G: a plain assignment here would land in this script's module table.
+    local real_getFS = _G.getFS
+    local fs = real_getFS()
+    local exist_timer, exist_n = profile_timer(), 0
+    local proxy = {
+        exist = function(_, ...)
+            exist_n = exist_n + 1
+            exist_timer:start()
+            local r = fs:exist(...)
+            exist_timer:stop()
+            return r
+        end,
+    }
+    _G.getFS = function() return proxy end
+
+    local themes = 0
+    local ok, err = pcall(function()
+        for k, v in pairs(sound_theme.theme) do
+            if v.init_npc then
+                if (v.avail_communities == nil or v.avail_communities[character_community(npc)]) then
+                    if (v.story_ids == nil or v.story_ids[get_object_story_id(npc:id()) or ""]) then
+                        local n0 = exist_n
+                        local t = profile_timer()
+                        t:start()
+                        v:init_npc(npc)
+                        t:stop()
+                        local s = sound_totals[k]
+                        if not s then
+                            s = { us = 0, n = 0, exist_n = 0 }
+                            sound_totals[k] = s
+                        end
+                        s.us, s.n, s.exist_n = s.us + t:time(), s.n + 1, s.exist_n + exist_n - n0
+                        themes = themes + 1
+                    end
+                end
+            end
+        end
+    end)
+    _G.getFS = real_getFS
+    if not ok then error(err, 0) end
+
+    local key = region.kind .. " sound_theme FS exist"
+    local tot = totals[key] or { us = 0, n = 0 }
+    totals[key] = tot
+    tot.us, tot.n = tot.us + exist_timer:time(), tot.n + 1
+    region.note = string.format("(sound_theme: %d themes, %d FS exist = %d us)",
+        themes, exist_n, exist_timer:time())
+end
+
+local function wrap_step(mod, fname, label, timed_body)
+    local orig = mod[fname]
+    local body = timed_body or orig
+    mod[fname] = function(...)
+        if not region or cb_depth > 0 then
+            return orig(...)
+        end
+        local t = profile_timer()
+        t:start()
+        local a, b, c = body(...)
+        t:stop()
+        add("step " .. label, t:time())
+        return a, b, c
+    end
+end
+
+-- Vanilla steps of motivator_binder:net_spawn, timed only inside a region and outside
+-- callbacks (they also run from elsewhere).
+local STEPS = {
+    { "state_mgr", "bind_manager", "state_mgr" },
+    { "sound_theme", "init_npc_sound", "sound_theme", timed_init_npc_sound },
+    { "smart_terrain", "setup_gulag_and_logic_on_spawn", "gulag+logic" },
+    { "axr_companions", "setup_companion_logic", "companion logic" },
+    { "xr_reach_task", "add_reach_task_action", "reach_task" },
+    { "post_combat_idle", "add_post_combat_idle", "post_combat_idle" },
+}
+
+-- Vanilla steps of a server-side create (se_stalker:on_register), timed inside a
+-- create region. Class methods: the module is the class table.
+local CREATE_STEPS = {
+    { "smart_terrain.se_smart_terrain", "register_npc", "smart register_npc" },
+}
+
+local function install()
+    if installed then return end
+    installed = true
+    local cls = xr_motivator.motivator_binder
+
+    orig_make_callback = axr_main.make_callback
+    for i = 1, 64 do
+        local name, value = debug.getupvalue(orig_make_callback, i)
+        if not name then break end
+        if name == "intercepts" then intercepts = value break end
+    end
+    if not intercepts then
+        printf("![spawn-lua] axr_main.make_callback has no 'intercepts' upvalue: callbacks are not split")
+    end
+
+    for _, s in ipairs(STEPS) do
+        wrap_step(_G[s[1]], s[2], s[3], s[4])
+    end
+    for _, s in ipairs(CREATE_STEPS) do
+        local mod, cls_name = s[1]:match("([^.]+)%.(.+)")
+        local target = _G[mod] and _G[mod][cls_name]
+        if target and target[s[2]] then
+            wrap_step(target, s[2], s[3])
+        else
+            printf("![spawn-lua] %s.%s not found: not timed", s[1], s[2])
+        end
+    end
+
+    -- Server-side creates from scripts. Wrapped here, after every mod's replacement.
+    local alife_create = _G.alife_create
+    _G.alife_create = function(sec, ...)
+        return run_region("create", sec, nil, alife_create, sec, ...)
+    end
+
+    local net_spawn, reinit, update = cls.net_spawn, cls.reinit, cls.update
+    cls.net_spawn = function(self, se_abstract)
+        if threshold_us() > 0 then pending_first_update[self.object:id()] = true end
+        return run_region("net_spawn", self.object:section(), self.object:id(), net_spawn, self, se_abstract)
+    end
+    cls.reinit = function(self)
+        return run_region("reinit", self.object:section(), self.object:id(), reinit, self)
+    end
+    cls.update = function(self, delta)
+        local id = self.object:id()
+        if not pending_first_update[id] then
+            return update(self, delta)
+        end
+        pending_first_update[id] = nil
+        return run_region("first update", self.object:section(), id, update, self, delta)
+    end
+end
+
+function on_game_start()
+    -- After every script's body has run: z_npc_footsteps replaces net_spawn when it loads.
+    RegisterScriptCallback("on_game_load", install)
+end

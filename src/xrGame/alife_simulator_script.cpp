@@ -10,6 +10,7 @@
 #include "alife_simulator.h"
 #include "xrRazom/bridge/xrr_bridge_core.h"  // xrRazom
 #include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
+#include "alife_switch_probe.h"
 #include "ai_space.h"
 #include "alife_object_registry.h"
 #include "alife_story_registry.h"
@@ -683,15 +684,43 @@ static CSE_ALifeDynamicObject* xrr_gated_create(CALifeSimulator* self, ALife::_S
 	return CALifeSimulator__create(self, spawn_id);
 }
 
+// Times the outermost scripted create; nested creates (a squad's members, their
+// loadout) are counted into it.
+struct CAlifeScriptCreateProbe
+{
+	static thread_local u32 s_depth;
+	static thread_local u32 s_nested;
+	CAlifeProbeTimer m_probe;
+	LPCSTR m_section;
+
+	CAlifeScriptCreateProbe(LPCSTR section) : m_section(section)
+	{
+		if (s_depth++ == 0)
+			s_nested = 0;
+		else
+			++s_nested;
+	}
+
+	~CAlifeScriptCreateProbe()
+	{
+		if (--s_depth == 0 && m_probe.over())
+			Msg("[alife-probe] script create [%s]: %u us (%u nested creates)", m_section ? m_section : "?", m_probe.us(), s_nested);
+	}
+};
+thread_local u32 CAlifeScriptCreateProbe::s_depth = 0;
+thread_local u32 CAlifeScriptCreateProbe::s_nested = 0;
+
 static CSE_Abstract* xrr_gated_spawn_item(CALifeSimulator* self, LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id)
 {
 	if (xrr_client_alife_create_blocked(section)) return nullptr;
+	CAlifeScriptCreateProbe probe(section);
 	return CALifeSimulator__spawn_item(self, section, position, level_vertex_id, game_vertex_id);
 }
 
 static CSE_Abstract* xrr_gated_spawn_item2(CALifeSimulator* self, LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id, ALife::_OBJECT_ID id_parent)
 {
 	if (id_parent != 0 && xrr_client_alife_create_blocked(section)) return nullptr;
+	CAlifeScriptCreateProbe probe(section);
 	return xrr_note_client_alife_create(
 		CALifeSimulator__spawn_item2(self, section, position, level_vertex_id, game_vertex_id, id_parent));
 }
@@ -699,6 +728,7 @@ static CSE_Abstract* xrr_gated_spawn_item2(CALifeSimulator* self, LPCSTR section
 static CSE_Abstract* xrr_gated_spawn_item3(CALifeSimulator* self, LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id, ALife::_OBJECT_ID id_parent, bool reg)
 {
 	if (id_parent != 0 && xrr_client_alife_create_blocked(section)) return nullptr;
+	CAlifeScriptCreateProbe probe(section);
 	return xrr_note_client_alife_create(
 		CALifeSimulator__spawn_item3(self, section, position, level_vertex_id, game_vertex_id, id_parent, reg));
 }

@@ -9,6 +9,11 @@
 #include "client_spawn_manager.h"
 #include "../xrEngine/xr_object.h"
 #include "../xrEngine/IGame_Persistent.h"
+#include "spawn_probe.h"
+
+int g_spawn_probe_us = 0;
+SSpawnProbe g_spawn_probe;
+SSoundAddProbe g_sound_add_probe;
 
 void CLevel::cl_Process_Spawn(NET_Packet& P)
 {
@@ -108,8 +113,16 @@ void CLevel::g_sv_Spawn(CSE_Abstract* E)
 	else psNET_Flags.set(NETFLAG_MINIMIZEUPDATES,FALSE);
 
 	// Client spawn
+	CSpawnProbeLap probe(g_spawn_probe_us > 0);
+	if (probe.on())
+	{
+		g_spawn_probe = SSpawnProbe();
+		g_spawn_probe.active = true;
+		g_spawn_probe.id = E->ID;
+	}
 	//	T.Start		();
 	CObject* O = Objects.Create(*E->s_name);
+	const u32 create_us = probe.lap();
 	// Msg				("--spawn--CREATE: %f ms",1000.f*T.GetAsync());
 
 	//	T.Start		();
@@ -119,11 +132,16 @@ void CLevel::g_sv_Spawn(CSE_Abstract* E)
 
     if (0 == O)
     {
+        g_spawn_probe.active = false;
         Msg("! Failed to spawn entity '%s', O is nullptr", *E->s_name);
         return;
     }
 
-	if (!O->net_Spawn(E))
+	const SSoundAddProbe snd_before = g_sound_add_probe;
+	const BOOL spawned = O->net_Spawn(E);
+	const u32 net_spawn_us = probe.lap();
+	g_spawn_probe.active = false;
+	if (!spawned)
 	{
         Msg("! Failed to spawn entity '%s', net_Spawn failed", *E->s_name);
 		O->net_Destroy();
@@ -214,6 +232,23 @@ void CLevel::g_sv_Spawn(CSE_Abstract* E)
 	//---------------------------------------------------------
 	Game().OnSpawn(O);
 	//---------------------------------------------------------
+
+	if (probe.on() && probe.total() >= u32(g_spawn_probe_us))
+	{
+		const SSpawnProbe& p = g_spawn_probe;
+		const u32 after_us = probe.lap();
+		Msg("[spawn-probe] [%s] id=%u parent=%u: %u us = create %u + net_Spawn %u + after %u | net_Spawn: visual %u, setup %u, reload %u, binder reload %u, reinit %u, binder reinit %u, base %u, supplies %u, net_spawn hooks %u, binder net_spawn %u, class-specific %u",
+			*E->s_name, u32(E->ID), u32(E->ID_Parent), probe.total(), create_us, net_spawn_us, after_us,
+			p.visual, p.setup, p.reload, p.binder_reload, p.reinit, p.binder_reinit, p.base, p.supplies, p.hooks, p.binder_net_spawn,
+			net_spawn_us > p.game_object ? net_spawn_us - p.game_object : 0);
+		const SSoundAddProbe& s = g_sound_add_probe;
+		if (s.calls != snd_before.calls)
+			Msg("[spawn-probe]   sound add [%s] id=%u: %u calls = %u us | find_if %u us over %u collections, %u built = %u us, rest %u us",
+				*E->s_name, u32(E->ID), s.calls - snd_before.calls, spawn_probe_ticks_us(s.add_ticks - snd_before.add_ticks),
+				spawn_probe_ticks_us(s.find_ticks - snd_before.find_ticks), s.collections, s.created - snd_before.created,
+				spawn_probe_ticks_us(s.create_ticks - snd_before.create_ticks),
+				spawn_probe_ticks_us((s.add_ticks - snd_before.add_ticks) - (s.find_ticks - snd_before.find_ticks) - (s.create_ticks - snd_before.create_ticks)));
+	}
 
 #ifdef DEBUG_MEMORY_MANAGER
 	if (g_bMEMO) {

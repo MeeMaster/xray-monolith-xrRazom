@@ -17,6 +17,9 @@
 #include "ai_space.h"
 #include "level_graph.h"
 #include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
+#include "alife_switch_probe.h"
+
+int g_alife_switch_probe_us = 0;
 
 #ifdef DEBUG
 #	include "level.h"
@@ -51,6 +54,7 @@ void CALifeSwitchManager::add_online(CSE_ALifeDynamicObject* object, bool update
 		VERIFY((ai().game_graph().vertex(object->m_tGraphID)->level_id() == graph().level().level_id()));
 
 		object->m_bOnline = true;
+		CAlifeProbeTimer probe;
 
 		NET_Packet tNetPacket;
 		CSE_Abstract* l_tpAbstract = smart_cast<CSE_Abstract*>(object);
@@ -68,8 +72,17 @@ void CALifeSwitchManager::add_online(CSE_ALifeDynamicObject* object, bool update
 		//Alundaio: Workaround for crash with corpses that end up outside AI map
 		//R_ASSERT2(!object->used_ai_locations() || ai().level_graph().valid_vertex_id(object->m_tNodeID), make_string("Invalid vertex for object %s", object->name_replace()));
 
+		const u32 own_spawn_us = probe.us();
 		object->add_online(update_registries);
+		const u32 children_us = probe.us() - own_spawn_us;
 		xrr_on_alife_npc_online(object->ID);
+		if (probe.over())
+		{
+			const u32 total_us = probe.us();
+			Msg("[alife-probe] add_online [%s][%s][%d]: %u us (own spawn %u, %u children + registries %u, xrr hook %u)",
+				object->name_replace(), *object->s_name, object->ID, total_us, own_spawn_us,
+				u32(object->children.size()), children_us, total_us - own_spawn_us - children_us);
+		}
 	STOP_PROFILE
 }
 
