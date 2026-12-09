@@ -58,6 +58,7 @@
 #include "../sync/xrr_map_mark_sync.h"
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_wounded.h"
+#include "../sync/xrr_voice.h"
 #include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_peer_mdata.h"
 #include "../sync/xrr_world_mdata.h"
@@ -610,6 +611,7 @@ void XrrNetManager::update(lua_State* L, bool level_frame)
 
     if (service_session(L))
         tick_world(L, level_frame);
+    xrr_voice_selftest_tick(*this);
 }
 
 // update()'s steps
@@ -1150,6 +1152,7 @@ void XrrNetManager::run_host_frame_polls(XrrHost& host, lua_State* L)
     xrr_tag_update();
     xrr_map_focus_host_update(host);
     xrr_world_mdata_tick(host, L);
+    xrr_voice_tick(host);
     xrr_probe_zone_end(XPZ_POLLS);
 }
 
@@ -1192,6 +1195,7 @@ void XrrNetManager::run_peer_frame_polls(XrrPeer& peer, lua_State* L)
     xrr_map_focus_peer_update(peer);
     xrr_peer_pstor_tick(peer, L);
     xrr_peer_mdata_tick(peer, L);
+    xrr_voice_tick(peer);
     xrr_probe_zone_end(XPZ_POLLS);
 }
 
@@ -1466,6 +1470,7 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     }
 
     xrr_wounded_on_peer_left(peer_netid);
+    xrr_voice_on_peer_left(peer_netid);
 
     Msg("[xrRazom][player-sync] release dummy peer=%llu", peer_netid);
 }
@@ -1858,6 +1863,7 @@ void XrrNetManager::reset_session_modules()
     xrr_map_focus_end_session();
     xrr_host_transition_end_session();
     xrr_wounded_end_session();
+    xrr_voice_end_session();
 }
 
 // After the module resets: several of those read the maps cleared here.
