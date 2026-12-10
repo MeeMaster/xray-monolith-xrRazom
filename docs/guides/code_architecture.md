@@ -111,7 +111,7 @@ link, because MSVC's decorated names carry the parameters and the return type.
 
 Every injection point is a free function declared in the bridge, apart from the few `xrr_`-named helpers
 an engine file defines for itself (the file-static `xrr_add_peer_bone_spatials` in
-`xrEngine/EngineThreading.cpp`, members such as `CActor::xrr_full_body_motion`): predicates such as `xrr_is_host_session()`, `xrr_is_peer_session()`,
+`xrEngine/EngineThreading.cpp`, members such as `CActor::xrr_full_body_motion` and `CActor::xrr_head_motion`): predicates such as `xrr_is_host_session()`, `xrr_is_peer_session()`,
 `xrr_peer_world()`, `xrr_peer_world_live(entity)`, `xrr_is_npc_mirror(obj)`, `xrr_is_host_creature_se(se)`,
 `xrr_is_remote_authored(obj)`, `xrr_is_player_dummy(id)`, and event hooks such as
 `xrr_on_object_net_spawn`, `xrr_on_entity_die`, `xrr_on_mirror_hit`. The bridge declares what engine
@@ -488,6 +488,7 @@ returns a main-thread scratch buffer that the next call overwrites, so never hol
 | `xrr_send_to_conn(conn, …)`, `xrr_send_to_conn_unreliable(conn, …, no_nagle)` | one connection, with no role: the join bulk, the rows cut and the replies to one request hold only a connection |
 | `xrr_send_any(…, originator)` | for a writer both roles call: hosting, the row's reach except the originator; as a peer, up; with neither role, nothing |
 | `xrr_relay(host, exclude, raw)`, `xrr_relay_unreliable(host, exclude, raw)` | forward an already-framed packet through `XrrLink::send_raw`, which bypasses the RPC-out stats because the packet was counted on its way in. The reach is the row of the packet's type byte (below). With a `World` row, a failed reliable relay closes a not-ready peer, as `xrr_send_world_to_conn` does; a relay refused with a full send buffer closes any peer, as a send does (below) |
+| `xrr_relay_unreliable_to(conn, raw)` | one connection the caller picked, with no reach test, sent unreliable NoNagle straight through `SendMessageToConnection` (not `send_raw`, which has no NoNagle form), so it bypasses the RPC-out stats too. `PLAYER_VOICE` is a reach-`None` row whose listeners `xrr_voice_relay` chooses per packet: live, and within the voice range ([voice_chat.md](voice_chat.md#host-check-and-relay)) |
 
 **Every reliable send returns `bool`**: a send to one recipient is false when its send failed or a peer
 has no link; a fan-out is false when the row declares no reach or when every recipient's send failed,

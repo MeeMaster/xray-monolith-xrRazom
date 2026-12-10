@@ -362,6 +362,18 @@ full-body clip until `m_xrr_full_body_end_ms` (wire duration + 200 ms, `play_use
 gesture; the local actor returns its own phased gesture (`xrr_local_full_body_motion`). The wounded
 crawl (`xrr_wounded_full_body_clip`) applies only when this gave nothing.
 
+**xrRazom: a talking avatar's head plays the talk clip.** `CActor::xrr_head_motion()` (virtual,
+`Actor.h`; invalid for the real player) is consulted in `CActor::g_SetAnimation` when no full-body
+motion or earlier selection set the head, before the `m_head_idle` fallback. `CXrrPeerAvatar` returns
+`head_talk_0` while `xrr_voice_talk_state(netid)` is not `XRR_VTALK_NONE`
+([voice_chat.md](../guides/voice_chat.md#mouth-movement)) †. Seated, `CActor::shedule_Update` returns
+early and `g_SetAnimation` never runs, so `CXrrPeerAvatar::UpdateCL` plays the head clip itself.
+
+**Vanilla: only stalkers play a head talk clip.** The actor never plays one: its head part is
+`m_head_idle` unless a full-body state presets it. `CStalkerAnimationManager::assign_head_animation`
+(`stalker_animation_head.cpp`) picks the talk clip for NPCs. Every OMF that carries `head_idle_0` also
+carries `head_talk_0`: the base game, xAGNA and the GAMMA packs checked.
+
 **xrRazom: the spine and shoulder aim bend can be switched off.** `CActor::xrr_torso_pitch_active()`
 (virtual, `Actor.h`) gates the pitch bend in `Spin1Callback` / `ShoulderCallback` (`ActorAnimation.cpp`).
 It is off while a gesture plays (`m_xrr_gesture_playing`); the avatar also turns it off for a strapped
@@ -700,6 +712,27 @@ peer every listener still judges the peer's own actor.
 Two further gates, `CAI_Stalker::feel_touch_contact` and `feel_touch_on_contact`
 (`ai/stalker/ai_stalker_feel.cpp`), apply only to `CAI_Stalker`s; see
 [anomaly gates for AI stalkers](mirror-npcs.md#anomaly-gates-for-ai-stalkers).
+
+**Vanilla: finding zones near a point.** `CObjectSpace::GetNearest(list, point, range, ignore)`
+(`xrCDB/xr_area.cpp`) queries the spatial tree for `STYPE_COLLIDEABLE` objects in a box of half-size
+`range` and keeps those whose bounding sphere intersects the query sphere, so a large field is found
+from anywhere inside it, however far its centre is. `Feel::Touch` and so the HUD's zone list use the
+same call. `CObject::cast_custom_zone()` picks the zones out of the result.
+`CCustomZone::CalcDistanceTo(P, dist, radius)` (`CustomZone.cpp`) gives the distance to the nearest
+shape's centre and that shape's radius (R_ASSERTs a shape collision form); `Power(dist, radius)` is
+`max_start_power × (1 − attenuation × (dist / (radius × effective_radius))²)`, zero outside the
+effective radius. A radiation field's power is per second of exposure: `CRadioactiveZone::Affect`
+hits with a tenth of it every 0.1 s. The kind of zone is its `hit_type` (`GetHitType`); vanilla's
+`shock` zones are the electric mines, `fireball_electric_zone`, `generator_electra`,
+`generator_dust_static` and `zone_no_gravity`.
+
+**Vanilla: radioactive ground is a material.** `CActorCondition::GetInjuriousMaterialDamage` reads
+the `fInjuriousSpeed` of the material under the actor's movement character
+(`CPHMovementControl::injurious_material_idx`); the HUD divides it by `radio_zone_max_power`
+(`actor.ltx`, 0.055) for its radiation bar, while zone power goes into that bar undivided (the
+division is commented out in `CUIHudStatesWnd::UpdateZones`). Getting into a vehicle destroys that character
+(`DestroyCharacter`, from `CActor::use_HolderEx` and `on_vehicle_attached`) without deleting it, so the index
+keeps its last value while the actor is seated.
 
 ## Hits
 

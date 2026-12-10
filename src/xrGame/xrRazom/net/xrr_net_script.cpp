@@ -60,6 +60,7 @@
 
 void xrr_set_news_sound(LPCSTR sound);
 void xrr_tick_wnd_script_register(lua_State* L);
+void xrr_voice_icon_script_register(lua_State* L);
 
 using namespace luabind;
 
@@ -769,7 +770,6 @@ static bool lua_net_join_settling(XrrNetManager* mgr)
 { return mgr && (xrr_world_entry().behind_load_screen() || mgr->pending_restore().has_pending()); }
 
 static bool        lua_net_consume_auto_rejoin(XrrNetManager*)   { return xrr_world_entry().consume_pending_auto_rejoin(); }
-static bool        lua_net_consume_show_connecting(XrrNetManager*) { return xrr_world_entry().consume_show_connecting(); }
 static const char* lua_net_pending_join_faction(XrrNetManager*)  { return xrr_world_entry().pending_faction(); }
 static u8          lua_net_host_eco_tier(XrrNetManager*)         { return xrr_world_entry().host_eco_tier(); }
 
@@ -1262,7 +1262,8 @@ void xrr_script_register(lua_State* L)
             .def("Update",                   &XrrNetManager::tick)
             .def("EndSession",               &XrrNetManager::end_session)
             .def("ConsumePendingAutoRejoin", &lua_net_consume_auto_rejoin)
-            .def("ConsumeShowConnecting",    &lua_net_consume_show_connecting)
+            .def("IsConnecting",             &XrrNetManager::is_connecting)
+            .def("CancelConnect",            &XrrNetManager::cancel_connect)
             .def("SetPendingError",          &XrrNetManager::set_pending_error)
             .def("PendingError",             &XrrNetManager::pending_error)
             .def("ClearPendingError",        &XrrNetManager::clear_pending_error)
@@ -1466,4 +1467,5 @@ void xrr_script_register(lua_State* L)
     lua_register(L, "xrr_news_share_scope_open", &lua_news_share_scope_open);
     xrr_news_origins_clear();
     xrr_tick_wnd_script_register(L);
+    xrr_voice_icon_script_register(L);
 }

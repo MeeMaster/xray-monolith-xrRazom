@@ -109,7 +109,7 @@ different name starts a new character, and a name already in use is refused.
 
 ## Settings
 
-Everything is in **Settings → xrRazom Co-op**, on three pages.
+Everything is in **Settings → xrRazom Co-op**, on four pages.
 
 **Player**: your own settings, on every machine.
 
@@ -121,10 +121,30 @@ Everything is in **Settings → xrRazom Co-op**, on three pages.
 | Show other players' health bars | on | a player list with health in the top-right of the HUD |
 | Show connection warnings | on | an on-screen warning when the connection degrades |
 | Ping tag lifetime (s) | 60 | how long your ping tag stays up |
-| Text chat / Chat sound | on / on | co-op chat, and a blip on incoming messages |
 
-The ping tag and chat keys have no default binding. Bind them under **Settings → Control →
-Keybinds**, group **xrRazom Co-op**.
+**Sound**: chat and voice, on every machine.
+
+| Setting | Default | |
+| --- | --- | --- |
+| Text chat / Chat sound | on / on | co-op chat, and a blip on incoming messages |
+| Voice chat | on | talk to the other players while holding the voice key, and hear them from their position, or over the radio when they are too far away (the host's Radio rule); off = you neither send nor hear voice † |
+| Microphone | `default` | the recording device; `default` follows the Windows default, and a device no longer connected falls back to it |
+| Voice volume (%) | 100 | how loud other players' voices are for you, 0–200; independent of the effects volume |
+| Radio volume (%) | 80 | how loud a player heard over the radio is, 0–100, on top of the voice volume † |
+| Radio noise (%) | 100 | how much of the radio's own hiss and its static burst at the start and end of a transmission you hear, 0–100; at 0 the radio is a clean, narrow-band voice. Radio interference is heard in full at any value † |
+| Microphone volume (%) | 100 | how much your own microphone is amplified before it is sent, 0–300 |
+| Voice mode | Push to talk | Push to talk: your voice is sent while you hold the voice key. Open microphone: it is sent whenever you speak, and the voice key mutes and unmutes your microphone; use headphones, or the others hear themselves back through your microphone |
+| Open microphone sensitivity | 50 | how readily an open microphone starts sending, 0–100: higher catches quieter speech and more noise, lower needs clearer speech; the microphone test lets you hear it. Greyed out with push to talk † |
+| Noise suppression | on | filters keyboard, fan and other background noise out of your microphone before it is sent |
+| Test microphone | — | a button: you hear your own microphone as the others would, and nothing is sent; press again to stop. While Settings are open, a changed microphone or volume applies at once, and cancelling undoes it. It stops when you leave Settings |
+
+The ping tag, chat and voice keys have no default binding. Bind them under **Settings → Control →
+Keybinds**, group **xrRazom Co-op**; the voice key is **Co-op voice chat (talk / mute)**. In push to
+talk you hold it to talk; with an open microphone each press switches your microphone off and on,
+shown by a red microphone under the party panel while it is off. A muted microphone stays muted
+until the session ends or you switch to push to talk. In
+chat, `/mute <nick>` silences a player for you until the session ends and `/unmute <nick>` undoes
+it; neither is sent to anyone.
 
 **Hosting**: used only when you host.
 
@@ -148,6 +168,9 @@ greyed out.
 | Teleport follow radius (m) | 30 | how near a teammate must be to the one teleported; 0 = the whole level |
 | Require whole party for fast travel | on | fast travel needs everyone within the gather radius |
 | Party gather radius (m) | 10 | that radius, which also applies to time-skip books |
+| Voice range (m) | 30 | how far a player's voice carries directly, 5–100 |
+| Radio | on | a player too far away or behind walls to hear directly is heard over the radio, at any distance; off = beyond the voice range a player is not heard at all † |
+| Radio interference | on | the radio hisses, crackles and drops out for a player in a radiation field, on radioactive ground or near an electric anomaly, and for everyone during an emission or psi-storm; whoever hears that player over the radio hears it too. Voices heard directly are never affected; off = the radio keeps only its normal hiss † |
 
 The host's fast-travel and backpack-travel settings under **Settings → Gameplay** also apply to
 everyone.
