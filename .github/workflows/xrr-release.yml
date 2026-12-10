@@ -6,6 +6,7 @@
 # release) is compiled into the exes, so only identical builds join each other.
 
 name: Release
+run-name: Release ${{ inputs.kind }} · ${{ inputs.bundle }} · ${{ inputs.configs }} configs · ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
