@@ -74,5 +74,6 @@ a bare release version always names committed code.
 
 ## Not verified
 
-Nothing here has run yet †. The likely first-run failures: the runner image lacking Windows SDK
-10.0.22621.0, the define's quoting through MSBuild, and the deploy-key clone.
+The first run stopped at the compile: the build pinned Windows SDK 10.0.22621.0 and the runner
+image has only 10.0.26100.0, so local builds and CI now both pin 26100. Nothing past the compile has
+run yet †. The likely next failures: the define's quoting through MSBuild, and the deploy-key clone.

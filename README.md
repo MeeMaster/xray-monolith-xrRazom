@@ -48,7 +48,7 @@ xrRazom's own:
 - **Windows** with PowerShell 5.1 (built in) and **Git**.
 - **Visual Studio 2026** or **VS 2026 Build Tools** with the C++ desktop
   workload, including **MSVC v145** and the **Windows 11 SDK
-  (10.0.22621.0)**. The build is pinned to v145, and `build.ps1` finds the
+  (10.0.26100.0)**. The build is pinned to v145, and `build.ps1` finds the
   VS 2026 MSBuild through `vswhere`.
 - **The Steamworks SDK**. It is Valve's and is not redistributed here.
   Downloading it needs a free Steamworks partner login.

@@ -85,7 +85,7 @@ function Invoke-XrrCompile {
     if ($BuildTag -notmatch '^(-[0-9A-Za-z.]+)?$') { throw "Build tag '$BuildTag' must be empty or '-' followed by letters, digits and dots." }
 
     if (-not $Xrr.MSBuild) {
-        throw "MSBuild not found. Install VS 2026 or its Build Tools (VCTools + MSVC v145 + Windows11SDK.22621), or set `$MSBuildPath in $($Xrr.LocalConfig)."
+        throw "MSBuild not found. Install VS 2026 or its Build Tools (VCTools + MSVC v145 + Windows11SDK.26100), or set `$MSBuildPath in $($Xrr.LocalConfig)."
     }
     if (-not (Test-Path -LiteralPath $Xrr.Sln)) { throw "Solution not found: $($Xrr.Sln)" }
     if (-not (Test-Path -LiteralPath (Join-Path $Xrr.Root '3rd party\gns\include\steam\steam_api.h'))) {
@@ -111,7 +111,7 @@ function Invoke-XrrCompile {
 
     foreach ($cfg in $Configs) {
         Write-Host "`nBuilding $cfg (build tag '$BuildTag') ..." -ForegroundColor Cyan
-        & $Xrr.MSBuild $Xrr.Sln /p:Configuration=$cfg /p:WindowsTargetPlatformVersion=10.0.22621.0 `
+        & $Xrr.MSBuild $Xrr.Sln /p:Configuration=$cfg /p:WindowsTargetPlatformVersion=10.0.26100.0 `
                        /p:PlatformToolset=v145 "/p:XrrBuildTag=$BuildTag" /m /v:m | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $cfg (exit $LASTEXITCODE)" }
 

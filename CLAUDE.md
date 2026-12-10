@@ -37,7 +37,7 @@ xrRazom is a peer-to-peer co-op networking layer bolted onto STALKER Anomaly (xr
 
 `.\build.ps1` builds DX11-AVX, stages and deploys to every Default target; `-SkipBuild` for a script-only change. The other switches (`-Config`, `-All`, `-To`, `-Mod`, `-MCM`) are documented in the script header.
 
-Toolchain: MSVC v145 (VS 2026), Win10 SDK 10.0.22621.0, `/std:c++17`.  
+Toolchain: MSVC v145 (VS 2026), Windows SDK 10.0.26100.0 (the SDK GitHub's `windows-2025-vs2026` runner has), `/std:c++17`.  
 Solution: `src/engine.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.  
 The steps live in `lib/` (`xrr-common`, `-compile`, `-pack`, `-stage`, `-deploy`, `-gamma`, `-fomod`); `build.ps1` / `build_gamma.ps1` / `release.ps1` are sequence and switches only.
 
