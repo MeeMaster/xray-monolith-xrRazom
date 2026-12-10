@@ -114,6 +114,7 @@ enum EGameActions
 
 	kXRR_TAG,		// xrRazom: place/remove co-op ping tag at crosshair
 	kXRR_CHAT,		// xrRazom: open/close the co-op text chat input box
+	kXRR_VOICE_PTT,	// xrRazom: co-op voice chat; hold to talk, or toggle the mic mute in open mic
 
 	kLASTACTION,
 	kNOTBINDED,

@@ -128,10 +128,6 @@ struct XrrWorldEntry
     void mark_host_auto_attempted()  { m_host_auto_attempted = true; }
     void rearm_host_auto()           { m_host_auto_attempted = false; }
 
-    void arm_show_connecting()  { m_pending_show_connecting = true; }
-    bool consume_show_connecting()
-         { const bool value = m_pending_show_connecting; m_pending_show_connecting = false; return value; }
-
     // LOAD_LEVEL held across a world build, replayed once the world is live.
     // Cleared in reset(), not by a level teardown, which runs inside the boot it
     // outlives. seq lets the replay drop the backlog that preceded it.
@@ -207,7 +203,6 @@ private:
     u32  m_await_bundle_since{ 0 };   // Device.TimerAsync() at the arm; 0 = not waiting
     bool m_await_bundle{ false };     // cleared by WORLD_CREATE
     bool m_await_group{ false };      // cleared when SNAPSHOT_END is held
-    bool m_pending_show_connecting{ false };
     bool m_coop_boot_latch{ false };
     bool m_host_auto_attempted{ false };
 

@@ -313,12 +313,13 @@ the socket once the level is ready, off the `xrr_host_session` / `xrr_host_steam
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `Connect(input)` | `string` | `bool` | Join by direct IP. `input` is `"IP:PORT"` or `"IP/port=PORT"`; the port defaults to 27015, and an input without a `.` is ignored — a Steam join arrives through the Steam overlay, not this call. With a level loaded it opens no session: it starts a join trial (`session_lifecycle.md`, the main menu), which leaves the world only once the host accepts, and `IsConnected()` stays false until the menu takes the link over. Returns true once a join is under way: a session entered at the menu, or a trial started in a world; false for an input it ignores or a join it refused. May throw — the menu wraps it in `pcall`. A connect in flight at the menu raises the `ConsumeShowConnecting` edge. |
+| `Connect(input)` | `string` | `bool` | Join by direct IP. `input` is `"IP:PORT"` or `"IP/port=PORT"`; the port defaults to 27015, and an input without a `.` is ignored — a Steam join arrives through the Steam overlay, not this call. With a level loaded it opens no session: it starts a join trial (`session_lifecycle.md`, the main menu), which leaves the world only once the host accepts, and `IsConnected()` stays false until the menu takes the link over. Returns true once a join is under way: a session entered at the menu, or a trial started in a world; false for an input it ignores or a join it refused. May throw — the menu wraps it in `pcall`. A connect in flight at the menu makes `IsConnecting()` true. |
 | `EndSession()` | — | — | Tear the session down. |
 | `Update()` | — | — | Drives the manager tick the main menu runs: session service and the per-role steps that need no live world. Does nothing while a level is ready or in a frame the manager already ticked, and the engine already ticks it every frame in game and while the main menu is open, so a call is never needed. Do not call from gameplay code. |
 | `IsGameLoaded()` | — | `bool` | True once the world is live: the engine sets it right after the scheduler pass that runs the local actor's first update, in a solo game too. False inside `actor_on_first_update` itself, and again from the moment the world starts unloading or the co-op session ends; a world that goes on solo after its session stays false until the next load. |
 | `ConsumePendingAutoRejoin()` | — | `bool` | Read-and-clear edge: a rejoin was requested. |
-| `ConsumeShowConnecting()` | — | `bool` | Read-and-clear edge: raise the "Connecting…" dialog. |
+| `IsConnecting()` | — | `bool` | A peer at the menu whose host has not answered yet (`SHOW_START`, or a returning peer's pre-game `LOAD_LEVEL`). Always false with a level loaded. The menu's "Connecting…" box mirrors it. |
+| `CancelConnect()` | — | — | The connecting box's Cancel: ends the session only while `IsConnecting()` holds, and is otherwise ignored. |
 | `SetPendingError(msg)` | `string` | — | Post an error for the menu watchdog to display. |
 | `PendingError()` | — | `string` | Current pending error (`""` if none). May be a string-table token — translate it. |
 | `ClearPendingError()` | — | — | |
@@ -458,7 +459,7 @@ only for the duration of one UI build, and key persistent state on netid.
 | `GetPeerOutfitAt(idx)` | `number` | `string` | Equipped outfit section; `""` when unknown (fall back to the faction portrait). |
 | `GetPeerFactionAt(idx)` | `number` | `string` | Bare community for the faction marker. Host reads its authoritative `peer_db`; peers read the disguise-mirror community, keyed by netid so it survives the avatar going offline during a level transition. |
 | `IsPeerHostAt(idx)` | `number` | `bool` | This entry is the session host (leader-star marker). Always `false` on the host itself. |
-| `IsPeerWoundedAt(idx)` | `number` | `bool` | "Needs rescue" marker. |
+| `IsPeerWoundedAt(idx)` | `number` | `bool` | "Needs rescue" marker. Returns false if the peer's avatar exists and is dead. |
 | `GetPeerFaction(nickname)` | `string` | `string` | Host-only: true faction from `peer_db`, keyed by nickname. `""` off the host. |
 | `PeerNickByNetid(netid)` | `string` | `string` | Host: a connected peer's nickname — the key `GetPeerFaction`, `HasPeerData` and `…PeerVarOf` take — from its netid. Needs no live avatar. `""` when unknown. |
 | `PeerNickByConn(conn)` | `number` | `string` | Host: the same, from an inbound handler's `conn`. |
@@ -600,18 +601,32 @@ has the full pattern.
 | `IsLocalWounded()` | — | `bool` | Local player is in the downed state. |
 | `RescueKeyDown()` | — | `bool` | Rescue key currently held (poll from a key callback). |
 | `RescueKeyUp()` | — | — | Notify release. |
+| `GetRescueHoldMs()` | — | `number` | Native rescue hold duration in milliseconds. |
+| `RequestScriptedRescue(player, rescuer_name)` | `string, string` | `bool` | Host with at least one active peer. Pass `"local"` or a decimal netid from `GetPeerNetidAt` and a name of 1–120 bytes in game text encoding. A local `true` means the rescue completed. For a peer it means the host sent the request. The casualty checks that rescue is enabled and they are still down and alive. |
 | `RescueEnabled()` | — | `bool` | Session rule `xrr_rescue`: the host's value on a connected peer, the local setting otherwise. Off = no wounded state, lethal hits kill. |
 | `RescueNeedsMedkit()` | — | `bool` | Session rule `xrr_rescue_medkit`, resolved the same way. Off = a rescue spends and applies no medkit. |
 
 The rescued machine fires the `xrr_on_actor_revived` script callback once the
-local player is back up inside the session. Args `(reason, medkit_section)`:
+local player is back up inside the session. Args `(reason, medkit_section[, rescuer_name])`:
 reason `0` = rescued by a teammate (section = the medkit the rescuer spent, its
 engine effect already applied; `""` when the rescue used no medkit), `1` =
-self-recovery (section `""`).
+self-recovery (section `""`). A scripted rescue passes `(0, "", rescuer_name)`.
+Player-to-player rescues and self-recovery pass two arguments.
+
+All machines receive `xrr_on_player_wounded_changed(netid, wounded, reason)` for a
+local transition or a reliable remote edge. The netid is a decimal string.
+On entry, `wounded` is true and `reason` is nil. On exit it is false and the
+reason is 0 (rescued), 1 (self-recovered), 2 (died), or 3 (state dropped).
+The host also reports reason 3 when a peer recorded as wounded disconnects.
+Remote ENTER can arrive before the first wounded `PLAYER_STATE` sample, so
+`RequestScriptedRescue` can return false until `IsPeerWoundedAt(i)` is true.
+After a level change, a repeated ENTER means the player is still down.
+Read `IsLocalWounded()` / `IsPeerWoundedAt(i)` for initial state when joining.
+Cancel the casualty's outstanding assignment on exit.
 
 A mod that keeps its own lethal health state and resets it only on vanilla
-death gets its reset there (`xrr_patch_bhs`, `xrr_patch_arszi_psy`). Nothing
-fires when the player dies, or when the session ends while they are down.
+death gets its reset in `xrr_on_actor_revived` (`xrr_patch_bhs`, `xrr_patch_arszi_psy`). The revived callback
+does not fire when the player dies, or when the session ends while they are down.
 
 ### Disguise
 
@@ -1007,7 +1022,8 @@ None of them fires solo, so register unconditionally.
 | `xrr_on_peer_item_take` | `avatar_id, item_id` | Host, just before a peer takes an item off the ground or out of a box or corpse (only for an item online on the host). [Guide §4.6](modding_guide.md#46-when-a-peer-picks-something-up-or-drops-it-xrr_on_peer_item_take--_drop) |
 | `xrr_on_peer_item_drop` | `avatar_id, item_id` | Host, just after a peer's dropped item lands on the ground. `avatar_id` is `65535` when the dropper has no avatar there; the item may still be offline, so read it with `alife_object`. |
 | `xrr_on_peer_new_character` | `avatar_id` | Host, once per character, when a peer that just created one first goes live, gear already on the avatar. The peer's stand-in for `new_game_equippment`. |
-| `xrr_on_actor_revived` | `reason, medkit_section` | The revived machine — see [Wounded / rescue](#wounded--rescue). |
+| `xrr_on_player_wounded_changed` | `netid, wounded, reason` | All machines, including the casualty. See [Wounded / rescue](#wounded--rescue). |
+| `xrr_on_actor_revived` | `reason, medkit_section[, rescuer_name]` | The revived machine — see [Wounded / rescue](#wounded--rescue). |
 | `xrr_on_time_advanced` | `minutes, reason` | Host, once per applied peer time skip — see [Sleep](#sleep). |
 | `xrr_on_item_data_applied` | `id` | Any machine, once per item, after another machine's Lua data for it (`se_object` and every declared `m_data` key) is stored. The item may not be online yet: look it up with `level.object_by_id` and return when there is none. An `se_save_var` inside the handler stays on this machine. During a join, a world item is announced after the first `actor_on_update`, not at its spawn; if a mod's `save_state` handler keeps throwing, 30 s later. [Guide §5.7](modding_guide.md#57-per-item-state-it-rides-with-the-item) † |
 | `avatar_on_footstep` | `avatar, material, power, mstate` | Every machine, for every *other* player's avatar it sees. [Guide §4.7](modding_guide.md#47-another-players-body-avatar_on_) |
