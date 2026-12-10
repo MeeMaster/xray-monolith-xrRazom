@@ -435,11 +435,19 @@ new load's first frame, after `LoadBegin`, and the whole load then spawns under 
 
 **Engine feature: the antifreeze spawns on a per-frame budget.** The prefetch thread hands its whole
 batch back at once, and upstream's `CLevel::ProcessSpawnEvents` runs every `cl_Process_Spawn` in it in
-one frame, so a squad switching online (each member and its whole inventory) is one hitch. Here it
-stops once `spawn_antifreeze_budget` microseconds are spent (at least one spawn a frame) and puts the
-rest back at the front of `spawn_events`, with their `spawn_events_data` entries so `SpawnQueued` still
-sees them. The queue is sorted parentless first, so a deferred parent's children are deferred too. `0`
-drains the whole queue as upstream does; the setting can change mid-game. †
+one frame, so a squad switching online (each member and its whole inventory) is one hitch. Here the
+budget is spent per family: the queue is sorted parentless first, and once `spawn_antifreeze_budget`
+microseconds are spent (checked only before a parentless spawn, at least one spawn a frame), the
+remaining parentless spawns and their children wait for the next frame, while children of objects
+spawned in this frame still spawn now. An object and its inventory therefore come online in the same
+frame, before either runs an update, as upstream guarantees: `xr_motivator`'s first update on a corpse
+runs `death_manager.decide_items_to_keep` over the inventory once, and an item spawned after it is never
+checked. The waiting spawns go back at the front of `spawn_events`, still sorted, with their
+`spawn_events_data` entries so `SpawnQueued` still sees them; the queue is sorted again only once it has
+grown. An event sent to an object whose spawn still waits is dropped at `cl_Process_Event`'s
+`unknown dest`, as within upstream's prefetch delay, only over a longer window; `spawn_antifreeze_debug 1`
+logs that line in release builds. `0` drains the whole queue as upstream does; the setting can change
+mid-game. †
 
 **xrRazom: the peer's load screen outlives the load; frames and workers run behind it.**
 `xrr_should_hold_load()` (`net/xrr_net_level_change.cpp`) is the first statement of
