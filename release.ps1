@@ -31,6 +31,12 @@
     checkout is checked against it, so a release cannot be cut from a tree that
     was never version-bumped.
 
+.PARAMETER Tag
+    Pre-release build tag appended to the version, such as -rc.2 or
+    -dev.8133ad8f2c. It is compiled into the exes, so only builds with the same tag
+    can play together, and it lands in the zip names. Empty for a release, which
+    then refuses a tree with uncommitted changes.
+
 .PARAMETER Bundle
     Which bundles to produce: All (default), Slim or Full.
 
@@ -53,6 +59,7 @@
 .EXAMPLE
     .\release.ps1 -Version 1.4
     .\release.ps1 -Version 1.4 -Bundle Full
+    .\release.ps1 -Version 1.5 -Tag '-rc.1' -Bundle Slim
     .\release.ps1 -Version 1.4 -Config DX11-AVX      # fast end-to-end test
 
 .NOTES
@@ -61,6 +68,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)][string] $Version,
+    [string] $Tag = '',
     [ValidateSet('All', 'Slim', 'Full')][string] $Bundle = 'All',
     [string] $Config = '',
     [switch] $SkipBuild,
@@ -102,13 +110,17 @@ $branch = (& git -C $xrr.Root rev-parse --abbrev-ref HEAD)
 $dirty  = [bool](& git -C $xrr.Root status --porcelain)
 $engine = "$branch @ $commit$(if ($dirty) { ' (dirty)' })"
 
-Write-Host "Bundle $Bundle, version $Version" -ForegroundColor Cyan
+$fullVersion = "$Version$Tag"
+Write-Host "Bundle $Bundle, version $fullVersion" -ForegroundColor Cyan
 if ($Config) { Write-Host "  PARTIAL BUILD: $Config only - test artifact, not a release." -ForegroundColor Yellow }
 Write-Host "  $engine  mod v$modVersion, protocol $protocol" -ForegroundColor Cyan
 if ($modVersion -ne $Version) {
     throw "The checkout is at XRR_MOD_VERSION $modVersion, not $Version. Bump it in $handshakeCpp, or pass the version it really is."
 }
-if ($dirty) { Write-Host "      WARNING: uncommitted changes - not reproducible from $commit." -ForegroundColor Yellow }
+if ($dirty) {
+    if (-not $Tag) { throw "Uncommitted changes: an untagged build would join $Version players with other code. Commit, or pass a -Tag such as '-test.1'." }
+    Write-Host "      WARNING: uncommitted changes - not reproducible from $commit." -ForegroundColor Yellow
+}
 
 # ── Pack, then compile ───────────────────────────────────────────────────────
 # Packing goes first: it is cached and usually instant, and a missing mod source
@@ -122,12 +134,18 @@ if ($SkipBuild) {
     $headTime = [DateTimeOffset]::FromUnixTimeSeconds([long](& git -C $xrr.Root log -1 --format=%ct)).UtcDateTime
     foreach ($exe in ($configs | ForEach-Object { $XrrExeMap[$_] } | Select-Object -Unique)) {
         $path = Join-Path $xrr.BuildOut $exe
-        if ((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).LastWriteTimeUtc -lt $headTime) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        if ((Get-Item -LiteralPath $path).LastWriteTimeUtc -lt $headTime) {
             Write-Host "  WARNING: $exe is older than the HEAD commit ($commit) and will be staged as built from it." -ForegroundColor Yellow
+        }
+        # Latin-1 maps bytes 1:1. No printable byte before it, or "1.5" would match "_XRAY_1.5".
+        $bytes = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($path))
+        if (-not [regex]::IsMatch($bytes, '(?<![\x20-\x7E])' + [regex]::Escape($fullVersion) + '\x00')) {
+            throw "$exe was not built as version $fullVersion; rebuild it with build tag '$Tag'."
         }
     }
 } else {
-    $null = Invoke-XrrCompile -Xrr $xrr -Configs $configs -Force
+    $null = Invoke-XrrCompile -Xrr $xrr -Configs $configs -BuildTag $Tag -Force
 }
 
 # ── Assemble ─────────────────────────────────────────────────────────────────
@@ -161,7 +179,7 @@ function New-Bundle([string]$name, [string]$tier) {
 
     $dest = New-XrrStage -Xrr $xrr -Dest (Join-Path $work $name) -Configs $configs `
                          -GamedataDirs ($loose + (Get-XrrFlatGamedata -Xrr $xrr)) -Db0Paths $db0 -Options $options -GammaDirs $gamma
-    New-XrrFomod -Stage $dest -Version $Version -Options $options
+    New-XrrFomod -Stage $dest -Version $fullVersion -Options $options
 
     $included = ($slim | ForEach-Object { $_.Key }) -join ', '
     if ($options.Count) { $included += "; options: $(($options | ForEach-Object { $_.Name }) -join ', ')" }
@@ -174,7 +192,7 @@ function New-Bundle([string]$name, [string]$tier) {
     # scalar has no .Count under StrictMode.
     $staged = @(Get-XrrStagedConfigs -Stage $dest)
     Set-Content -LiteralPath (Join-Path $dest 'xrRazom-release.txt') -Encoding utf8 -Value @(
-        "xrRazom $Version - $name",
+        "xrRazom $fullVersion - $name",
         '',
         "protocol      $protocol",
         "engine        $engine",
@@ -184,7 +202,7 @@ function New-Bundle([string]$name, [string]$tier) {
     # A partial cut says so in the name, so a test zip can never be mistaken for
     # a release one.
     $suffix = if ($Config) { "-$Config" } else { '' }
-    $zip = Join-Path $OutDir "xrRazom-$Version-$name$suffix.zip"
+    $zip = Join-Path $OutDir "xrRazom-$fullVersion-$name$suffix.zip"
     New-XrrZip -SourceDir $dest -ZipPath $zip
     Write-Host "  -> $zip  ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB)" -ForegroundColor Green
 }
