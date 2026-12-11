@@ -48,7 +48,7 @@ xrRazom's own:
 - **Windows** with PowerShell 5.1 (built in) and **Git**.
 - **Visual Studio 2026** or **VS 2026 Build Tools** with the C++ desktop
   workload, including **MSVC v145** and the **Windows 11 SDK
-  (10.0.22621.0)**. The build is pinned to v145, and `build.ps1` finds the
+  (10.0.26100.0)**. The build is pinned to v145, and `build.ps1` finds the
   VS 2026 MSBuild through `vswhere`.
 - **The Steamworks SDK**. It is Valve's and is not redistributed here.
   Downloading it needs a free Steamworks partner login.
@@ -124,14 +124,16 @@ Every switch is documented in the header of [build.ps1](build.ps1).
 and xrRazom's own additions to it. The payloads are other authors' work and are
 gitignored: `.\tools\fetch_mods.ps1` downloads the
 GitHub-hosted ones and unpacks ModDB archives downloaded by hand (`-From`), and `build.ps1 -Mod xrmpe,fdda,ua -MCM` stages them. To join
-players who run a release build, include `-Mod xrmpe`. Release builds carry the
-xrMPE animations, and their config is part of the fingerprint the host checks.
+players who run a published build, use that build: a local one is stamped
+`-local.<commit>` and joins only the same build. Release builds carry the xrMPE
+animations (`-Mod xrmpe`), and their config is part of the fingerprint the host checks.
 
 Related scripts:
 
 - [build_gamma.ps1](build_gamma.ps1) builds into a GAMMA / Mod Organizer 2
   environment.
-- [release.ps1](release.ps1) cuts the public zips.
+- [release.ps1](release.ps1) cuts the public zips; the Release workflow runs it
+  on GitHub ([docs/release/ci_release.md](docs/release/ci_release.md)).
 - [test.ps1](test.ps1) runs scripted in-game host + peer tests; see
   [tools/xrr_test/README.md](tools/xrr_test/README.md).
 - [check-cpp.ps1](check-cpp.ps1) parses and type-checks changed C++ without a

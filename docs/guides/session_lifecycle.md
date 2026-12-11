@@ -29,7 +29,7 @@ Where files live:
 - [Ids in a session](#ids-in-a-session) — the lease and the stable gear ids.
 - [Moving the party](#moving-the-party) — `LOAD_LEVEL` and its three branches, the wrong-level
   redirect, the loading-peer barrier, the host's save load.
-- [Saves](#saves) — the host owns them; the two save gates; the sidecar.
+- [Saves](#saves) — the host owns them; the two save gates; the sidecar; the new-character autosave.
 - [Host-authored rules](#host-authored-rules) — xrRazom's settings and their classes, the MCM overlay
   and its `options/` channel, the lock, difficulty, the clock.
 - [Actor pstor and m_data](#actor-pstor-and-m_data) — which script-storage keys are the host's and which
@@ -264,6 +264,7 @@ return; "Last save" sends `SendPeerLoadLastSaveRequest()` (see [Saves](#saves)).
 | First byte = `XRR_PROTOCOL_VERSION` | `ui_xrr_version_mismatch` | The rest of `HELLO` is the other build's wire format, so nothing else is read first |
 | Readable to the end of the manifest † | `ui_xrr_version_mismatch` | Past a matching protocol byte, only a skewed build sends a `HELLO` that does not parse. No join notice |
 | Message-table fingerprint (`xrr_msg_table_fingerprint`) | `ui_xrr_version_mismatch` | The slots are numbered by row order in `net/xrr_msg_table.h`; a different table numbers them differently |
+| Mod version, build tag included (`XRR_MOD_VERSION`: `1.6`, `1.6-rc.2`, `1.6-dev.<commit>`, `1.6-local.<commit>`) † | `ui_xrr_version_mismatch` | Builds of one protocol can still differ in code; only identical builds play together. Not waived by `xrr_skip_mod_check` |
 | Config fingerprint (`xrr_local_config_fingerprint`) | `ui_xrr_mods_mismatch` | A different mod set behaves differently. Waived by the host's `xrr_skip_mod_check`, which logs the session as unsupported |
 | Task-ltx crc (`XrrPstorEssentials::sections_crc`) | `ui_xrr_mods_mismatch` | The task ltx is read outside `pSettings`, and it decides which pstor keys are the host's |
 | World fingerprint (`xrr_local_spawn_fingerprint`): the all.spawn header, spawn overlays and level packs, `game.ltx`'s level rows | `ui_xrr_world_mismatch` | The peer builds its world from the host's rows at the host's ids; a different spawn graph cannot hold them |
@@ -885,6 +886,18 @@ migrates at the next save):
 - with nothing to write, it deletes a same-name sidecar, so a stale one cannot resurrect another
   session's peers. A peer's ChangeLevel autosave runs the same path with an empty PeerDb, so it writes
   none.
+
+**A new character is saved at once.** Without it, reloading a save from before the join would put
+the player back on the faction screen. `fire_peer_new_character` (`net/xrr_rpc_join.cpp`), after
+`xrr_on_peer_new_character`, arms a host save 5 s out, so that a mod's starter grants have reached PeerDb;
+a later joiner in that window moves it back, and one save covers both. `xrr_join_autosave_tick`, a host
+frame poll, then runs the console's `save <user> - autosave`, vanilla's new-game and transition slot,
+while `XrrHostTransition::settled()`. The pending save is per-level state, so a transition or save load
+drops it; a transition's own autosave writes the sidecar anyway. A console save runs no
+`on_before_save_input` chain, so campfire, base or hardcore saving never refuses it, as it never refuses
+vanilla's own autosaves; that bypass is intended. A dead host's save is refused by `CCC_ALifeSave` and
+not retried. A returning player arms nothing. `tests/join_autosave.lua` saves, loads the autosave and
+sees the peer detached as a known player; two joiners in one window are not run †.
 
 **A host transition keeps the live PeerDb.** `XrrHostTransition::begin` arms `m_peerdb_keep_live`
 (only with peers), and `xrr_level_on_alife_load` (`net/xrr_net_level_change.cpp`) then skips the

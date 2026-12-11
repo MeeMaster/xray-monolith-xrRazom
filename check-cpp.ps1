@@ -66,7 +66,7 @@ if (-not $env:VCToolsInstallDir) {
         ) | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
     if (-not $vcvars) {
-        throw "vcvars64.bat not found. Install VS 2026 or its Build Tools (workload VCTools + MSVC v145 + Windows11SDK.22621)."
+        throw "vcvars64.bat not found. Install VS 2026 or its Build Tools (workload VCTools + MSVC v145 + Windows11SDK.26100)."
     }
     cmd /c "call `"$vcvars`" >nul 2>&1 && set" | ForEach-Object {
         if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] -ErrorAction SilentlyContinue }
