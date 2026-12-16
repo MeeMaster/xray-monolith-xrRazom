@@ -555,6 +555,32 @@ bool CLevel::SpawnQueued(u16 id)
         || spawn_events_data->count(id) != 0;
 }
 
+bool CLevel::EventWaitsForSpawn(u16 dest, u16 type, NET_Packet& P)
+{
+    if (SpawnQueued(dest))
+        return true;
+
+    switch (type)
+    {
+    case GE_OWNERSHIP_TAKE:
+    case GE_OWNERSHIP_TAKE_MP_FORCED:
+    case GE_OWNERSHIP_REJECT:
+    case GE_TRADE_SELL:
+    case GE_TRADE_BUY:
+    case GE_DESTROY_REJECT:
+        {
+            if (P.B.count < sizeof(u16))
+                return false;
+            const u32 pos = P.r_tell();
+            const u16 item = P.r_u16();
+            P.r_seek(pos);
+            return SpawnQueued(item);
+        }
+    default:
+        return false;
+    }
+}
+
 int CLevel::GetSpawnEventPriority(const NET_Event& e) const
 {
     if (e.ID == M_EVENT)
@@ -701,7 +727,7 @@ void CLevel::ProcessSpawnEvents()
 	budget_timer.Start();
 	const float budget_sec = float(spawn_antifreeze_budget) / 1000000.f;
 	bool over_budget = false;
-	xr_vector<u16> spawned;            // objects spawned by this call
+	bool spawned_any = false;
 	xr_vector<NET_Event> deferred;     // events the budget leaves for the next frame, in queue order
 	xr_vector<u16> deferred_ids;
 
@@ -720,15 +746,11 @@ void CLevel::ProcessSpawnEvents()
 		shared_str section;
 		u16 obj_id = GetSpawnInfo(P, parent_id, section);
 
-		// The budget is checked only before an object without a parent, and the queue is sorted
-		// parents first. Once it is spent, the remaining parentless objects wait for the next frame
-		// together with their children, while children of objects spawned in this call still spawn
-		// now: an NPC and its inventory come online in the same frame, as they did without the
-		// budget. At least one spawn runs per frame.
-		if (!over_budget && parent_id == 0xffff && budget_sec > 0.f && !spawned.empty()
+		// Over budget, only children of a parent already on the level spawn, so an NPC comes online with its inventory
+		if (!over_budget && parent_id == 0xffff && budget_sec > 0.f && spawned_any
 			&& budget_timer.GetElapsed_sec() >= budget_sec)
 			over_budget = true;
-		if (over_budget && (parent_id == 0xffff || std::find(spawned.begin(), spawned.end(), parent_id) == spawned.end()))
+		if (over_budget && (parent_id == 0xffff || !Objects.net_Find(parent_id)))
 		{
 			deferred.push_back(E);
 			deferred_ids.push_back(obj_id);
@@ -812,7 +834,7 @@ void CLevel::ProcessSpawnEvents()
 		u16 dummy16;
 		P.r_begin(dummy16);
 		cl_Process_Spawn(P);
-		spawned.push_back(obj_id);
+		spawned_any = true;
 	}
 
 	// The deferred events go back ahead of what arrived meanwhile, still sorted, with their data
@@ -839,6 +861,7 @@ void CLevel::ProcessGameEvents()
 
 	xr_vector<NET_Event> events_to_process;
 	xr_vector<prefetch_event> events_to_prefetch;
+	xr_vector<NET_Event> events_held;
 	{
 		xrSRWLockGuard g(prefetch_lock);
 		if (!game_events->queue.empty())
@@ -864,14 +887,14 @@ void CLevel::ProcessGameEvents()
 #ifdef SPAWN_ANTIFREEZE
 			if (spawn_antifreeze && g_bootComplete)
 			{
-				// Postpone M_EVENT for postponed spawns
-				//if (M_EVENT == ID && PostponedSpawn(dest))
-				//{
-				//	game_events->insert(P);
-				//	Msg("[ProcessGameEvents] postponed M_EVENT, object in prefetch queue: obj_id %d", dest);
-				//	it = game_events->queue.erase(it); // remove current event
-				//	continue;
-				//}
+				// Postpone M_EVENT for postponed spawns, in arrival order, until the spawn has run
+				if (M_EVENT == ID && EventWaitsForSpawn(dest, type, P))
+				{
+					if (spawn_antifreeze_debug) Msg("[ProcessGameEvents] M_EVENT %d to %d held for a queued spawn", type, dest);
+					events_held.push_back(*it);
+					it++;
+					continue;
+				}
 
 				// add to prefetch_events queue for postponed spawn
 				if (M_SPAWN == ID)
@@ -1063,6 +1086,12 @@ void CLevel::ProcessGameEvents()
 		xrSRWLockGuard g(prefetch_lock);
 		prefetch_events->insert(prefetch_events->end(), events_to_prefetch.begin(), events_to_prefetch.end());
 		unpausePrefetchThreadSignal();
+	}
+	// Held events go back ahead of what arrived meanwhile
+	if (!events_held.empty())
+	{
+		xrSRWLockGuard g(prefetch_lock);
+		game_events->queue.insert(game_events->queue.begin(), events_held.begin(), events_held.end());
 	}
 #endif
 
