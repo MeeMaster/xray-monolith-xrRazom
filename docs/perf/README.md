@@ -14,3 +14,4 @@ doc's state changes, update its row here.
 | [83_complexity_audit.md](83_complexity_audit.md) | reference | Code-only sweep for algorithmic-complexity hot spots |
 | [86_optick_host_captures_2026-09-15.md](86_optick_host_captures_2026-09-15.md) | reference | Optick captures: solo, peerless host and one-peer host |
 | [87_gamma_coop_profile_2026-11-10.md](87_gamma_coop_profile_2026-11-10.md) | reference | Scripted GAMMA co-op profile: host cost by peer position and across a transition |
+| [88_enemy_eval_cost.md](88_enemy_eval_cost.md) | reference | How `is_enemy` runs per NPC, the Guards Spawner listener, and candidate fixes (unmeasured) |
