@@ -444,8 +444,10 @@ or long before (an item bought into the actor's inventory does not wait behind a
 object and its inventory therefore come online in the same frame, before either runs an update, as
 upstream guarantees: `xr_motivator`'s first update on a corpse runs `death_manager.decide_items_to_keep`
 over the inventory once, and an item spawned after it is never checked. The waiting spawns go back at
-the front of `spawn_events`, still sorted, with their `spawn_events_data` entries so `SpawnQueued` still
-sees them; the queue is sorted again only once it has grown.
+the front of `spawn_events` with their `spawn_events_data` entries so `SpawnQueued` still sees them.
+`ProcessSpawnEvents` sorts the batch after taking it from the queue, not `OnFrame` before the call
+(upstream's `SortSpawnEventsQueue`, now unused): between the two the prefetch thread can append spawns,
+and an unsorted child ahead of its parent was dropped by the parent-left check.
 
 **Engine feature: an event waits for its object's spawn.** Upstream drops an `M_EVENT` whose target is
 not on the level at `cl_Process_Event`'s `unknown dest`; its own hold-back in `ProcessGameEvents` is

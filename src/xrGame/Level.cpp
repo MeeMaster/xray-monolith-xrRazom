@@ -722,6 +722,8 @@ void CLevel::ProcessSpawnEvents()
             spawn_events_data_copy.swap(*spawn_events_data);
         }
 	}
+	// xrRazom: sorted after taking the queue, so a spawn the prefetch thread added meanwhile cannot run before its parent
+	std::stable_sort(events_to_process.begin(), events_to_process.end(), [this](const NET_Event& a, const NET_Event& b) { return SpawnEventCompare(a, b); });
 
 	CTimer budget_timer;
 	budget_timer.Start();
@@ -837,12 +839,12 @@ void CLevel::ProcessSpawnEvents()
 		spawned_any = true;
 	}
 
-	// The deferred events go back ahead of what arrived meanwhile, still sorted, with their data
-	// so that SpawnQueued keeps seeing them.
-	xrSRWLockGuard g(prefetch_lock);
+	// The deferred events go back ahead of what arrived meanwhile, with their data so that
+	// SpawnQueued keeps seeing them.
 	if (!deferred.empty())
 	{
 		if (spawn_antifreeze_debug) Msg("[ProcessSpawnEvents] budget spent, %d spawns deferred", int(deferred.size()));
+		xrSRWLockGuard g(prefetch_lock);
 		for (u16 id : deferred_ids)
 		{
 			auto waiting = spawn_events_data_copy.find(id);
@@ -851,7 +853,6 @@ void CLevel::ProcessSpawnEvents()
 		}
 		spawn_events->queue.insert(spawn_events->queue.begin(), deferred.begin(), deferred.end());
 	}
-	spawn_events_sorted = u32(deferred.size());
 }
 #endif
 
@@ -1199,19 +1200,13 @@ void CLevel::OnFrame()
 #ifdef SPAWN_ANTIFREEZE
 	{
 		bool queueEmpty = false;
-		bool queueSorted = false;
 		{
 			xrSRWLockGuard g(prefetch_lock);
 			queueEmpty = spawn_events->queue.empty();
-			// xrRazom: only what the budget left is there, already sorted; nothing new arrived
-			queueSorted = spawn_events->queue.size() == spawn_events_sorted;
 		}
+		// xrRazom: ProcessSpawnEvents sorts what it takes; sorting here left a window for unsorted arrivals
 		if (!queueEmpty)
-		{
-			if (!queueSorted)
-				SortSpawnEventsQueue();
 			ProcessSpawnEvents();
-		}
 	}
 #endif
 
