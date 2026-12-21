@@ -52,6 +52,27 @@ comes from `itms_manager.script`, both printed during the Ashot batch.
 Each item costs a `net_Spawn` plus whatever Lua callbacks GAMMA hangs on item spawn. Thousands of
 items in one frame is the freeze; a few hundred is the hitch.
 
+### Measured: the queue cost more than the spawns (2026-12-21)
+
+Optick with sampling, `ProfiledDX11` on GAMMA, `spawn_antifreeze_budget 0`, walking up to the stashes.
+The build was `enemy_eval`'s working tree, which already sorted each batch once (`queued_spawn`).
+
+| Frame | Items | `ProcessGameEvents` | `ProcessSpawnEvents` | of which `cl_Process_Spawn` |
+|---|---|---|---|---|
+| 1,528 ms | 2,844 | 570 ms | 798 ms | 439 ms |
+| 1,117 ms | 1,626 | 490 ms | 442 ms | 179 ms |
+| 933 ms | 1,371 | 329 ms | 435 ms | 162 ms |
+
+In the 1.5 s frame's 1,532 main-thread samples, ~950 fall in the two queue functions outside
+`cl_Process_Spawn`, almost all of it in `RtlAllocateHeap` / `RtlFreeHeap` on 16 KB packets (X45 in
+`docs/engine/upstream-divergence.md`). Creating the objects (`g_sv_Spawn`) took 406, about 0.14 ms an
+item: flashlights building their light shader (`CFlashlight::net_Spawn` → `light::set_texture`) 123,
+Lua run from `net_Spawn` 121. `ClientReceive` added 85–120 ms per frame, mostly freeing the network
+layer's own packets (`INetQueue::Release`), which X45 does not touch. 500 bandages created into a box
+by script cost 0.08 ms each in `cl_Process_Spawn`. Before X45, the budget could not help much: it
+meters `ProcessSpawnEvents` only, and the queue's share in `ProcessGameEvents` stayed in the arrival
+frame, which is why a frame of over 1 s could show only a few client spawns.
+
 Not the cause, for the record:
 - New NPC squads already spread one NPC per frame (`budget spent, N spawns deferred` after each
   group).

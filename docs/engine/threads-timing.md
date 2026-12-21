@@ -461,6 +461,17 @@ went offline) leaves `SpawnQueued`, so the event is delivered and drops at `unkn
 `spawn_antifreeze_debug 1` logs each hold and, in release builds, the `unknown dest` line.
 `spawn_antifreeze_budget 0` drains the whole queue as upstream does; the setting can change mid-game. †
 
+**Engine fix: a queued spawn carries only its own bytes.** A `NET_Packet` is a fixed 16 KB buffer, copied
+whole however short the message (`xrCore/net_utils.h`). Upstream's antifreeze carried each `M_SPAWN` as
+one, allocating and freeing several per spawn on its way from `ProcessGameEvents` through the prefetch
+thread to `ProcessSpawnEvents`; with thousands of spawns in a frame (a stash coming online) that heap
+traffic cost more than creating the objects. `prefetch_event` now holds the `NET_Event`, whose `data` is
+the message's own bytes, and it is moved, not copied, along the queue. Each function decodes into one
+packet buffer per call, and `PeekSpawnIds` reads an event's object and parent ids from its bytes where
+`GetSpawnInfo` reads them from a packet. `ProcessGameEvents` is not metered by
+`spawn_antifreeze_budget`: what it spends per spawn lands in the frame the messages arrive. (X45 in
+[upstream-divergence.md](upstream-divergence.md).) †
+
 **xrRazom: the peer's load screen outlives the load; frames and workers run behind it.**
 `xrr_should_hold_load()` (`net/xrr_net_level_change.cpp`) is the first statement of
 `CGamePersistent::game_loaded`. While it returns true, `m_intro_event` stays bound, so
