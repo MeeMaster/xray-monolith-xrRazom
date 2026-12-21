@@ -3,7 +3,7 @@
 Measurements, audits and optimization plans. Captures are records of one run; their numbers hold
 for that build and setup.
 
-Status: `implemented`, `abandoned`, or `reference` (a measurement or audit, no lifecycle). When a
+Status: `proposed` (designed, not built), `implemented`, `abandoned`, or `reference` (a measurement or audit, no lifecycle). When a
 doc's state changes, update its row here.
 
 | Doc | Status | What it is |
@@ -15,3 +15,4 @@ doc's state changes, update its row here.
 | [86_optick_host_captures_2026-09-15.md](86_optick_host_captures_2026-09-15.md) | reference | Optick captures: solo, peerless host and one-peer host |
 | [87_gamma_coop_profile_2026-11-10.md](87_gamma_coop_profile_2026-11-10.md) | reference | Scripted GAMMA co-op profile: host cost by peer position and across a transition |
 | [88_enemy_eval_cost.md](88_enemy_eval_cost.md) | reference | How `is_enemy` runs per NPC, the Guards Spawner listener, and candidate fixes (unmeasured) |
+| [89_container_spawn_hitch.md](89_container_spawn_hitch.md) | proposed | Stash boxes and trader restocks spawn whole in one frame past the spawn budget, and the fix |
