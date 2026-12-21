@@ -603,6 +603,17 @@ read and write bound is a `VERIFY`, which release builds strip. Without the guar
 would copy past the 16 KB buffer. Known defect: the writer that stomps a queued packet's `B.count` has
 not been identified. That log line is the hook if it recurs.
 
+**Engine fix: the client's message pool keeps a burst's packets.** `IPureClient::OnMessage`
+(`xrNetServer/NET_Client.cpp`) queues every server message in its own 16 KB `NET_Packet` from
+`INetQueue`'s pool, and `CLevel::ClientReceive` hands each back with `INetQueue::Release` after
+handling it. A `/single` game goes through this queue too. Upstream's `Release` deleted the packet
+instead of pooling it whenever the pool already held over 32 spares and no packet had been created for
+a minute. A burst served from the pool creates nothing, so a stash coming online freed its thousands of
+packets one by one (90–140 ms a stash on GAMMA), and the next burst allocated them again. `Release`
+now always pools; `INetQueue::Retreive` still trims the idle pool, one packet per call on an empty
+queue, which `ClientReceive`'s drain makes once a frame. A burst's packets therefore stay allocated
+for up to a minute or so after it (X46 in [upstream-divergence.md](upstream-divergence.md)). †
+
 **Vanilla: never drop every game event during a peer's teardown.** The level unload depends on the
 queued `GE_DESTROY` events. So a blanket skip in `NET_Queue_Event::insert` turns a soft crash into a
 hard use-after-free. Guard narrowly, one corrupt packet at a time, as the import guard does.
