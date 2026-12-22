@@ -447,7 +447,15 @@ over the inventory once, and an item spawned after it is never checked. The wait
 the front of `spawn_events` with their `spawn_events_data` entries so `SpawnQueued` still sees them.
 `ProcessSpawnEvents` sorts the batch after taking it from the queue, not `OnFrame` before the call
 (upstream's `SortSpawnEventsQueue`, now unused): between the two the prefetch thread can append spawns,
-and an unsorted child ahead of its parent was dropped by the parent-left check.
+and an unsorted child ahead of its parent was dropped by the parent-left check. It reads each spawn's ids
+once per frame (`PeekSpawnIds`) and groups the batch (parentless, children, rest, each in queue order)
+instead of `std::stable_sort` with `SpawnEventCompare`, which decoded two spawns per comparison: a full
+stash leaves thousands of spawns waiting, and re-sorting them that way every frame took hundreds of
+milliseconds. For the same reason the `spawn_events_data` taken for the frame goes back whole, less the
+entries handled, merged with what arrived meanwhile: copying every waiting entry back each frame cost
+more the longer the backlog (on GAMMA, ~10 ms a frame while a stash waited). Its working vectors are
+`static` (main thread only) and keep their capacity: rebuilt every frame, a stash's backlog grew them
+through fresh pages from the OS, 5–8 ms a frame, once X47 had already removed the element copies. †
 
 **Engine feature: an event waits for its object's spawn.** Upstream drops an `M_EVENT` whose target is
 not on the level at `cl_Process_Event`'s `unknown dest`; its own hold-back in `ProcessGameEvents` is

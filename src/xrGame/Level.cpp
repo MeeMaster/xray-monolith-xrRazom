@@ -719,7 +719,12 @@ void CLevel::ProcessSpawnEvents()
 {
     PROF_EVENT("ProcessSpawnEvents", PROF_CAT(GameLogic));
 
-    xr_vector<NET_Event> events_to_process;
+	// xrRazom: the working vectors keep their capacity from frame to frame (main thread only). Built afresh, a
+	// waiting stash (thousands of spawns) took new memory from the OS for each of them every frame it drained.
+	struct queued_spawn { NET_Event E; u16 obj_id; u16 parent_id; };
+	static xr_vector<NET_Event> events_to_process, deferred;
+	static xr_vector<queued_spawn> queued, children, rest;
+	static xr_vector<u16> deferred_ids, done_ids;
     spawn_events_data_map spawn_events_data_copy;
 	{
 		xrSRWLockGuard g(prefetch_lock);
@@ -732,33 +737,47 @@ void CLevel::ProcessSpawnEvents()
             spawn_events_data_copy.swap(*spawn_events_data);
         }
 	}
-	// xrRazom: sorted after taking the queue, so a spawn the prefetch thread added meanwhile cannot run before its parent
-	std::stable_sort(events_to_process.begin(), events_to_process.end(), [this](const NET_Event& a, const NET_Event& b) { return SpawnEventCompare(a, b); });
+	// xrRazom: sorted after taking the queue, so a spawn the prefetch thread added meanwhile cannot run before its parent.
+	// Parentless spawns first, then children, then the rest, each in queue order (SpawnEventCompare's order). Each header
+	// is read once: a full stash leaves thousands of spawns waiting, and a comparator parsing two packets per call made
+	// re-sorting them every frame cost hundreds of milliseconds.
+	queued.reserve(events_to_process.size());
+	{
+		for (NET_Event& ev : events_to_process)
+		{
+			queued_spawn q{ std::move(ev), 0, 0 };
+			PeekSpawnIds(q.E, q.obj_id, q.parent_id);
+			if (q.E.ID != M_SPAWN)
+				rest.push_back(std::move(q));
+			else if (q.parent_id != 0xffff)
+				children.push_back(std::move(q));
+			else
+				queued.push_back(std::move(q));
+		}
+		for (queued_spawn& q : children)
+			queued.push_back(std::move(q));
+		for (queued_spawn& q : rest)
+			queued.push_back(std::move(q));
+		events_to_process.clear();
+		children.clear();
+		rest.clear();
+	}
 
 	CTimer budget_timer;
 	budget_timer.Start();
 	const float budget_sec = float(spawn_antifreeze_budget) / 1000000.f;
 	bool over_budget = false;
 	bool spawned_any = false;
-	xr_vector<NET_Event> deferred;     // events the budget leaves for the next frame, in queue order
-	xr_vector<u16> deferred_ids;
+	// deferred: events the budget leaves for the next frame, in queue order; done_ids: ids handled this frame,
+	// spawned or dropped
 
 	// One packet buffer for the whole batch: a NET_Packet is 16 KB, and one allocated per spawn put a stash
 	// coming online (thousands of spawns) into the heap for most of its frame
 	auto data = make_intrusive<ProcessNetPacket>();
-	for (auto it = events_to_process.begin(); it != events_to_process.end(); ++it)
+	for (queued_spawn& q : queued)
 	{
-		const auto& E = *it;
-		u16 ID, dest, type;
-		NET_Packet& P = data->P;
-		ID = E.ID;
-		dest = E.destination;
-		type = E.type;
-		E.implication(P);
-
-		u16 parent_id;
-		shared_str section;
-		u16 obj_id = GetSpawnInfo(P, parent_id, section);
+		const u16 obj_id = q.obj_id;
+		const u16 parent_id = q.parent_id;
 
 		// Over budget, only children of a parent already on the level spawn, so an NPC comes online with its inventory
 		if (!over_budget && parent_id == 0xffff && budget_sec > 0.f && spawned_any
@@ -766,10 +785,19 @@ void CLevel::ProcessSpawnEvents()
 			over_budget = true;
 		if (over_budget && (parent_id == 0xffff || !Objects.net_Find(parent_id)))
 		{
-			deferred.push_back(E);
+			deferred.push_back(std::move(q.E));
 			deferred_ids.push_back(obj_id);
 			continue;
 		}
+		done_ids.push_back(obj_id);
+
+		const NET_Event& E = q.E;
+		const u16 dest = E.destination;
+		NET_Packet& P = data->P;
+		E.implication(P);
+		u16 parent_unused;
+		shared_str section;
+		GetSpawnInfo(P, parent_unused, section);
 
 		// Parent left the level while this spawn waited, so the item would drop where the parent stood
 		if (parent_id != 0xffff)
@@ -852,19 +880,27 @@ void CLevel::ProcessSpawnEvents()
 	}
 
 	// The deferred events go back ahead of what arrived meanwhile, with their data so that
-	// SpawnQueued keeps seeing them.
+	// SpawnQueued keeps seeing them. The map taken this frame goes back whole, less what was handled:
+	// copying every waiting entry back each frame cost more the longer the backlog (a stash: thousands).
 	if (!deferred.empty())
 	{
 		if (spawn_antifreeze_debug) Msg("[ProcessSpawnEvents] budget spent, %d spawns deferred", int(deferred.size()));
+		for (u16 id : done_ids)
+			if (std::find(deferred_ids.begin(), deferred_ids.end(), id) == deferred_ids.end())
+				spawn_events_data_copy.erase(id);
 		xrSRWLockGuard g(prefetch_lock);
-		for (u16 id : deferred_ids)
-		{
-			auto waiting = spawn_events_data_copy.find(id);
-			if (waiting != spawn_events_data_copy.end())
-				spawn_events_data->insert(*waiting);
-		}
-		spawn_events->queue.insert(spawn_events->queue.begin(), deferred.begin(), deferred.end());
+		// what arrived meanwhile, and the entry a spawn waiting for a pending destroy put back
+		for (auto& added : *spawn_events_data)
+			spawn_events_data_copy.emplace(added.first, std::move(added.second));
+		spawn_events_data->swap(spawn_events_data_copy);
+		deferred.insert(deferred.end(), std::make_move_iterator(spawn_events->queue.begin()),
+			std::make_move_iterator(spawn_events->queue.end()));
+		spawn_events->queue.swap(deferred);
 	}
+	queued.clear();
+	deferred.clear();
+	deferred_ids.clear();
+	done_ids.clear();
 }
 #endif
 
