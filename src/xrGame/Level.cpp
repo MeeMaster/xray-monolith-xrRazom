@@ -72,6 +72,7 @@
 #include "PHDebug.h"
 #include "debug_text_tree.h"
 #endif
+#include "InventoryBox.h"
 #include "map_sticky_pointers.h"
 #include "map_marks.h"
 extern ENGINE_API bool g_dedicated_server;
@@ -779,11 +780,14 @@ void CLevel::ProcessSpawnEvents()
 		const u16 obj_id = q.obj_id;
 		const u16 parent_id = q.parent_id;
 
-		// Over budget, only children of a parent already on the level spawn, so an NPC comes online with its inventory
-		if (!over_budget && parent_id == 0xffff && budget_sec > 0.f && spawned_any
+		// Over budget, only children of a parent already on the level spawn, so an NPC comes online with its inventory.
+		// A box's items need no such frame (no first update reads them) and a stash can hold hundreds, so they are metered.
+		CObject* parent_obj = parent_id != 0xffff ? Objects.net_Find(parent_id) : nullptr;
+		const bool metered = parent_id == 0xffff || smart_cast<CInventoryBox*>(parent_obj);
+		if (!over_budget && metered && budget_sec > 0.f && spawned_any
 			&& budget_timer.GetElapsed_sec() >= budget_sec)
 			over_budget = true;
-		if (over_budget && (parent_id == 0xffff || !Objects.net_Find(parent_id)))
+		if (over_budget && (metered || !parent_obj))
 		{
 			deferred.push_back(std::move(q.E));
 			deferred_ids.push_back(obj_id);

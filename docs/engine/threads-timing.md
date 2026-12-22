@@ -437,13 +437,17 @@ new load's first frame, after `LoadBegin`, and the whole load then spawns under 
 batch back at once, and upstream's `CLevel::ProcessSpawnEvents` runs every `cl_Process_Spawn` in it in
 one frame, so a squad switching online (each member and its whole inventory) is one hitch. Here the
 budget is spent per family: the queue is sorted parentless first, and once `spawn_antifreeze_budget`
-microseconds are spent (checked only before a parentless spawn, at least one spawn a frame), the
-remaining parentless spawns and the children of parents not yet on the level wait for the next frame.
+microseconds are spent (checked only before a parentless spawn or an inventory box's item, at least one
+spawn a frame), the remaining parentless spawns, the items of inventory boxes and the children of parents
+not yet on the level wait for the next frame.
 A child whose parent is already on the level spawns now, whether the parent came online in this frame
 or long before (an item bought into the actor's inventory does not wait behind a squad's backlog). An
 object and its inventory therefore come online in the same frame, before either runs an update, as
 upstream guarantees: `xr_motivator`'s first update on a corpse runs `death_manager.decide_items_to_keep`
-over the inventory once, and an item spawned after it is never checked. The waiting spawns go back at
+over the inventory once, and an item spawned after it is never checked. A `CInventoryBox` has no such
+first update, and a GAMMA stash can hold hundreds of items, so its items are metered like parentless
+spawns and a full stash fills over several frames; an open box's UI takes each item as it arrives
+(`CInventoryBox::OnEvent`, `GE_OWNERSHIP_TAKE`). † The waiting spawns go back at
 the front of `spawn_events` with their `spawn_events_data` entries so `SpawnQueued` still sees them.
 `ProcessSpawnEvents` sorts the batch after taking it from the queue, not `OnFrame` before the call
 (upstream's `SortSpawnEventsQueue`, now unused): between the two the prefetch thread can append spawns,
