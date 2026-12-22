@@ -572,6 +572,10 @@ As an RPC payload, `{ 0 }` ships an empty body. Build payloads with `XrrWriter` 
 (`end_session`'s `SESSION_RESET`, `net/xrr_net_manager.cpp`); keep `xr_vector<u8>{}` for a genuinely
 empty payload.
 
+**Engine fix: an `xr_*` container moves what it is given.** Until X47, `xalloc` (`_stl_extensions.h`)
+copied every element it built, moved or not, so `push_back(std::move(x))` left `x` intact. Now `x` is
+moved from, as with any standard container: don't read a source after moving it in.
+
 **xrRazom: `XrrReader::good()` is true on an empty buffer.** It is `ok && p <= end`
 (`core/xrr_buf.h`), so `rd.good() ? rd.r_u8() : 0` still reads. The read overruns, clears `ok` and
 returns 0. The field silently reads as 0, and `dispatch_one` logs

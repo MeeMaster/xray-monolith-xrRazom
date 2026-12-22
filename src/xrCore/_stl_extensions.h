@@ -114,12 +114,13 @@ public:
 	char* _charalloc(size_type n) { return (char*)allocate(n); }
 	void deallocate(pointer p, size_type n) const { xr_free(p); }
 	void deallocate(void* p, size_type n) const { xr_free(p); }
-	void construct(pointer p, const T& _Val) { ::new((void*)p) T(_Val); }
-
-	template <typename... Args>
-	static void construct(pointer* ptr, Args&&... args)
+	// xrRazom: forwards its arguments, so an rvalue is moved in. The old construct(pointer, const T&) caught every
+	// single-argument construction, rvalues included (the variadic one took pointer* and never matched), so every
+	// element push_back(std::move(x)), emplace or a vector's growth built was a copy.
+	template <class U, class... Args>
+	void construct(U* p, Args&&... args)
 	{
-		new (ptr) T(std::forward<Args>(args)...);
+		::new((void*)p) U(std::forward<Args>(args)...);
 	}
 
 	void destroy(pointer p) { p->~value_type(); }
