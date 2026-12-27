@@ -44,7 +44,6 @@
 #include "xrEngine/XR_IOConsole.h"
 #include "actor.h"
 #include "player_hud.h"
-#include "UI/UIGameTutorial.h"
 #include "file_transfer.h"
 #include "message_filter.h"
 #include "demoplay_control.h"
@@ -72,6 +71,7 @@
 #include "PHDebug.h"
 #include "debug_text_tree.h"
 #endif
+#include "InventoryBox.h"
 #include "map_sticky_pointers.h"
 #include "map_marks.h"
 extern ENGINE_API bool g_dedicated_server;
@@ -83,6 +83,8 @@ u32 lvInterpSteps = 0;
 #ifdef SPAWN_ANTIFREEZE
 BOOL spawn_antifreeze = TRUE;
 BOOL spawn_antifreeze_debug = FALSE;
+// Microseconds ProcessSpawnEvents may spend per frame; 0 spawns the whole queue at once (upstream)
+int spawn_antifreeze_budget = 3000;
 static HANDLE prefetch_thread_signal;
 // set by the prefetch thread when it has left, so the level can wait for it before freeing what it uses
 static HANDLE prefetch_thread_done = nullptr;
@@ -148,6 +150,31 @@ u16	GetSpawnInfo(NET_Packet& P, u16& parent_id, shared_str& section)
     P.r_pos = 0;
     return id;
 }
+
+// A queued M_SPAWN's object and parent ids, read where GetSpawnInfo reads them but from the event's own
+// bytes: decoding through a NET_Packet copies 16 KB, and the batch sort does it twice per comparison
+static bool PeekSpawnIds(const NET_Event& E, u16& id, u16& parent_id)
+{
+    const u8* p = E.data.data();
+    const u8* const end = p + E.data.size();
+    if (end - p < ptrdiff_t(sizeof(u16)))
+        return false;
+    p += sizeof(u16); // message type
+    for (int s = 0; s < 2; ++s) // section, then name
+    {
+        p = static_cast<const u8*>(memchr(p, 0, end - p));
+        if (!p)
+            return false;
+        ++p;
+    }
+    const ptrdiff_t fixed = 2 * sizeof(u8) + 2 * sizeof(Fvector) + sizeof(u16); // game id, RP, position, angle, respawn time
+    if (end - p < fixed + ptrdiff_t(2 * sizeof(u16)))
+        return false;
+    p += fixed;
+    memcpy(&id, p, sizeof(u16));
+    memcpy(&parent_id, p + sizeof(u16), sizeof(u16));
+    return true;
+}
 #endif
 //-AVO
 
@@ -159,7 +186,6 @@ struct ProcessNetPacket : public intrusive_base_nonatomic
 
 struct ProcessGameEventsData : ProcessNetPacket
 {
-    prefetch_event E;
     NET_Packet PRespond;
 };
 
@@ -458,6 +484,9 @@ void CLevel::cl_Process_Event(u16 dest, u16 type, NET_Packet& P)
     {
 #ifdef DEBUG
         Msg("* WARNING: c_EVENT[%d] to [%d]: unknown dest", type, dest);
+#elif defined(SPAWN_ANTIFREEZE)
+        // xrRazom: an event for an object whose spawn still waits in the antifreeze queue is lost here
+        if (spawn_antifreeze_debug) Msg("* WARNING: c_EVENT[%d] to [%d]: unknown dest", type, dest);
 #endif
         return;
     }
@@ -513,17 +542,8 @@ void CLevel::cl_Process_Event(u16 dest, u16 type, NET_Packet& P)
 #ifdef SPAWN_ANTIFREEZE
 bool CLevel::PostponedSpawnFind(u16 id, const NET_Event& E) const
 {
-    auto data = make_intrusive<ProcessNetPacket>();
-    NET_Packet& P = data->P;
-    E.implication(P);
-    return PostponedSpawnFind(id, P);
-}
-
-bool CLevel::PostponedSpawnFind(u16 id, NET_Packet& P) const
-{
-    u16 parent_id;
-    shared_str section;
-    return id == GetSpawnInfo(P, parent_id, section);
+    u16 obj_id, parent_id;
+    return PeekSpawnIds(E, obj_id, parent_id) && obj_id == id;
 }
 
 bool CLevel::PostponedSpawn(u16 id)
@@ -532,7 +552,7 @@ bool CLevel::PostponedSpawn(u16 id)
 
     xrSRWLockGuard g(prefetch_lock, true);
     auto queue = prefetch_events;
-    auto it = std::find_if(queue->begin(), queue->end(), [id, this](prefetch_event& E) { return PostponedSpawnFind(id, E.p); });
+    auto it = std::find_if(queue->begin(), queue->end(), [id](const prefetch_event& E) { return E.id == id; });
 
     auto& queue2 = spawn_events->queue;
     auto it2 = std::find_if(queue2.begin(), queue2.end(), [id, this](const NET_Event& E) { return PostponedSpawnFind(id, E); });
@@ -550,19 +570,40 @@ bool CLevel::SpawnQueued(u16 id)
         || spawn_events_data->count(id) != 0;
 }
 
+bool CLevel::EventWaitsForSpawn(u16 dest, u16 type, NET_Packet& P)
+{
+    if (SpawnQueued(dest))
+        return true;
+
+    switch (type)
+    {
+    case GE_OWNERSHIP_TAKE:
+    case GE_OWNERSHIP_TAKE_MP_FORCED:
+    case GE_OWNERSHIP_REJECT:
+    case GE_TRADE_SELL:
+    case GE_TRADE_BUY:
+    case GE_DESTROY_REJECT:
+        {
+            if (P.B.count < sizeof(u16))
+                return false;
+            const u32 pos = P.r_tell();
+            const u16 item = P.r_u16();
+            P.r_seek(pos);
+            return SpawnQueued(item);
+        }
+    default:
+        return false;
+    }
+}
+
 int CLevel::GetSpawnEventPriority(const NET_Event& e) const
 {
     if (e.ID == M_EVENT)
         return 0;
 
     if (e.ID == M_SPAWN) {
-        auto data = make_intrusive<ProcessNetPacket>();
-        NET_Packet& P = data->P;
-        e.implication(P);
-
-        u16 parent_id = 0;
-        shared_str section;
-        GetSpawnInfo(P, parent_id, section);
+        u16 obj_id, parent_id = 0;
+        PeekSpawnIds(e, obj_id, parent_id);
         if (parent_id < 0xFFFF)
             return 1;
 
@@ -663,8 +704,8 @@ void CLevel::ProcessPrefetchEvents(void* args)
             xrSRWLockGuard g(prefetch_lock);
             for (auto& E : saved_prefetch_events)
             {
-                spawn_events->insert(E.p); // reinsert the event to spawn_events queue for further processing
-                spawn_events_data->emplace(E.id, E); // store the prefetch event data for later use in ProcessSpawnEvents
+                spawn_events->queue.push_back(std::move(E.event)); // reinsert the event to spawn_events queue for further processing
+                spawn_events_data->emplace(E.id, std::move(E)); // store the prefetch event data for later use in ProcessSpawnEvents; its event has moved to the queue
             }
             prefetch_in_flight->clear();
 
@@ -678,7 +719,12 @@ void CLevel::ProcessSpawnEvents()
 {
     PROF_EVENT("ProcessSpawnEvents", PROF_CAT(GameLogic));
 
-    xr_vector<NET_Event> events_to_process;
+	// xrRazom: the working vectors keep their capacity from frame to frame (main thread only). Built afresh, a
+	// waiting stash (thousands of spawns) took new memory from the OS for each of them every frame it drained.
+	struct queued_spawn { NET_Event E; u16 obj_id; u16 parent_id; };
+	static xr_vector<NET_Event> events_to_process, deferred;
+	static xr_vector<queued_spawn> queued, children, rest;
+	static xr_vector<u16> deferred_ids, done_ids;
     spawn_events_data_map spawn_events_data_copy;
 	{
 		xrSRWLockGuard g(prefetch_lock);
@@ -691,20 +737,70 @@ void CLevel::ProcessSpawnEvents()
             spawn_events_data_copy.swap(*spawn_events_data);
         }
 	}
-
-	for (const auto& E : events_to_process)
+	// xrRazom: sorted after taking the queue, so a spawn the prefetch thread added meanwhile cannot run before its parent.
+	// Parentless spawns first, then children, then the rest, each in queue order (SpawnEventCompare's order). Each header
+	// is read once: a full stash leaves thousands of spawns waiting, and a comparator parsing two packets per call made
+	// re-sorting them every frame cost hundreds of milliseconds.
+	queued.reserve(events_to_process.size());
 	{
-		auto data = make_intrusive<ProcessNetPacket>();
-		u16 ID, dest, type;
-		NET_Packet& P = data->P;
-		ID = E.ID;
-		dest = E.destination;
-		type = E.type;
-		E.implication(P);
+		for (NET_Event& ev : events_to_process)
+		{
+			queued_spawn q{ std::move(ev), 0, 0 };
+			PeekSpawnIds(q.E, q.obj_id, q.parent_id);
+			if (q.E.ID != M_SPAWN)
+				rest.push_back(std::move(q));
+			else if (q.parent_id != 0xffff)
+				children.push_back(std::move(q));
+			else
+				queued.push_back(std::move(q));
+		}
+		for (queued_spawn& q : children)
+			queued.push_back(std::move(q));
+		for (queued_spawn& q : rest)
+			queued.push_back(std::move(q));
+		events_to_process.clear();
+		children.clear();
+		rest.clear();
+	}
 
-		u16 parent_id;
+	CTimer budget_timer;
+	budget_timer.Start();
+	const float budget_sec = float(spawn_antifreeze_budget) / 1000000.f;
+	bool over_budget = false;
+	bool spawned_any = false;
+	// deferred: events the budget leaves for the next frame, in queue order; done_ids: ids handled this frame,
+	// spawned or dropped
+
+	// One packet buffer for the whole batch: a NET_Packet is 16 KB, and one allocated per spawn put a stash
+	// coming online (thousands of spawns) into the heap for most of its frame
+	auto data = make_intrusive<ProcessNetPacket>();
+	for (queued_spawn& q : queued)
+	{
+		const u16 obj_id = q.obj_id;
+		const u16 parent_id = q.parent_id;
+
+		// Over budget, only children of a parent already on the level spawn, so an NPC comes online with its inventory.
+		// A box's items need no such frame (no first update reads them) and a stash can hold hundreds, so they are metered.
+		CObject* parent_obj = parent_id != 0xffff ? Objects.net_Find(parent_id) : nullptr;
+		const bool metered = parent_id == 0xffff || smart_cast<CInventoryBox*>(parent_obj);
+		if (!over_budget && metered && budget_sec > 0.f && spawned_any
+			&& budget_timer.GetElapsed_sec() >= budget_sec)
+			over_budget = true;
+		if (over_budget && (metered || !parent_obj))
+		{
+			deferred.push_back(std::move(q.E));
+			deferred_ids.push_back(obj_id);
+			continue;
+		}
+		done_ids.push_back(obj_id);
+
+		const NET_Event& E = q.E;
+		const u16 dest = E.destination;
+		NET_Packet& P = data->P;
+		E.implication(P);
+		u16 parent_unused;
 		shared_str section;
-		u16 obj_id = GetSpawnInfo(P, parent_id, section);
+		GetSpawnInfo(P, parent_unused, section);
 
 		// Parent left the level while this spawn waited, so the item would drop where the parent stood
 		if (parent_id != 0xffff)
@@ -783,7 +879,31 @@ void CLevel::ProcessSpawnEvents()
 		u16 dummy16;
 		P.r_begin(dummy16);
 		cl_Process_Spawn(P);
+		spawned_any = true;
 	}
+
+	// The deferred events go back ahead of what arrived meanwhile, with their data so that
+	// SpawnQueued keeps seeing them. The map taken this frame goes back whole, less what was handled:
+	// copying every waiting entry back each frame cost more the longer the backlog (a stash: thousands).
+	if (!deferred.empty())
+	{
+		if (spawn_antifreeze_debug) Msg("[ProcessSpawnEvents] budget spent, %d spawns deferred", int(deferred.size()));
+		for (u16 id : done_ids)
+			if (std::find(deferred_ids.begin(), deferred_ids.end(), id) == deferred_ids.end())
+				spawn_events_data_copy.erase(id);
+		xrSRWLockGuard g(prefetch_lock);
+		// what arrived meanwhile, and the entry a spawn waiting for a pending destroy put back
+		for (auto& added : *spawn_events_data)
+			spawn_events_data_copy.emplace(added.first, std::move(added.second));
+		spawn_events_data->swap(spawn_events_data_copy);
+		deferred.insert(deferred.end(), std::make_move_iterator(spawn_events->queue.begin()),
+			std::make_move_iterator(spawn_events->queue.end()));
+		spawn_events->queue.swap(deferred);
+	}
+	queued.clear();
+	deferred.clear();
+	deferred_ids.clear();
+	done_ids.clear();
 }
 #endif
 
@@ -793,6 +913,7 @@ void CLevel::ProcessGameEvents()
 
 	xr_vector<NET_Event> events_to_process;
 	xr_vector<prefetch_event> events_to_prefetch;
+	xr_vector<NET_Event> events_held;
 	{
 		xrSRWLockGuard g(prefetch_lock);
 		if (!game_events->queue.empty())
@@ -803,6 +924,10 @@ void CLevel::ProcessGameEvents()
 
 	// Game events
 	{
+		// One packet buffer for the whole batch, as in ProcessSpawnEvents; none in a frame with no events
+		intrusive_ptr<ProcessGameEventsData> data;
+		if (!events_to_process.empty())
+			data = make_intrusive<ProcessGameEventsData>();
 		for (auto it = events_to_process.begin(); it != events_to_process.end(); )
 		{
 			PROF_EVENT("ProcessGameEvents game_events queue", PROF_CAT(GameLogic));
@@ -810,7 +935,6 @@ void CLevel::ProcessGameEvents()
 			u16 dest = it->destination;
 			u16 type = it->type;
 
-			auto data = make_intrusive<ProcessGameEventsData>();
 			auto& P = data->P;
 			it->implication(P);
 
@@ -818,14 +942,14 @@ void CLevel::ProcessGameEvents()
 #ifdef SPAWN_ANTIFREEZE
 			if (spawn_antifreeze && g_bootComplete)
 			{
-				// Postpone M_EVENT for postponed spawns
-				//if (M_EVENT == ID && PostponedSpawn(dest))
-				//{
-				//	game_events->insert(P);
-				//	Msg("[ProcessGameEvents] postponed M_EVENT, object in prefetch queue: obj_id %d", dest);
-				//	it = game_events->queue.erase(it); // remove current event
-				//	continue;
-				//}
+				// Postpone M_EVENT for postponed spawns, in arrival order, until the spawn has run
+				if (M_EVENT == ID && EventWaitsForSpawn(dest, type, P))
+				{
+					if (spawn_antifreeze_debug) Msg("[ProcessGameEvents] M_EVENT %d to %d held for a queued spawn", type, dest);
+					events_held.push_back(std::move(*it));
+					it++;
+					continue;
+				}
 
 				// add to prefetch_events queue for postponed spawn
 				if (M_SPAWN == ID)
@@ -904,13 +1028,13 @@ void CLevel::ProcessGameEvents()
 
 						if (!models.empty())
 						{
-							auto& E = data->E;
-							E.p = P;
-							E.models = models;
+							prefetch_event E;
+							E.event = std::move(*it);
+							E.models = std::move(models);
                             E.id = obj_id;
                             E.hasAlifeObject = obj != nullptr;
 
-							events_to_prefetch.push_back(E);
+							events_to_prefetch.push_back(std::move(E));
 
 							if (spawn_antifreeze_debug) Msg("[ProcessGameEvents] added M_SPAWN to prefetch_events: section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
 							it++; // Move to next event
@@ -921,12 +1045,12 @@ void CLevel::ProcessGameEvents()
 					// A child spawned before its postponed parent would drop to the ground where the parent stands
 					if (parent_id != 0xffff && !Objects.net_Find(parent_id))
 					{
-						auto& E = data->E;
-						E.p = P;
+						prefetch_event E;
+						E.event = std::move(*it);
 						E.id = obj_id;
 						E.hasAlifeObject = ai().alife().objects().object(obj_id, true) != nullptr;
 
-						events_to_prefetch.push_back(E);
+						events_to_prefetch.push_back(std::move(E));
 						it++; // Move to next event
 						continue;
 					}
@@ -1015,8 +1139,16 @@ void CLevel::ProcessGameEvents()
 	if (!events_to_prefetch.empty())
 	{
 		xrSRWLockGuard g(prefetch_lock);
-		prefetch_events->insert(prefetch_events->end(), events_to_prefetch.begin(), events_to_prefetch.end());
+		prefetch_events->insert(prefetch_events->end(), std::make_move_iterator(events_to_prefetch.begin()),
+			std::make_move_iterator(events_to_prefetch.end()));
 		unpausePrefetchThreadSignal();
+	}
+	// Held events go back ahead of what arrived meanwhile
+	if (!events_held.empty())
+	{
+		xrSRWLockGuard g(prefetch_lock);
+		game_events->queue.insert(game_events->queue.begin(), std::make_move_iterator(events_held.begin()),
+			std::make_move_iterator(events_held.end()));
 	}
 #endif
 
@@ -1080,6 +1212,7 @@ extern std::atomic<u32> g_prof_binder_updates;
 void CLevel::OnFrame()
 {
 	PROF_EVENT("CLevel::OnFrame()", PROF_CAT(GameLogic));
+    Device.SetStreamlineMarker(sl::PCLMarker::eSimulationStart);
 
     // demonized: update wallmarks before rendering
     ::Render->update_Wallmarks();
@@ -1128,11 +1261,9 @@ void CLevel::OnFrame()
 			xrSRWLockGuard g(prefetch_lock);
 			queueEmpty = spawn_events->queue.empty();
 		}
+		// xrRazom: ProcessSpawnEvents sorts what it takes; sorting here left a window for unsorted arrivals
 		if (!queueEmpty)
-		{
-			SortSpawnEventsQueue();
 			ProcessSpawnEvents();
-		}
 	}
 #endif
 
@@ -1305,6 +1436,8 @@ void CLevel::OnFrame()
 
 	for (auto& glow : g_pGamePersistent->ScriptGlows)
 		glow->Update();
+
+    Device.SetStreamlineMarker(sl::PCLMarker::eSimulationEnd);
 }
 
 int psLUA_GCSTEP = 300;

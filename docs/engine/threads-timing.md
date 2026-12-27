@@ -170,13 +170,11 @@ failing later with `attempt to call a nil value`, or a hang with no stack. Nothi
 cross-thread entry: `CScriptEngine` has no owner-thread check. Why Lua is not being made multicore is
 in [decisions.md](../mt/decisions.md).
 
-**xrRazom: a value the render path needs is pushed into an atomic from main-thread code.** For
-example, the nameplate toggle:
-1. The console variable changes on the main thread; `xrr_settings_on_flag_changed`
-   (`core/xrr_settings.cpp`) calls `xrr_nameplates_set_show`.
-2. That stores `s_show_names`, a `std::atomic<bool>` (`ui/xrr_nameplates.cpp`).
-3. `xrr_render_nameplates`, called from `CLevel::OnRender` through `xrr_render_world_overlays`, reads
-   only the atomic.
+**xrRazom: render-path code reads C++ state, never Lua.** Player-facing toggles live in C++ console
+variables (`core/xrr_settings.cpp`) read directly from the render path (for example,
+`xrr_render_nameplates` checks `xrr_setting(XRR_SET_SHOW_NAMES)` in `CHUDManager::RenderUI`), or in
+main-thread caches pushed from `FrameMove` (for example, `xrr::nethealth::set_show` for
+`xrr_render_net_health`). If a value is ever written from a worker thread, push it through an atomic.
 
 Do not "fix" a render-path Lua read with a mutex: the worker's Lua work would stall the render instead.
 
@@ -204,13 +202,21 @@ only while `GameThread` is the one worker that crows.
 
 **Vanilla: `CalculateBonesThread` writes bones while the render and `GameThread` read them.**
 `CKinematics::CalculateBones` (`SkeletonRigid.cpp`) takes the skeleton's `UCalc_Mutex`, so two callers
-never compute the same skeleton at once. A non-exact caller that arrives after the frame's recompute
-(nameplates and tags from `CLevel::OnRender`) returns without recomputing. The `_safed` readers
+never compute the same skeleton at once. Since 2026.12.21 it takes the mutex before the "already computed
+this frame" test, so a caller that arrives mid-recompute (nameplates and tags from `CLevel::OnRender`)
+waits for the finished pose, then returns without recomputing. The `_safed` readers
 (`LL_GetTransform_safed`, `LL_GetBoneWorldPosition`, `Bone_GetAnimPos`, …) take the mutex too, but plain
 `LL_GetTransform` reads do not: AI code on `GameThread` can read a skeleton mid-update.
 `CCF_Skeleton::BuildState` (`xr_collide_form.cpp`) only try-locks a neighbour skeleton, because it runs
 inside an IK callback that already holds its own. Which objects the pass covers is in
 [Bones on the host](mirror-npcs.md#bones-on-the-host).
+
+**Vanilla, since 2026.12.21: the process is pinned to one core class.** `CPU::ApplyAffinity`
+(`xrCore/cpu_topology.cpp`, called from `xrCore::_initialize`) sets a process affinity mask: the P-cores
+on a hybrid Intel CPU, the larger-L3 CCD on an asymmetric AMD X3D, no change elsewhere. It only narrows a
+mask the process already has, and leaves it alone when none of the allowed cores is preferred. Every
+thread inherits the mask, ours and Steam's included, so a host and a peer on one PC share the same
+cores †. `-no_cpu_affinity` turns it off; the log's `* CPU affinity:` line says what was applied.
 
 The network threads (the link's poll thread and the transport pump) are in
 [networking.md](networking.md#network-threads).
@@ -432,6 +438,57 @@ entity unchecked. Vanilla stops the load screen only after the load (`update_gam
 prompt's key press, or `CGamePersistent::OnFrame` once no intro is pending), so a load's spawns run in
 order. A load screen left registered across a reconnect is stopped by that `OnFrame` line in the
 new load's first frame, after `LoadBegin`, and the whole load then spawns under the antifreeze.
+
+**Engine feature: the antifreeze spawns on a per-frame budget.** The prefetch thread hands its whole
+batch back at once, and upstream's `CLevel::ProcessSpawnEvents` runs every `cl_Process_Spawn` in it in
+one frame, so a squad switching online (each member and its whole inventory) is one hitch. Here the
+budget is spent per family: the queue is sorted parentless first, and once `spawn_antifreeze_budget`
+microseconds are spent (checked only before a parentless spawn or an inventory box's item, at least one
+spawn a frame), the remaining parentless spawns, the items of inventory boxes and the children of parents
+not yet on the level wait for the next frame.
+A child whose parent is already on the level spawns now, whether the parent came online in this frame
+or long before (an item bought into the actor's inventory does not wait behind a squad's backlog). An
+object and its inventory therefore come online in the same frame, before either runs an update, as
+upstream guarantees: `xr_motivator`'s first update on a corpse runs `death_manager.decide_items_to_keep`
+over the inventory once, and an item spawned after it is never checked. A `CInventoryBox` has no such
+first update, and a GAMMA stash can hold hundreds of items, so its items are metered like parentless
+spawns and a full stash fills over several frames; an open box's UI takes each item as it arrives
+(`CInventoryBox::OnEvent`, `GE_OWNERSHIP_TAKE`). † The waiting spawns go back at
+the front of `spawn_events` with their `spawn_events_data` entries so `SpawnQueued` still sees them.
+`ProcessSpawnEvents` sorts the batch after taking it from the queue, not `OnFrame` before the call
+(upstream's `SortSpawnEventsQueue`, now unused): between the two the prefetch thread can append spawns,
+and an unsorted child ahead of its parent was dropped by the parent-left check. It reads each spawn's ids
+once per frame (`PeekSpawnIds`) and groups the batch (parentless, children, rest, each in queue order)
+instead of `std::stable_sort` with `SpawnEventCompare`, which decoded two spawns per comparison: a full
+stash leaves thousands of spawns waiting, and re-sorting them that way every frame took hundreds of
+milliseconds. For the same reason the `spawn_events_data` taken for the frame goes back whole, less the
+entries handled, merged with what arrived meanwhile: copying every waiting entry back each frame cost
+more the longer the backlog (on GAMMA, ~10 ms a frame while a stash waited). Its working vectors are
+`static` (main thread only) and keep their capacity: rebuilt every frame, a stash's backlog grew them
+through fresh pages from the OS, 5–8 ms a frame, once X47 had already removed the element copies. †
+
+**Engine feature: an event waits for its object's spawn.** Upstream drops an `M_EVENT` whose target is
+not on the level at `cl_Process_Event`'s `unknown dest`; its own hold-back in `ProcessGameEvents` is
+commented out. With the budget a spawn can wait several frames, so `ProcessGameEvents` now holds an
+event while `EventWaitsForSpawn` sees its target, or the item of an ownership event (`GE_OWNERSHIP_TAKE`,
+`_MP_FORCED`, `GE_OWNERSHIP_REJECT`, `GE_TRADE_SELL`, `GE_TRADE_BUY`, `GE_DESTROY_REJECT`; the item id
+leads the payload), anywhere in the antifreeze pipeline (`SpawnQueued`). Held events go back at the front
+of `game_events` in arrival order and are delivered the frame after the spawn ran, since
+`ProcessGameEvents` runs before `ProcessSpawnEvents`. A spawn that is dropped instead (its object or parent
+went offline) leaves `SpawnQueued`, so the event is delivered and drops at `unknown dest` as before.
+`spawn_antifreeze_debug 1` logs each hold and, in release builds, the `unknown dest` line.
+`spawn_antifreeze_budget 0` drains the whole queue as upstream does; the setting can change mid-game. †
+
+**Engine fix: a queued spawn carries only its own bytes.** A `NET_Packet` is a fixed 16 KB buffer, copied
+whole however short the message (`xrCore/net_utils.h`). Upstream's antifreeze carried each `M_SPAWN` as
+one, allocating and freeing several per spawn on its way from `ProcessGameEvents` through the prefetch
+thread to `ProcessSpawnEvents`; with thousands of spawns in a frame (a stash coming online) that heap
+traffic cost more than creating the objects. `prefetch_event` now holds the `NET_Event`, whose `data` is
+the message's own bytes, and it is moved, not copied, along the queue. Each function decodes into one
+packet buffer per call, and `PeekSpawnIds` reads an event's object and parent ids from its bytes where
+`GetSpawnInfo` reads them from a packet. `ProcessGameEvents` is not metered by
+`spawn_antifreeze_budget`: what it spends per spawn lands in the frame the messages arrive. (X45 in
+[upstream-divergence.md](upstream-divergence.md).) †
 
 **xrRazom: the peer's load screen outlives the load; frames and workers run behind it.**
 `xrr_should_hold_load()` (`net/xrr_net_level_change.cpp`) is the first statement of

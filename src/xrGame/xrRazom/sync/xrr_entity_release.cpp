@@ -77,7 +77,7 @@ bool xrr_client_slots_clear(u16 id)
 {
     if (!g_pGameLevel) return true;
     const CObjectList& objs = Level().Objects;
-    if (objs.net_Find(id) || Level().PostponedSpawn(id)) return false;
+    if (objs.net_Find(id) || Level().SpawnQueued(id)) return false;
     if (const CALifeSimulator* alife = ai().get_alife())
         if (const CSE_ALifeDynamicObject* se = alife->objects().object(id, true))
             for (const ALife::_OBJECT_ID child : se->children)

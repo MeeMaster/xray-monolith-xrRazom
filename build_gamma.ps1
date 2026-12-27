@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Build and deploy xrRazom into the GAMMA (MO2) test environment.
 
@@ -46,7 +46,7 @@
     every environment marked Default. See build.local.example.ps1.
 
 .PARAMETER Mod
-    Optional MO2 add-ons by key: ua, xrmpe, mas, devtools. Each is deployed as
+    Optional MO2 add-ons by key: ua, xrmpe, mas, devtools, grass. Each is deployed as
     its own MO2 mod and forced enabled. Without the switch a previously deployed
     copy keeps whatever state the user set in MO2.
     NOTE: xrmpe is a GLOBAL animation and movement overhaul that changes the
@@ -188,6 +188,7 @@ if ($Zip) {
         if (-not (Test-Path -LiteralPath $src)) { throw "Networking runtime missing from $($xrr.XrrBinDir): $f" }
         Copy-Item $src $stgBin -Force
     }
+    Copy-XrrEngineRuntime -Xrr $xrr -DestDir $stgBin
     Copy-XrrLicenses -Xrr $xrr -DestDir $stgBin
 
     Copy-XrrRobocopy -Source $xrr.EngineGamedata -Dest $stgGd -What 'zip companion'

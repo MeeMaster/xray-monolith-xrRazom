@@ -55,7 +55,7 @@ namespace file_transfer
 using models_set = xr_unordered_set<xr_string>;
 struct prefetch_event  
 {  
-    NET_Packet p;  
+    NET_Event event; // the M_SPAWN's own bytes; a NET_Packet copy is 16 KB, thousands per stash
 	models_set models;
     u16 id;
     bool hasAlifeObject;
@@ -275,6 +275,8 @@ public:
     bool PostponedSpawn(u16 id);
 	// xrRazom: an M_SPAWN for id waits anywhere in the antifreeze pipeline, the thread's batch included.
 	bool SpawnQueued(u16 id);
+	// The event's target, or the item an ownership event moves, still waits to spawn.
+	bool EventWaitsForSpawn(u16 dest, u16 type, NET_Packet& P);
 	void ProcessSpawnEvents();
 	static void ProcessPrefetchEvents(void* args);
 	void SortSpawnEventsQueue();
@@ -282,7 +284,6 @@ private:
 	bool closeSignal = false;
 	int GetSpawnEventPriority(const NET_Event& e) const;
 	bool PostponedSpawnFind(u16 id, const NET_Event& E) const;
-	bool PostponedSpawnFind(u16 id, NET_Packet& P) const;
 	bool SpawnEventCompare(const NET_Event& a, const NET_Event& b) const;
 #endif	
 
