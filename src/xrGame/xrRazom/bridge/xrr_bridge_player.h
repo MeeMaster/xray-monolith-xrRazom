@@ -36,6 +36,24 @@ void xrr_chat_toggle_input();
 // the mic mute in open mic. A no-op without a session or with voice off.
 void xrr_voice_ptt(bool down);
 
+// Emotes
+void xrr_emote_keypress();
+
+// The local player is emoting in third person. False for every other actor.
+bool xrr_emote_playing(const CActor* actor);
+
+// The emote view. All three do nothing for an actor whose camera no emote drives.
+// How far below the eyes the camera orbits.
+float xrr_emote_pivot_drop(CActor* actor);
+// Moves the active camera between the eyes and the orbit. Call once both are updated.
+void xrr_emote_glide_camera(CActor* actor, float dt);
+// The view would show the inside of the player's own head.
+bool xrr_emote_camera_in_head(CActor* actor);
+
+// Call ahead of the script key callbacks. True = the press only ended the emote; keys
+// that must keep working (movement, chat, pause) and an open dialog's keys are not taken.
+bool xrr_emote_takes_key(int action);
+
 // Wounded / rescue-teammate
 // The xrr_wounded_* seams are inert unless armed: a session with ≥ 2 players and the
 // xrr_rescue rule on, or xrr_wounded_debug.
@@ -77,6 +95,10 @@ float xrr_wounded_move_scale();
 // A rescue hold pins the local rescuer: movement, look and actor keys, the same
 // way IsTalking() pins a conversation. False for every other actor.
 bool xrr_wounded_rescue_locks_input(CActor* actor);
+
+// Non-allowlisted keys are swallowed while the local player is downed.
+// False whenever not locally downed.
+bool xrr_wounded_input_blocked(int key, int action);
 
 // The local actor or an avatar is downed: the AI's counterpart of a wounded stalker.
 bool xrr_is_player_downed(const CEntityAlive* entity);

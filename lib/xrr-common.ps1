@@ -1,4 +1,4 @@
-<#
+﻿<#
     Shared foundation for the build and release orchestrators.
 
     Dot-source it, then call Initialize-XrrBuild with the repo root:
@@ -27,7 +27,8 @@
 #           archive loses to every loose file, so under MO2 any other mod would
 #           override it whatever its priority.
 #   Bundle  Slim = in every release bundle, Full = only in Full-Bundle,
-#           None = never released; a test-environment mod that only -Mod deploys
+#           None = in no bundle by tier; only -Mod deploys it. The exception is
+#           grass, which release.ps1 adds to both as a GAMMA-only option
 #   Fingerprint  $true when the mod ships mod_system_*.ltx, which reaches the
 #           merged pSettings the co-op config fingerprint hashes. Two bundles
 #           that disagree on such a mod cannot connect - that is why xrMPE is
@@ -46,6 +47,7 @@ $XrrMods = @(
     [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xAGNA';           Db = '';                                Bundle = 'Slim'; Fingerprint = $true;  Mo2Name = 'xrRazom xrMPE Animations'; NoGamma = $false }
     [pscustomobject]@{ Key = 'mas';   Dir = 'MAS';             Db = '20_mas_gamedata.db0';             Bundle = 'None'; Fingerprint = $true;  Mo2Name = 'xrRazom MAS';              NoGamma = $false }
     [pscustomobject]@{ Key = 'devtools'; Dir = 'DevTools';     Db = '30_devtools_gamedata.db0';        Bundle = 'None'; Fingerprint = $false; Mo2Name = 'xrRazom DevTools';         NoGamma = $false }
+    [pscustomobject]@{ Key = 'grass';    Dir = 'GAMMA Grass Instancing'; Db = '';                    Bundle = 'None'; Fingerprint = $false; Mo2Name = 'xrRazom GAMMA Grass Instancing'; NoGamma = $false }
 )
 
 # The one MO2 entry an end user has to manage, and the pre-2026-07-19 entry that
@@ -92,6 +94,9 @@ $XrrAllConfigs = @('DX8', 'DX8-AVX', 'DX9', 'DX9-AVX', 'DX10', 'DX10-AVX', 'DX11
 
 # The networking runtime every deployable needs beside the exes.
 $XrrRuntimeFiles = @('steam_api64.dll', 'steam_appid.txt', 'GameNetworkingSockets.dll')
+
+# Engine-bundled Streamline / DLSS runtime DLLs (src\lib\) required by DX11 exes.
+$XrrEngineRuntimeFiles = @('sl.interposer.dll', 'sl.common.dll', 'sl.dlss.dll', 'sl.pcl.dll', 'sl.reflex.dll', 'nvngx_dlss.dll')
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -142,7 +147,8 @@ function Initialize-XrrBuild {
         Sln            = Join-Path $Root 'src\engine.sln'
         BuildOut       = Join-Path $Root '_build\_game\bin_dbg'
         Compressor     = Join-Path $Root 'compressor'
-        EngineGamedata = Join-Path $Root 'gamedata'
+        EngineGamedata   = Join-Path $Root 'gamedata'
+        EngineRuntimeDir = Join-Path $Root 'src\lib'
         XrrGamedata    = Join-Path $Root 'xrRazom\gamedata'
         ThirdPartyMods = $ThirdPartyMods
         XrrBinDir      = $XrrBinDir
@@ -236,6 +242,23 @@ function Copy-XrrBuiltExe {
     if ($Config -eq 'ProfiledDX11') {
         $pdb = [System.IO.Path]::ChangeExtension($src, '.pdb')
         if (Test-Path -LiteralPath $pdb) { Copy-Item $pdb $DestDir -Force }
+    }
+}
+
+function Copy-XrrEngineRuntime {
+    <#
+        Copy the Streamline / DLSS runtime DLLs (src\lib\) beside the exes.
+        sl.interposer.lib is hard-linked into DX11 builds, so non-GAMMA installs
+        cannot start DX11 without these DLLs in Anomaly\bin\.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][object] $Xrr,
+        [Parameter(Mandatory = $true)][string] $DestDir
+    )
+    foreach ($f in $XrrEngineRuntimeFiles) {
+        $src = Join-Path $Xrr.EngineRuntimeDir $f
+        if (-not (Test-Path -LiteralPath $src)) { throw "Engine runtime missing from $($Xrr.EngineRuntimeDir): $f" }
+        Copy-Item $src $DestDir -Force
     }
 }
 

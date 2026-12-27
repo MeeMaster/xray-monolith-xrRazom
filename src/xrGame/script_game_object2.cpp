@@ -196,6 +196,26 @@ void CScriptGameObject::play_cycle(LPCSTR anim)
 	play_cycle(anim, true);
 }
 
+u32 CScriptGameObject::get_motion_length(LPCSTR name) const
+{
+	IKinematicsAnimated* animated = smart_cast<IKinematicsAnimated*>(object().Visual());
+	if (!animated)
+		return 0;
+
+	// ID_Cycle_Safe returns an invalid id for a motion the model lacks, and LL_GetMotionDef only VERIFYs it
+	MotionID motion = animated->ID_Cycle_Safe(name);
+	if (!motion.valid())
+		return 0;
+
+	CMotionDef* def = animated->LL_GetMotionDef(motion);
+	if (!def || !def->StopAtEnd() || def->Speed() <= 0.f)
+		return 0;
+
+	// iFloor misreads a value of 2^31 or more; 2147483520 is the largest float below it
+	const float length_ms = _min(1000.f * animated->LL_GetRootMotion(motion)->GetLength() / def->Speed(), 2147483520.f);
+	return iFloor(0.5f + length_ms);
+}
+
 void CScriptGameObject::Hit(CScriptHit* tpLuaHit)
 {
 	CScriptHit& tLuaHit = *tpLuaHit;
@@ -373,6 +393,56 @@ void CScriptGameObject::restore_sound_threshold()
 		return;
 	}
 	monster->memory().sound().restore_threshold();
+}
+
+void CScriptGameObject::set_sound_threshold_floor(float value)
+{
+	CCustomMonster* monster = smart_cast<CCustomMonster*>(&object());
+	if (!monster)
+	{
+		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
+		                                "CSoundMemoryManager : cannot access class member set_sound_threshold_floor!");
+		return;
+	}
+	monster->memory().sound().set_min_threshold(value);
+}
+
+void CScriptGameObject::set_sound_factor(int sound_type, float value)
+{
+	CCustomMonster* monster = smart_cast<CCustomMonster*>(&object());
+	if (!monster)
+	{
+		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
+		                                "CSoundMemoryManager : cannot access class member set_sound_factor!");
+		return;
+	}
+	monster->memory().sound().set_factor(sound_type, value);
+}
+
+// re-reads the floor and the five factors from the object's own section, the same read net_Spawn does
+void CScriptGameObject::restore_hearing()
+{
+	CCustomMonster* monster = smart_cast<CCustomMonster*>(&object());
+	if (!monster)
+	{
+		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
+		                                "CSoundMemoryManager : cannot access class member restore_hearing!");
+		return;
+	}
+	monster->memory().sound().reload(*monster->cNameSect());
+	monster->memory().sound().restore_threshold();
+}
+
+float CScriptGameObject::get_sound_threshold() const
+{
+	CCustomMonster* monster = smart_cast<CCustomMonster*>(&object());
+	if (!monster)
+	{
+		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
+		                                "CSoundMemoryManager : cannot access class member get_sound_threshold!");
+		return -1.f;
+	}
+	return monster->memory().sound().threshold();
 }
 
 void CScriptGameObject::SetStartDialog(LPCSTR dialog_id)

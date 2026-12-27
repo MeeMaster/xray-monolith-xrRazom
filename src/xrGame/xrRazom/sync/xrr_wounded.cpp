@@ -9,6 +9,7 @@
 #include "../net/xrr_send.h"
 #include "../net/xrr_dispatch_ctx.h"
 #include "../net/xrr_rpc_player_sync.h"
+#include "../player/xrr_emote.h"
 #include "../player/xrr_prop.h"
 #include "../player/xrr_peer_avatar.h"
 #include "../ai/xrr_ai_flags.h"
@@ -24,7 +25,9 @@
 #include "ai_space.h"
 #include "script_engine.h"
 #include "game_cl_single.h"
+#include "xr_level_controller.h"
 
+#include <dinput.h>
 #include <steam/isteamnetworkingsockets.h>
 #include <unordered_set>
 
@@ -237,10 +240,13 @@ void enter_wounded(CActor* actor, u8 cause)
 {
     if (s_wounded || !actor) return;
     s_wounded = true;
+    s_key_held = false;
     // Set before the eject: detach_Vehicle skips its fit test for a downed player.
     actor->m_xrr_wounded = true;
     // Ahead of the weapon block, which then holsters the weapon the exit restores.
     actor->use_HolderEx(nullptr, true);
+    // The next camera copies the active one's yaw: not an emote's orbit.
+    xrr_emote_reset();
     actor->cam_Set(eacLookAt);
     // The lethal clamp arms this itself, a slide past the threshold does not, and
     // going down at FLOOR_HP leaves no budget for the next burst.
@@ -503,6 +509,38 @@ void stop_rescue_gesture(XrrNetManager& net)
 // Public API
 
 bool xrr_wounded_local() { return s_wounded; }
+
+bool xrr_wounded_input_blocked(int key, int action)
+{
+    if (!s_wounded) return false;
+    if (key == DIK_ESCAPE) return false;
+    switch (action)
+    {
+    case kFWD:
+    case kBACK:
+    case kL_STRAFE:
+    case kR_STRAFE:
+    case kLEFT:
+    case kRIGHT:
+    case kUP:
+    case kDOWN:
+    case kCROUCH:
+    case kTORCH:
+    case kNIGHT_VISION:
+    case kQUIT:
+    case kPAUSE:
+    case kCONSOLE:
+    case kSCREENSHOT:
+    case kQUICK_SAVE:
+    case kQUICK_LOAD:
+    case kXRR_VOICE_PTT:
+    case kXRR_CHAT:
+    case kXRR_TAG:
+        return false;
+    default:
+        return true;
+    }
+}
 
 u32 xrr_wounded_rescue_hold_ms() { return XRR_RESCUE_HOLD_MS; }
 
