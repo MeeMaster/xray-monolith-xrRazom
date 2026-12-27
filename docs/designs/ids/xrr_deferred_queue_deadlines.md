@@ -137,7 +137,8 @@ The tables above describe the code before these changes.
 - `CLevel::SpawnQueued` does not see an `M_SPAWN` still in `game_events`, for about a frame.
 - `xrr_client_spawn_queued` is defined in `sync/xrr_item_facts_peer.cpp` and called on the host too.
 - `FIXUP_WAIT_FRAMES`: its queue has no section fingerprint, so it does not take the spawn-queued hold.
-- `xrr_client_slots_clear` still uses `CLevel::PostponedSpawn`, which misses the prefetch thread's batch.
+- `xrr_client_slots_clear` uses `CLevel::SpawnQueued`, which sees the prefetch thread's batch; `CLevel::PostponedSpawn`
+  missed it and decoded every waiting packet per call.
 - The parks with no deadline have no bound where their ending edge never comes: a creation entry whose
   root gets no release message from the host (an online parentless non-item with no spawn id may be one,
   not traced), and the online client-slot wait of a creation row, a ground spawn or a world object.
