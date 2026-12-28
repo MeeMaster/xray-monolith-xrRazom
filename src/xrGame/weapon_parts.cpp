@@ -592,24 +592,6 @@ namespace weapon_parts
 		return set;
 	}
 
-	u16 mount_blocker(const CSE_InstanceRecord& r, u16 parent, LPCSTR mount, LPCSTR item_section, u16 ignore)
-	{
-		if (!mount || !*mount)
-			return 0;
-		const SInstancePart* owner = parent ? r.find_part(parent) : nullptr;
-		if (parent && !owner)
-			return 0;
-		const SMountSet* set = mount_set(owner ? owner->section.c_str() : item_section);
-		const SMount* m = set ? set->find(mount) : nullptr;
-		if (!m || m->blocks.empty())
-			return 0;
-		for (const SInstancePart& p : r.parts)
-			if (p.parent == parent && p.id != ignore && p.mount.size() &&
-				std::find(m->blocks.begin(), m->blocks.end(), p.mount) != m->blocks.end())
-				return p.id;
-		return 0;
-	}
-
 	const SMountSet* mount_set(LPCSTR owner_section)
 	{
 		static xr_map<shared_str, SMountSet*> cache; // by mount set section
@@ -637,18 +619,6 @@ namespace weapon_parts
 			return mount_set(item_section);
 		const SInstancePart* parent = r.find_part(part.parent);
 		return parent ? mount_set(parent->section.c_str()) : nullptr;
-	}
-
-	bool mount_accepts(const SMount& m, LPCSTR part_section)
-	{
-		if (!part_section || !pSettings->section_exist(part_section) || !pSettings->line_exist(part_section, "mount_type"))
-			return false;
-		xr_vector<shared_str> types;
-		split_names(pSettings->r_string(part_section, "mount_type"), types);
-		for (const shared_str& t : types)
-			if (std::find(m.accepts.begin(), m.accepts.end(), t) != m.accepts.end())
-				return true;
-		return false;
 	}
 
 	// A part's value for key: its prop, else its section's key, else null

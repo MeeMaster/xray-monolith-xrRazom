@@ -3,8 +3,9 @@
 ;
 ; An item section names loadouts with parts_loadout = lo_a, lo_b. They roll once when the item spawns into an NPC,
 ; a trader or a stash (NPC gear from npc_loadouts.ltx, alife():create(..., npc_id), trader stock), never for the
-; player's backpack and never for an item that already has parts. Console wpn_part_loadouts 0 turns it off.
-; Scripts roll on demand with obj:roll_parts(loadout [, tier]) / se_obj:roll_parts(loadout [, tier]).
+; player's backpack and never for an item that already has parts. The rolling is the exes' mw_parts_loadout.script
+; (the engine only tells it a new item spawned); mw_parts_loadout.enabled = false turns it off.
+; Scripts roll on demand with mw_parts_loadout.roll(obj_or_se_obj, loadout [, tier]).
 ;
 ; A loadout section:
 ;   chance          = 0..1         the whole loadout rolls with this chance (default 1)

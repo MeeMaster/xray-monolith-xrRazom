@@ -12,8 +12,6 @@
 #include "Actor.h"
 #include "Level.h"
 #include "CustomMonster.h"
-#include "memory_manager.h"
-#include "enemy_manager.h"
 #include "script_light_inline.h"
 #include "instance_record_script.h"
 #include "../xrServerEntities/InstanceRecord.h"
@@ -254,18 +252,12 @@ bool CWeaponPartDevices::owner_rule(CWeapon& w, bool laser)
 	if (Device.dwTimeGlobal >= m_rule_time)
 	{
 		m_rule_time = Device.dwTimeGlobal + 1000;
-		const int answer = instance_record_script::run_npc_light_rule(npc->lua_game_object(), w.lua_game_object());
-		if (answer >= 0)
-			m_rule[0] = m_rule[1] = answer;
-		else
-		{
-			const bool combat = !!npc->memory().enemy().selected();
-			const float hour = Level().GetGameDayTimeSec() / 3600.f;
-			const bool night = hour >= 21.f || hour < 5.f;
-			m_rule[0] = night && combat;
-			m_rule[1] = 0; // NPCs never light lasers by default: the beam is a modelled rod that looks wrong from outside
-
-		}
+		// When an NPC lights up is the scripts' call (mw_parts_rules.npc_light_rule ships the default); with no
+		// rule set, both stay off. Asked at most once a second per gun, the answer cached in between.
+		bool light, laser;
+		instance_record_script::run_npc_light_rule(npc->lua_game_object(), w.lua_game_object(), light, laser);
+		m_rule[0] = light;
+		m_rule[1] = laser;
 	}
 	return m_rule[laser ? 1 : 0] > 0;
 }

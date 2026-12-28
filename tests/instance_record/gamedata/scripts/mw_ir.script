@@ -46,7 +46,7 @@
 --   run_string mw_ir.aim()            5c part_aim_* aim offsets (gun in hands, first person).
 --   run_string mw_ir.devices()        5d light, laser and battery parts, the toggle and power.
 --   run_string mw_ir.value()          W11 parts add their weight and their cost by condition (a fresh AK).
---   run_string mw_ir.loadouts()       W11 roll_parts and the spawn roll into NPCs and stashes (console wpn_part_loadouts).
+--   run_string mw_ir.loadouts()       W11 mw_parts_loadout.roll and the spawn roll into NPCs and stashes.
 --   run_string mw_ir.tiers()          11.2 loadout tiers by NPC rank: slots, cascade, caps, the NPC and stash spawn roll.
 --   run_string mw_ir.paint()          W14 paintjobs on a fresh AK and its parts, loose part items, config paintjobs.
 --   run_string mw_ir.paint_show()     W14 a painted AK with painted parts in your backpack, to look at (not in all()).
@@ -2106,13 +2106,14 @@ function devices()
 		get_console():execute("wpn_part_power " .. tostring(power_was))
 		set_part_light_toggle_callback(nil)
 		set_part_laser_toggle_callback(nil)
-		set_part_npc_light_rule(nil)
+		mw_parts_rules.install() -- the shipped NPC rule back
 		if g then remove_at(g, { "mw_dev_light", "mw_dev_laser", "mw_dev_combo" }) end
 	end
 
 	check(set_part_light_toggle_callback(function(g) return false end) and set_part_light_toggle_callback(nil), "set_part_light_toggle_callback takes a function and nil")
 	check(set_part_laser_toggle_callback(function(g) return false end) and set_part_laser_toggle_callback(nil), "set_part_laser_toggle_callback takes a function and nil")
 	check(set_part_npc_light_rule(function(npc, g) return nil end) and set_part_npc_light_rule(nil), "set_part_npc_light_rule takes a function and nil")
+	mw_parts_rules.install()
 	check(w:toggle_part_lights() == true, "the toggle switches both on (they were off)")
 	check(w:get_part_prop(light, "on") == "1" and w:get_part_prop(laser, "on") == "1", "on is stored as a part prop")
 
@@ -2223,9 +2224,10 @@ function value()
 end
 
 ---------------------------------------------------------------------------
--- loadouts(): W11 parts loadouts. roll_parts on a fresh wpn_ak74 (mounts, none, condition, a part rolling its own
+-- loadouts(): W11 parts loadouts. mw_parts_loadout.roll on a fresh wpn_ak74 (mounts, none, condition, a part rolling its own
 -- loadout, taken mounts, chance, weights), then the spawn roll: mw_wpn_w11_test rolls its parts_loadout when it
--- spawns into an NPC or a stash, never into your backpack, and not with wpn_part_loadouts 0. Everything it makes is
+-- spawns into an NPC or a stash, never into your backpack, and not with mw_parts_loadout.enabled = false or no loadout
+-- callback (mw_parts_loadout.script rolls; the engine only calls it). Everything it makes is
 -- released. The NPC part needs an online stalker on the level, the stash part an inv_backpack section; each is
 -- skipped (and said so) without.
 ---------------------------------------------------------------------------
@@ -2261,11 +2263,16 @@ local function loadouts_spawn()
 		made[#made + 1] = se.id
 		check(rolled(se), "a gun spawned into an NPC (" .. npc:name() .. ") rolls its parts_loadout")
 		check(se and se:get_paintjob() == nil, "and stays unpainted (its loadout has no paintjob_chance)")
-		get_console():execute("wpn_part_loadouts 0")
+		mw_parts_loadout.enabled = false
 		local off = sim:create("mw_wpn_w11_test", npc:position(), npc:level_vertex_id(), npc:game_vertex_id(), npc:id())
-		get_console():execute("wpn_part_loadouts 1")
+		mw_parts_loadout.enabled = true
 		made[#made + 1] = off.id
-		check(#plist(off) == 0, "with wpn_part_loadouts 0 it doesn't")
+		check(#plist(off) == 0, "with mw_parts_loadout.enabled = false it doesn't")
+		set_part_loadout_callback(nil)
+		local none = sim:create("mw_wpn_w11_test", npc:position(), npc:level_vertex_id(), npc:game_vertex_id(), npc:id())
+		mw_parts_loadout.install()
+		made[#made + 1] = none.id
+		check(#plist(none) == 0, "with no loadout callback the engine rolls nothing")
 	else
 		say("loadouts: no online stalker on this level; the NPC spawn roll was not checked")
 	end
@@ -2299,7 +2306,7 @@ function loadouts()
 	end
 	spawn_online("wpn_ak74", "loadouts", function(w)
 		local id = w:id()
-		local n = w:roll_parts("mw_lo_test")
+		local n = mw_parts_loadout.roll(w, "mw_lo_test")
 		local m = by_mount(w)
 		check(n == 3, "mw_lo_test rolls 3 parts (two mounts and the light's own battery): " .. tostring(n))
 		check(m.mw_lo_a and m.mw_lo_a.section == "mw_pt_value" and m.mw_lo_a.parent == 0, "mount mw_lo_a got mw_pt_value")
@@ -2309,22 +2316,22 @@ function loadouts()
 			"the light rolled its own parts_loadout: a battery inside it")
 		check(m.mw_lo_a and math.abs(m.mw_lo_a.condition - 0.5) < 0.01 and m.mw_lo_b and math.abs(m.mw_lo_b.condition - 0.5) < 0.01,
 			"the rolled parts have the loadout's condition, 0.5")
-		check(w:roll_parts("mw_lo_test") == 0, "rolling it again adds nothing: its mounts are taken")
+		check(mw_parts_loadout.roll(w, "mw_lo_test") == 0, "rolling it again adds nothing: its mounts are taken")
 		check(w:get_paintjob() == nil, "a loadout without paintjob_chance paints nothing")
-		w:roll_parts("mw_lo_paint_never")
+		mw_parts_loadout.roll(w, "mw_lo_paint_never")
 		check(w:get_paintjob() == nil, "a paintjob line without paintjob_chance never paints (default 0)")
-		w:roll_parts("mw_lo_paint")
+		mw_parts_loadout.roll(w, "mw_lo_paint")
 		check(w:get_paintjob() == "mw_pj_gun", "paintjob_chance = 1 paints the gun: " .. tostring(w:get_paintjob()))
 		w:set_paintjob("mw_pj_part")
-		w:roll_parts("mw_lo_paint")
+		mw_parts_loadout.roll(w, "mw_lo_paint")
 		check(w:get_paintjob() == "mw_pj_part", "a loadout never paints over a paintjob already there")
 		w:set_paintjob(nil)
-		check(w:roll_parts("mw_lo_never") == 0, "a loadout with chance = 0 never rolls")
-		check(w:roll_parts("mw_no_such_loadout") == 0, "a missing loadout section rolls nothing (logged)")
+		check(mw_parts_loadout.roll(w, "mw_lo_never") == 0, "a loadout with chance = 0 never rolls")
+		check(mw_parts_loadout.roll(w, "mw_no_such_loadout") == 0, "a missing loadout section rolls nothing (logged)")
 
 		local hits = 0
 		for i = 1, 40 do
-			if w:roll_parts("mw_lo_half") == 1 then
+			if mw_parts_loadout.roll(w, "mw_lo_half") == 1 then
 				hits = hits + 1
 				remove_at(w, { "mw_lo_h" })
 			end
@@ -2333,7 +2340,7 @@ function loadouts()
 
 		remove_at(w, { "mw_lo_a" })
 		local se = alife():object(id)
-		check(se and se:roll_parts("mw_lo_test") == 1 and by_mount(w).mw_lo_a, "se:roll_parts fills the one empty mount again")
+		check(se and mw_parts_loadout.roll(se, "mw_lo_test") == 1 and by_mount(w).mw_lo_a, "rolling on the server object fills the one empty mount again")
 		alife_release_id(id)
 		loadouts_spawn()
 	end)
@@ -2390,7 +2397,7 @@ local function paint_config()
 		PAINT.cleanup[#PAINT.cleanup + 1] = g:id()
 		check(g:get_paintjob() == nil, "mw_wpn_w11_test has no paintjob in its record")
 		meshes_are(g:get_mesh_textures(0), own, "its section's paintjob key is ignored: own textures")
-		check(g:roll_parts("mw_lo_paint") == 0 and g:get_paintjob() == "mw_pj_gun", "a loadout with paintjob_chance = 1 paints it")
+		check(mw_parts_loadout.roll(g, "mw_lo_paint") == 0 and g:get_paintjob() == "mw_pj_gun", "a loadout with paintjob_chance = 1 paints it")
 		meshes_are(g:get_mesh_textures(0), gun_paint, "and it is drawn with mw_pj_gun")
 		paint_done()
 	end)
@@ -2506,14 +2513,14 @@ end
 local MNT_SET = "mw_mnt_test_set"
 
 local function memo_of(set, mount, part)
-	for _, e in ipairs(part_placement_memory()) do
+	for _, e in ipairs(mw_parts_memory.list()) do
 		if e.mounts == set and e.mount == mount and e.part == part then return e end
 	end
 end
 
 local function forget_test_placements()
-	for _, e in ipairs(part_placement_memory()) do
-		if string.sub(e.mounts, 1, 11) == "mw_mnt_test" then forget_part_placement(e.mounts, e.mount, e.part) end
+	for _, e in ipairs(mw_parts_memory.list()) do
+		if string.sub(e.mounts, 1, 11) == "mw_mnt_test" then mw_parts_memory.forget(e.mounts, e.mount, e.part) end
 	end
 end
 
@@ -2578,15 +2585,15 @@ function mounts()
 		check(ms.top and ms.top.bone == "wpn_scope" and math.abs(ms.top.length - 0.2) < 0.0001 and ms.top.accepts == "mw_rail" and ms.top.hides == "magazin"
 			and ms.top.set == MNT_SET, "get_part_mounts lists the rail: bone, length, accepts, hides, set")
 		check(ms.well and ms.well.bone == "" and ms.side, "and the mount with no place, and the side mount")
-		local f = w:find_mount_for("mw_pt_mnt_scope")
-		check(f.found and f.parent == 0 and f.mount == "top", "find_mount_for puts a sight on the rail: " .. tostring(f.mount))
-		check(w:find_mount_for("mw_pt_mnt_mag").mount == "well", "and a magazine in the well")
-		check(not w:find_mount_for("bandage").found, "nothing takes a part without a matching mount_type")
-		local fl = w:find_mounts_for("mw_pt_mnt_scope")
+		local f = mw_parts_rules.find_mount_for(w, "mw_pt_mnt_scope")
+		check(f.found and f.parent == 0 and f.mount == "top", "mw_parts_rules.find_mount_for puts a sight on the rail: " .. tostring(f.mount))
+		check(mw_parts_rules.find_mount_for(w, "mw_pt_mnt_mag").mount == "well", "and a magazine in the well")
+		check(not mw_parts_rules.find_mount_for(w, "bandage").found, "nothing takes a part without a matching mount_type")
+		local fl = mw_parts_rules.free_mounts(w, "mw_pt_mnt_scope")
 		check(#fl == 1 and fl[1].mount == "top" and fl[1].parent == 0 and fl[1].label == "Top rail" and fl[1].owner == "",
-			"find_mounts_for lists every free mount, with its _name label: " .. tostring(#fl) .. " " .. tostring(fl[1] and fl[1].label))
+			"mw_parts_rules.free_mounts lists every free mount, with its _name label: " .. tostring(#fl) .. " " .. tostring(fl[1] and fl[1].label))
 		check(ms.top.label == "Top rail" and ms.side.label == "", "get_part_mounts gives the label too, empty without _name")
-		check(#w:find_mounts_for("bandage") == 0, "and nothing for a part no mount takes")
+		check(#mw_parts_rules.free_mounts(w, "bandage") == 0, "and nothing for a part no mount takes")
 
 		-- A part lands on its mount with no script and no placement props
 		local s = w:fit_part("mw_pt_mnt_scope", 0, "top")
@@ -2595,18 +2602,22 @@ function mounts()
 		check(t[s] and vec_is(t[s].pos, 0, 0.05, 0.1), "in the middle of the 0.2 m rail: " .. vtxt(t[s] and t[s].pos))
 		check(w:get_part_prop(s, "bone") == nil, "nothing is written into its props")
 		check(t[s] and t[s].hides == "magazin", "the mount's hides apply: " .. tostring(t[s] and t[s].hides))
-		check(not w:find_mount_for("mw_pt_mnt_scope2").found, "the rail is taken now")
+		check(not mw_parts_rules.find_mount_for(w, "mw_pt_mnt_scope2").found, "the rail is taken now")
 
 		-- Blocks (under_blocks = top): the mount under the gun collides with the rail, both ways
 		local bm = {}
-		for _, m in ipairs(w:get_part_mounts(0)) do bm[m.name] = m end
+		for _, m in ipairs(mw_parts_rules.mounts_with_state(w, 0)) do bm[m.name] = m end
 		check(bm.under and bm.under.blocks == "top" and bm.top.blocks == "under", "a _blocks line works both ways: "
 			.. tostring(bm.under and bm.under.blocks) .. " / " .. tostring(bm.top and bm.top.blocks))
 		check(bm.under and bm.under.blocked_by == s and bm.top.blocked_by == 0, "the mount under is blocked by the sight on the rail")
-		check(not w:find_mount_for("mw_pt_mnt_under").found and #w:find_mounts_for("mw_pt_mnt_under") == 0,
-			"find_mount_for and find_mounts_for pass a blocked mount over")
-		check(#w:find_mounts_for("mw_pt_mnt_scope2") == 0, "a taken mount isn't listed")
-		check(w:fit_part("mw_pt_mnt_under", 0, "under") == 0, "and fit_part refuses it")
+		check(not mw_parts_rules.find_mount_for(w, "mw_pt_mnt_under").found and #mw_parts_rules.free_mounts(w, "mw_pt_mnt_under") == 0,
+			"find_mount_for and free_mounts pass a blocked mount over")
+		check(#mw_parts_rules.free_mounts(w, "mw_pt_mnt_scope2") == 0, "a taken mount isn't listed")
+		check(not mw_parts_rules.can_fit(w, "mw_pt_mnt_under", 0, "under") and mw_parts_rules.fit(w, "mw_pt_mnt_under", 0, "under") == 0,
+			"and mw_parts_rules.can_fit / fit refuse it")
+		local raw = w:fit_part("mw_pt_mnt_under", 0, "under")
+		check(raw ~= 0, "the raw fit_part checks no rules (the scripts decide): it commits")
+		if raw ~= 0 then w:record_remove_part(raw) end
 
 		-- Sliding along the rail is an in-place move, clamped to the rail, and the player's memory follows
 		local b0, m0 = stats(w)
@@ -2659,7 +2670,7 @@ function mounts()
 		-- The other way: with the rail empty the mount under takes a part, and then the rail is blocked
 		local u = w:fit_part("mw_pt_mnt_under", 0, "under")
 		check(u ~= 0, "with the rail empty the mount under takes its part")
-		check(not w:find_mount_for("mw_pt_mnt_scope2").found and w:fit_part("mw_pt_mnt_scope2", 0, "top") == 0,
+		check(not mw_parts_rules.find_mount_for(w, "mw_pt_mnt_scope2").found and mw_parts_rules.fit(w, "mw_pt_mnt_scope2", 0, "top") == 0,
 			"and the rail is blocked by it")
 		if u ~= 0 then w:record_remove_part(u) end
 		if not MNT.item then fail_out() return finish("mounts") end
@@ -2674,12 +2685,12 @@ function mounts_check()
 	local e = memo_of(MNT_SET, "top", "mw_pt_mnt_scope")
 	check(e and e.rail_pos == "0.15", "the player's placement memory survived: " .. tostring(e and e.rail_pos))
 	forget_test_placements()
-	check(memo_of(MNT_SET, "top", "mw_pt_mnt_scope") == nil, "forget_part_placement forgets it")
+	check(memo_of(MNT_SET, "top", "mw_pt_mnt_scope") == nil, "mw_parts_memory.forget forgets it")
 	finish("mounts_check")
 end
 
 ---------------------------------------------------------------------------
--- tiers(): 11.2 loadout tiers. The rank to tier table, roll_parts(loadout, tier) on a fresh wpn_ak74 (each tier
+-- tiers(): 11.2 loadout tiers. The rank to tier table, mw_parts_loadout.roll(gun, loadout, tier) on a fresh wpn_ak74 (each tier
 -- gets its tier_max parts in slot order, the 50% cascade never skips a slot, taken mounts are passed over), slots
 -- checked against a gun's part_mounts, and the spawn roll into an online NPC (by its rank) and a stash. Everything
 -- it makes is released.
@@ -2696,7 +2707,7 @@ local function tiers_spawn()
 		if o and IsStalker(o) and o:alive() and oid ~= 0 then npc = o break end
 	end
 	if npc then
-		local tier = part_loadout_tier(npc:character_rank())
+		local tier = mw_parts_loadout.tier_of_rank(npc:character_rank())
 		local se = alife():create("mw_wpn_tier_test", npc:position(), npc:level_vertex_id(), npc:game_vertex_id(), npc:id())
 		made[#made + 1] = se.id
 		check(count_of(se) == tier, string.format("a gun spawned into %s (rank %d, tier %d) gets %d parts: %d",
@@ -2709,7 +2720,7 @@ local function tiers_spawn()
 		local p = db.actor:position()
 		local box = alife():create(box_sect, p, db.actor:level_vertex_id(), db.actor:game_vertex_id())
 		local se = alife():create("mw_wpn_tier_test", p, db.actor:level_vertex_id(), db.actor:game_vertex_id(), box.id)
-		check(count_of(se) == part_loadout_stash_tier(), "a gun spawned into a stash gets the stash tier's parts: " .. count_of(se))
+		check(count_of(se) == mw_parts_loadout.stash_tier(), "a gun spawned into a stash gets the stash tier's parts: " .. count_of(se))
 		alife_release_id(se.id)
 		alife_release_id(box.id)
 	end
@@ -2726,35 +2737,35 @@ function tiers()
 	local expect = { [0] = 0, [4000] = 0, [7000] = 1, [10000] = 1, [13000] = 2, [16000] = 2, [20000] = 3, [30000] = 3 }
 	local bad = {}
 	for rank, tier in pairs(expect) do
-		if part_loadout_tier(rank) ~= tier then bad[#bad + 1] = rank .. " -> " .. part_loadout_tier(rank) end
+		if mw_parts_loadout.tier_of_rank(rank) ~= tier then bad[#bad + 1] = rank .. " -> " .. mw_parts_loadout.tier_of_rank(rank) end
 	end
 	check(#bad == 0, "rank values map to tiers: novice/trainee 0 ... master/legend 3" .. (#bad > 0 and (": " .. table.concat(bad, ", ")) or ""))
-	check(part_loadout_stash_tier() == 2, "a stash is tier 2 by default: " .. part_loadout_stash_tier())
+	check(mw_parts_loadout.stash_tier() == 2, "a stash is tier 2 by default: " .. mw_parts_loadout.stash_tier())
 
 	spawn_online("wpn_ak74", "tiers", function(w)
 		local id = w:id()
 		local function at() return by_mount(w) end
 		for tier = 0, 3 do
 			remove_at(w, TIER_MOUNTS)
-			local n = w:roll_parts("mw_lo_tiered", tier)
+			local n = mw_parts_loadout.roll(w, "mw_lo_tiered", tier)
 			local m = at()
 			local ok = n == tier and (tier < 1 or m.mw_lo_s1) and (tier < 2 or m.mw_lo_s2) and (tier < 3 or m.mw_lo_s3 or m.mw_lo_s3b)
 			check(ok, string.format("tier %d gets %d parts, in slot order: %d", tier, tier, n))
 		end
 		remove_at(w, TIER_MOUNTS)
-		check(w:roll_parts("mw_lo_tiered") == 3, "no tier given: the last values (3 parts)")
+		check(mw_parts_loadout.roll(w, "mw_lo_tiered") == 3, "no tier given: the last values (3 parts)")
 
 		-- A taken mount is passed over without a roll: slot 2 fills instead
 		remove_at(w, TIER_MOUNTS)
 		w:record_add_part(0, "mw_lo_s1", "mw_pt_value")
-		local n = w:roll_parts("mw_lo_tiered", 1)
+		local n = mw_parts_loadout.roll(w, "mw_lo_tiered", 1)
 		check(n == 1 and at().mw_lo_s2, "with slot 1's mount taken, tier 1 fills slot 2: " .. n)
 
 		-- 50% per slot: the first miss ends the roll
 		local counts, broken = { [0] = 0, 0, 0, 0 }, 0
 		for i = 1, 80 do
 			remove_at(w, TIER_MOUNTS)
-			local k = w:roll_parts("mw_lo_tiered_half", 3)
+			local k = mw_parts_loadout.roll(w, "mw_lo_tiered_half", 3)
 			local m = at()
 			if (m.mw_lo_s2 and not m.mw_lo_s1) or ((m.mw_lo_s3 or m.mw_lo_s3b) and not m.mw_lo_s2) then broken = broken + 1 end
 			counts[k] = (counts[k] or 0) + 1
@@ -2767,7 +2778,7 @@ function tiers()
 
 		-- Slots against a gun's mounts
 		spawn_online("mw_wpn_mnt_test", "tiers_mnt", function(g)
-			local k = g:roll_parts("mw_lo_tier_mounts", 3)
+			local k = mw_parts_loadout.roll(g, "mw_lo_tier_mounts", 3)
 			local m = by_mount(g)
 			check(k == 1 and m.top and not m.side, "on a gun with part_mounts, slots it can't take are passed over: " .. k)
 			alife_release_id(g:id())
@@ -2779,7 +2790,8 @@ end
 ---------------------------------------------------------------------------
 -- drops(): 10.1 drag and drop and the detach menu. Dragging in the inventory can't be done from a script, so this
 -- calls what a drop calls: drop_mount_for and fit_dropped (the shipped mw_parts_ui.script calls them from
--- Anomaly's ActorMenu_on_item_drag_drop), the part drop callback (refuse, redirect, failing, no answer), then
+-- Anomaly's ActorMenu_on_item_drag_drop), the part drop callback (refuse, redirect, failing, no answer, none set,
+-- mw_parts_rules.drop_target replaced), then
 -- mw_parts_ui's menu functions on ui_inventory's class (names, nested parts, fixed parts, detach, detach all).
 -- A fresh mw_wpn_mnt_test and the part items it uses are made and released.
 ---------------------------------------------------------------------------
@@ -2787,7 +2799,7 @@ end
 local DROP = {}
 
 local function drops_clean()
-	set_part_drop_callback(nil)
+	mw_parts_rules.install() -- the shipped drop callback back
 	local gone = {}
 	db.actor:iterate_inventory(function(_, o)
 		local s = o:section()
@@ -2875,29 +2887,36 @@ function drops()
 			local it = {}
 			for k, id in pairs(ids) do it[k] = level.object_by_id(id) end
 
-			-- Where a drop goes: what find_mount_for says
+			-- Where a drop goes: the drop callback's answer (mw_parts_rules.drop_target: the first free mount that takes it)
 			local c = w:drop_mount_for(it.scope)
 			check(c.found and c.parent == 0 and c.mount == "top", "a sight dropped on the gun goes on the rail: " .. tostring(c.mount))
 			check(not w:drop_mount_for(it.bandage).found and w:fit_dropped(it.bandage) == 0 and level.object_by_id(ids.bandage),
 				"a bandage doesn't fit and stays in the backpack")
 			check(not w:drop_mount_for(w).found, "an item dropped on itself doesn't fit")
 
-			-- The callback: its arguments, refuse, redirect, fail, no answer
+			-- The callback: its arguments, refuse, redirect, fail, no answer, none set
 			local seen
-			set_part_drop_callback(function(t, i, ch) seen = { t:id(), i:id(), ch.found, ch.mount } return false end)
+			set_part_drop_callback(function(t, i) seen = { t:id(), i:id() } return false end)
 			check(not w:drop_mount_for(it.scope).found and w:fit_dropped(it.scope) == 0 and #plist(w) == 0, "the callback refuses: nothing is fitted")
-			check(seen and seen[1] == w:id() and seen[2] == ids.scope and seen[3] == true and seen[4] == "top", "it is given the gun, the item and the engine's choice")
+			check(seen and seen[1] == w:id() and seen[2] == ids.scope, "it is given the gun and the item")
 			set_part_drop_callback(function() return { mount = "side" } end)
 			c = w:drop_mount_for(it.scope)
-			check(c.found and c.parent == 0 and c.mount == "side", "it redirects to another mount: " .. tostring(c.mount))
-			set_part_drop_callback(function(t, i, ch) return { parent = 7, mount = "x" } end)
+			check(c.found and c.parent == 0 and c.mount == "side", "it sends it to another mount: " .. tostring(c.mount))
+			set_part_drop_callback(function(t, i) return { parent = 7, mount = "x" } end)
 			c = w:drop_mount_for(it.bandage)
-			check(c.found and c.parent == 7 and c.mount == "x", "it can place what the engine wouldn't")
+			check(c.found and c.parent == 7 and c.mount == "x", "it can place what the shipped rules wouldn't")
 			set_part_drop_callback(function() error("mw_ir drops: a failing callback, on purpose") end)
-			check(w:drop_mount_for(it.scope).mount == "top", "a failing callback keeps the engine's choice (an error line above is expected)")
+			check(not w:drop_mount_for(it.scope).found, "a failing callback fits nothing (an error line above is expected)")
 			set_part_drop_callback(function() end)
-			check(w:drop_mount_for(it.scope).mount == "top", "no answer keeps the engine's choice")
+			check(not w:drop_mount_for(it.scope).found, "no answer fits nothing")
 			set_part_drop_callback(nil)
+			check(not w:drop_mount_for(it.scope).found, "with no callback the engine fits nothing: where a part goes is the scripts' call")
+			mw_parts_rules.install()
+			check(w:drop_mount_for(it.scope).mount == "top", "mw_parts_rules.install() sets the shipped callback again")
+			local was = mw_parts_rules.drop_target
+			mw_parts_rules.drop_target = function() return { parent = 0, mount = "side" } end
+			check(w:drop_mount_for(it.scope).mount == "side", "replacing mw_parts_rules.drop_target changes where drops go")
+			mw_parts_rules.drop_target = was
 
 			-- Drops: the sight on the rail, the cap on the sight's own mount, the side part on the side
 			local s = w:fit_dropped(it.scope)

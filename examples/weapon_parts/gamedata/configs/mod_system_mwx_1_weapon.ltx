@@ -47,9 +47,10 @@ part_mounts             = mwx_ak74_mounts
 ; part_sight_line       = x, y           ; [engine] W8: the point (HUD model space) the HUD section's aim centres on.
 ;                                        ; With it, a sight with an aim bone sets the aim from where it sits (9.2).
 
-; [engine] Rolled once when the gun spawns into an NPC, a trader or a stash; never in the player's backpack, never
-; for a gun that already has parts. How many parts follows the NPC's rank (tiers, mod_system_mwx_3_loadouts.ltx):
-; the same gun section serves every rank. Several loadouts roll in turn. Console wpn_part_loadouts 0 turns rolling off.
+; [mw_parts_loadout.script] Rolled once when the gun spawns into an NPC, a trader or a stash; never in the player's
+; backpack, never for a gun that already has parts. How many parts follows the NPC's rank (tiers,
+; mod_system_mwx_3_loadouts.ltx): the same gun section serves every rank. Several loadouts roll in turn.
+; mw_parts_loadout.enabled = false turns rolling off.
 parts_loadout           = mwx_lo_ak74
 
 ; [engine] Ignored on purpose: paintjobs are the player's, so no config key paints a gun (WEAPON_ENGINE_PLAN.md

@@ -1,0 +1,273 @@
+--[[
+	mw_parts_rules.script (Modded Exes): what fits where on an item with parts, and when an NPC lights its gun.
+
+	The engine parses mount sets and draws parts; it decides none of this (WEAPON_BOUNDARY.md). fit_part is the raw
+	commit and checks nothing: call can_fit (or fit, below) first.
+
+	Mount data comes from the engine: part_mounts(owner_section) gives the rows of the set a gun or part section
+	names with part_mounts = <set> (name, bone, length, accepts, hides, blocks, label, set). A part section lists the
+	mount kinds it fits in mount_type.
+
+	The rules, in this file's functions:
+	  - a mount takes a part when one of the part's mount_type values is in the mount's accepts;
+	  - a mount holds one part;
+	  - a mount whose set says <mount>_blocks = other (either way round) takes nothing while `other` holds a part;
+	  - an owner (the item or a part) with no part_mounts takes anything on any mount name (scripts place it).
+
+	An `item` below is a game_object or a server object (cse_alife_inventory_item): both have get_parts().
+	`parent` is 0 for the item itself, else the id of the part the mount is on.
+
+	For mods: every function here can be replaced (mw_parts_rules.can_fit = function(...) ... end). The engine
+	callbacks this file sets call these functions by name, so a replacement takes effect everywhere: the drop in
+	the inventory window, mw_parts_ui's menus, loadout rolls and fit().
+	Engine callbacks set here (one each; setting your own replaces this file's, install() sets them again):
+	  set_part_drop_callback(function(target, item) return {parent =, mount =} or nil end)
+	  set_part_npc_light_rule(function(npc, gun) return light, laser end)
+--]]
+
+-- Text helpers ------------------------------------------------------------------------------------------------
+
+local function split(s)
+	local out = {}
+	for v in string.gmatch(s or "", "[^,]+") do
+		v = string.match(v, "^%s*(.-)%s*$")
+		if v ~= "" then out[#out + 1] = v end
+	end
+	return out
+end
+
+local function set_of(list)
+	local t = {}
+	for _, v in ipairs(list) do t[v] = true end
+	return t
+end
+
+-- Items -------------------------------------------------------------------------------------------------------
+
+-- A server object has the field id; a game_object has the method id()
+function is_server_object(item)
+	return type(item.id) == "number"
+end
+
+function section_of(item)
+	if is_server_object(item) then return item:section_name() end
+	return item:section()
+end
+
+function id_of(item)
+	if is_server_object(item) then return item.id end
+	return item:id()
+end
+
+-- The item's parts in record (id) order, and by id: list, by_id
+function parts_of(item)
+	local list, by_id = {}, {}
+	for _, p in pairs(item:get_parts() or {}) do
+		list[#list + 1] = p
+		by_id[p.id] = p
+	end
+	table.sort(list, function(a, b) return a.id < b.id end)
+	return list, by_id
+end
+
+-- Mount data --------------------------------------------------------------------------------------------------
+
+local mount_cache = {}
+
+-- The mount set an owner section names: {list = rows in the engine's order, by_name = {name = row}}, or nil.
+-- Rows gain accepts_set and blocks_list. Cached: configs don't change while the game runs.
+function mounts_of(owner_section)
+	if not owner_section or owner_section == "" then return nil end
+	local c = mount_cache[owner_section]
+	if c == nil then
+		local rows = part_mounts and part_mounts(owner_section) or {}
+		if #rows == 0 then
+			c = false
+		else
+			c = { list = {}, by_name = {} }
+			for _, m in ipairs(rows) do
+				m.accepts_set = set_of(split(m.accepts))
+				m.blocks_list = split(m.blocks)
+				c.list[#c.list + 1] = m
+				c.by_name[m.name] = m
+			end
+		end
+		mount_cache[owner_section] = c
+	end
+	return c or nil
+end
+
+-- The section whose mounts `parent` means: the item's for 0, else the part's. nil: no such part.
+function owner_section(item, parent, by_id)
+	if parent == 0 then return section_of(item) end
+	if not by_id then
+		local _
+		_, by_id = parts_of(item)
+	end
+	local p = by_id[parent]
+	return p and p.section or nil
+end
+
+-- The part section's mount_type values, as a list
+function mount_types(part_section)
+	return split(part_section and ini_sys:section_exist(part_section) and ini_sys:r_string_ex(part_section, "mount_type") or "")
+end
+
+-- The mount row takes the part: one of its mount_type values is in the mount's accepts
+function accepts(m, part_section)
+	for _, t in ipairs(mount_types(part_section)) do
+		if m.accepts_set[t] then return true end
+	end
+	return false
+end
+
+-- The part on mount `mount` of parent; 0: free
+function used_by(parts, parent, mount)
+	for _, p in ipairs(parts) do
+		if p.parent == parent and p.mount == mount then return p.id end
+	end
+	return 0
+end
+
+-- The part that keeps mount (of parent) from taking a part: one on a mount its _blocks names. 0: none.
+-- ignore: a part id not counted. parts, by_id: from parts_of (read when missing).
+function blocker(item, parent, mount, ignore, parts, by_id)
+	if not (mount and mount ~= "") then return 0 end
+	if not parts then parts, by_id = parts_of(item) end
+	local set = mounts_of(owner_section(item, parent, by_id))
+	local m = set and set.by_name[mount]
+	if not (m and #m.blocks_list > 0) then return 0 end
+	local blocks = set_of(m.blocks_list)
+	for _, p in ipairs(parts) do
+		if p.parent == parent and p.id ~= ignore and p.mount ~= "" and blocks[p.mount] then return p.id end
+	end
+	return 0
+end
+
+-- The rules -------------------------------------------------------------------------------------------------
+
+-- The owner's mount set lets the part go on mount (it exists there and takes it); an owner without part_mounts
+-- takes anything. Whether the mount is free is not asked here: see can_fit.
+function mount_ok(item, parent, mount, part_section, by_id)
+	local owner = owner_section(item, parent, by_id)
+	if not owner then return false, "no part " .. tostring(parent) end
+	local set = mounts_of(owner)
+	if not set then return true end
+	local m = set.by_name[mount]
+	if not m then return false, string.format("[%s] has no mount %s", owner, tostring(mount)) end
+	if not accepts(m, part_section) then
+		return false, string.format("mount %s of [%s] doesn't take [%s]", mount, owner, tostring(part_section))
+	end
+	return true
+end
+
+-- Can part_section go on mount `mount` of parent? ok, reason (when not)
+function can_fit(item, part_section, parent, mount)
+	if not (part_section and ini_sys:section_exist(part_section)) then
+		return false, "no section [" .. tostring(part_section) .. "]"
+	end
+	local parts, by_id = parts_of(item)
+	local ok, why = mount_ok(item, parent, mount, part_section, by_id)
+	if not ok then return false, why end
+	local used = used_by(parts, parent, mount)
+	if used ~= 0 then return false, string.format("mount %s holds part %d", mount, used) end
+	local by = blocker(item, parent, mount, nil, parts, by_id)
+	if by ~= 0 then
+		return false, string.format("mount %s is blocked by part %d [%s]", mount, by, by_id[by] and by_id[by].section or "?")
+	end
+	return true
+end
+
+-- Every free mount that takes part_section, in preference order: the item's own mounts (in the engine's order),
+-- then those on its parts (by part id). {{parent, mount, label, owner}, ...}; owner: the section of the part the
+-- mount is on, "" for the item's own. first_only: stop at the first.
+function free_mounts(item, part_section, first_only)
+	local out = {}
+	if not (item and part_section) then return out end
+	local parts, by_id = parts_of(item)
+	local owners = { { id = 0, section = section_of(item) } }
+	for _, p in ipairs(parts) do owners[#owners + 1] = { id = p.id, section = p.section } end
+	for _, o in ipairs(owners) do
+		local set = mounts_of(o.section)
+		for _, m in ipairs(set and set.list or {}) do
+			if used_by(parts, o.id, m.name) == 0 and accepts(m, part_section) and blocker(item, o.id, m.name, nil, parts, by_id) == 0 then
+				out[#out + 1] = { parent = o.id, mount = m.name, label = m.label or "", owner = o.id ~= 0 and o.section or "" }
+				if first_only then return out end
+			end
+		end
+	end
+	return out
+end
+
+-- The first free mount that takes part_section: {found = true, parent, mount} or {found = false}
+function find_mount_for(item, part_section)
+	local f = free_mounts(item, part_section, true)[1]
+	if not f then return { found = false } end
+	return { found = true, parent = f.parent, mount = f.mount }
+end
+
+-- The mounts of parent with what holds and blocks them: get_part_mounts rows plus used_by and blocked_by.
+-- Works on server objects too.
+function mounts_with_state(item, parent)
+	local out = {}
+	local parts, by_id = parts_of(item)
+	local set = mounts_of(owner_section(item, parent or 0, by_id))
+	for _, m in ipairs(set and set.list or {}) do
+		local row = {}
+		for k, v in pairs(m) do row[k] = v end
+		row.used_by = used_by(parts, parent or 0, m.name)
+		row.blocked_by = blocker(item, parent or 0, m.name, nil, parts, by_id)
+		out[#out + 1] = row
+	end
+	return out
+end
+
+-- Fits a part (an item, or a section for a fresh part) after can_fit agrees. The part id, or 0 and the reason.
+-- mount nil: the first free mount that takes it.
+function fit(item, part, parent, mount, props)
+	local sec = type(part) == "string" and part or section_of(part)
+	if mount == nil then
+		local f = find_mount_for(item, sec)
+		if not f.found then return 0, "no free mount takes [" .. tostring(sec) .. "]" end
+		parent, mount = f.parent, f.mount
+	end
+	local ok, why = can_fit(item, sec, parent or 0, mount)
+	if not ok then return 0, why end
+	local id
+	if props then id = item:fit_part(part, parent or 0, mount, props) else id = item:fit_part(part, parent or 0, mount) end
+	return id, id == 0 and "fit_part refused it (logged)" or nil
+end
+
+-- Where a part item dropped on target in the inventory goes: {parent, mount}, or nil to leave the drop alone
+function drop_target(target, item)
+	if not (target and item) or id_of(target) == id_of(item) then return nil end
+	local f = find_mount_for(target, section_of(item))
+	if f.found then return { parent = f.parent, mount = f.mount } end
+end
+
+-- NPC lights and lasers ---------------------------------------------------------------------------------------
+
+-- Asked once a second for each NPC's gun with a light or laser part: light, laser.
+-- Lights at night in combat; lasers never (the beam is a modelled rod that looks wrong from outside).
+function npc_light_rule(npc, gun)
+	local hour = level.get_time_hours()
+	local night = hour >= 21 or hour < 5
+	local combat = npc:best_enemy() ~= nil
+	return night and combat, false
+end
+
+-- Engine callbacks ------------------------------------------------------------------------------------------
+
+-- Sets this file's engine callbacks (again): after a test or a mod set its own, this restores the defaults
+function install()
+	if set_part_drop_callback then
+		set_part_drop_callback(function(target, item) return drop_target(target, item) end)
+	end
+	if set_part_npc_light_rule then
+		set_part_npc_light_rule(function(npc, gun) return npc_light_rule(npc, gun) end)
+	end
+end
+
+function on_game_start()
+	install()
+end

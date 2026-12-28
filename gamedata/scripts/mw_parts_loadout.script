@@ -1,0 +1,317 @@
+--[[
+	mw_parts_loadout.script (Modded Exes): rolling the parts of a newly spawned item (W11, 11.2).
+
+	An item section names its loadouts with parts_loadout = <loadout>, <loadout>, ... When such an item is created
+	inside an NPC or a box with no parts yet, the engine calls this file (set_part_loadout_callback) and the
+	loadouts roll: an NPC's gun by the NPC's rank, a stash's by the stash tier. Items created in the actor's
+	backpack, and loose items, never roll.
+
+	A loadout section:
+	  chance    = 0.6           ; the loadout rolls at all with this chance (default 1)
+	  condition = 0.5, 1.0      ; condition range of the rolled parts (default 1)
+	  mount_<mount> = part_a:3, part_b:1, none:2   ; one pick per mount, by weight (default 1); none = empty
+	  paintjob  = pj_a:1, pj_b:1  ; optional, picked like a mount, for the item the loadout rolls into
+	  paintjob_chance = 0.05      ; how often it paints (default 0: paintjobs are the player's, NPC guns stay plain)
+	A mount that already holds a part (or is blocked, mw_parts_rules) is left alone. A rolled part whose section has
+	parts_loadout rolls its own children the same way (three levels deep at most).
+
+	Tiers, for NPC gear by rank:
+	  tier_max    = 0, 1, 2, 3          ; most parts the loadout adds itself, per tier (the last value repeats)
+	  tier_chance = 0, 0.5, 0.6, 0.7    ; chance of each slot, per tier
+	  slot_1      = top/sight_a:3, top/sight_b:1   ; mount/part:weight, rolled in order; the first miss ends them
+	  slot_2      = grip/grip_a
+	A slot whose mounts are taken or don't take the part is passed over without a roll. mount_ lines roll after the
+	slots, within the same cap. tier: 0 (novice) to 3 (master); nil or -1 = unknown, which uses the last values.
+
+	[part_loadout_tiers] maps rank names (game_relations rating) to tiers; stash = and unknown = set those tiers
+	(defaults 2 and 1). A rank with no line: two ranks per tier in Anomaly's order.
+
+	Rolled parts are raw record adds: no placement of their own, and the player's placement memory isn't asked.
+
+	  mw_parts_loadout.enabled = false            nothing rolls at spawn
+	  mw_parts_loadout.roll(item, loadout, tier)  rolls one loadout on any item (game_object or server object);
+	                                              returns the number of parts added
+	  mw_parts_loadout.roll_item(item, tier)      every loadout in the item section's parts_loadout
+	  mw_parts_loadout.tier_of_rank(rank), .stash_tier()
+	  mw_parts_loadout.on_spawn(item, parent)     what the engine calls; replace it to change who rolls
+	  mw_parts_loadout.install()                  sets the engine callback again
+--]]
+
+enabled = true
+MAX_DEPTH = 3
+
+local NO_RANK = -2147483647
+
+-- Text helpers ------------------------------------------------------------------------------------------------
+
+local function trim(s)
+	return string.match(s or "", "^%s*(.-)%s*$")
+end
+
+local function items(list)
+	local out = {}
+	for v in string.gmatch(list or "", "[^,]+") do out[#out + 1] = trim(v) end
+	return out
+end
+
+-- Every line of an ini section, in the ini's order: {{key, value}, ...}
+local function lines_of(section)
+	local out = {}
+	if not ini_sys:section_exist(section) then return out end
+	for i = 0, ini_sys:line_count(section) - 1 do
+		local _, k, v = ini_sys:r_line(section, i, "", "")
+		out[#out + 1] = { k, v or "" }
+	end
+	return out
+end
+
+-- Tiers -------------------------------------------------------------------------------------------------------
+
+local tiers_cache
+
+local function tiers()
+	if tiers_cache then return tiers_cache end
+	local t = { ranks = {}, rating = {}, stash = 2, unknown = 1 }
+	-- Anomaly's ranks: game_relations rating = novice, 3499, trainee, 6499, ..., master, 26999, legend
+	local list = items(ini_sys:r_string_ex("game_relations", "rating"))
+	for i = 1, #list, 2 do
+		t.rating[#t.rating + 1] = { name = list[i], threshold = tonumber(list[i + 1]) or math.huge }
+	end
+	for _, kv in ipairs(lines_of("part_loadout_tiers")) do
+		local v = tonumber(kv[2]) or 0
+		if kv[1] == "stash" then t.stash = v
+		elseif kv[1] == "unknown" then t.unknown = v
+		else t.ranks[kv[1]] = v end
+	end
+	tiers_cache = t
+	return t
+end
+
+function tier_of_rank(rank)
+	local t = tiers()
+	if not rank or rank <= NO_RANK or #t.rating == 0 then return t.unknown end
+	local index = #t.rating
+	for i, r in ipairs(t.rating) do
+		if rank < r.threshold then
+			index = i
+			break
+		end
+	end
+	local v = t.ranks[t.rating[index].name]
+	if v then return v end
+	return math.floor((index - 1) / 2) -- no [part_loadout_tiers] line for it: Anomaly's eight ranks, two per tier
+end
+
+function stash_tier()
+	return tiers().stash
+end
+
+-- The value of a per-tier list ("0, 1, 2, 3") for tier; the last value repeats; tier nil or < 0: the last value
+local function tier_value(list, tier, def)
+	local v = items(list)
+	if #v == 0 then return def end
+	local i = (not tier or tier < 0 or tier >= #v) and #v or tier + 1
+	return tonumber(v[i]) or 0
+end
+
+-- Picking -----------------------------------------------------------------------------------------------------
+
+-- "a:3, b:1" or, for slots, "mount/part:3"; entries with a weight <= 0 are dropped. {{a, b, weight}, ...}
+local function parse_entries(list, slot)
+	local out = {}
+	for _, s in ipairs(items(list)) do
+		if s ~= "" then
+			local w = 1
+			local name, weight = string.match(s, "^(.-)%s*:%s*(.*)$")
+			if name then
+				s, w = trim(name), tonumber(weight) or 0
+			end
+			if w > 0 then
+				local e = { weight = w }
+				if slot then
+					local mount, part = string.match(s, "^(.-)/(.*)$")
+					if mount then
+						e.a, e.b = trim(mount), trim(part)
+					else
+						if s ~= "none" then printf("! [part loadout] slot option '%s' must be mount/part", s) end
+						e.a = "none"
+					end
+				else
+					e.a = s
+				end
+				out[#out + 1] = e
+			end
+		end
+	end
+	return out
+end
+
+local function pick_entry(entries)
+	local total = 0
+	for _, e in ipairs(entries) do total = total + e.weight end
+	if #entries == 0 or total <= 0 then return nil end
+	local r = math.random() * total
+	for _, e in ipairs(entries) do
+		if r < e.weight then return e end
+		r = r - e.weight
+	end
+	return entries[#entries]
+end
+
+-- One entry of "a:3, b:1, none:2" by weight; nil for none or a bad list
+local function pick(list)
+	local e = pick_entry(parse_entries(list, false))
+	return e and e.a ~= "none" and e.a or nil
+end
+
+-- Rolling -----------------------------------------------------------------------------------------------------
+
+local rules = mw_parts_rules
+
+-- Held by a part, or blocked by one on a mount that collides with it
+local function mount_taken(item, parent, mount)
+	local parts, by_id = rules.parts_of(item)
+	return rules.used_by(parts, parent, mount) ~= 0 or rules.blocker(item, parent, mount, nil, parts, by_id) ~= 0
+end
+
+local function mount_ok(item, parent, mount, part)
+	local _, by_id = rules.parts_of(item)
+	return (rules.mount_ok(item, parent, mount, part, by_id))
+end
+
+local function paintjob_of(item, parent)
+	if parent == 0 then return item:get_paintjob() end
+	local _, by_id = rules.parts_of(item)
+	local p = by_id[parent]
+	return p and p.paintjob ~= "" and p.paintjob or nil
+end
+
+local add
+
+-- Rolls one loadout onto parent (0: the item itself). The number of parts added.
+function roll(item, loadout, tier, parent, depth)
+	parent, depth = parent or 0, depth or 0
+	if not (item and loadout and loadout ~= "") or depth > MAX_DEPTH then return 0 end
+	if not ini_sys:section_exist(loadout) then
+		printf("! [part loadout] no loadout section [%s]", loadout)
+		return 0
+	end
+	local chance = ini_sys:r_float_ex(loadout, "chance") or 1
+	if chance < 1 and math.random() >= chance then return 0 end
+	local c_lo, c_hi = 1, 1
+	local cond = items(ini_sys:r_string_ex(loadout, "condition"))
+	if #cond > 0 then
+		local a, b = tonumber(cond[1]) or 1, tonumber(cond[2] or cond[1]) or 1
+		c_lo = clamp(math.min(a, b), 0, 1)
+		c_hi = clamp(math.max(a, b), 0, 1)
+	end
+
+	-- Paintjobs belong to the player. A loadout paints what it rolls into only where content asks for it:
+	-- paintjob_chance defaults to 0, so NPC and trader guns keep their textures. Paint already there stays.
+	local pj_chance = ini_sys:r_float_ex(loadout, "paintjob_chance") or 0
+	local pj_list = ini_sys:r_string_ex(loadout, "paintjob")
+	if pj_chance > 0 and pj_list and math.random() < pj_chance then
+		local pj = pick(pj_list)
+		if pj and not ini_sys:section_exist(pj) then
+			printf("! [part loadout] [%s] paintjob: no paintjob section [%s]", loadout, pj)
+		elseif pj and not paintjob_of(item, parent) then
+			if parent == 0 then item:set_paintjob(pj) else item:set_part_paintjob(parent, pj) end
+		end
+	end
+
+	-- tier_max caps the parts this loadout adds itself (not what they roll inside them); tier_chance is the
+	-- chance of each slot, in order
+	local max_list = ini_sys:r_string_ex(loadout, "tier_max")
+	local cap = max_list and math.floor(tier_value(max_list, tier, 0) + 0.5) or math.huge
+	local slot_chance = tier_value(ini_sys:r_string_ex(loadout, "tier_chance"), tier, 1)
+	local own, added = 0, 0
+
+	-- Slots, in order. Each puts one part on one of its mounts. A slot whose mounts are all taken (or that the item
+	-- can't take) is passed over; otherwise it rolls tier_chance, and the first miss ends the slots, so a later slot
+	-- never fills without the ones before it.
+	for i = 1, 32 do
+		if own >= cap then break end
+		local line = ini_sys:r_string_ex(loadout, "slot_" .. i)
+		if not line then break end
+		local usable = {}
+		for _, e in ipairs(parse_entries(line, true)) do
+			if e.a == "none" or (not mount_taken(item, parent, e.a) and mount_ok(item, parent, e.a, e.b)) then
+				usable[#usable + 1] = e
+			end
+		end
+		if #usable > 0 then
+			if math.random() >= slot_chance then break end
+			local e = pick_entry(usable)
+			if not e or e.a == "none" then break end -- none counts as a miss
+			local n = add(item, loadout, parent, e.a, e.b, c_lo, c_hi, tier, depth)
+			if n > 0 then
+				added = added + n
+				own = own + 1
+			end
+		end
+	end
+
+	-- Mount lines: one pick per mount, in the ini's (name) order, within what the tier cap leaves
+	for _, kv in ipairs(lines_of(loadout)) do
+		if own >= cap then break end
+		local mount = string.match(kv[1], "^mount_(.+)$")
+		if mount and kv[2] ~= "" and not mount_taken(item, parent, mount) then
+			local part = pick(kv[2])
+			if part then
+				local n = add(item, loadout, parent, mount, part, c_lo, c_hi, tier, depth)
+				if n > 0 then
+					added = added + n
+					own = own + 1
+				end
+			end
+		end
+	end
+	return added
+end
+
+-- Adds one rolled part, then what its own parts_loadout rolls into it
+add = function(item, loadout, parent, mount, part, c_lo, c_hi, tier, depth)
+	if not ini_sys:section_exist(part) then
+		printf("! [part loadout] [%s] %s: no part section [%s]", loadout, mount, part)
+		return 0
+	end
+	local id = item:record_add_part(parent, mount, part)
+	if not id or id == 0 then return 0 end -- a cap of the record
+	if c_lo < 1 or c_hi < 1 then item:set_part_condition(id, c_lo + (c_hi - c_lo) * math.random()) end
+	local added = 1
+	for _, inner in ipairs(items(ini_sys:r_string_ex(part, "parts_loadout"))) do
+		if inner ~= "" then added = added + roll(item, inner, tier, id, depth + 1) end
+	end
+	return added
+end
+
+-- Every loadout in the item section's parts_loadout
+function roll_item(item, tier)
+	local added = 0
+	for _, l in ipairs(items(ini_sys:r_string_ex(rules.section_of(item), "parts_loadout"))) do
+		if l ~= "" then added = added + roll(item, l, tier, 0, 0) end
+	end
+	return added
+end
+
+-- Engine: item (a server object with parts_loadout and no parts) was created inside parent. An NPC's gun rolls
+-- by the NPC's rank, a stash's by the stash tier; anything else (the actor's backpack included) doesn't roll.
+function on_spawn(item, parent)
+	if not enabled or not (item and parent) or parent.id == AC_ID then return end
+	if IsInvbox(parent) then
+		roll_item(item, stash_tier())
+	elseif IsStalker(parent) and parent.rank then
+		roll_item(item, tier_of_rank(parent:rank()))
+	end
+end
+
+-- Sets this file's engine callback (again)
+function install()
+	if set_part_loadout_callback then
+		set_part_loadout_callback(function(item, parent) on_spawn(item, parent) end)
+	end
+end
+
+function on_game_start()
+	install()
+end

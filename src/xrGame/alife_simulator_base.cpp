@@ -25,8 +25,7 @@
 #include "level_graph.h"
 #include "inventory_upgrade_manager.h"
 #include "level.h"
-#include "part_loadout.h"
-#include "xrServer_Objects_ALife_Monsters.h"
+#include "instance_record_script.h"
 
 #pragma warning(push)
 #pragma warning(disable:4995)
@@ -151,22 +150,14 @@ CSE_Abstract* CALifeSimulatorBase::spawn_item(LPCSTR section, const Fvector& pos
 	dynamic_object->spawn_supplies();
 	dynamic_object->on_spawn();
 
-	// Parts loadout (WEAPON_ENGINE_PLAN.md 11): an item spawned straight into an NPC, a trader or a stash rolls
-	// its parts_loadout once. The actor's items, loose items and items with a record already are left alone.
-	if (g_wpn_part_loadouts && parent_id != ALife::_OBJECT_ID(-1) && pSettings->line_exist(section, "parts_loadout"))
+	// W11 parts loadout: a freshly created item with parts_loadout, inside another object, with an empty record.
+	// This is the one place that knows the item is new; whether it rolls (NPC, trader, stash, not the actor) and
+	// what is the loadout callback's call (mw_parts_loadout.script).
+	if (parent_id != ALife::_OBJECT_ID(-1) && instance_record_script::has_part_loadout() && pSettings->line_exist(section, "parts_loadout"))
 		if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(abstract))
 			if (inv->m_instance.empty())
-			{
-				CSE_ALifeDynamicObject* parent = objects().object(parent_id, true);
-				if (parent && !smart_cast<CSE_ALifeCreatureActor*>(parent))
-				{
-					// 11.2: an NPC's rank decides how many parts its gun gets; a stash has its own tier
-					if (CSE_ALifeHumanAbstract* human = smart_cast<CSE_ALifeHumanAbstract*>(parent))
-						part_loadout::roll_item(inv->m_instance, section, part_loadout::tier_of_rank(static_cast<CSE_ALifeTraderAbstract*>(human)->m_rank));
-					else if (smart_cast<CSE_ALifeInventoryBox*>(parent))
-						part_loadout::roll_item(inv->m_instance, section, part_loadout::stash_tier());
-				}
-			}
+				if (CSE_ALifeDynamicObject* parent = objects().object(parent_id, true))
+					instance_record_script::run_part_loadout(dynamic_object, parent);
 
 	//	Msg							("LSS : SPAWN : [%s],[%s], level %s",*dynamic_object->s_name,dynamic_object->name_replace(),*ai().game_graph().header().level(ai().game_graph().vertex(dynamic_object->m_tGraphID)->level_id()).name());
 	return (dynamic_object);

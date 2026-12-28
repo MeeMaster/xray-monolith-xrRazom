@@ -8,13 +8,13 @@ Example configs for the engine-side weapon parts work (WEAPON_ENGINE_PLAN.md). C
 | `configs/mod_system_mwx_1_weapon.ltx` | The gun (`mwx_ak74`), NPC variants, its mount set (`part_mounts`: where parts land with no script), and `[stat_mod_limits]` lines to add. |
 | `configs/mod_system_mwx_2_paintjobs.ltx` | Paintjobs (one that works out of the box, one real-skin template, one part paintjob) and a paint kit item. |
 | `configs/mod_system_mwx_3_loadouts.ltx` | The rank tiers, a tiered NPC loadout (novice nothing; then a sight; a grip; a light, laser or launcher), a unique one, and nested ones (rail → device → battery), with paint chances. |
-| `scripts/mwx_place.script` | Optional: the calls a bench or fitting script uses (`find_mount_for`, sliding a part with `rail_pos`), and the `give()`, `fit()`, `slide()`, `use_kit()` and `roll()` demos. Placement itself needs no script. |
+| `scripts/mwx_place.script` | Optional: the calls a bench or fitting script uses (`mw_parts_rules.find_mount_for`, sliding a part with `rail_pos`), and the `give()`, `fit()`, `slide()`, `use_kit()` and `roll()` demos. Placement itself needs no script of your own. |
 | `configs/text/eng/st_mwx_example.xml` | Item names. |
 
 The files are numbered because `mod_system_*.ltx` files load in name order, and later files inherit from `mwx_part_base` in the first.
 
 **Needs:**
-- this engine build;
+- this engine build, with the exes' `gamedata\scripts` (`mw_parts_rules`, `mw_parts_memory`, `mw_parts_loadout`: what fits where, the player's placements and NPC loadouts are scripts, not engine code; see `WEAPON_BOUNDARY.md`);
 - Part_bench's `meshes\mw\wpn_ak74_n_one.ogf` and the `wpn\wpn_eft_ak74_*` textures, for the gun model and the working paintjob.
 
 **Placeholders:**

@@ -23,7 +23,7 @@ end
 
 -- Fits a part by section on the first free mount that takes it: the gun's mounts, then those on its parts
 local function fit_section(w, section)
-	local m = w:find_mount_for(section)
+	local m = mw_parts_rules.find_mount_for(w, section)
 	if not m.found then
 		printf("! mwx_place: no free mount on %s takes %s", w:section(), section)
 		return 0
@@ -61,7 +61,7 @@ function fit(section)
 	local w = gun()
 	local item = w and db.actor:object(section)
 	if not item then return printf("! mwx_place: no %s in your backpack", tostring(section)) end
-	local m = w:find_mount_for(section)
+	local m = mw_parts_rules.find_mount_for(w, section)
 	if not m.found then return printf("! mwx_place: no free mount on %s takes %s", w:section(), section) end
 	printf("mwx_place: %s on %s: part %d", section, m.mount, w:fit_part(item, m.parent, m.mount))
 end
@@ -102,7 +102,7 @@ end
 function roll(loadout, tier)
 	local w = gun()
 	if w then
-		local n = tier and w:roll_parts(loadout, tier) or w:roll_parts(loadout)
+		local n = mw_parts_loadout.roll(w, loadout, tier)
 		printf("mwx_place: %s added %d parts", loadout, n)
 	end
 end

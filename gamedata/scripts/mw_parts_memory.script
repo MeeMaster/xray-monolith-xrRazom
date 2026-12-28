@@ -1,0 +1,118 @@
+--[[
+	mw_parts_memory.script (Modded Exes): where the player last had each part on a mount (8.4).
+
+	When the player slides a part along its rail or nudges it (rail_pos, mount_adjust), or takes it off, the spot is
+	kept here, keyed by (mount set, mount, part section). A part fitted later with no placement of its own comes back
+	to that spot, on any gun that shares the mount set. Fitted parts keep their props in the gun's record, so a gun
+	looks the same to everyone; only fitting a part reads this table.
+
+	Whose memory: the actor's, for items the actor holds, items on the ground and items in boxes. Never for an NPC's
+	items: their guns use the defaults.
+
+	Saved with the game (save_state, key mw_part_placements). At most CAP entries, the oldest dropped first.
+
+	The engine asks and tells through two callbacks this file sets:
+	  set_part_default_placement_callback(function(info) return {rail_pos =, mount_adjust =} or nil end)
+	  set_part_placed_callback(function(info) end)     info.event = "moved" or "removed"
+	info: {event, item, item_section, owner, part, section, parent, parent_section, mount, mount_set, rail_pos,
+	mount_adjust}. Replace default_placement / part_placed here to change the policy.
+
+	  mw_parts_memory.enabled = false   neither remembers nor recalls
+	  mw_parts_memory.install()         sets the two callbacks again (after a test or a mod replaced them)
+	  mw_parts_memory.list()            the entries, oldest first: {{mounts, mount, part, rail_pos, mount_adjust}, ...}
+	  mw_parts_memory.find(mounts, mount, part), .remember(...), .forget(mounts, mount, part), .clear()
+--]]
+
+enabled = true
+CAP = 256
+
+local entries = {} -- oldest first: {mounts, mount, part, rail_pos, mount_adjust}
+
+local function index_of(mounts, mount, part)
+	for i, e in ipairs(entries) do
+		if e.mounts == mounts and e.mount == mount and e.part == part then return i end
+	end
+end
+
+function find(mounts, mount, part)
+	local i = index_of(mounts, mount, part)
+	return i and entries[i] or nil
+end
+
+function forget(mounts, mount, part)
+	local i = index_of(mounts, mount, part)
+	if not i then return false end
+	table.remove(entries, i)
+	return true
+end
+
+function clear()
+	entries = {}
+end
+
+-- Keeps the values, most recent last. Both empty: forgets the entry. true when something changed.
+function remember(mounts, mount, part, rail_pos, mount_adjust)
+	if not (mounts and mounts ~= "" and mount and mount ~= "" and part and part ~= "") then return false end
+	rail_pos, mount_adjust = rail_pos or "", mount_adjust or ""
+	if rail_pos == "" and mount_adjust == "" then return forget(mounts, mount, part) end
+	local i = index_of(mounts, mount, part)
+	if i == #entries and i and entries[i].rail_pos == rail_pos and entries[i].mount_adjust == mount_adjust then
+		return false
+	end
+	if i then table.remove(entries, i) end
+	entries[#entries + 1] = { mounts = mounts, mount = mount, part = part, rail_pos = rail_pos, mount_adjust = mount_adjust }
+	while #entries > CAP do table.remove(entries, 1) end
+	return true
+end
+
+function list()
+	local out = {}
+	for i, e in ipairs(entries) do
+		out[i] = { mounts = e.mounts, mount = e.mount, part = e.part, rail_pos = e.rail_pos, mount_adjust = e.mount_adjust }
+	end
+	return out
+end
+
+-- The player's memory applies to items held by owner: the actor, nobody (on the ground), a box; not an NPC
+function is_players(owner)
+	if owner == AC_ID or owner == nil or owner == 65535 then return true end
+	local se = alife_object(owner)
+	if not se then return true end
+	return not (IsStalker(se) or IsMonster(se))
+end
+
+-- Engine: a part was fitted with no placement of its own. Where the player last had it, or nil.
+function default_placement(info)
+	if not enabled or info.mount_set == "" or not is_players(info.owner) then return nil end
+	local e = find(info.mount_set, info.mount, info.section)
+	if not e then return nil end
+	return { rail_pos = e.rail_pos ~= "" and e.rail_pos or nil, mount_adjust = e.mount_adjust ~= "" and e.mount_adjust or nil }
+end
+
+-- Engine: a part moved on its mount ("moved") or came off ("removed"); info has its rail_pos and mount_adjust
+function part_placed(info)
+	if not enabled or info.mount_set == "" or not is_players(info.owner) then return end
+	remember(info.mount_set, info.mount, info.section, info.rail_pos, info.mount_adjust)
+end
+
+local function save_state(m_data)
+	m_data.mw_part_placements = entries
+end
+
+local function load_state(m_data)
+	entries = m_data.mw_part_placements or {}
+end
+
+-- Sets this file's engine callbacks (again)
+function install()
+	if set_part_default_placement_callback then
+		set_part_default_placement_callback(function(info) return default_placement(info) end)
+		set_part_placed_callback(function(info) part_placed(info) end)
+	end
+end
+
+function on_game_start()
+	install()
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

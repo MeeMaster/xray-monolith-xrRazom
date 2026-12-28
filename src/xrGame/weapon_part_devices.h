@@ -17,8 +17,8 @@ extern int g_wpn_part_power;
 // The devices of one gun: every part with the role light or laser, unless its prop script_light = 1 (a script
 // drives it through the 4c hooks). On and off are part props, saved with the part: light_on and laser_on, each
 // falling back to `on` (both; what older saves and toggle(KIND_ALL) write). A part with both roles switches them
-// separately. An NPC's gun follows a rule instead. A part with needs_power = true works while a battery part inside
-// it has charge, and drains it while either role is lit.
+// separately. An NPC's gun follows the script rule instead (set_part_npc_light_rule; off without one). A part with
+// needs_power = true works while a battery part inside it has charge, and drains it while either role is lit.
 class CWeaponPartDevices
 {
 public:
@@ -70,7 +70,7 @@ private:
 	SDevice* find(u16 id);
 	const SDevice* find(u16 id) const;
 	void release(CWeapon& w, SDevice& d);
-	bool owner_rule(CWeapon& w, bool laser); // an NPC's gun: the script rule, else night and combat
+	bool owner_rule(CWeapon& w, bool laser); // an NPC's gun: the script rule (set_part_npc_light_rule); none: off
 	u16 battery_of(const CSE_InstanceRecord& r, u16 id) const;
 
 	xr_vector<SDevice> m_devices;

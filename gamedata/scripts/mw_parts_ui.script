@@ -2,10 +2,10 @@
 	mw_parts_ui.script (Modded Exes): weapon parts in Anomaly's inventory (WEAPON_ENGINE_PLAN.md 10.1)
 
 	Drag and drop: a part item dropped from the backpack on one of your items (in the backpack or in a slot) opens a
-	menu of the free mounts that take it (the item's own first, then those on its parts; part_mounts, mount_type,
-	_blocks; 8.4), and goes on the one picked. With a single free mount it goes there at once (ask_single = true asks
-	anyway). The player's earlier placement on that mount comes back. Vanilla scopes, silencers and launchers on vanilla
-	guns still attach the vanilla way.
+	menu of the free mounts that take it (the item's own first, then those on its parts; mw_parts_rules decides what
+	fits), and goes on the one picked. With a single free mount it goes there at once (ask_single = true asks
+	anyway). The player's earlier placement on that mount comes back (mw_parts_memory). Vanilla scopes, silencers and
+	launchers on vanilla guns still attach the vanilla way.
 
 	Context menu:
 	  "Attach to <gun>" for a part in the backpack, one per gun in your weapon slots that has a free mount for it; it
@@ -18,12 +18,11 @@
 	("pic_top_1" -> "Pic top 1"); a mount on a part adds the part's name.
 
 	For mods:
-	  set_part_drop_callback(function(target, item, choice) ... end)   engine global, one callback
-	      choice is {found, parent, mount}; return false to refuse, {parent = id, mount = name} to redirect,
-	      nothing to keep the choice. This script asks it before offering a menu (drop and "Attach to"): false
-	      offers nothing; a redirect to a mount that isn't one of the free ones fits there with no menu.
-	  target:drop_mount_for(item)    where the item would go (the callback asked): {found, parent, mount}
-	  target:find_mounts_for(sec)    every free mount that takes a part section: {{parent, mount, label, owner}, ...}
+	  mw_parts_rules.drop_target(target, item)   where a dropped item goes: {parent, mount} or nil (nothing offered).
+	      The engine's drop callback (set_part_drop_callback) calls it, and this script asks it before offering a
+	      menu (drop and "Attach to"); a target that isn't one of the free mounts fits there with no menu.
+	  mw_parts_rules.free_mounts(target, sec)    every free mount that takes a part section: {{parent, mount, label, owner}, ...}
+	  target:drop_mount_for(item)    where the item would go (the drop callback asked): {found, parent, mount}
 	  target:fit_dropped(item)       fits it at drop_mount_for's choice: the part id, 0 when it doesn't fit
 	  mw_parts_ui.enabled = false    turns this script's drop and menu off (the engine calls stay)
 	  mw_parts_ui.ask_single = true  shows the mount menu for a single free mount too
@@ -89,7 +88,7 @@ local function detachable(obj)
 	return out
 end
 
--- What the menu calls a free mount (an entry of find_mounts_for)
+-- What the menu calls a free mount (an entry of mw_parts_rules.free_mounts)
 local function mount_label(e)
 	local s
 	if e.label and e.label ~= "" then
@@ -105,12 +104,12 @@ local function mount_label(e)
 end
 
 -- Where part (an item) can go on target, as the menu offers it. nil: nowhere (or the drop callback refused).
--- Else {direct = {parent, mount}} to fit with no menu, or {list = find_mounts_for entries}.
+-- Else {direct = {parent, mount}} to fit with no menu, or {list = free_mounts entries}.
 local function choices(target, part)
-	if not (target and part and target.find_mounts_for) or target:id() == part:id() then return end
+	if not (target and part and target.drop_mount_for) or target:id() == part:id() then return end
 	local choice = target:drop_mount_for(part) -- asks set_part_drop_callback
 	if not (choice and choice.found) then return end
-	local list = target:find_mounts_for(part:section())
+	local list = mw_parts_rules.free_mounts(target, part:section())
 	local listed = false
 	for _, e in ipairs(list) do
 		if e.parent == choice.parent and e.mount == choice.mount then listed = true end
@@ -134,7 +133,7 @@ local function fit_at(target_id, part_id, parent, mount)
 		if not (p and p:id() == AC_ID) then return false end
 	end
 	local ok = false
-	for _, e in ipairs(target:find_mounts_for(part:section())) do
+	for _, e in ipairs(mw_parts_rules.free_mounts(target, part:section())) do
 		if e.parent == parent and e.mount == mount then ok = true end
 	end
 	local choice = target:drop_mount_for(part)

@@ -123,11 +123,8 @@ namespace weapon_parts
 	const SMountSet* mount_set(LPCSTR owner_section);
 	// The set a part's mount is in: its parent part's section's, or item_section's for a part on the item itself
 	const SMountSet* owner_mount_set(const CSE_InstanceRecord& r, const SInstancePart& part, LPCSTR item_section);
-	// True when one of the part section's mount_type values is in the mount's accepts
-	bool mount_accepts(const SMount& m, LPCSTR part_section);
-	// The part that keeps mount (of the item, parent 0, or of part parent) from taking a part: one on a mount its
-	// _blocks names. 0: none. item_section: the item's, for parent 0. ignore: a part not counted.
-	u16 mount_blocker(const CSE_InstanceRecord& r, u16 parent, LPCSTR mount, LPCSTR item_section, u16 ignore = 0);
+	// accepts, blocks and label are data the engine parses and hands to scripts (part_mounts, get_part_mounts); it
+	// never enforces them. What fits where is mw_parts_rules.script's call (WEAPON_BOUNDARY.md).
 
 	// Mount-relative placement props (8.4): where a part sits on its mount. Each falls back to the part section's
 	// key of the same name, then a default. They are placement props: a change moves the part in place, and they don't
