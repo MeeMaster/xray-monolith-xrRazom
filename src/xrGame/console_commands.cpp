@@ -2852,9 +2852,9 @@ static CSE_ALifeInventoryItem* server_entity(PIItem item)
 
 static void dump_record(LPCSTR side, const CSE_InstanceRecord& r)
 {
-	Msg("- [instance record] %s: %u bytes, %u overrides, %u parts, next part id %u%s%s", side, r.byte_size(),
-		u32(r.overrides.size()), u32(r.parts.size()), u32(r.next_part_id), r.runtime.valid ? ", runtime state" : "",
-		r.is_opaque() ? ", from a newer build (read-only)" : "");
+	Msg("- [instance record] %s: %u bytes, %u overrides, %u modifiers, %u parts, next part id %u%s%s", side, r.byte_size(),
+		u32(r.overrides.size()), u32(r.modifiers.size()), u32(r.parts.size()), u32(r.next_part_id),
+		r.runtime.valid ? ", runtime state" : "", r.is_opaque() ? ", from a newer build (read-only)" : "");
 	for (const SInstanceProp& p : r.overrides)
 		Msg("-   override %s = %s", p.key.c_str(), p.value.c_str() ? p.value.c_str() : "");
 	for (const SInstancePart& p : r.parts)
@@ -2973,7 +2973,7 @@ static void rebuild_test_state(xr_string& out, const CWeapon* wpn)
 
 // reload_load_test [times]: runs Load again on the same config the given number of times (default 5) and checks
 // that nothing doubled, leaked or changed, and that the rounds, their types, the fire mode and launcher mode came
-// through. Works in launcher mode since 3b.
+// through. Works in launcher mode too.
 class CCC_ReloadLoadTest : public IConsole_Command
 {
 public:
@@ -3032,7 +3032,7 @@ public:
 	}
 };
 
-// rebuild_test: change 3b. Runs Load once from the weapon's current config section (set overrides first, e.g.
+// rebuild_test: Runs Load once from the weapon's current config section (set overrides first, e.g.
 // ammo_mag_size or ammo_class) and prints what was kept, what changed and what went to the inventory.
 class CCC_RebuildTest : public IConsole_Command
 {
@@ -3488,7 +3488,7 @@ void CCC_RegisterCommands()
     // min 3.0 = MIN_SUITABLE_ENEMY_DISTANCE; below that the cover evaluator gets degenerate inputs
     CMD4(CCC_Float, "ai_cover_pistol_max_dist",    &g_ai_cover_pistol_max_dist,    3.f,  50.f);
     CMD4(CCC_Float, "ai_cover_shotgun_max_dist",   &g_ai_cover_shotgun_max_dist,   3.f,  20.f);
-    // 0.0 = use engine default min (3m); max 80m covers any realistic sniper scenario
+    // 0.0 = use engine default min; max 80m covers any realistic sniper scenario
     CMD4(CCC_Float, "ai_cover_sniper_min_dist",    &g_ai_cover_sniper_min_dist,    0.f,  80.f);
     CMD4(CCC_Float, "ai_cover_default_max_dist",   &g_ai_cover_default_max_dist,   3.f,  50.f);
     // 0 = randomize every LookOut init; default 5000ms; max 12000ms (~12s is very cautious)

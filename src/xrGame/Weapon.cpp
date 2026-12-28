@@ -932,7 +932,7 @@ void CWeapon::Load(LPCSTR section)
 		{
 			if (!g_dedicated_server)
 			{
-				xr_delete(m_UIScope); // a second Load would leak the first one (3a)
+				xr_delete(m_UIScope); // a second Load would leak the first one
 				m_UIScope = xr_new<CUIWindow>();
 				if (!pWpnScopeXml)
 				{
@@ -1617,7 +1617,7 @@ void CWeapon::net_Import(NET_Packet& P)
 
 void CWeapon::save(NET_Packet& output_packet)
 {
-	instance_runtime_sync(); // 2d: the server copy must be current before the game is written
+	instance_runtime_sync(); // The server copy must be current before the game is written
 	inherited::save(output_packet);
 	save_data(iAmmoElapsed, output_packet);
 	save_data(m_cur_scope, output_packet);
@@ -1862,7 +1862,7 @@ void CWeapon::UpdateCL()
 	if (Device.dwTimeGlobal >= m_instance_sync_time)
 	{
 		m_instance_sync_time = Device.dwTimeGlobal + 500;
-		instance_runtime_sync(); // 2d
+		instance_runtime_sync();
 	}
 	//ïîäñâåòêà îò âûñòðåëà
 	UpdateLight();
@@ -2802,7 +2802,7 @@ void CWeapon::instance_runtime_sync()
 	set_instance_record(r);
 }
 
-// Change 3a/3b. Load overwrites iAmmoElapsed with the section's ammo_elapsed, resets the fire mode and rebuilds the
+// Load overwrites iAmmoElapsed with the section's ammo_elapsed, resets the fire mode and rebuilds the
 // ammo lists, and CObject::Load hides the object. Everything the gun had is taken by section name before Load and
 // put back after it, clamped to what the new config accepts.
 void CWeapon::RerunLoad(SWeaponRestoreReport* report)
@@ -2840,7 +2840,7 @@ void CWeapon::RerunLoad(SWeaponRestoreReport* report)
 		*report = r;
 }
 
-// 3c: weapons waiting for a ReloadConfig, by ID, so a weapon destroyed meanwhile is simply dropped
+// Weapons waiting for a ReloadConfig, by ID, so a weapon destroyed meanwhile is simply dropped
 static xr_vector<u16> g_weapon_reload_config_queue;
 
 void CWeapon::request_reload_config()
@@ -2883,6 +2883,7 @@ void weapon_reload_config_queue_update()
 			Msg("* [reload config] %s [%u] rebuilt from [%s]%s%s%s%s", w->cName().c_str(), w->ID(),
 				w->config_section().c_str(), r.unloaded.size() ? "; unloaded " : "", r.unloaded.c_str(),
 				r.addons_removed.size() ? "; removed " : "", r.addons_removed.c_str());
+			w->instance_rebuilt_notify();
 		}
 	}
 }

@@ -14,7 +14,10 @@
 #include "instance_section.h"
 #include "weapon_parts.h"
 #include "part_paint.h"
+#include "stat_mods.h"
 #include "ai_space.h"
+#include "script_engine.h"
+#include "script_game_object.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "inventory_item.h"
@@ -108,10 +111,10 @@ void CInventoryItem::Load(LPCSTR section)
 		cast_game_object()->SpatialComponent->spatial.type |= STYPE_VISIBLEFORAI;
 	}
 
-	// The base section stays the identity (trade, upgrades, scripts) when Load reads a generated one (5.3)
+	// The base section stays the identity (trade, upgrades, scripts) when Load reads a generated one
 	m_section_id = CInifile::is_dynamic_name(section) ? m_object->cNameSect() : shared_str(section);
 	// config_section() is valid from Load on. A Load from the base section (a rebuild after the overrides were
-	// cleared, 3a) must drop the old generated name.
+	// cleared) must drop the old generated name.
 	m_instance_section = CInifile::is_dynamic_name(section) ? shared_str(section) : shared_str();
 	m_instance_section_stale = false;
 	m_name = CStringTable().translate(pSettings->r_string(section, "inv_name"));
@@ -270,7 +273,7 @@ void CInventoryItem::UpdateCL()
 	{
 		Interpolate();
 	}
-	// 3c: state values reach the server copy at most every 0.5 s
+	// State values reach the server copy at most every 0.5 s
 	if (m_instance_unsent && Device.dwTimeGlobal >= m_instance_flush_time)
 		send_instance_record(false);
 	if (m_paint_dirty)
@@ -378,9 +381,11 @@ bool CInventoryItem::set_instance_record(const CSE_InstanceRecord& record, bool 
 		Msg("! [instance record] %s [%u] has a record from a newer build; it is read-only", object().cName().c_str(), object_id());
 		return false;
 	}
-	// 5b: the role parts' data (sight, muzzle, launcher) is a layer of the section, so other role data is another config
+	// 5b: the role parts' data (sight, muzzle, launcher) is a layer of the section, so other role data is another config.
+	// A registered source key counts as config even as a state value: its sections feed the generated section.
 	const bool config_changed = !m_instance.same_config(record) ||
-		weapon_parts::role_signature(m_instance) != weapon_parts::role_signature(record);
+		weapon_parts::role_signature(m_instance) != weapon_parts::role_signature(record) ||
+		!stat_mods::same_sources(object().cNameSect().c_str(), m_instance, record);
 	const bool parts_changed = !(m_instance.parts == record.parts);
 	const bool paint_changed = parts_changed || config_changed || m_instance.self_paintjob != record.self_paintjob;
 	m_instance = record;
@@ -402,17 +407,55 @@ bool CInventoryItem::set_instance_record(const CSE_InstanceRecord& record, bool 
 	}
 	if (config_changed)
 	{
-		// 2f/3c: rebuilt on the next config read, so several changes in one frame build it once
+		// Rebuilt on the next config read, so several changes in one frame build it once
 		m_instance_section_stale = true;
 		send_instance_record(false);
 		on_instance_config_changed();
 		return true;
 	}
 	if (defer_send)
-		m_instance_unsent = true; // 3c: a state value; UpdateCL, save or net_Destroy sends it
+		m_instance_unsent = true; // A state value; UpdateCL, save or net_Destroy sends it
 	else
 		send_instance_record(false);
 	return true;
+}
+
+void CInventoryItem::instance_rebuilt_notify()
+{
+	::luabind::functor<void> funct;
+	if (ai().script_engine().functor("_G.CInventoryItem_OnInstanceRebuild", funct))
+		funct(object().lua_game_object());
+}
+
+// Items waiting for instance_rebuild(), by ID, so an item destroyed meanwhile is simply dropped
+static xr_vector<u16> g_item_rebuild_queue;
+
+void CInventoryItem::queue_instance_rebuild()
+{
+	const u16 id = object_id();
+	if (std::find(g_item_rebuild_queue.begin(), g_item_rebuild_queue.end(), id) == g_item_rebuild_queue.end())
+		g_item_rebuild_queue.push_back(id);
+}
+
+void item_rebuild_queue_update()
+{
+	if (g_item_rebuild_queue.empty())
+		return;
+	if (!g_pGameLevel)
+	{
+		g_item_rebuild_queue.clear();
+		return;
+	}
+	// A rebuild can queue another item (a helmet moved off an outfit does not, but stay safe): take the list first
+	xr_vector<u16> ids;
+	ids.swap(g_item_rebuild_queue);
+	for (u16 id : ids)
+	{
+		CObject* O = Level().Objects.net_Find(id);
+		CInventoryItem* item = O && !O->getDestroy() ? smart_cast<CInventoryItem*>(O) : nullptr;
+		if (item)
+			item->instance_rebuild();
+	}
 }
 
 u32 CInventoryItem::s_instance_sends = 0;
@@ -421,7 +464,7 @@ u32 CInventoryItem::s_instance_builds = 0;
 void CInventoryItem::refresh_instance_section() const
 {
 	m_instance_section_stale = false;
-	m_instance_section = instance_section::build(object().cNameSect().c_str(), object_id(), m_instance, &m_upgrades); // 2f
+	m_instance_section = instance_section::build(object().cNameSect().c_str(), object_id(), m_instance, &m_upgrades);
 	++s_instance_builds;
 }
 
@@ -542,10 +585,10 @@ BOOL CInventoryItem::net_Spawn(CSE_Abstract* DC)
 
 void CInventoryItem::net_Destroy()
 {
-	// 3c: a pending state value goes to the server copy, which outlives this object (offline, level change)
+	// A pending state value goes to the server copy, which outlives this object (offline, level change)
 	flush_instance_record(true);
 
-	// 2f: the generated section lives as long as the online object
+	// The generated section lives as long as the online object
 	m_instance_section_stale = false;
 	if (m_instance_section.size())
 	{
@@ -564,7 +607,7 @@ void CInventoryItem::net_Destroy()
 
 void CInventoryItem::save(NET_Packet& packet)
 {
-	flush_instance_record(true); // 3c: the server copy must be current before the game is written
+	flush_instance_record(true); // The server copy must be current before the game is written
 	packet.w_u16(m_ItemCurrPlace.value);
 	packet.w_float(m_fCondition);
 	//--	save_data				(m_upgrades, packet);

@@ -168,6 +168,10 @@ namespace instance_record_script
 	u16 se_fit_part_section_props(CSE_ALifeInventoryItem* self, LPCSTR section, u16 parent, LPCSTR mount, const ::luabind::object& props);
 	::luabind::object se_take_off_part(lua_State* L, CSE_ALifeInventoryItem* self, u16 id);
 	::luabind::object se_take_off_part_opts(lua_State* L, CSE_ALifeInventoryItem* self, u16 id, const ::luabind::object& opts);
+
+	// Global table stat_mods (level_script.cpp): register_source_key(key), source_keys()
+	bool register_source_key(LPCSTR key);
+	::luabind::object source_keys(lua_State* L);
 }
 
 // 4a: global functions for the script resolver (WEAPON_ENGINE_PLAN.md 8.1): model_bones, bone_bind_transform

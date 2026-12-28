@@ -18,16 +18,16 @@ namespace instance_section
 		return shared_str(buf);
 	}
 
-	bool needed(const CSE_InstanceRecord& record, const xr_vector<shared_str>* upgrades)
+	bool needed(LPCSTR base, const CSE_InstanceRecord& record, const xr_vector<shared_str>* upgrades)
 	{
-		// A record from a newer build can't be read, so the item stays on its base section. State values (3c)
+		// A record from a newer build can't be read, so the item stays on its base section. State values
 		// never reach the section, so a record with only those needs none.
 		if (record.is_opaque())
 			return false;
 		if (record.has_config_overrides() || weapon_parts::role_signature(record).size())
 			return true;
 		stat_mods::Contributions mods;
-		stat_mods::collect(record, upgrades, mods);
+		stat_mods::collect(base, record, upgrades, mods);
 		return !mods.empty();
 	}
 
@@ -36,7 +36,7 @@ namespace instance_section
 		const shared_str sect = name(base, id);
 		stat_mods::Contributions mods;
 		if (!record.is_opaque())
-			stat_mods::collect(record, upgrades, mods);
+			stat_mods::collect(base, record, upgrades, mods);
 		const shared_str roles = record.is_opaque() ? shared_str() : weapon_parts::role_signature(record);
 		if (record.is_opaque() || (!record.has_config_overrides() && mods.empty() && !roles.size()))
 		{
@@ -45,7 +45,8 @@ namespace instance_section
 		}
 
 		// Layers, later ones winning (5.2): the base section, then part role data (5b: sight, muzzle, launcher),
-		// then overrides, then stacked modifiers (3d), which start from the overridden value
+		// then overrides, then stacked modifiers (3d: upgrades, parts, source keys, scripts), which start from the
+		// overridden value
 		CInifile::DynamicItems items;
 		items.reserve(record.overrides.size() + mods.size());
 		weapon_parts::role_items(base, record, items);

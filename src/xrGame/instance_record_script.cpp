@@ -176,11 +176,12 @@ namespace
 		return m;
 	}
 
-	// Every contribution, upgrades and parts included: {{source, key, mode, value}, ...}
-	::luabind::object get_modifiers(lua_State* L, const CSE_InstanceRecord& r, const xr_vector<shared_str>& upgrades, LPCSTR key)
+	// Every contribution, upgrades, parts and source keys included: {{source, key, mode, value}, ...}
+	::luabind::object get_modifiers(lua_State* L, LPCSTR section, const CSE_InstanceRecord& r, const xr_vector<shared_str>& upgrades,
+	                               LPCSTR key)
 	{
 		stat_mods::Contributions all;
-		stat_mods::collect(r, &upgrades, all);
+		stat_mods::collect(section, r, &upgrades, all);
 		::luabind::object t = ::luabind::newtable(L);
 		int i = 1;
 		for (const stat_mods::SContribution& c : all)
@@ -538,7 +539,7 @@ namespace instance_record_script
 	::luabind::object go_get_modifiers_key(lua_State* L, CScriptGameObject* self, LPCSTR key)
 	{
 		CInventoryItem* item = game_item(self);
-		return item ? get_modifiers(L, item->instance_record(), item->get_upgrades(), key) : ::luabind::newtable(L);
+		return item ? get_modifiers(L, item->object().cNameSect().c_str(), item->instance_record(), item->get_upgrades(), key) : ::luabind::newtable(L);
 	}
 
 	::luabind::object go_get_modifiers(lua_State* L, CScriptGameObject* self)
@@ -2056,7 +2057,7 @@ namespace instance_record_script
 
 	::luabind::object se_get_modifiers_key(lua_State* L, CSE_ALifeInventoryItem* self, LPCSTR key)
 	{
-		return self ? get_modifiers(L, server_view(self), server_upgrades(self), key) : ::luabind::newtable(L);
+		return self ? get_modifiers(L, self->base()->s_name.c_str(), server_view(self), server_upgrades(self), key) : ::luabind::newtable(L);
 	}
 
 	::luabind::object se_get_modifiers(lua_State* L, CSE_ALifeInventoryItem* self)
@@ -2078,6 +2079,44 @@ namespace
 		if (CInventoryItem* item = online_item(se))
 			return item->get_upgrades();
 		return se->m_upgrades;
+	}
+}
+
+namespace instance_record_script
+{
+	bool register_source_key(LPCSTR key)
+	{
+		const u32 before = u32(stat_mods::source_keys().size());
+		if (!stat_mods::register_source_key(key))
+			return false;
+		if (stat_mods::source_keys().size() == before || !g_pGameLevel)
+			return true;
+
+		// Registered late, with items already online: rebuild those that have the key, so their
+		// sections pick up its modifiers now instead of on their next spawn
+		const shared_str k = key;
+		u32 refreshed = 0;
+		for (u32 i = 0, n = Level().Objects.o_count(); i < n; ++i)
+		{
+			CInventoryItem* item = smart_cast<CInventoryItem*>(Level().Objects.o_get_by_iterator(i));
+			if (item && stat_mods::source_key_value(item->object().cNameSect().c_str(), item->instance_record(), k))
+			{
+				item->instance_config_refresh();
+				++refreshed;
+			}
+		}
+		if (refreshed)
+			Msg("* [stat mods] source key '%s' registered late; %u online items rebuild", key, refreshed);
+		return true;
+	}
+
+	::luabind::object source_keys(lua_State* L)
+	{
+		::luabind::object t = ::luabind::newtable(L);
+		int i = 1;
+		for (const shared_str& k : stat_mods::source_keys())
+			t[i++] = k.c_str();
+		return t;
 	}
 }
 

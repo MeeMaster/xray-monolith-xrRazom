@@ -115,7 +115,7 @@ void CLevel::g_sv_Spawn(CSE_Abstract* E)
 
 	// Client spawn
 	//	T.Start		();
-	CObject* O = Objects.Create(*E->s_name, load_section.size() ? load_section.c_str() : nullptr); // 2g: Load reads the generated section
+	CObject* O = Objects.Create(*E->s_name, load_section.size() ? load_section.c_str() : nullptr); // Load reads the generated section
 	// Msg				("--spawn--CREATE: %f ms",1000.f*T.GetAsync());
 
 	//	T.Start		();

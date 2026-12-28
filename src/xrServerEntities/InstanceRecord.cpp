@@ -780,6 +780,8 @@ bool CSE_InstanceRecord::self_test()
 	{
 		full.set_override("rpm", "650");
 		full.set_override("inv_name", "test gun");
+		full.set_override("battery", "0.75", true);
+		full.add_modifier("mod:test", "hit_power", 0.1f, SInstanceModifier::PCT);
 		const u16 sight = full.add_part(0, "scope", "mw_sight_pso1", 0.05f);
 		const u16 mount = full.add_part(0, "top", "mw_rail_mount");
 		const u16 child = full.add_part(mount, "top", "mw_laser_dbal", 0.02f);
@@ -829,7 +831,8 @@ bool CSE_InstanceRecord::self_test()
 		CSE_InstanceRecord b;
 		b.read(P);
 		check(b.is_opaque() && P.r_u32() == sentinel, "newer record is kept opaque and its frame consumed");
-		check(!b.set_override("rpm", "1") && !b.add_part(0, "scope", "x"), "newer record refuses edits");
+		check(!b.set_override("rpm", "1") && !b.add_part(0, "scope", "x") &&
+			!b.add_modifier("mod:x", "rpm", 1.f, SInstanceModifier::FLAT), "newer record refuses edits");
 		NET_Packet Q;
 		Q.write_start();
 		b.write(Q);

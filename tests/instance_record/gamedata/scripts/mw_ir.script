@@ -1,6 +1,6 @@
 -- Tests for phase 2 (WEAPON_ENGINE_PLAN.md 4 and 5): the instance record, its script API (2h)
 -- and its survival across save/load, NPCs, going offline and level changes (2i).
--- Vanilla Anomaly + this engine build. Copy this file into gamedata\scripts (install.ps1 does it).
+-- Vanilla Anomaly + this engine build. Copy tests\instance_record\gamedata into the game.
 --
 --   run_string mw_ir.api()          on the gun in your hands: checks every script function on
 --                                   both the game object and the server object, then removes
@@ -17,10 +17,12 @@
 --   run_string mw_ir.compare("a", "b")  reports any record that changed
 --   run_string mw_ir.cleanup()      clears the marked gun's overrides, parts and modifier
 --
--- Stacked modifiers (3d, WEAPON_ENGINE_PLAN.md 6.3). Needs configs\misc\stat_mods.ltx and
--- configs\mod_system_mw_stat_mods_test.ltx from this folder (install.ps1 copies them).
+-- Stacked modifiers. Needs configs\misc\stat_mods.ltx and
+-- configs\mod_system_mw_stat_mods_test.ltx from this folder.
 --   run_string mw_ir.mods()           on the gun in your hands: script and part modifiers, the formula, list
 --                                     keys, clamps, the pct floor, missing keys; removes what it added
+--   run_string mw_ir.sources()        on the gun in your hands: a script-registered source key (one section,
+--                                     a list, missing sections, clearing); removes what it added
 --   run_string mw_ir.mods_spawn()     puts two wpn_ak74 into your backpack for mods_upgrades()
 --   run_string mw_ir.mods_upgrades()  installs two test upgrades on them in opposite orders and checks
 --                                     both give base rpm x 1.05; run it again after a save/load
@@ -396,6 +398,8 @@ function verify()
 		check(near(ini_sys:r_float_ex(inst, "rpm"), RPM_FINAL),
 			"generated section reads rpm = " .. RPM_FINAL .. " (override 120, modifier +25%): " .. tostring(ini_sys:r_string_ex(inst, "rpm")))
 		check(ini_sys:r_float_ex(se:section_name(), "rpm") ~= RPM_FINAL, "base section keeps its own rpm")
+		check(ini_sys:r_string_ex(inst, MARK) == OVR[MARK] and not ini_sys:line_exist(se:section_name(), MARK),
+			"a new key is in the generated section only: " .. MARK .. " = " .. tostring(ini_sys:r_string_ex(inst, MARK)))
 		local e = obj:explain_stat("rpm")
 		check(e.base == "120" and near(tonumber(e.final) or 0, RPM_FINAL) and e.modified,
 			"explain_stat: base " .. tostring(e.base) .. ", final " .. tostring(e.final))
@@ -747,6 +751,72 @@ end
 function mods_outfit_clear()
 	local o = db.actor:item_in_slot(7)
 	say(o and string.format("removed %d", o:remove_modifier("mw_ir:outfit")) or "no outfit")
+end
+
+---------------------------------------------------------------------------
+-- sources(): a script-registered source key (stat_mods.register_source_key) on the gun in your hands
+---------------------------------------------------------------------------
+
+local SRC_KEY = "mw_ir_parts"
+
+function sources()
+	local w = gun()
+	if not w then return end
+	begin()
+	local function sect_val(key)
+		local s = w:instance_section()
+		return ini_sys:line_exist(s, key) and ini_sys:r_string_ex(s, key) or nil
+	end
+	local function from_key(key)
+		return sources_of(w:get_modifiers(key), SRC_KEY .. ":")
+	end
+
+	check(stat_mods.register_source_key(SRC_KEY), "register_source_key(\"" .. SRC_KEY .. "\")")
+	check(stat_mods.register_source_key(SRC_KEY), "registering it again is harmless")
+	check(not stat_mods.register_source_key("bad key") and not stat_mods.register_source_key(""), "an unusable name is refused")
+	local listed = false
+	for _, k in ipairs(stat_mods.source_keys()) do listed = listed or k == SRC_KEY end
+	check(listed, "source_keys() lists it")
+
+	w:clear_override(SRC_KEY)
+	local e0 = w:explain_stat("rpm")
+	local base = tonumber(e0.base)
+	if not check(base ~= nil, "numeric base rpm: " .. tostring(e0.base)) then return finish("sources") end
+	local function expect(flat, pct)
+		local v = (base + e0.flat + flat) * (1 + math.max(e0.pct + pct, -0.9))
+		return math.min(math.max(v, RPM_MIN), RPM_MAX)
+	end
+
+	-- One section, as a state value: it still rebuilds the section
+	w:instance_section()
+	local c0 = w:record_counters()
+	check(w:set_override(SRC_KEY, "mw_ir_src_grip", false), "set " .. SRC_KEY .. " = mw_ir_src_grip as a state value")
+	check(#from_key("rpm") == 1 and from_key("rpm")[1].source == SRC_KEY .. ":mw_ir_src_grip", "the section contributes as " .. SRC_KEY .. ":mw_ir_src_grip")
+	check(approx(tonumber(sect_val("rpm")), expect(0, 0.1)), "grip rpm +10%: " .. tostring(sect_val("rpm")))
+	check(w:record_counters().builds == c0.builds + 1, "the state value rebuilt the section once")
+	check(not ini_sys:line_exist(w:instance_section(), SRC_KEY), "the key itself stays out of the section")
+
+	-- A list
+	check(w:set_override(SRC_KEY, "mw_ir_src_grip, mw_ir_src_mag", false), "set a list of two sections")
+	check(#from_key("rpm") == 2, "both contribute")
+	check(approx(tonumber(sect_val("rpm")), expect(10, 0.1)), "(base + 10) x 1.1 = " .. tostring(sect_val("rpm")))
+	local e = w:explain_stat("rpm")
+	check(#sources_of(e.sources, SRC_KEY .. ":") == 2, "explain_stat lists both")
+
+	-- Missing sections and sections without stat_mods add nothing
+	check(w:set_override(SRC_KEY, "mw_ir_src_grip, mw_ir_src_missing, mw_ir_src_plain", false), "a list with a missing and a plain section")
+	check(#from_key("rpm") == 1 and approx(tonumber(sect_val("rpm")), expect(0, 0.1)), "only the grip contributes: " .. tostring(sect_val("rpm")))
+
+	-- The server object sees the same
+	local se = alife_object(w:id())
+	if se then
+		check(#sources_of(se:get_modifiers("rpm"), SRC_KEY .. ":") == 1, "server object lists the contribution")
+	end
+
+	-- Clearing the key restores the value
+	check(w:clear_override(SRC_KEY), "clear " .. SRC_KEY)
+	check(#from_key("rpm") == 0 and approx(tonumber(sect_val("rpm") or e0.final), tonumber(e0.final)), "the value is back: " .. tostring(sect_val("rpm") or e0.final))
+	finish("sources")
 end
 
 ---------------------------------------------------------------------------
