@@ -26,6 +26,8 @@
 --   run_string mw_ir.mods_spawn()     puts two wpn_ak74 into your backpack for mods_upgrades()
 --   run_string mw_ir.mods_upgrades()  installs two test upgrades on them in opposite orders and checks
 --                                     both give base rpm x 1.05; run it again after a save/load
+--   run_string mw_ir.armor_live()     on your worn outfit: power_loss, a burn_protection modifier and
+--                                     artefact_count = 1 apply live, then clearing restores them
 --   run_string mw_ir.mods_outfit()    adds a modifier to your outfit's burn_protection; run it
 --                                     again after a save/load to check it survived
 -- prepare() also gives the marked gun a script modifier, rpm +25% over its rpm = 120 override, so
@@ -751,6 +753,116 @@ end
 function mods_outfit_clear()
 	local o = db.actor:item_in_slot(7)
 	say(o and string.format("removed %d", o:remove_modifier("mw_ir:outfit")) or "no outfit")
+end
+
+---------------------------------------------------------------------------
+-- armor_live(): config changes on the worn outfit apply without a respawn
+---------------------------------------------------------------------------
+
+local ARMOR_SRC = "mw_ir:armor"
+local HIT_BURN = 0 -- ALife::eHitTypeBurn
+
+-- Live values the outfit read in Load, before condition
+local function outfit_values(o)
+	local c = o:cast_CustomOutfit()
+	local cond = o:condition()
+	return {
+		power_loss = c.m_fPowerLoss,
+		burn_protection = cond > 0 and c:GetDefHitTypeProtection(HIT_BURN) / cond or nil,
+		belt_width = c:get_artefact_count(),
+	}
+end
+
+-- A live value moves by exactly what the generated section moved; upgrades on top stay
+local function expect_live(before, e0, e1)
+	return before - tonumber(e0.final) + tonumber(e1.final)
+end
+
+-- Waits for the item's on_item_instance_rebuild callback, then a moment more to catch a second rebuild,
+-- and calls fn(rebuild_count). After 5 s without one it fails the step and stops.
+local wait = nil
+local function on_rebuild(obj)
+	if wait and obj:id() == wait.id then
+		wait.count = wait.count + 1
+		if wait.count == 1 then
+			CreateTimeEvent("mw_ir", wait.step .. "_settle", 0.25, function()
+				local w = wait
+				wait = nil
+				w.fn(w.count)
+				return true
+			end)
+		end
+	end
+end
+
+local function wait_rebuild(id, step, fn)
+	wait = { id = id, step = step, fn = fn, count = 0 }
+	CreateTimeEvent("mw_ir", step .. "_timeout", 5, function()
+		if wait and wait.step == step and wait.count == 0 then
+			wait = nil
+			check(false, step .. ": the outfit rebuilt within 5 s")
+			UnregisterScriptCallback("on_item_instance_rebuild", on_rebuild)
+			finish("armor_live")
+		end
+		return true
+	end)
+end
+
+function armor_live()
+	begin()
+	local o = db.actor:item_in_slot(7)
+	if not check(o ~= nil and o:cast_CustomOutfit() ~= nil, "wearing an outfit") then return finish("armor_live") end
+	local id = o:id()
+	local v0 = outfit_values(o)
+	local e0 = { power_loss = o:explain_stat("power_loss"), burn_protection = o:explain_stat("burn_protection") }
+	local belt0 = db.actor:belt_count()
+	if not check(pcall(RegisterScriptCallback, "on_item_instance_rebuild", on_rebuild),
+		"on_item_instance_rebuild exists (gamedata\\scripts\\callbacks_gameobject.script from this repo)") then
+		return finish("armor_live")
+	end
+
+	-- One frame, three config changes: one rebuild
+	check(o:set_override("power_loss", "0.5"), "power_loss = 0.5")
+	check(o:add_modifier(ARMOR_SRC, "burn_protection", 0.5, "pct"), "burn_protection +50%")
+	check(o:set_override("artefact_count", "1"), "artefact_count = 1")
+	check(math.abs(o:cast_CustomOutfit().m_fPowerLoss - v0.power_loss) < 0.0001, "nothing changes in the same frame")
+
+	wait_rebuild(id, "armor_live_1", function(rebuilds)
+		check(rebuilds == 1, "three changes, " .. rebuilds .. " rebuild(s)")
+		local o = level.object_by_id(id)
+		if not check(o ~= nil, "the outfit is still online") then return finish("armor_live") end
+		local v1 = outfit_values(o)
+		local e1 = { power_loss = o:explain_stat("power_loss"), burn_protection = o:explain_stat("burn_protection") }
+		check(near(v1.power_loss, expect_live(v0.power_loss, e0.power_loss, e1.power_loss)),
+			string.format("power_loss %.3f -> %.3f live", v0.power_loss, v1.power_loss))
+		if v0.burn_protection then
+			check(near(v1.burn_protection, expect_live(v0.burn_protection, e0.burn_protection, e1.burn_protection)),
+				string.format("burn_protection %.3f -> %.3f live", v0.burn_protection, v1.burn_protection))
+		end
+		check(db.actor:belt_count() <= v1.belt_width,
+			string.format("belt %d -> %d artefacts, width %d", belt0, db.actor:belt_count(), v1.belt_width))
+		check(o:condition() > 0 or v0.burn_protection == nil, "condition kept")
+
+		-- Clearing everything gives the original values back
+		o:clear_override("power_loss")
+		o:clear_override("artefact_count")
+		o:remove_modifier(ARMOR_SRC)
+		wait_rebuild(id, "armor_live_2", function(rebuilds)
+			UnregisterScriptCallback("on_item_instance_rebuild", on_rebuild)
+			check(rebuilds == 1, "clearing three changes, " .. rebuilds .. " rebuild(s)")
+			local o = level.object_by_id(id)
+			if not o then return finish("armor_live") end
+			local v2 = outfit_values(o)
+			check(near(v2.power_loss, v0.power_loss), string.format("power_loss back to %.3f", v2.power_loss))
+			if v0.burn_protection then
+				check(near(v2.burn_protection, v0.burn_protection), string.format("burn_protection back to %.3f", v2.burn_protection))
+			end
+			check(v2.belt_width == v0.belt_width, "belt width back to " .. v2.belt_width)
+			check(o:instance_section() == o:section(), "no generated section left")
+			finish("armor_live")
+			say("armor_live: artefacts moved off the belt stay in the backpack")
+		end)
+	end)
 end
 
 ---------------------------------------------------------------------------
