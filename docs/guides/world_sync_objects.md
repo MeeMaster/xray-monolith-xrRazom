@@ -440,9 +440,10 @@ unguarded (`bind_light_furniture`) would crash in that frame. In a session `CGam
    `GE_DESTROY`, and a left-over object would be read as the adopted class. If the id is still not free
    (mid-destroy): **Wait**.
 4. Only then, when `spawns_online`: **Wait** while `xrr_client_slots_clear` is false, that is while
-   `net_Find(id)` resolves, `Level().PostponedSpawn(id)` holds the id, or any child of the CSE still has a
+   `net_Find(id)` resolves, `Level().SpawnQueued(id)` holds the id (anywhere in the antifreeze pipeline,
+   the prefetch thread's batch included, by map lookup), or any child of the CSE still has a
    live client object. Tested before the adopt, an orphan would keep this false for good. The test
-   cannot see a spawn the prefetch thread has swapped out, or one still in `game_events` (spawned in
+   cannot see a spawn still in `game_events` (spawned in
    the same dispatch drain), so it can answer clear while the squatter's `M_SPAWN` is still queued;
    `CLevel::ProcessSpawnEvents` then skips that packet in a peer world because its section is not the
    adopted CSE's (`stale spawn of […] skipped`) †. A same-section squatter's spawn is not skipped: it

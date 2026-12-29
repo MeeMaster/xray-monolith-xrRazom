@@ -572,6 +572,10 @@ As an RPC payload, `{ 0 }` ships an empty body. Build payloads with `XrrWriter` 
 (`end_session`'s `SESSION_RESET`, `net/xrr_net_manager.cpp`); keep `xr_vector<u8>{}` for a genuinely
 empty payload.
 
+**Engine fix: an `xr_*` container moves what it is given.** Until X47, `xalloc` (`_stl_extensions.h`)
+copied every element it built, moved or not, so `push_back(std::move(x))` left `x` intact. Now `x` is
+moved from, as with any standard container: don't read a source after moving it in.
+
 **xrRazom: `XrrReader::good()` is true on an empty buffer.** It is `ok && p <= end`
 (`core/xrr_buf.h`), so `rd.good() ? rd.r_u8() : 0` still reads. The read overruns, clears `ok` and
 returns 0. The field silently reads as 0, and `dispatch_one` logs
@@ -602,6 +606,17 @@ therefore a `std::thread*` that `stop_pump` joins and deletes (`net/xrr_transpor
 read and write bound is a `VERIFY`, which release builds strip. Without the guard, a stomped `B.count`
 would copy past the 16 KB buffer. Known defect: the writer that stomps a queued packet's `B.count` has
 not been identified. That log line is the hook if it recurs.
+
+**Engine fix: the client's message pool keeps a burst's packets.** `IPureClient::OnMessage`
+(`xrNetServer/NET_Client.cpp`) queues every server message in its own 16 KB `NET_Packet` from
+`INetQueue`'s pool, and `CLevel::ClientReceive` hands each back with `INetQueue::Release` after
+handling it. A `/single` game goes through this queue too. Upstream's `Release` deleted the packet
+instead of pooling it whenever the pool already held over 32 spares and no packet had been created for
+a minute. A burst served from the pool creates nothing, so a stash coming online freed its thousands of
+packets one by one (90–140 ms a stash on GAMMA), and the next burst allocated them again. `Release`
+now always pools; `INetQueue::Retreive` still trims the idle pool, one packet per call on an empty
+queue, which `ClientReceive`'s drain makes once a frame. A burst's packets therefore stay allocated
+for up to a minute or so after it (X46 in [upstream-divergence.md](upstream-divergence.md)). †
 
 **Vanilla: never drop every game event during a peer's teardown.** The level unload depends on the
 queued `GE_DESTROY` events. So a blanket skip in `NET_Queue_Event::insert` turns a soft crash into a

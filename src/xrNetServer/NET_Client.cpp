@@ -223,16 +223,13 @@ void INetQueue::Release()
 	//#endif
 	VERIFY(!ready.empty());
 	//---------------------------------------------
-	u32 tmp_time = GetTickCount() - 60000;
-	u32 size = unused.size();
+	// Always back to the pool. Deleting here once the pool held over 32 spares, while no packet had been
+	// created for a minute, freed a burst served from the pool one 16 KB packet at a time (a stash coming
+	// online: thousands), and the next burst allocated them again. Retreive trims the idle pool instead,
+	// one packet per call on an empty queue.
 	ready.front()->B.count = 0;
-	if ((LastTimeCreate < tmp_time) && (size > 32))
-	{
-		xr_delete(ready.front());
-	}
-	else
-		unused.push_back(ready.front());
-	//---------------------------------------------	
+	unused.push_back(ready.front());
+	//---------------------------------------------
 	ready.pop_front();
 	//cs.Leave		();
 }

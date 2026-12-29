@@ -433,6 +433,57 @@ prompt's key press, or `CGamePersistent::OnFrame` once no intro is pending), so 
 order. A load screen left registered across a reconnect is stopped by that `OnFrame` line in the
 new load's first frame, after `LoadBegin`, and the whole load then spawns under the antifreeze.
 
+**Engine feature: the antifreeze spawns on a per-frame budget.** The prefetch thread hands its whole
+batch back at once, and upstream's `CLevel::ProcessSpawnEvents` runs every `cl_Process_Spawn` in it in
+one frame, so a squad switching online (each member and its whole inventory) is one hitch. Here the
+budget is spent per family: the queue is sorted parentless first, and once `spawn_antifreeze_budget`
+microseconds are spent (checked only before a parentless spawn or an inventory box's item, at least one
+spawn a frame), the remaining parentless spawns, the items of inventory boxes and the children of parents
+not yet on the level wait for the next frame.
+A child whose parent is already on the level spawns now, whether the parent came online in this frame
+or long before (an item bought into the actor's inventory does not wait behind a squad's backlog). An
+object and its inventory therefore come online in the same frame, before either runs an update, as
+upstream guarantees: `xr_motivator`'s first update on a corpse runs `death_manager.decide_items_to_keep`
+over the inventory once, and an item spawned after it is never checked. A `CInventoryBox` has no such
+first update, and a GAMMA stash can hold hundreds of items, so its items are metered like parentless
+spawns and a full stash fills over several frames; an open box's UI takes each item as it arrives
+(`CInventoryBox::OnEvent`, `GE_OWNERSHIP_TAKE`). † The waiting spawns go back at
+the front of `spawn_events` with their `spawn_events_data` entries so `SpawnQueued` still sees them.
+`ProcessSpawnEvents` sorts the batch after taking it from the queue, not `OnFrame` before the call
+(upstream's `SortSpawnEventsQueue`, now unused): between the two the prefetch thread can append spawns,
+and an unsorted child ahead of its parent was dropped by the parent-left check. It reads each spawn's ids
+once per frame (`PeekSpawnIds`) and groups the batch (parentless, children, rest, each in queue order)
+instead of `std::stable_sort` with `SpawnEventCompare`, which decoded two spawns per comparison: a full
+stash leaves thousands of spawns waiting, and re-sorting them that way every frame took hundreds of
+milliseconds. For the same reason the `spawn_events_data` taken for the frame goes back whole, less the
+entries handled, merged with what arrived meanwhile: copying every waiting entry back each frame cost
+more the longer the backlog (on GAMMA, ~10 ms a frame while a stash waited). Its working vectors are
+`static` (main thread only) and keep their capacity: rebuilt every frame, a stash's backlog grew them
+through fresh pages from the OS, 5–8 ms a frame, once X47 had already removed the element copies. †
+
+**Engine feature: an event waits for its object's spawn.** Upstream drops an `M_EVENT` whose target is
+not on the level at `cl_Process_Event`'s `unknown dest`; its own hold-back in `ProcessGameEvents` is
+commented out. With the budget a spawn can wait several frames, so `ProcessGameEvents` now holds an
+event while `EventWaitsForSpawn` sees its target, or the item of an ownership event (`GE_OWNERSHIP_TAKE`,
+`_MP_FORCED`, `GE_OWNERSHIP_REJECT`, `GE_TRADE_SELL`, `GE_TRADE_BUY`, `GE_DESTROY_REJECT`; the item id
+leads the payload), anywhere in the antifreeze pipeline (`SpawnQueued`). Held events go back at the front
+of `game_events` in arrival order and are delivered the frame after the spawn ran, since
+`ProcessGameEvents` runs before `ProcessSpawnEvents`. A spawn that is dropped instead (its object or parent
+went offline) leaves `SpawnQueued`, so the event is delivered and drops at `unknown dest` as before.
+`spawn_antifreeze_debug 1` logs each hold and, in release builds, the `unknown dest` line.
+`spawn_antifreeze_budget 0` drains the whole queue as upstream does; the setting can change mid-game. †
+
+**Engine fix: a queued spawn carries only its own bytes.** A `NET_Packet` is a fixed 16 KB buffer, copied
+whole however short the message (`xrCore/net_utils.h`). Upstream's antifreeze carried each `M_SPAWN` as
+one, allocating and freeing several per spawn on its way from `ProcessGameEvents` through the prefetch
+thread to `ProcessSpawnEvents`; with thousands of spawns in a frame (a stash coming online) that heap
+traffic cost more than creating the objects. `prefetch_event` now holds the `NET_Event`, whose `data` is
+the message's own bytes, and it is moved, not copied, along the queue. Each function decodes into one
+packet buffer per call, and `PeekSpawnIds` reads an event's object and parent ids from its bytes where
+`GetSpawnInfo` reads them from a packet. `ProcessGameEvents` is not metered by
+`spawn_antifreeze_budget`: what it spends per spawn lands in the frame the messages arrive. (X45 in
+[upstream-divergence.md](upstream-divergence.md).) †
+
 **xrRazom: the peer's load screen outlives the load; frames and workers run behind it.**
 `xrr_should_hold_load()` (`net/xrr_net_level_change.cpp`) is the first statement of
 `CGamePersistent::game_loaded`. While it returns true, `m_intro_event` stays bound, so
