@@ -13,6 +13,7 @@
 #include "Level.h"
 #include "../xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "../xrServerEntities/InstanceRecord.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 namespace part_items
 {
@@ -56,6 +57,7 @@ namespace part_items
 			if (!e)
 				return u16(-1);
 			setup(e, condition, upgrades, record);
+			xrr_note_client_alife_create(e);  // xrRazom
 			return e->ID;
 		}
 
@@ -77,6 +79,7 @@ namespace part_items
 		u16 dummy;
 		packet.r_begin(dummy);
 		CSE_Abstract* spawned = sim.server().Process_spawn(packet, client);
+		xrr_note_client_alife_create(spawned);  // xrRazom
 		return spawned ? spawned->ID : u16(-1);
 	}
 
@@ -88,6 +91,8 @@ namespace part_items
 		CSE_ALifeDynamicObject* e = ai().alife().objects().object(id, true);
 		if (!e)
 			return false;
+		// xrRazom: as alife():release does, while ID_Parent is intact; the destroy event unparents the item first
+		xrr_on_alife_actor_item_release(e->ID, e->ID_Parent);
 		if (!e->m_bOnline)
 		{
 			sim.release(e, true);

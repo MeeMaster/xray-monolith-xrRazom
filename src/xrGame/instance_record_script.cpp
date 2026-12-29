@@ -26,6 +26,7 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "../Include/xrRender/Kinematics.h"
+#include "xrRazom/bridge/xrr_bridge_world.h"  // xrRazom
 
 namespace
 {
@@ -1019,6 +1020,13 @@ namespace instance_record_script
 		return true;
 	}
 
+	// xrRazom: the rule alife():create and alife():release follow, asked before the record changes: on a peer, parts
+	// move between items only in its own inventory (or a box, in the chain window). Never true without a session.
+	static bool peer_move_blocked(const SHolder& target, LPCSTR section)
+	{
+		return target.owner() != 0 && xrr_client_alife_create_blocked(section);
+	}
+
 	// from: the item whose state and contents move into the new part, or null for a fresh part of section
 	static u16 fit(const SHolder& target, const SSource* from, LPCSTR section, u16 parent, LPCSTR mount, const ::luabind::object* props)
 	{
@@ -1034,6 +1042,8 @@ namespace instance_record_script
 			Msg("! [weapon parts] fit_part: no section [%s]", section);
 			return 0;
 		}
+		if (from && (peer_move_blocked(target, section) || xrr_peer_release_blocked(from->id, "fit_part")))
+			return 0;  // xrRazom
 		CSE_InstanceRecord r = target.record();
 		const u16 id = r.add_part(parent, mount, section);
 		if (!id)
@@ -1100,6 +1110,8 @@ namespace instance_record_script
 			Msg("! [weapon parts] remove_part: %s has no part %u", target.name(), u32(id));
 			return ::luabind::object();
 		}
+		if (peer_move_blocked(target, "remove_part"))
+			return ::luabind::object();  // xrRazom
 
 		// What to spawn: the part with its contents inside, or each part of the subtree on its own
 		struct SSpawn

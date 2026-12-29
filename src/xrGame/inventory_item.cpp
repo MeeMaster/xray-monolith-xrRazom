@@ -524,6 +524,7 @@ void CInventoryItem::send_instance_record(bool direct)
 	CGameObject::u_EventGen(P, GE_INSTANCE_RECORD, object_id());
 	m_instance.write(P);
 	CGameObject::u_EventSend(P);
+	xrr_on_item_instance_record_changed(object_id());  // xrRazom
 }
 
 void CInventoryItem::flush_instance_record(bool direct)
