@@ -680,7 +680,7 @@ void script_attachment::ForceUpdateXFORM(bool recursive)
 	}
 	else if (m_toplevel_parent && m_toplevel_parent->Visual() && m_toplevel_parent->Visual()->dcast_PKinematics())
 	{
-		// An engine-owned weapon part (WEAPON_ENGINE_PLAN.md 8.2, 4c): not in the object's attachment
+		// An engine-owned weapon part: not in the object's attachment
 		// list, but hangs from m_parent_bone of the object's world model
 		renderable.xform.mul_43(m_toplevel_parent->XFORM(), BoneTransform(m_toplevel_parent->Visual()->dcast_PKinematics()));
 		renderable.xform.mulB_43(m_offset);

@@ -112,5 +112,10 @@ __pycache__/
 # local test-gun assets (third-party textures/meshes), not part of the repo
 mw_test/
 mw_test.zip
+
+# design notes kept locally, not part of the branch
+WEAPON_ENGINE_PLAN.md
+WEAPON_MODELS.md
+WEAPON_OBJECTS.md
 # local test installers, kept out of the repo
 tests/*/install.ps1

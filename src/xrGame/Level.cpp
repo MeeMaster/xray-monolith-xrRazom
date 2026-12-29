@@ -1214,9 +1214,6 @@ void CLevel::OnFrame()
 {
 	PROF_EVENT("CLevel::OnFrame()", PROF_CAT(GameLogic));
 
-    // demonized: update wallmarks before rendering
-    ::Render->update_Wallmarks();
-
 	// Free dynamic config sections replaced or removed last frame; no config read is in progress here
 	pSettings->dynamic_sections_collect();
 	// Weapons whose config overrides changed rebuild once they are idle or hidden
@@ -1225,6 +1222,8 @@ void CLevel::OnFrame()
 	// Outfits and helmets whose config overrides changed
 	extern void item_rebuild_queue_update();
 	item_rebuild_queue_update();
+    // demonized: update wallmarks before rendering
+    ::Render->update_Wallmarks();
 
 #ifdef DEBUG_MEMORY_MANAGER
     debug_memory_guard __guard__;

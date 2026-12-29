@@ -2385,7 +2385,7 @@ void CWeaponMagazined::FireBullet(const Fvector& pos,
 	inherited::FireBullet(pos, shot_dir, fire_disp, cartridge, parent_id, weapon_id, send_hit, GetAmmoElapsed());
 }
 
-// 2d (WEAPON_ENGINE_PLAN.md 4.1): the fire mode joins the runtime block
+// 2d: the fire mode joins the runtime block
 void CWeaponMagazined::instance_runtime_capture(SInstanceRuntime& rt) const
 {
 	inherited::instance_runtime_capture(rt);

@@ -185,16 +185,6 @@ void CActor::IR_OnKeyboardPress(int cmd)
 			//SwitchTorch(); //Tronex: now it's controlled via LUA scripts for timing and animations
 			break;
 		}
-	case kXRR_TAG:
-		{
-			xrr_tag_keypress();	// xrRazom
-			break;
-		}
-	case kXRR_CHAT:
-		{
-			xrr_chat_toggle_input();	// xrRazom
-			break;
-		}
 	case kWPN_LIGHT_TOGGLE:
 	case kWPN_LASER_TOGGLE:
 		{
@@ -203,6 +193,16 @@ void CActor::IR_OnKeyboardPress(int cmd)
 			if (CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem()))
 				if (!instance_record_script::run_device_toggle(w->lua_game_object(), laser))
 					CWeaponPartDevices::toggle(*w, laser ? CWeaponPartDevices::KIND_LASER : CWeaponPartDevices::KIND_LIGHT);
+			break;
+		}
+	case kXRR_TAG:
+		{
+			xrr_tag_keypress();	// xrRazom
+			break;
+		}
+	case kXRR_CHAT:
+		{
+			xrr_chat_toggle_input();	// xrRazom
 			break;
 		}
 

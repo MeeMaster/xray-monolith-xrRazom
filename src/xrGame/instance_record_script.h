@@ -1,7 +1,7 @@
 ////////////////////////////////////////////////////////////////////////////
 //	Module 		: instance_record_script.h
 //	Description : Script access to an item's instance record, the first slice of the
-//	              W13 script API (WEAPON_ENGINE_PLAN.md 14, change 2h)
+//	              W13 script API
 //	              Include after pch_script.h (needs luabind).
 ////////////////////////////////////////////////////////////////////////////
 
@@ -45,7 +45,7 @@ namespace instance_record_script
 	bool go_set_part_prop(CScriptGameObject* self, u16 id, LPCSTR key, const ::luabind::object& value);
 	// 4b: the weapon's drawn part tree: {{id, parent, section, model, bone, drawn, reason}, ...}
 	::luabind::object go_get_part_tree(lua_State* L, CScriptGameObject* self);
-	// 4c script hooks (WEAPON_ENGINE_PLAN.md 8.2)
+	// 4c script hooks
 	bool go_set_part_bone_visible(CScriptGameObject* self, u16 id, LPCSTR bone, bool visible);
 	bool go_set_part_bone_visible_view(CScriptGameObject* self, u16 id, LPCSTR bone, bool visible, LPCSTR view);
 	bool go_attach_part_light(CScriptGameObject* self, u16 id, const ::luabind::object& light);
@@ -57,7 +57,7 @@ namespace instance_record_script
 	bool go_has_part_role(CScriptGameObject* self, LPCSTR role);
 	::luabind::object go_get_part_roles(lua_State* L, CScriptGameObject* self, u16 id);
 
-	// 5a fit and remove (WEAPON_ENGINE_PLAN.md 10.1), on any item with a record: a gun or a loose part item.
+	// 5a fit and remove, on any item with a record: a gun or a loose part item.
 	// fit_part(item | section, parent_id, mount [, props]): the item's state and contents move into a new part,
 	// the item goes; returns the part id, 0 on failure (nothing changed).
 	u16 go_fit_part_item(CScriptGameObject* self, CScriptGameObject* item, u16 parent, LPCSTR mount);
@@ -69,12 +69,12 @@ namespace instance_record_script
 	::luabind::object go_take_off_part(lua_State* L, CScriptGameObject* self, u16 id);
 	::luabind::object go_take_off_part_opts(lua_State* L, CScriptGameObject* self, u16 id, const ::luabind::object& opts);
 
-	// 4d: the place_parts hooks (WEAPON_ENGINE_PLAN.md 8.1), registered with the global register_place_parts(func).
+	// 4d: the place_parts hooks, registered with the global register_place_parts(func).
 	// run_place_parts calls each in registration order with (weapon, parts) and writes the bone, offset and hides
 	// they return into record. true when record changed. owner_name: for log lines.
 	bool has_place_parts();
 
-	// 5d (WEAPON_ENGINE_PLAN.md 9.1a). set_part_light_toggle_callback(func|nil): func(gun) runs when the
+	// 5d. set_part_light_toggle_callback(func|nil): func(gun) runs when the
 	// wpn_light_toggle key is pressed; true means it handled the press (else the gun's lights switch).
 	// set_part_laser_toggle_callback(func|nil): the same for wpn_laser_toggle and lasers. set_part_npc_light_rule(func|nil):
 	// func(npc, gun) is asked once a second for an NPC's gun and returns light, laser (one value switches both).
@@ -174,7 +174,7 @@ namespace instance_record_script
 	::luabind::object source_keys(lua_State* L);
 }
 
-// 4a: global functions for the script resolver (WEAPON_ENGINE_PLAN.md 8.1): model_bones, bone_bind_transform
+// 4a: global functions for the script resolver: model_bones, bone_bind_transform
 struct weapon_parts_registrator
 {
 	static void script_register(lua_State* L);

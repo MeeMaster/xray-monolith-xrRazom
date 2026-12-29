@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////////////////////
 //	Module 		: weapon_part_tree.cpp
-//	Description : Engine-drawn weapon parts (WEAPON_ENGINE_PLAN.md 8.2, change 4b)
+//	Description : Engine-drawn weapon parts
 ////////////////////////////////////////////////////////////////////////////
 
 #include "stdafx.h"
@@ -546,7 +546,7 @@ void CWeaponPartTree::build(const CSE_InstanceRecord& record, IKinematics* gun, 
 	++m_builds;
 }
 
-void CWeaponPartTree::render(IKinematics* model, const Fmatrix& xform)
+void CWeaponPartTree::render(IDSGraphManager* DM, IKinematics* model, const Fmatrix& xform)
 {
 	if (m_nodes.empty() || !model)
 		return;
@@ -568,6 +568,6 @@ void CWeaponPartTree::render(IKinematics* model, const Fmatrix& xform)
 		Fmatrix m;
 		m.mul_43(xform, model->LL_GetTransform(bone));
 		n.att->UpdateXFORM(nullptr, &m);
-		n.att->renderable_Render();
+		n.att->renderable_Render(DM);
 	}
 }

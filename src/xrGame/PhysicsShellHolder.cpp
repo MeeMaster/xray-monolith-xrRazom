@@ -347,7 +347,6 @@ void CPhysicsShellHolder::deactivate_physics_shell()
 			pair.second->OnParentDestroyPhysicsShell();
 		}
 	}
-
 	if (m_pPhysicsShell)
 		on_shell_attachments(false);
 	

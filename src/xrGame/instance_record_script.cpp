@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////////////////////
 //	Module 		: instance_record_script.cpp
-//	Description : Script access to an item's instance record (WEAPON_ENGINE_PLAN.md 14, change 2h)
+//	Description : Script access to an item's instance record
 ////////////////////////////////////////////////////////////////////////////
 
 #include "pch_script.h"
@@ -1605,7 +1605,7 @@ namespace instance_record_script
 
 	bool go_toggle_part_lights(CScriptGameObject* self) { return go_toggle_part_lights_kind(self, nullptr); }
 
-	// W11 / W14 (WEAPON_ENGINE_PLAN.md 11, 13) ////////////////////////////////////////////////////////////////
+	// W11 / W14 ////////////////////////////////////////////////////////////////
 	// A paintjob value from Lua: nil or "" clears, a string must name a section. false: refused (logged)
 	bool paint_value(const ::luabind::object& v, shared_str& out)
 	{

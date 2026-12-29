@@ -661,7 +661,7 @@ void CWeapon::Load(LPCSTR section)
 	inherited::Load(section);
 	CShootingObject::Load(section);
 
-	// Load must be safe to run again on a live weapon (ReloadConfig, WEAPON_ENGINE_PLAN.md 6, change 3a): reset
+	// Load must be safe to run again on a live weapon (ReloadConfig): reset
 	// everything a later Load appends to or only sets when a key exists
 	m_scopes.clear();
 	bullets_bones.clear();
@@ -1304,6 +1304,7 @@ BOOL CWeapon::net_Spawn(CSE_Abstract* DC)
 			m_magazine.push_back(m_DefaultCartridge);
 	}
 
+	instance_runtime_apply(m_instance.runtime); // Mixed magazine, fire mode
 	::luabind::functor<void> funct;
 	if (ai().script_engine().functor("_G.CWeapon_NetSpawn", funct))
 	{
@@ -1311,8 +1312,6 @@ BOOL CWeapon::net_Spawn(CSE_Abstract* DC)
 		funct(this->lua_game_object());
 		m_bNetSpawnHook = false;
 	}
-
-	instance_runtime_apply(m_instance.runtime); // 2d: mixed magazine, fire mode
 
 	UpdateAddonsVisibility();
 	InitAddons();
@@ -1400,7 +1399,7 @@ const char* CWeapon::part_paintjob(u16 id) const
 	return p->paintjob.size() ? p->paintjob.c_str() : nullptr; // the record only, as for the gun (13.7)
 }
 
-// W14 (WEAPON_ENGINE_PLAN.md 13.4): the gun's paintjob on its visual and its own HUD model; each part with its own
+// W14: the gun's paintjob on its visual and its own HUD model; each part with its own
 // paintjob, else the textures the gun's paintjob lists (not its default, which is the gun's only)
 void CWeapon::paint_apply()
 {
@@ -1503,19 +1502,19 @@ void CWeapon::on_shell_attachments(bool create)
 		m_part_tree->shell(create);
 }
 
-void CWeapon::RenderAttachments()
+void CWeapon::RenderAttachments(IDSGraphManager* DM)
 {
-	inherited::RenderAttachments();
+	inherited::RenderAttachments(DM);
 	parts_update();
 	if (m_part_tree && Visual())
-		m_part_tree->render(Visual()->dcast_PKinematics(), XFORM());
+		m_part_tree->render(DM, Visual()->dcast_PKinematics(), XFORM());
 }
 
-void CWeapon::render_hud_parts(IKinematics* model, const Fmatrix& xform)
+void CWeapon::render_hud_parts(IDSGraphManager* DM, IKinematics* model, const Fmatrix& xform)
 {
 	parts_update();
 	if (m_part_tree)
-		m_part_tree->render(model, xform);
+		m_part_tree->render(DM, model, xform);
 }
 
 void CWeapon::net_Destroy()
@@ -2454,7 +2453,7 @@ void CWeapon::UpdateHUDAddonsVisibility()
 	ApplyAddonsVisibility(HudItemData()->m_model, true);
 }
 
-// One rule for the scope, silencer and launcher bones (WEAPON_ENGINE_PLAN.md 7.3, 1d), applied
+// One rule for the scope, silencer and launcher bones, applied
 // to each model instance the weapon has. hud_copy is a separate first-person model: it keeps
 // the old first-person behaviour, asserting on a missing bone and, with modular attachments,
 // hiding wpn_scope because the scope is drawn as its own HUD item. The world model never
@@ -2623,7 +2622,7 @@ void CWeapon::UpdateAddonsVisibility()
 	m_part_unhides.clear();
 }
 
-// 1g (WEAPON_ENGINE_PLAN.md 7.5): a short motion on the world model when the gun fires outside
+// 1g: a short motion on the world model when the gun fires outside
 // the first-person view, e.g. the bolt cycling in an NPC's hands. Plays only on a visible gun
 // within wpn_world_shot_motion_dist metres (0 turns it off), and only if the model has the
 // motion named by world_shot_motion (default "shoot"; empty turns it off for that gun).
@@ -2655,7 +2654,7 @@ void CWeapon::PlayWorldShotMotion()
 
 	// The holder's bounds: a held item doesn't keep its own spatial sphere up to date
 	const CObject* root_obj = H_Root();
-	const Fsphere& S = root_obj->spatial.sphere;
+	const Fsphere& S = root_obj->SpatialComponent->spatial.sphere;
 	if (Device.vCameraPosition.distance_to_sqr(Position()) > _sqr(ps_wpn_world_shot_motion_dist))
 		return skip("too far");
 	if (!::Render->ViewBase.testSphere_dirty(const_cast<Fvector&>(S.P), S.R))
@@ -2728,7 +2727,7 @@ void CWeapon::StopWorldMotion()
 	K->CalculateBones_Invalidate();
 }
 
-// 2d (WEAPON_ENGINE_PLAN.md 4.1): runtime block of the instance record. Only state net_Spawn would not rebuild
+// 2d: runtime block of the instance record. Only state net_Spawn would not rebuild
 // on its own is stored: a magazine of mixed ammo types, a fire mode other than the default, launcher mode.
 void CWeapon::instance_runtime_capture(SInstanceRuntime& rt) const
 {

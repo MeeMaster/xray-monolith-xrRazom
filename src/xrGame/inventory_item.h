@@ -356,13 +356,13 @@ public:
 	virtual CFlare* cast_flare() { return nullptr; }
 
 	////////// instance record //////////////////////////////////////////////
-	// Game-side copy of the server entity's record (WEAPON_ENGINE_PLAN.md 4.3, change 2c). Filled from the
+	// Game-side copy of the server entity's record. Filled from the
 	// server entity in net_Spawn; every change goes to the server as a whole record (GE_INSTANCE_RECORD).
 protected:
 	CSE_InstanceRecord m_instance;
 	// Generated config section ([<base>_i<id>]) while the record needs one; empty otherwise
 	mutable shared_str m_instance_section;
-	// 3c (WEAPON_ENGINE_PLAN.md 6.2): config overrides changed; the section is rebuilt on its next read, so
+	// 3c: config overrides changed; the section is rebuilt on its next read, so
 	// several changes in a row build it once
 	mutable bool m_instance_section_stale = false;
 	// A state value changed and the server copy is behind; sent from UpdateCL at most every 0.5 s, and
@@ -380,13 +380,13 @@ protected:
 	// 4b: the record's parts or their props changed; a weapon rebuilds its part tree
 	virtual void on_instance_parts_changed() {}
 
-	// W11 (WEAPON_ENGINE_PLAN.md 11): the fitted parts' inv_weight, and their cost times condition; cached until
+	// W11: the fitted parts' inv_weight, and their cost times condition; cached until
 	// the parts change
 	mutable float m_parts_weight = 0.f;
 	mutable u32 m_parts_cost = 0;
 	mutable bool m_parts_value_stale = true;
 	void refresh_parts_value() const;
-	// W14 (WEAPON_ENGINE_PLAN.md 13): the paint needs applying again (the record or the visuals changed)
+	// W14: the paint needs applying again (the record or the visuals changed)
 	bool m_paint_dirty = true;
 	// Paints the item's own visual only; safe before a derived class finished spawning
 	void paint_own_visual();
@@ -430,7 +430,7 @@ public:
 		m_instance_section_stale = true;
 		on_instance_config_changed();
 	}
-	// The item's generated section, or its base section when it has none (WEAPON_ENGINE_PLAN.md 5.3)
+	// The item's generated section, or its base section when it has none
 	shared_str instance_section() const;
 	bool has_instance_section() const
 	{

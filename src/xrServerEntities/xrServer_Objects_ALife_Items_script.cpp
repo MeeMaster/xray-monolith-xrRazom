@@ -44,7 +44,7 @@ using namespace luabind;
 
 // The inventory item methods, bound on cse_alife_inventory_item and again on cse_alife_item (5a). luabind finds
 // methods of a class's second base only through the script classes of se_item.script, so a plain item with no
-// script class (a bandage, for one) saw none of them: no upgrades, no record. condition is on cse_abstract.
+// script class (a bandage, for one) saw none of them: no condition, no upgrades, no record.
 template <class C>
 static C def_inventory_item(C&& c)
 {
@@ -52,7 +52,7 @@ static C def_inventory_item(C&& c)
 		.def("has_upgrade", &CSE_ALifeInventoryItem::has_upgrade)
 		.def("add_upgrade", &CSE_ALifeInventoryItem::add_upgrade)
 		.property("condition", &get_condition_script, &set_condition_script)
-		// WEAPON_ENGINE_PLAN.md 14 (2h): the instance record; edits go through the game object while there is one
+		// The instance record; edits go through the game object while there is one
 		.def("get_override", &instance_record_script::se_get_override)
 		.def("set_override", &instance_record_script::se_set_override)
 		.def("set_override", &instance_record_script::se_set_override_reload)

@@ -220,7 +220,7 @@ public:
 	IC BOOL RenderHud() { return m_huditem_flags.test(fl_renderhud); }
 	attachable_hud_item* HudItemData();
 	bool IsAttachedToHUD();
-	// The HUD view draws the object's own world model instead of a second copy (WEAPON_ENGINE_PLAN.md 7.3)
+	// The HUD view draws the object's own world model instead of a second copy
 	bool HudSharesWorldVisual() const;
 	// One kinematics callback slot serves the world and HUD callback lists on a shared model
 	void RefreshSharedVisualCallback(bool set);
@@ -247,7 +247,7 @@ public:
 	{
 	};
 	// 4b: parts the item draws on its HUD model (CWeapon)
-	virtual void render_hud_parts(IKinematics* model, const Fmatrix& xform) {}
+	virtual void render_hud_parts(IDSGraphManager* DM, IKinematics* model, const Fmatrix& xform) {}
 	virtual bool need_renderable() { return true; };
 
 	virtual void render_item_3d_ui();

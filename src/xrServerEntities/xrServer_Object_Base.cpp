@@ -251,7 +251,6 @@ void CSE_Abstract::Spawn_Write(NET_Packet& tNetPacket, BOOL bLocal)
 	STATE_Write(tNetPacket);
 	// Version 129: an inventory item's instance record follows its state, inside the frame. It is written here,
 	// not in STATE_Write, so the packets scripts build with STATE_Write/STATE_Read stay as they were.
-	if (!tNetPacket.inistream)
 	{
 		if (const CSE_ALifeInventoryItem* item = cast_inventory_item())
 			item->m_instance.write(tNetPacket);
@@ -385,7 +384,7 @@ BOOL CSE_Abstract::Spawn_Read(NET_Packet& tNetPacket)
 	if (CSE_ALifeInventoryItem* item = cast_inventory_item())
 	{
 		item->m_instance.clear();
-		if (m_wVersion > 128 && !tNetPacket.inistream)
+		if (m_wVersion > 128)
 		{
 			const u32 frame_end = frame_start + size;
 			if (tNetPacket.r_pos < frame_end && frame_end <= tNetPacket.B.count)
@@ -398,7 +397,7 @@ BOOL CSE_Abstract::Spawn_Read(NET_Packet& tNetPacket)
 			}
 		}
 	}
-	else if (m_tClassID == CLSID_OBJECT_ACTOR && m_wVersion > 128 && !tNetPacket.inistream)
+	else if (m_tClassID == CLSID_OBJECT_ACTOR && m_wVersion > 128)
 	{
 		// Saves from the 8.4 test builds carry the actor's part placements here (moved to script save data since):
 		// skipped, so what follows the frame is read from where it starts
